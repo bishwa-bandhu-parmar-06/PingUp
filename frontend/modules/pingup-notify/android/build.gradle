@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.pingup'
+version = '1.0.0'
+
+android {
+  namespace "app.pingup.notify"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // PingUpMessagingService extends expo-notifications' Firebase service (expo keeps the push token + JS events).
+  // expo-notifications ships prebuilt (its local-maven-repo); the app bundles it, so compile against it only.
+  compileOnly 'host.exp.exponent:expo.modules.notifications:+'
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+  implementation 'androidx.core:core-ktx:1.16.0'
+}

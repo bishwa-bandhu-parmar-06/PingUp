@@ -1,0 +1,258 @@
+package app.pingup.notify
+
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.os.bundleOf
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import org.json.JSONObject
+
+/**
+ * Settings › Notifications on the native side: channels (tone / vibrate / light / priority), the
+ * system tone picker, your own song as a tone, previews, local notifications from the running app,
+ * the incoming-call notification and what its buttons asked for.
+ */
+class PingUpNotifyModule : Module() {
+  private val context: Context
+    get() = appContext.reactContext ?: throw CodedException("NO_CONTEXT", "No Android context", null)
+
+  private var pickPromise: Promise? = null
+  private var pickRingtone = false
+  private var playing: Ringtone? = null
+  private val pickRequest = 7311
+
+  private fun defaultUri(ringtone: Boolean): Uri = if (ringtone) Settings.System.DEFAULT_RINGTONE_URI else Settings.System.DEFAULT_NOTIFICATION_URI
+  private fun toUri(uri: String, ringtone: Boolean): Uri? = when (uri) {
+    "none", "" -> null
+    "default" -> defaultUri(ringtone)
+    else -> Uri.parse(uri)
+  }
+
+  private fun title(uri: Uri?): String = try {
+    if (uri == null) "None" else RingtoneManager.getRingtone(context, uri)?.getTitle(context) ?: "Tone"
+  } catch (_: Exception) {
+    "Tone"
+  }
+
+  /** A call notification's button opened the app: show over the lock screen, report it once. */
+  private fun takeCallAction(activity: Activity?, intent: Intent?, emit: Boolean): Map<String, Any?>? {
+    val action = intent?.getStringExtra(Notifier.EXTRA_ACTION) ?: return null
+    val call = intent.getStringExtra(Notifier.EXTRA_CALL) ?: return null
+    intent.removeExtra(Notifier.EXTRA_ACTION)
+    intent.removeExtra(Notifier.EXTRA_CALL)
+    if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+      activity.setShowWhenLocked(true)
+      activity.setTurnScreenOn(true)
+    }
+    Notifier.cancelCall(context, null)
+    val j = try { JSONObject(call) } catch (_: Exception) { JSONObject() }
+    val out = mapOf("action" to action, "callId" to j.optString("callId"), "chatId" to j.optString("chatId"), "media" to j.optString("media"), "callerId" to j.optString("callerId"))
+    if (emit) sendEvent("onCallAction", bundleOf(*out.toList().toTypedArray()))
+    return out
+  }
+
+  override fun definition() = ModuleDefinition {
+    Name("PingUpNotify")
+    Events("onCallAction")
+
+    /** Settings › Notifications changed (or the app started): save + rebuild channels. */
+    Function("sync") { json: String -> Notifier.sync(context, json) }
+
+    /** From the running app (it decrypted the message, so it can show the real preview). */
+    Function("showChat") { chatId: String, kind: String, group: Boolean, title: String, sender: String, text: String ->
+      Notifier.showChat(context, chatId, kind, group, title, sender, text, true)
+    }
+    Function("showSimple") { kind: String, title: String, text: String, link: String, tag: String ->
+      Notifier.showSimple(context, kind, title, text, link, tag)
+    }
+    Function("showMissedCall") { name: String, media: String -> Notifier.showMissedCall(context, name, media) }
+    Function("showCall") { json: String, timeoutMs: Double -> Notifier.showCall(context, JSONObject(json), timeoutMs.toLong()) }
+    Function("cancelCall") { callId: String? -> Notifier.cancelCall(context, callId) }
+    /** Silence unknown callers for call pushes while PingUp is closed: { on, contacts: [userId] }. */
+    Function("setCallSilence") { json: String -> Notifier.setSilence(context, json) }
+    /** Call ids silenced from a push (JSON array), so Calls can label them. */
+    Function("silencedCalls") { Notifier.silencedCalls(context) }
+
+    /**
+     * Call audio: "speaker", "earpiece" (a connected headset / Bluetooth wins over the earpiece) or "off"
+     * once no call is left. Calls use the phone's in-call mode, so echo cancellation and the proximity
+     * routing behave like a phone call.
+     */
+    Function("setCallAudio") { route: String ->
+      val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@Function
+      if (route == "off") {
+        if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
+        @Suppress("DEPRECATION") am.setSpeakerphoneOn(false)
+        am.mode = AudioManager.MODE_NORMAL
+        return@Function
+      }
+      am.mode = AudioManager.MODE_IN_COMMUNICATION
+      val speaker = route == "speaker"
+      if (Build.VERSION.SDK_INT >= 31) {
+        val devices = am.availableCommunicationDevices
+        val headsets = setOf(
+          AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+          AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
+        )
+        val pick = if (speaker) devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+          else devices.firstOrNull { it.type in headsets } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+        if (pick != null) am.setCommunicationDevice(pick) else am.clearCommunicationDevice()
+      } else {
+        @Suppress("DEPRECATION") am.setSpeakerphoneOn(speaker)
+      }
+      Unit
+    }
+    Function("cancelChat") { chatId: String -> Notifier.cancelChat(context, chatId) }
+    Function("cancelMissedCalls") { Notifier.cancelMissedCalls(context) }
+    Function("cancelAll") { Notifier.cancelAll(context) }
+
+    /** The app was opened from a call notification (Answer / tap) — read once. */
+    Function("consumeCallAction") {
+      val activity = appContext.currentActivity
+      takeCallAction(activity, activity?.intent, false)
+    }
+    OnNewIntent { intent -> takeCallAction(appContext.currentActivity, intent, true) }
+
+    /** While a call rings / runs it may show over the lock screen; afterwards the lock screen comes back. */
+    Function("setShowWhenLocked") { on: Boolean ->
+      val a = appContext.currentActivity ?: return@Function
+      a.runOnUiThread {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+          a.setShowWhenLocked(on)
+          a.setTurnScreenOn(on)
+        }
+      }
+    }
+
+    /** Android 14+: full-screen call alerts need the user's OK for non-default dialer apps. */
+    Function("canUseFullScreenIntent") {
+      if (Build.VERSION.SDK_INT < 34) true else context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: false
+    }
+    Function("openFullScreenIntentSettings") {
+      val i = if (Build.VERSION.SDK_INT >= 34) {
+        Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))
+      } else {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+      }
+      context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    Function("openNotificationSettings") {
+      val i = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+      context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** "Default" / a ringtone's name, as the phone calls it. */
+    Function("toneTitle") { uri: String, ringtone: Boolean -> if (uri == "none") "None" else title(toUri(uri, ringtone)) }
+
+    /** The phone's own sound picker. Resolves { uri, title } — uri "none" for Silent — or null if cancelled. */
+    AsyncFunction("pickTone") { ringtone: Boolean, current: String, promise: Promise ->
+      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "PingUp isn’t open", null))
+      pickPromise?.resolve(null)
+      pickPromise = promise
+      pickRingtone = ringtone
+      val type = if (ringtone) RingtoneManager.TYPE_RINGTONE else RingtoneManager.TYPE_NOTIFICATION
+      val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, type)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, if (ringtone) "Ringtone" else "Notification tone")
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, defaultUri(ringtone))
+        .putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, toUri(current, ringtone))
+      activity.startActivityForResult(i, pickRequest)
+    }
+    OnActivityResult { _, payload ->
+      if (payload.requestCode != pickRequest) return@OnActivityResult
+      val p = pickPromise ?: return@OnActivityResult
+      pickPromise = null
+      if (payload.resultCode != Activity.RESULT_OK || payload.data == null) return@OnActivityResult p.resolve(null)
+      @Suppress("DEPRECATION")
+      val picked: Uri? = payload.data!!.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+      val out = when {
+        picked == null -> mapOf("uri" to "none", "title" to "None")
+        picked == defaultUri(pickRingtone) -> mapOf("uri" to "default", "title" to if (pickRingtone) "Default ringtone" else "Default")
+        else -> mapOf("uri" to picked.toString(), "title" to title(picked))
+      }
+      p.resolve(out)
+    }
+
+    /**
+     * Your own music / song as a tone: copied into the phone's Notifications (or Ringtones) folder so the
+     * system can play it when PingUp is closed. Android 10+.
+     */
+    AsyncFunction("importTone") { fileUri: String, name: String, mimeType: String, ringtone: Boolean ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw CodedException("UNSUPPORTED", "Needs Android 10 or newer", null)
+      val resolver = context.contentResolver
+      val clean = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).ifEmpty { "PingUp tone" }
+      val values = ContentValues().apply {
+        put(MediaStore.Audio.Media.DISPLAY_NAME, clean)
+        put(MediaStore.Audio.Media.TITLE, clean.substringBeforeLast('.'))
+        put(MediaStore.Audio.Media.MIME_TYPE, mimeType.ifEmpty { "audio/mpeg" })
+        put(MediaStore.Audio.Media.RELATIVE_PATH, if (ringtone) "Ringtones/PingUp" else "Notifications/PingUp")
+        put(if (ringtone) MediaStore.Audio.Media.IS_RINGTONE else MediaStore.Audio.Media.IS_NOTIFICATION, 1)
+        put(MediaStore.Audio.Media.IS_MUSIC, 0)
+        put(MediaStore.Audio.Media.IS_PENDING, 1)
+      }
+      val target = resolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+        ?: throw CodedException("IMPORT_FAILED", "Couldn’t save the tone", null)
+      try {
+        val input = resolver.openInputStream(Uri.parse(fileUri)) ?: throw CodedException("IMPORT_FAILED", "Couldn’t read the file", null)
+        input.use { src -> resolver.openOutputStream(target)!!.use { dst -> src.copyTo(dst) } }
+        resolver.update(target, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+      } catch (e: Exception) {
+        resolver.delete(target, null, null)
+        throw if (e is CodedException) e else CodedException("IMPORT_FAILED", "Couldn’t save the tone", e)
+      }
+      try {
+        context.grantUriPermission("com.android.systemui", target, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      } catch (_: Exception) {}
+      mapOf("uri" to target.toString(), "title" to clean.substringBeforeLast('.'))
+    }
+
+    /** Preview a tone (or ring in the open app); `loop` for a ringtone. */
+    Function("playTone") { uri: String, ringtone: Boolean, loop: Boolean ->
+      playing?.stop()
+      val u = toUri(uri, ringtone) ?: return@Function
+      val r = RingtoneManager.getRingtone(context, u) ?: return@Function
+      r.audioAttributes = AudioAttributes.Builder()
+        .setUsage(if (ringtone) AudioAttributes.USAGE_NOTIFICATION_RINGTONE else AudioAttributes.USAGE_NOTIFICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) r.isLooping = loop
+      playing = r
+      r.play()
+    }
+    Function("vibrate") { pattern: List<Double>, repeat: Boolean ->
+      val v = context.getSystemService(Vibrator::class.java) ?: return@Function
+      if (pattern.size < 2) return@Function
+      val p = LongArray(pattern.size) { pattern[it].toLong() }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) v.vibrate(VibrationEffect.createWaveform(p, if (repeat) 0 else -1))
+      else @Suppress("DEPRECATION") v.vibrate(p, if (repeat) 0 else -1)
+    }
+    Function("stopTone") {
+      playing?.stop()
+      playing = null
+      context.getSystemService(Vibrator::class.java)?.cancel()
+    }
+
+    OnDestroy {
+      playing?.stop()
+      pickPromise?.resolve(null)
+      pickPromise = null
+    }
+  }
+}

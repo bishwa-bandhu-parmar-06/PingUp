@@ -1,0 +1,307 @@
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import type { AppContext } from '../context.js';
+import type { Q } from '../db/index.js';
+import { chatMembers, chats, messages, starredMessages, users, type Chat, type ChatMember } from '../db/schema.js';
+import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
+import { hydrateMessages, type MessageDTO } from './message.service.js';
+import { publicProfiles, type PublicUser } from './user.service.js';
+
+export const MAX_PINNED = 3;
+export const DISAPPEARING_OPTIONS = [0, 86_400, 604_800, 7_776_000] as const; // off, 24 h, 7 d, 90 d
+const FOREVER = new Date('9999-12-31T00:00:00Z');
+
+/** The chat + my membership row; 404 (not 403) for non-members so ids can't be probed. */
+export async function membership(db: Q, chatId: string, userId: string): Promise<{ chat: Chat; member: ChatMember }> {
+  const [row] = await db
+    .select({ chat: chats, member: chatMembers })
+    .from(chatMembers)
+    .innerJoin(chats, eq(chats.id, chatMembers.chatId))
+    .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, userId)))
+    .limit(1);
+  if (!row) throw notFound('Chat');
+  return row;
+}
+
+export async function activeMembership(db: Q, chatId: string, userId: string) {
+  const m = await membership(db, chatId, userId);
+  if (m.member.leftAt) throw forbidden('not_a_participant', 'You’re no longer a participant in this group');
+  return m;
+}
+
+export async function activeMemberIds(db: Q, chatId: string): Promise<string[]> {
+  const rows = await db.select({ id: chatMembers.userId }).from(chatMembers).where(and(eq(chatMembers.chatId, chatId), isNull(chatMembers.leftAt)));
+  return rows.map((r) => r.id);
+}
+
+const directKey = (a: string, b: string) => (a < b ? `${a}:${b}` : `${b}:${a}`);
+
+/** Open (or create) the 1-to-1 chat with someone. A pair can only ever have one direct chat. */
+/**
+ * "Message yourself" — notes, links, files to keep. A direct chat whose only member is me, so every
+ * existing feature (media, voice notes, stars, search, sync to my other devices) works unchanged.
+ */
+export async function getOrCreateSelf(ctx: AppContext, me: string): Promise<string> {
+  const key = `self:${me}`;
+  const [existing] = await ctx.db.select({ id: chats.id }).from(chats).where(eq(chats.directKey, key)).limit(1);
+  if (existing) {
+    // opening "Message yourself" again brings it back to the chat list if it was deleted (notes stay
+    // on the phone, so no new message would ever un-hide it)
+    await ctx.db.update(chatMembers).set({ deletedAt: null }).where(and(eq(chatMembers.chatId, existing.id), eq(chatMembers.userId, me)));
+    return existing.id;
+  }
+  const now = new Date();
+  return ctx.db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(chats)
+      .values({ type: 'direct', directKey: key, isSelf: true, createdBy: me, createdAt: now })
+      .onConflictDoNothing({ target: chats.directKey })
+      .returning({ id: chats.id });
+    if (!created) {
+      const [row] = await tx.select({ id: chats.id }).from(chats).where(eq(chats.directKey, key)).limit(1);
+      return row.id;
+    }
+    await tx.insert(chatMembers).values({ chatId: created.id, userId: me, joinedAt: now });
+    return created.id;
+  });
+}
+
+export async function getOrCreateDirect(ctx: AppContext, me: string, otherId: string): Promise<string> {
+  if (me === otherId) return getOrCreateSelf(ctx, me);
+  const [other] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, otherId)).limit(1);
+  if (!other) throw notFound('User');
+  const key = directKey(me, otherId);
+  const [existing] = await ctx.db.select({ id: chats.id }).from(chats).where(eq(chats.directKey, key)).limit(1);
+  if (existing) return existing.id;
+  const [{ timer }] = await ctx.db.select({ timer: users.defaultDisappearingSeconds }).from(users).where(eq(users.id, me));
+  const now = new Date();
+  return ctx.db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(chats)
+      .values({ type: 'direct', directKey: key, createdBy: me, disappearingSeconds: timer, createdAt: now })
+      .onConflictDoNothing({ target: chats.directKey })
+      .returning({ id: chats.id });
+    if (!created) {
+      // lost a race with the other person opening the chat at the same moment
+      const [row] = await tx.select({ id: chats.id }).from(chats).where(eq(chats.directKey, key)).limit(1);
+      return row.id;
+    }
+    await tx.insert(chatMembers).values([
+      { chatId: created.id, userId: me, joinedAt: now },
+      { chatId: created.id, userId: otherId, joinedAt: now },
+    ]);
+    return created.id;
+  });
+}
+
+export interface ChatDTO {
+  id: string;
+  type: 'direct' | 'group';
+  /** "Message yourself" */
+  isSelf: boolean;
+  title: string;
+  avatarUrl: string | null;
+  description: string | null;
+  peer: PublicUser | null;
+  memberCount: number;
+  role: 'member' | 'admin';
+  left: boolean;
+  pinned: boolean;
+  muted: boolean;
+  mutedUntil: string | null;
+  archived: boolean;
+  markedUnread: boolean;
+  favorite: boolean;
+  unreadCount: number;
+  lastMessage: MessageDTO | null;
+  lastActivityAt: string;
+  disappearingSeconds: number;
+  adminOnlyMessages: boolean;
+  adminOnlyEdit: boolean;
+}
+
+/**
+ * My chat list (or a subset): per-user flags, unread count and the last visible message, in WhatsApp
+ * order — pinned first, then most recent activity. Chats I deleted stay hidden until a newer message.
+ */
+export async function listChats(ctx: AppContext, me: string, only?: string[]): Promise<ChatDTO[]> {
+  if (only && !only.length) return [];
+  const visible = (alias: string) => sql.raw(`
+    ${alias}.chat_id = "chat_members"."chat_id"
+    and ${alias}.created_at >= "chat_members"."joined_at"
+    and ("chat_members"."left_at" is null or ${alias}.created_at <= "chat_members"."left_at")
+    and ("chat_members"."cleared_at" is null or ${alias}.created_at > "chat_members"."cleared_at")
+    and (${alias}.expires_at is null or ${alias}.expires_at > now())
+    and not exists (select 1 from message_hides h where h.message_id = ${alias}.id and h.user_id = "chat_members"."user_id")`);
+  const rows = await ctx.db
+    .select({
+      chat: chats,
+      member: chatMembers,
+      unread: sql<number>`(select count(*) from messages m where ${visible('m')}
+        and m.sender_id is distinct from ${me} and m.kind <> 'system' and m.deleted_for_everyone_at is null
+        and m.created_at > coalesce("chat_members"."last_read_at", "chat_members"."joined_at"))`.mapWith(Number),
+      lastMessageId: sql<string | null>`(select m.id from messages m where ${visible('m')} order by m.created_at desc, m.id desc limit 1)`,
+      memberCount: sql<number>`(select count(*) from chat_members x where x.chat_id = "chats"."id" and x.left_at is null)`.mapWith(Number),
+    })
+    .from(chatMembers)
+    .innerJoin(chats, eq(chats.id, chatMembers.chatId))
+    .where(and(eq(chatMembers.userId, me), only ? inArray(chatMembers.chatId, only) : undefined));
+
+  const kept = rows.filter((r) => !(r.member.deletedAt && !r.lastMessageId && !(r.chat.lastMessageAt && r.chat.lastMessageAt > r.member.deletedAt)));
+  const directIds = kept.filter((r) => r.chat.type === 'direct').map((r) => r.chat.id);
+  const peerRows = directIds.length
+    ? await ctx.db.select({ chatId: chatMembers.chatId, userId: chatMembers.userId }).from(chatMembers).where(and(inArray(chatMembers.chatId, directIds), ne(chatMembers.userId, me)))
+    : [];
+  const peerOf = new Map(peerRows.map((p) => [p.chatId, p.userId]));
+  const [profiles, lastRows] = await Promise.all([
+    publicProfiles(ctx, me, [...peerOf.values()]),
+    (async () => {
+      const ids = kept.map((r) => r.lastMessageId).filter((x): x is string => !!x);
+      return ids.length ? ctx.db.select().from(messages).where(inArray(messages.id, ids)) : [];
+    })(),
+  ]);
+  const lastDtos = new Map((await hydrateMessages(ctx, me, lastRows)).map((m) => [m.id, m]));
+  const now = Date.now();
+
+  const out = kept.map(({ chat, member, unread, lastMessageId, memberCount }): ChatDTO => {
+    const peer = chat.type === 'direct' ? (profiles.get(peerOf.get(chat.id)!) ?? null) : null;
+    const last = lastMessageId ? (lastDtos.get(lastMessageId) ?? null) : null;
+    return {
+      id: chat.id,
+      type: chat.type,
+      isSelf: chat.isSelf,
+      title: chat.isSelf ? 'You' : chat.type === 'group' ? (chat.title ?? 'Group') : (peer?.name ?? 'PingUp user'),
+      avatarUrl: chat.type === 'group' ? chat.avatarUrl : (peer?.avatarUrl ?? null),
+      description: chat.description,
+      peer,
+      memberCount,
+      role: member.role,
+      left: !!member.leftAt,
+      pinned: !!member.pinnedAt,
+      muted: !!member.mutedUntil && member.mutedUntil.getTime() > now,
+      mutedUntil: member.mutedUntil && member.mutedUntil.getTime() > now ? member.mutedUntil.toISOString() : null,
+      archived: member.archived,
+      markedUnread: member.markedUnread,
+      favorite: member.favorite,
+      unreadCount: unread,
+      lastMessage: last,
+      // E2EE chats have no server-side messages: the relay keeps chats.lastMessageAt current
+      lastActivityAt: [last?.createdAt, chat.lastMessageAt?.toISOString(), chat.createdAt.toISOString()].filter((x): x is string => !!x).sort().pop()!,
+      disappearingSeconds: chat.disappearingSeconds,
+      adminOnlyMessages: chat.adminOnlyMessages,
+      adminOnlyEdit: chat.adminOnlyEdit,
+    };
+  });
+  const pinnedAt = new Map(kept.map((r) => [r.chat.id, r.member.pinnedAt?.getTime() ?? 0]));
+  return out.sort(
+    (a, b) => Number(b.pinned) - Number(a.pinned) || (a.pinned ? pinnedAt.get(a.id)! - pinnedAt.get(b.id)! : 0) || b.lastActivityAt.localeCompare(a.lastActivityAt),
+  );
+}
+
+export async function getChat(ctx: AppContext, me: string, chatId: string) {
+  await membership(ctx.db, chatId, me);
+  const [dto] = await listChats(ctx, me, [chatId]);
+  if (!dto) throw notFound('Chat');
+  return dto;
+}
+
+export type ChatAction = 'pin' | 'unpin' | 'mute' | 'unmute' | 'archive' | 'unarchive' | 'read' | 'unread' | 'favorite' | 'unfavorite';
+
+/**
+ * Multi-select actions on the chat list (one atomic update for all selected chats).
+ * `muteSeconds` omitted = mute "always". Pinning more than 3 chats → 409 pin_limit.
+ */
+export async function applyChatAction(ctx: AppContext, me: string, chatIds: string[], action: ChatAction, muteSeconds?: number) {
+  const mine = await ctx.db
+    .select({ chatId: chatMembers.chatId, pinnedAt: chatMembers.pinnedAt, archived: chatMembers.archived })
+    .from(chatMembers)
+    .where(and(eq(chatMembers.userId, me), inArray(chatMembers.chatId, chatIds)));
+  if (mine.length !== chatIds.length) throw notFound('Chat');
+  const now = new Date();
+  const where = and(eq(chatMembers.userId, me), inArray(chatMembers.chatId, chatIds));
+
+  switch (action) {
+    case 'pin': {
+      if (mine.some((m) => m.archived)) throw conflict('archived_cannot_pin', 'Unarchive a chat before pinning it');
+      const pinnedElsewhere = await ctx.db
+        .select({ chatId: chatMembers.chatId })
+        .from(chatMembers)
+        .where(and(eq(chatMembers.userId, me), isNotNull(chatMembers.pinnedAt), sql`${chatMembers.chatId} not in ${chatIds}`));
+      if (pinnedElsewhere.length + chatIds.length > MAX_PINNED) throw conflict('pin_limit', `You can only pin up to ${MAX_PINNED} chats`, { max: MAX_PINNED });
+      await ctx.db.update(chatMembers).set({ pinnedAt: sql`coalesce(${chatMembers.pinnedAt}, ${now.toISOString()}::timestamptz)` }).where(where);
+      break;
+    }
+    case 'unpin': await ctx.db.update(chatMembers).set({ pinnedAt: null }).where(where); break;
+    case 'mute': await ctx.db.update(chatMembers).set({ mutedUntil: muteSeconds ? new Date(now.getTime() + muteSeconds * 1000) : FOREVER }).where(where); break;
+    case 'unmute': await ctx.db.update(chatMembers).set({ mutedUntil: null }).where(where); break;
+    // archiving unpins, like WhatsApp
+    case 'archive': await ctx.db.update(chatMembers).set({ archived: true, pinnedAt: null }).where(where); break;
+    case 'unarchive': await ctx.db.update(chatMembers).set({ archived: false }).where(where); break;
+    case 'read': {
+      const { markRead } = await import('./message.service.js');
+      for (const id of chatIds) await markRead(ctx, me, id);
+      break;
+    }
+    case 'unread': await ctx.db.update(chatMembers).set({ markedUnread: true }).where(where); break;
+    case 'favorite': await ctx.db.update(chatMembers).set({ favorite: true }).where(where); break;
+    case 'unfavorite': await ctx.db.update(chatMembers).set({ favorite: false }).where(where); break;
+  }
+  const updated = await listChats(ctx, me, chatIds);
+  ctx.realtime.toUser(me, 'chats:updated', { chats: updated }); // keep my other devices in sync
+  return updated;
+}
+
+/** Clear chat: hides everything up to now for me only (optionally keeping my starred messages). */
+export async function clearChat(ctx: AppContext, me: string, chatId: string, keepStarred: boolean) {
+  await membership(ctx.db, chatId, me);
+  const now = new Date();
+  await ctx.db.transaction(async (tx) => {
+    if (!keepStarred) {
+      await tx.delete(starredMessages).where(
+        and(eq(starredMessages.userId, me), sql`${starredMessages.messageId} in (select id from messages where chat_id = ${chatId})`),
+      );
+    }
+    await tx.update(chatMembers).set({ clearedAt: now, markedUnread: false, lastReadAt: now }).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, me)));
+  });
+  ctx.realtime.toUser(me, 'chat:cleared', { chatId, clearedAt: now.toISOString() });
+}
+
+/** Delete chat for me. Groups must be exited first (WhatsApp rule). A new message brings a direct chat back. */
+export async function deleteChat(ctx: AppContext, me: string, chatId: string) {
+  const { chat, member } = await membership(ctx.db, chatId, me);
+  if (chat.type === 'group' && !member.leftAt) throw conflict('exit_group_first', 'Exit the group before deleting it');
+  const now = new Date();
+  await ctx.db.transaction(async (tx) => {
+    await tx.delete(starredMessages).where(and(eq(starredMessages.userId, me), sql`${starredMessages.messageId} in (select id from messages where chat_id = ${chatId})`));
+    await tx
+      .update(chatMembers)
+      .set({ deletedAt: now, clearedAt: now, pinnedAt: null, archived: false, markedUnread: false, favorite: false, lastReadAt: now })
+      .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, me)));
+  });
+  ctx.realtime.toUser(me, 'chat:deleted', { chatId });
+}
+
+/** Disappearing-messages timer for one chat (groups: admins only when "edit group info" is admin-only). */
+export async function setDisappearing(ctx: AppContext, me: string, chatId: string, seconds: number) {
+  if (!(DISAPPEARING_OPTIONS as readonly number[]).includes(seconds)) throw badRequest('invalid_timer', 'Choose off, 24 hours, 7 days or 90 days');
+  const { chat, member } = await activeMembership(ctx.db, chatId, me);
+  if (chat.type === 'group' && chat.adminOnlyEdit && member.role !== 'admin') throw forbidden('admins_only', 'Only admins can change this');
+  await ctx.db.update(chats).set({ disappearingSeconds: seconds }).where(eq(chats.id, chatId));
+  // the app shows "You …" / "<name> …" in front (system messages carry the actor, never message content)
+  const label = seconds === 0
+    ? 'turned off disappearing messages.'
+    : `turned on disappearing messages. New messages will disappear from this chat after ${seconds === 86_400 ? '24 hours' : seconds === 604_800 ? '7 days' : '90 days'}.`;
+  const { postSystemMessage } = await import('./message.service.js');
+  await postSystemMessage(ctx, chatId, me, label);
+  ctx.realtime.toUsers(await activeMemberIds(ctx.db, chatId), 'chat:settings', { chatId, disappearingSeconds: seconds });
+  return { disappearingSeconds: seconds };
+}
+
+/** Archived chats that should pop back out when a message arrives (recipients with keep-archived off). */
+export async function unarchiveOnActivity(db: Q, chatId: string) {
+  await db
+    .update(chatMembers)
+    .set({ archived: false })
+    .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.archived, true), sql`${chatMembers.userId} in (select id from users where keep_archived = false)`));
+}
+
+export const chatOrder = { asc, desc };

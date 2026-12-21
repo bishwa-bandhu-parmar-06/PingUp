@@ -1,0 +1,62 @@
+import React, { useEffect } from 'react';
+import { Animated, Pressable, View, useAnimatedValue } from 'react-native';
+import { router } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Lock } from 'lucide-react-native';
+import { AppText } from '@/components/AppText';
+import { Logo, Wordmark } from '@/components/Logo';
+import { api, isApiConfigured } from '@/services/api';
+import { connectSocket } from '@/services/socket';
+import { colors } from '@/theme';
+
+/** Signed in on this device before? (refresh token in the secure store) → straight to chats. */
+async function continueFromSplash() {
+  if (isApiConfigured && (await api.hasSession())) {
+    connectSocket();
+    router.replace('/chats');
+  } else router.replace('/login');
+}
+
+/** 01 · Splash — brand moment, then continues to Login (tap to skip). */
+export default function Splash() {
+  const a = useAnimatedValue(0);
+  const dots = [useAnimatedValue(0.3), useAnimatedValue(0.3), useAnimatedValue(0.3)];
+
+  useEffect(() => {
+    Animated.spring(a, { toValue: 1, useNativeDriver: true, bounciness: 10, speed: 6 }).start();
+    const loops = dots.map((d, i) =>
+      Animated.loop(Animated.sequence([Animated.delay(i * 150), Animated.timing(d, { toValue: 1, duration: 400, useNativeDriver: true }), Animated.timing(d, { toValue: 0.3, duration: 400, useNativeDriver: true })])),
+    );
+    loops.forEach((l) => l.start());
+    const t = setTimeout(() => void continueFromSplash(), 2000);
+    return () => { clearTimeout(t); loops.forEach((l) => l.stop()); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <Pressable style={{ flex: 1, backgroundColor: colors.bg }} onPress={() => void continueFromSplash()} accessibilityLabel="Continue">
+      <LinearGradient
+        colors={['rgba(139,30,63,0.45)', 'rgba(139,30,63,0)']}
+        start={{ x: 0.5, y: 0.25 }} end={{ x: 0.5, y: 0.75 }}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+      />
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <Animated.View style={{ opacity: a, transform: [{ scale: a.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) }] }}>
+          <Logo size={108} />
+        </Animated.View>
+        <Animated.View style={{ marginTop: 28, opacity: a, transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }] }}>
+          <Wordmark size={42} />
+        </Animated.View>
+        <AppText color={colors.textSecondary} style={{ marginTop: 10 }}>Stay close. Ping instantly.</AppText>
+      </View>
+      <View style={{ alignItems: 'center', gap: 16, paddingBottom: 64 }}>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          {dots.map((d, i) => <Animated.View key={i} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accentText, opacity: d }} />)}
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Lock size={13} color={colors.textSecondary} />
+          <AppText variant="caption" color={colors.textSecondary}>Messages are end-to-end encrypted</AppText>
+        </View>
+      </View>
+    </Pressable>
+  );
+}

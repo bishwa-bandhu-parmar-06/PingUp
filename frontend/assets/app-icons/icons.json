@@ -1,0 +1,14 @@
+[
+  { "id": "classic", "label": "Classic", "bg": ["#B8456B", "#5C162B"], "fg": "#FFFFFF", "dot": "#FFD6E2" },
+  { "id": "midnight", "label": "Midnight", "bg": ["#2A2A33", "#050507"], "fg": "#FFFFFF", "dot": "#E0577F" },
+  { "id": "light", "label": "Light", "bg": ["#FFFFFF", "#F1E4E9"], "fg": "#8B1E3F", "dot": "#E0577F" },
+  { "id": "rose", "label": "Rose", "bg": ["#FF8FB1", "#D6336C"], "fg": "#FFFFFF", "dot": "#FFF1F5" },
+  { "id": "sunset", "label": "Sunset", "bg": ["#FDBA74", "#DB2777"], "fg": "#FFFFFF", "dot": "#FFF7ED" },
+  { "id": "gold", "label": "Gold", "bg": ["#F59E0B", "#92400E"], "fg": "#FFFFFF", "dot": "#FEF3C7" },
+  { "id": "emerald", "label": "Emerald", "bg": ["#34D399", "#065F46"], "fg": "#FFFFFF", "dot": "#D1FAE5" },
+  { "id": "ocean", "label": "Ocean", "bg": ["#38BDF8", "#1E3A8A"], "fg": "#FFFFFF", "dot": "#BAE6FD" },
+  { "id": "violet", "label": "Violet", "bg": ["#A78BFA", "#4C1D95"], "fg": "#FFFFFF", "dot": "#EDE9FE" },
+  { "id": "neon", "label": "Neon", "bg": ["#111118", "#0B0B0E"], "fg": "#22D3EE", "dot": "#F472B6" },
+  { "id": "mono", "label": "Mono", "bg": ["#F4F4F5", "#A1A1AA"], "fg": "#18181B", "dot": "#18181B" },
+  { "id": "inverse", "label": "Inverse", "bg": ["#FFD6E2", "#F7B3C7"], "fg": "#5C162B", "dot": "#8B1E3F" }
+]

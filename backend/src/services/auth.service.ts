@@ -1,0 +1,613 @@
+import { randomUUID } from 'node:crypto';
+import { hash, verify } from '@node-rs/argon2';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import type { AppContext } from '../context.js';
+import { otps, users, type User } from '../db/schema.js';
+import { hmacHex, randomDigits, safeEqual, sha256Hex } from '../utils/crypto.js';
+import { AppError, badRequest, conflict, unauthorized, unavailable, uniqueViolation } from '../utils/errors.js';
+import { USERNAME_RE, classifyIdentifier, isIndianMobile, isReservedUsername, maskEmail, normalizeEmail, normalizeMobile, normalizeUsername } from '../utils/identity.js';
+import { LIMITS, sanitizeText } from '../utils/text.js';
+import { logger } from '../utils/logger.js';
+import { loginGuardFor } from './loginGuard.js';
+import { emailChangedNotice, otpEmail } from './mail.service.js';
+import { sessions } from '../db/schema.js';
+import {
+  issueSession, revokeAllForUser, revokeOtherDevices, signResetToken, verifyResetToken, type Device, type TokenPair,
+} from './token.service.js';
+import { toMe } from './user.service.js';
+
+/** OWASP-recommended argon2id parameters (19 MiB, t=2, p=1). */
+const ARGON = { memoryCost: 19_456, timeCost: 2, parallelism: 1 } as const;
+export const hashPassword = (pw: string) => hash(pw, ARGON);
+
+let dummyHash: Promise<string> | undefined;
+/** Burn the same time as a real check so "no such user" isn't distinguishable by latency. */
+const verifyDummy = async (pw: string) => {
+  dummyHash ??= hash('not-a-real-password-🔒', ARGON);
+  await verify(await dummyHash, pw).catch(() => false);
+};
+
+export async function findByIdentifier(ctx: AppContext, identifier: string): Promise<User | undefined> {
+  const id = classifyIdentifier(identifier, ctx.config.defaultCountry);
+  if (!id) return undefined;
+  const col = id.kind === 'email' ? users.email : id.kind === 'mobile' ? users.mobile : users.username;
+  const [u] = await ctx.db.select().from(users).where(eq(col, id.value)).limit(1);
+  return u;
+}
+
+export interface AuthResult extends TokenPair { user: ReturnType<typeof toMe>; emailVerificationSent?: boolean }
+
+/* ------------------------------------------------------------------ */
+/* Sign up & password login                                            */
+/* ------------------------------------------------------------------ */
+export async function signup(
+  ctx: AppContext,
+  input: { name: string; username: string; email: string; mobile: string; password: string; consent: { termsVersion: string; ageConfirmed: true }; device?: Device },
+): Promise<AuthResult> {
+  const mobile = normalizeMobile(input.mobile, ctx.config.defaultCountry);
+  if (!mobile || !isIndianMobile(mobile)) throw badRequest('validation_failed', 'Some fields are invalid', { fields: { mobile: INDIAN_ONLY } });
+
+  // friendly duplicate errors first (the unique indexes below are the real guarantee under races)
+  const taken = await availability(ctx, { username: input.username, email: input.email, mobile });
+  for (const field of ['username', 'email', 'mobile'] as const) {
+    if (taken[field] === false) throw conflict(`${field}_taken`, DUP_MSG[field], { field });
+  }
+  const passwordHash = await hashPassword(input.password);
+  try {
+    const [user] = await ctx.db
+      .insert(users)
+      .values({
+        name: input.name, username: input.username, email: input.email, mobile, mobileHash: mobileHashOf(mobile), passwordHash,
+        // proof of consent (DPDP s.6(10)): which terms, and when the age was confirmed
+        termsVersion: input.consent.termsVersion, termsAcceptedAt: new Date(), ageConfirmedAt: new Date(),
+      })
+      .returning();
+    const tokens = await issueSession(ctx, user, input.device);
+    // the address is only *claimed* until the owner types the code we email now (Settings can resend it)
+    await requestOtpForUser(ctx, user, 'verify_email');
+    return { ...tokens, user: toMe(user), emailVerificationSent: true };
+  } catch (err) {
+    const c = uniqueViolation(err);
+    if (c) {
+      const field = c.includes('username') ? 'username' : c.includes('email') ? 'email' : c.includes('mobile') ? 'mobile' : 'username';
+      throw conflict(`${field}_taken`, DUP_MSG[field], { field });
+    }
+    throw err;
+  }
+}
+
+const INDIAN_ONLY = 'Enter a 10-digit Indian mobile number (+91)';
+
+const DUP_MSG = {
+  username: 'That username is taken',
+  email: 'An account with this email already exists — log in, continue with Google, or reset your password',
+  mobile: 'An account with this mobile number already exists',
+} as const;
+
+/** true = available, false = taken, undefined = not asked / invalid. */
+export async function availability(ctx: AppContext, q: { username?: string; email?: string; mobile?: string }) {
+  const out: { username?: boolean; email?: boolean; mobile?: boolean } = {};
+  const check = async (col: typeof users.username | typeof users.email | typeof users.mobile, v: string) =>
+    (await ctx.db.select({ id: users.id }).from(users).where(eq(col, v)).limit(1)).length === 0;
+  if (q.username) {
+    const u = normalizeUsername(q.username);
+    out.username = isReservedUsername(u) ? false : await check(users.username, u);
+  }
+  if (q.email) out.email = await check(users.email, q.email.trim().toLowerCase());
+  if (q.mobile) {
+    const m = normalizeMobile(q.mobile, ctx.config.defaultCountry);
+    if (m) out.mobile = await check(users.mobile, m);
+  }
+  return out;
+}
+
+/** Lockout key for an identifier: its normalised form, so "User@Mail.com" and "user@mail.com" share one counter. */
+const guardKey = (ctx: AppContext, identifier: string) => {
+  const id = classifyIdentifier(identifier, ctx.config.defaultCountry);
+  return id ? `${id.kind}:${id.value}` : `raw:${identifier.trim().toLowerCase()}`;
+};
+const lockedError = (seconds: number) =>
+  new AppError(429, 'too_many_attempts', `Too many failed attempts — try again in ${Math.max(1, Math.ceil(seconds / 60))} min, or reset your password`, { retryAfterSeconds: seconds });
+
+/** One answer for unknown identifier, wrong password and password-less (Google-only) account alike. */
+export const INVALID_CREDENTIALS = 'Invalid credentials';
+
+export async function loginWithPassword(ctx: AppContext, identifier: string, password: string, device?: Device): Promise<AuthResult> {
+  const guard = loginGuardFor(ctx.config);
+  const key = guardKey(ctx, identifier);
+  // per-identifier lockout, checked before any password work (same for real and unknown identifiers)
+  const locked = guard.lockedFor(key);
+  if (locked) throw lockedError(locked);
+
+  const user = await findByIdentifier(ctx, identifier);
+  // Google-only accounts have no password: same answer (and similar latency) as a wrong one
+  const ok = !user
+    ? (await verifyDummy(password), false)
+    : user.passwordHash ? await verify(user.passwordHash, password).catch(() => false) : (await verifyDummy(password), false);
+  if (!user || !ok) {
+    const lockedNow = guard.fail(key);
+    // the typed identifier is never logged; a known account is named by its internal id only
+    logger.security('login_failed', { userId: user?.id ?? null, lockedOut: !!lockedNow });
+    if (lockedNow) throw lockedError(lockedNow);
+    throw unauthorized('invalid_credentials', INVALID_CREDENTIALS);
+  }
+  guard.clear(key);
+  const tokens = await issueSession(ctx, user, device);
+  return { ...tokens, user: toMe(user) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Google sign-in + one-time profile completion                         */
+/* ------------------------------------------------------------------ */
+/** Contact-sync key: sha256 of the E.164 number (hex). The app computes the same from the address book. */
+export const mobileHashOf = (e164: string) => sha256Hex(e164);
+
+export interface GoogleAuthResult extends AuthResult {
+  /** true until the account has a mobile number → the app shows "Complete your profile" */
+  needsMobileSetup: boolean;
+  isNewUser: boolean;
+  /** an unproven email+password account was linked: its password was removed (set one via Forgot password) */
+  passwordRemoved: boolean;
+}
+
+/** priya.sharma+x@gmail.com → an available username like "priya.sharma" or "priya.sharma427". */
+async function freeUsername(ctx: AppContext, email: string): Promise<string> {
+  let base = email.split('@')[0].toLowerCase().replace(/\+.*$/, '').replace(/[^a-z0-9._]/g, '').replace(/\.{2,}/g, '.').replace(/^\.+|\.+$/g, '');
+  if (base.length < 3) base = `user${base}`;
+  base = base.slice(0, 18).replace(/\.+$/, '');
+  for (let i = 0; i < 20; i++) {
+    const candidate = i === 0 ? base : `${base}${randomDigits(i < 10 ? 3 : 5)}`;
+    if (!USERNAME_RE.test(candidate) || isReservedUsername(candidate)) continue;
+    const [hit] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.username, candidate)).limit(1);
+    if (!hit) return candidate;
+  }
+  return `user${randomDigits(8)}`;
+}
+
+/**
+ * Sign in with a Google ID token (verified server-side). Existing account (by Google id, else by its
+ * verified email) → normal persistent session; otherwise a new account from the Google profile with
+ * no password and no mobile yet (needsMobileSetup).
+ */
+export async function signInWithGoogle(ctx: AppContext, idToken: string, device?: Device): Promise<GoogleAuthResult> {
+  if (!ctx.google) throw unavailable('google_not_configured', 'Google sign-in isn’t set up on this server yet');
+  const g = await ctx.google.verify(idToken);
+  // only a Google-verified address may be matched to (or create) an account
+  if (!g.emailVerified) throw unauthorized('google_email_unverified', 'Your Google email address isn’t verified');
+  const email = normalizeEmail(g.email);
+
+  let [user] = await ctx.db.select().from(users).where(eq(users.googleId, g.sub)).limit(1);
+  let isNewUser = false;
+  const passwordRemoved = false;
+  if (user && !user.emailVerifiedAt) {
+    [user] = await ctx.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, user.id)).returning();
+  }
+  if (!user) {
+    const [byEmail] = await ctx.db.select().from(users).where(eq(users.email, email)).limit(1);
+    if (byEmail) {
+      if (byEmail.googleId && byEmail.googleId !== g.sub) throw conflict('google_account_mismatch', 'This email is linked to a different Google account');
+      if (!byEmail.emailVerifiedAt) {
+        // Anti-takeover: the address was only *claimed* at signup, so whoever set this account up may
+        // not be the inbox owner. Never auto-link: the caller must prove the account first (its
+        // password, or an emailed code) through POST /auth/google/link.
+        logger.security('google_link_needs_proof', { userId: byEmail.id });
+        throw new AppError(409, 'google_link_requires_verification',
+          'An unverified PingUp account already uses this email. Confirm it with its password or an emailed code to link Google.',
+          { email: maskEmail(byEmail.email), hasPassword: !!byEmail.passwordHash });
+      }
+      // both sides verified (Google says email_verified, the owner proved the inbox before) → link
+      [user] = await ctx.db.update(users).set({ googleId: g.sub, updatedAt: new Date() }).where(eq(users.id, byEmail.id)).returning();
+      logger.security('google_linked', { userId: user.id, via: 'verified_email' });
+    }
+  }
+  if (!user) {
+    const name = sanitizeText(g.name ?? '', LIMITS.name) || email.split('@')[0].slice(0, LIMITS.name);
+    const avatarUrl = g.picture && /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//i.test(g.picture) ? g.picture.slice(0, 2048) : null;
+    for (let attempt = 0; !user && attempt < 3; attempt++) {
+      try {
+        [user] = await ctx.db
+          .insert(users)
+          .values({ name, username: await freeUsername(ctx, email), email, googleId: g.sub, emailVerifiedAt: new Date(), avatarUrl, mobile: null, passwordHash: null })
+          .returning();
+        isNewUser = true;
+      } catch (err) {
+        const c = uniqueViolation(err);
+        if (!c) throw err;
+        // raced with another sign-in of the same Google account → use that row
+        const [existing] = await ctx.db.select().from(users).where(eq(users.googleId, g.sub)).limit(1);
+        if (existing) user = existing;
+        else if (!c.includes('username')) throw conflict('email_taken', DUP_MSG.email, { field: 'email' });
+      }
+    }
+    if (!user) throw conflict('username_taken', 'Couldn’t pick a username — please try again');
+  }
+  const tokens = await issueSession(ctx, user, device);
+  return { ...tokens, user: toMe(user), needsMobileSetup: !user.mobile, isNewUser, passwordRemoved };
+}
+
+/**
+ * "Continue with Google" hit an existing account whose email was never verified
+ * (google_link_requires_verification). The caller proves it owns that account, then Google is linked:
+ *  - password: they know the account's password AND hold the Google account → same person; keep it.
+ *  - code (an emailed login code, POST /auth/otp/request with the email): proves the inbox only, so the
+ *    old password — set by whoever claimed the address — is removed and every device signed out.
+ */
+export async function linkGoogle(
+  ctx: AppContext,
+  input: { idToken: string; password?: string; code?: string; device?: Device },
+): Promise<GoogleAuthResult> {
+  if (!ctx.google) throw unavailable('google_not_configured', 'Google sign-in isn’t set up on this server yet');
+  const g = await ctx.google.verify(input.idToken);
+  if (!g.emailVerified) throw unauthorized('google_email_unverified', 'Your Google email address isn’t verified');
+  const email = normalizeEmail(g.email);
+  const [byGoogle] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.googleId, g.sub)).limit(1);
+  const [target] = await ctx.db.select().from(users).where(eq(users.email, email)).limit(1);
+  if (byGoogle && byGoogle.id !== target?.id) throw conflict('google_account_in_use', 'This Google account is already linked to another PingUp account');
+  if (!target) throw unauthorized('invalid_credentials', INVALID_CREDENTIALS);
+  if (target.googleId && target.googleId !== g.sub) throw conflict('google_account_mismatch', 'This email is linked to a different Google account');
+
+  let passwordRemoved = false;
+  const now = new Date();
+  let user: User;
+  if (input.password !== undefined) {
+    const guard = loginGuardFor(ctx.config);
+    const key = `email:${target.email}`;
+    const locked = guard.lockedFor(key);
+    if (locked) throw lockedError(locked);
+    const ok = target.passwordHash ? await verify(target.passwordHash, input.password).catch(() => false) : (await verifyDummy(input.password), false);
+    if (!ok) {
+      const lockedNow = guard.fail(key);
+      logger.security('google_link_failed', { userId: target.id, via: 'password' });
+      if (lockedNow) throw lockedError(lockedNow);
+      throw unauthorized('invalid_credentials', INVALID_CREDENTIALS);
+    }
+    guard.clear(key);
+    [user] = await ctx.db.update(users).set({ googleId: g.sub, emailVerifiedAt: target.emailVerifiedAt ?? now, updatedAt: now }).where(eq(users.id, target.id)).returning();
+  } else if (input.code !== undefined) {
+    await consumeOtpForUser(ctx, target, 'login', input.code, `email:${target.email}`);
+    passwordRemoved = !!target.passwordHash;
+    [user] = await ctx.db
+      .update(users)
+      .set({ googleId: g.sub, emailVerifiedAt: now, passwordHash: null, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: now })
+      .where(eq(users.id, target.id))
+      .returning();
+    await revokeAllForUser(ctx, user.id);
+    ctx.realtime.disconnectUser(user.id);
+  } else {
+    throw badRequest('validation_failed', 'Enter the account password or the emailed code');
+  }
+  logger.security('google_linked', { userId: user.id, via: input.password !== undefined ? 'password' : 'email_code', passwordRemoved });
+  const tokens = await issueSession(ctx, user, input.device);
+  return { ...tokens, user: toMe(user), needsMobileSetup: !user.mobile, isNewUser: false, passwordRemoved };
+}
+
+/**
+ * Step 1 of linking by code: email a login code to the address in the (verified) Google token. The app
+ * never needs to know the full address; same silent answer whether or not an account uses it.
+ */
+export async function requestGoogleLinkCode(ctx: AppContext, idToken: string) {
+  if (!ctx.google) throw unavailable('google_not_configured', 'Google sign-in isn’t set up on this server yet');
+  const g = await ctx.google.verify(idToken);
+  if (!g.emailVerified) throw unauthorized('google_email_unverified', 'Your Google email address isn’t verified');
+  await requestOtp(ctx, normalizeEmail(g.email), 'login');
+}
+
+/** Settings › Sign-in methods: link Google to the signed-in account (the Google email must be this account's). */
+export async function linkGoogleToMe(ctx: AppContext, me: string, idToken: string) {
+  if (!ctx.google) throw unavailable('google_not_configured', 'Google sign-in isn’t set up on this server yet');
+  const g = await ctx.google.verify(idToken);
+  if (!g.emailVerified) throw unauthorized('google_email_unverified', 'Your Google email address isn’t verified');
+  const [u] = await ctx.db.select().from(users).where(eq(users.id, me)).limit(1);
+  if (!u) throw unauthorized();
+  if (normalizeEmail(g.email) !== u.email) throw conflict('google_email_mismatch', 'Use the Google account with the same email as your PingUp account');
+  if (u.googleId === g.sub) return { user: toMe(u) };
+  if (u.googleId) throw conflict('google_account_mismatch', 'A different Google account is already linked');
+  const [other] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.googleId, g.sub)).limit(1);
+  if (other) throw conflict('google_account_in_use', 'This Google account is already linked to another PingUp account');
+  const [updated] = await ctx.db.update(users).set({ googleId: g.sub, emailVerifiedAt: u.emailVerifiedAt ?? new Date(), updatedAt: new Date() }).where(eq(users.id, me)).returning();
+  logger.security('google_linked', { userId: me, via: 'settings' });
+  return { user: toMe(updated) };
+}
+
+/** After Google sign-in (or any time): set my mobile number (E.164, unique — no SMS) and optionally a new username. */
+export async function completeProfile(ctx: AppContext, me: string, input: { mobile: string; username?: string }) {
+  const mobile = normalizeMobile(input.mobile, ctx.config.defaultCountry);
+  if (!mobile || !isIndianMobile(mobile)) throw badRequest('validation_failed', 'Some fields are invalid', { fields: { mobile: INDIAN_ONLY } });
+  const taken = async (col: typeof users.mobile | typeof users.username, v: string) =>
+    (await ctx.db.select({ id: users.id }).from(users).where(and(eq(col, v), sql`${users.id} <> ${me}`)).limit(1)).length > 0;
+  if (await taken(users.mobile, mobile)) throw conflict('mobile_taken', DUP_MSG.mobile, { field: 'mobile' });
+  if (input.username && (await taken(users.username, input.username))) throw conflict('username_taken', DUP_MSG.username, { field: 'username' });
+  try {
+    const [u] = await ctx.db
+      .update(users)
+      .set({ mobile, mobileHash: mobileHashOf(mobile), ...(input.username ? { username: input.username } : {}), updatedAt: new Date() })
+      .where(eq(users.id, me))
+      .returning();
+    return { user: toMe(u), needsMobileSetup: false };
+  } catch (err) {
+    const c = uniqueViolation(err);
+    if (c) {
+      const field = c.includes('username') ? 'username' : 'mobile';
+      throw conflict(`${field}_taken`, DUP_MSG[field], { field });
+    }
+    throw err;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Email OTP (login, reset, email verification, password) — never SMS  */
+/* ------------------------------------------------------------------ */
+export type Purpose = 'login' | 'reset' | 'delete' | 'verify_email' | 'password' | 'change_email';
+/** `bind`: something the code is only good for (change_email: the new address), mixed into the hash */
+const codeHash = (ctx: AppContext, otpId: string, purpose: Purpose, code: string, bind?: string) =>
+  hmacHex(ctx.config.otp.secret, bind ? `${otpId}:${purpose}:${bind}:${code}` : `${otpId}:${purpose}:${code}`);
+
+export const OTP_SENT_MESSAGE = 'If an account matches, we’ve emailed a 6-digit code to its registered address.';
+
+/**
+ * Sends a 6-digit code to the account's registered email only. The response is identical whether or not
+ * the account exists (no user enumeration); a per-account cooldown stops email bombing.
+ */
+export async function requestOtp(ctx: AppContext, identifier: string, purpose: Purpose): Promise<void> {
+  const user = await findByIdentifier(ctx, identifier);
+  if (!user) return;
+  await requestOtpForUser(ctx, user, purpose);
+}
+
+/** Emails `user` a fresh code (silently skipped inside the resend cooldown). Returns whether one was sent. */
+export async function requestOtpForUser(ctx: AppContext, user: Pick<User, 'id' | 'email' | 'name'>, purpose: Purpose, bind?: string): Promise<boolean> {
+  const { ttlMinutes, resendCooldownSeconds } = ctx.config.otp;
+  const [last] = await ctx.db
+    .select({ createdAt: otps.createdAt })
+    .from(otps)
+    .where(and(eq(otps.userId, user.id), eq(otps.purpose, purpose)))
+    .orderBy(desc(otps.createdAt))
+    .limit(1);
+  if (last && Date.now() - last.createdAt.getTime() < resendCooldownSeconds * 1000) return false; // silently throttled
+
+  const id = randomUUID();
+  const code = randomDigits(6);
+  await ctx.db.transaction(async (tx) => {
+    // a new code invalidates every earlier unused code for the same purpose
+    await tx.update(otps).set({ consumedAt: new Date() }).where(and(eq(otps.userId, user.id), eq(otps.purpose, purpose), isNull(otps.consumedAt)));
+    await tx.insert(otps).values({ id, userId: user.id, purpose, codeHash: codeHash(ctx, id, purpose, code, bind), expiresAt: new Date(Date.now() + ttlMinutes * 60_000) });
+  });
+  // Not awaited: waiting for SMTP (or answering 503 when it fails) would make a real account slower /
+  // different from an unknown one — an existence oracle. Failures are logged (never the code).
+  void Promise.resolve()
+    .then(() => ctx.mailer.send(otpEmail(user.email, user.name, code, purpose, ttlMinutes)))
+    .catch((err: unknown) => logger.error('otp email failed', { userId: user.id, purpose, err: (err as Error).message }));
+  return true;
+}
+
+const invalidCode = (left?: number) =>
+  new AppError(401, 'invalid_code', left === 0 ? 'Too many wrong attempts — request a new code' : 'That code is wrong or has expired', left !== undefined ? { attemptsLeft: left } : undefined);
+
+/**
+ * Checks a code; consumes it on success. Wrong codes count towards OTP_MAX_ATTEMPTS per code, and
+ * towards a per-identifier lockout (LOGIN_MAX_FAILURES) so requesting new codes can't reset the count.
+ */
+export async function consumeOtp(ctx: AppContext, identifier: string, purpose: Purpose, code: string): Promise<User> {
+  const key = `otp:${guardKey(ctx, identifier)}`;
+  const guard = loginGuardFor(ctx.config);
+  const locked = guard.lockedFor(key);
+  if (locked) throw lockedError(locked);
+  const user = await findByIdentifier(ctx, identifier);
+  if (!user) {
+    const lockedNow = guard.fail(key);
+    if (lockedNow) throw lockedError(lockedNow);
+    throw invalidCode();
+  }
+  return consumeOtpForUser(ctx, user, purpose, code, key);
+}
+
+/** consumeOtp for a known account (signed-in flows). `guardKeyOverride` = which lockout counter to use. */
+export async function consumeOtpForUser(ctx: AppContext, user: User, purpose: Purpose, code: string, guardKeyOverride?: string, bind?: string): Promise<User> {
+  const key = guardKeyOverride?.startsWith('otp:') ? guardKeyOverride : `otp:${guardKeyOverride ?? `user:${user.id}`}`;
+  const guard = loginGuardFor(ctx.config);
+  const locked = guard.lockedFor(key);
+  if (locked) throw lockedError(locked);
+  const fail = (left?: number) => {
+    const lockedNow = guard.fail(key);
+    if (lockedNow) return lockedError(lockedNow);
+    return invalidCode(left);
+  };
+  const max = ctx.config.otp.maxAttempts;
+  const [otp] = await ctx.db
+    .select()
+    .from(otps)
+    .where(and(eq(otps.userId, user.id), eq(otps.purpose, purpose), isNull(otps.consumedAt), gt(otps.expiresAt, new Date())))
+    .orderBy(desc(otps.createdAt))
+    .limit(1);
+  if (!otp) throw fail();
+  if (otp.attempts >= max) throw fail(0);
+
+  if (!safeEqual(codeHash(ctx, otp.id, purpose, code, bind), otp.codeHash)) {
+    const [row] = await ctx.db
+      .update(otps)
+      .set({ attempts: sql`${otps.attempts} + 1` })
+      .where(and(eq(otps.id, otp.id), sql`${otps.attempts} < ${max}`))
+      .returning({ attempts: otps.attempts });
+    throw fail(Math.max(0, max - (row?.attempts ?? max)));
+  }
+  // single use, even under concurrent verifies
+  const used = await ctx.db.update(otps).set({ consumedAt: new Date() }).where(and(eq(otps.id, otp.id), isNull(otps.consumedAt))).returning({ id: otps.id });
+  if (!used.length) throw fail();
+  guard.clear(key);
+  // a code that reached the inbox proves the address (change_email proves the new one — its caller sets it)
+  if (!user.emailVerifiedAt && purpose !== 'change_email') {
+    const [u] = await ctx.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, user.id)).returning();
+    return u ?? user;
+  }
+  return user;
+}
+
+export async function loginWithOtp(ctx: AppContext, identifier: string, code: string, device?: Device): Promise<AuthResult> {
+  const user = await consumeOtp(ctx, identifier, 'login', code);
+  const tokens = await issueSession(ctx, user, device);
+  return { ...tokens, user: toMe(user) };
+}
+
+/** Forgot password step 2: code → short-lived reset token. */
+export async function verifyResetCode(ctx: AppContext, identifier: string, code: string) {
+  const user = await consumeOtp(ctx, identifier, 'reset', code);
+  return { resetToken: signResetToken(ctx, user.id, user.tokenVersion), expiresIn: 900 };
+}
+
+/** Forgot password step 3: set the new password, sign out every device, and sign this one in. */
+export async function resetPassword(ctx: AppContext, resetToken: string, newPassword: string, device?: Device): Promise<AuthResult> {
+  const claims = verifyResetToken(ctx, resetToken);
+  const passwordHash = await hashPassword(newPassword);
+  const [user] = await ctx.db
+    .update(users)
+    .set({ passwordHash, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: new Date() })
+    // the token-version check makes each reset token single-use
+    .where(and(eq(users.id, claims.sub), eq(users.tokenVersion, claims.tv)))
+    .returning();
+  if (!user) throw unauthorized('invalid_reset_token', 'This reset link was already used — request a new code');
+  await ctx.db.update(otps).set({ consumedAt: new Date() }).where(and(eq(otps.userId, user.id), eq(otps.purpose, 'reset'), isNull(otps.consumedAt)));
+  await revokeAllForUser(ctx, user.id);
+  ctx.realtime.disconnectUser(user.id);
+  logger.security('password_reset', { userId: user.id });
+  // the owner just proved the inbox: lift any password-login lockout on their identifiers
+  const guard = loginGuardFor(ctx.config);
+  for (const k of [`email:${user.email}`, `username:${user.username}`, user.mobile ? `mobile:${user.mobile}` : '']) if (k) guard.clear(k);
+  const tokens = await issueSession(ctx, user, device);
+  return { ...tokens, user: toMe(user) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings › Account › Sign-in methods                                 */
+/* ------------------------------------------------------------------ */
+const loadUser = async (ctx: AppContext, me: string): Promise<User> => {
+  const [u] = await ctx.db.select().from(users).where(eq(users.id, me)).limit(1);
+  if (!u) throw unauthorized();
+  return u;
+};
+
+/** Everything the Sign-in methods screen shows, plus this device. */
+export async function signInMethods(ctx: AppContext, me: string, deviceId: string) {
+  const u = await loadUser(ctx, me);
+  const [d] = await ctx.db
+    .select({ name: sessions.deviceName, platform: sessions.platform, createdAt: sessions.createdAt, lastUsedAt: sessions.lastUsedAt })
+    .from(sessions)
+    .where(and(eq(sessions.familyId, deviceId), eq(sessions.userId, me), isNull(sessions.revokedAt)))
+    .limit(1);
+  return {
+    name: u.name,
+    username: u.username,
+    email: u.email,
+    emailVerified: !!u.emailVerifiedAt,
+    mobile: u.mobile,
+    hasPassword: !!u.passwordHash,
+    googleLinked: !!u.googleId,
+    singleDevice: ctx.config.login.singleDevice,
+    device: { id: deviceId, name: d?.name ?? null, platform: d?.platform ?? null, signedInAt: d?.createdAt.toISOString() ?? null, lastUsedAt: d?.lastUsedAt.toISOString() ?? null },
+  };
+}
+
+/** Email a verification code to my (unverified) address. */
+export async function requestEmailVerification(ctx: AppContext, me: string) {
+  const u = await loadUser(ctx, me);
+  if (u.emailVerifiedAt) return { alreadyVerified: true, sent: false };
+  return { alreadyVerified: false, sent: await requestOtpForUser(ctx, u, 'verify_email') };
+}
+
+export async function verifyEmail(ctx: AppContext, me: string, code: string) {
+  const u = await loadUser(ctx, me);
+  if (u.emailVerifiedAt) return { user: toMe(u) };
+  const verified = await consumeOtpForUser(ctx, u, 'verify_email', code);
+  logger.security('email_verified', { userId: me });
+  return { user: toMe(verified) };
+}
+
+/** Code for Set / Change password (when the current password isn't known). */
+export async function requestPasswordCode(ctx: AppContext, me: string) {
+  return { sent: await requestOtpForUser(ctx, await loadUser(ctx, me), 'password') };
+}
+
+/**
+ * Set a password (Google-only accounts) or change it. Proof: the current password, or a code just
+ * emailed to the account (`password` purpose). Signs out every other device; this one stays.
+ */
+export async function setPassword(ctx: AppContext, me: string, deviceId: string, input: { newPassword: string; currentPassword?: string; code?: string }) {
+  const u = await loadUser(ctx, me);
+  if (input.currentPassword !== undefined) {
+    if (!u.passwordHash) throw badRequest('no_password', 'This account has no password yet — use the emailed code');
+    const guard = loginGuardFor(ctx.config);
+    const key = `pwchange:${me}`;
+    const locked = guard.lockedFor(key);
+    if (locked) throw lockedError(locked);
+    if (!(await verify(u.passwordHash, input.currentPassword).catch(() => false))) {
+      const lockedNow = guard.fail(key);
+      if (lockedNow) throw lockedError(lockedNow);
+      throw unauthorized('invalid_password', 'Your current password is wrong');
+    }
+    guard.clear(key);
+  } else if (input.code !== undefined) {
+    await consumeOtpForUser(ctx, u, 'password', input.code);
+  } else {
+    throw badRequest('validation_failed', u.passwordHash ? 'Enter your current password or the emailed code' : 'Enter the code we emailed you');
+  }
+  const passwordHash = await hashPassword(input.newPassword);
+  const [updated] = await ctx.db.update(users).set({ passwordHash, emailVerifiedAt: u.emailVerifiedAt ?? (input.code ? new Date() : null), updatedAt: new Date() }).where(eq(users.id, me)).returning();
+  await revokeOtherDevices(ctx, me, deviceId, 'signed_in_elsewhere');
+  logger.security(u.passwordHash ? 'password_changed' : 'password_set', { userId: me });
+  return { user: toMe(updated) };
+}
+
+/** Change @username (3–24 chars, unique). */
+export async function changeUsername(ctx: AppContext, me: string, raw: string) {
+  // normalised + checked again here (not only in the validator): one rule however this is reached
+  const username = normalizeUsername(raw);
+  if (!USERNAME_RE.test(username) || isReservedUsername(username)) throw badRequest('username_invalid', 'That username isn’t available', { field: 'username' });
+  const [hit] = await ctx.db.select({ id: users.id }).from(users).where(and(eq(users.username, username), sql`${users.id} <> ${me}`)).limit(1);
+  if (hit) throw conflict('username_taken', DUP_MSG.username, { field: 'username' });
+  try {
+    const [u] = await ctx.db.update(users).set({ username, updatedAt: new Date() }).where(eq(users.id, me)).returning();
+    return { user: toMe(u) };
+  } catch (err) {
+    if (uniqueViolation(err)) throw conflict('username_taken', DUP_MSG.username, { field: 'username' });
+    throw err;
+  }
+}
+
+/**
+ * Change email, step 1: a code goes to the NEW address (bound to it — it can't confirm any other).
+ * Taken addresses are refused here, so nobody waits for a code that can never work.
+ */
+export async function requestEmailChange(ctx: AppContext, me: string, newEmail: string) {
+  const u = await loadUser(ctx, me);
+  const email = normalizeEmail(newEmail);
+  if (email === normalizeEmail(u.email)) throw badRequest('same_email', 'That’s already your email');
+  const [hit] = await ctx.db.select({ id: users.id }).from(users).where(and(eq(users.email, email), sql`${users.id} <> ${me}`)).limit(1);
+  if (hit) throw conflict('email_taken', 'Another PingUp account uses this email', { field: 'email' });
+  const sent = await requestOtpForUser(ctx, { id: u.id, name: u.name, email }, 'change_email', email);
+  return { sent, email: maskEmail(email) };
+}
+
+/** Change email, step 2: the code from the new inbox → the account's email (verified), old address told. */
+export async function confirmEmailChange(ctx: AppContext, me: string, newEmail: string, code: string) {
+  const u = await loadUser(ctx, me);
+  const email = normalizeEmail(newEmail);
+  if (email === normalizeEmail(u.email)) throw badRequest('same_email', 'That’s already your email');
+  await consumeOtpForUser(ctx, u, 'change_email', code, undefined, email);
+  let updated: User | undefined;
+  try {
+    [updated] = await ctx.db.update(users).set({ email, emailVerifiedAt: new Date(), updatedAt: new Date() }).where(eq(users.id, me)).returning();
+  } catch (err) {
+    if (uniqueViolation(err)) throw conflict('email_taken', 'Another PingUp account uses this email', { field: 'email' });
+    throw err;
+  }
+  logger.security('email_changed', { userId: me });
+  void Promise.resolve()
+    .then(() => ctx.mailer.send(emailChangedNotice(u.email, u.name, maskEmail(email))))
+    .catch((err: unknown) => logger.error('email change notice failed', { userId: me, err: (err as Error).message }));
+  return { user: toMe(updated ?? u) };
+}
+
+/** Change mobile number (normalised to E.164, unique; no SMS). */
+export async function changeMobile(ctx: AppContext, me: string, mobile: string) {
+  const r = await completeProfile(ctx, me, { mobile });
+  return { user: r.user };
+}

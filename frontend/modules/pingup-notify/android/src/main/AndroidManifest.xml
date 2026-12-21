@@ -1,0 +1,20 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.VIBRATE" />
+  <!-- incoming calls ring over the lock screen like a phone call -->
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+  <application>
+    <!-- default priority (0) wins over expo-notifications' own service (-1): every push comes here first -->
+    <service
+      android:name="app.pingup.notify.PingUpMessagingService"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+    <receiver
+      android:name="app.pingup.notify.NotifyActionReceiver"
+      android:exported="false" />
+  </application>
+</manifest>

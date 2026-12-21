@@ -1,0 +1,16 @@
+{
+  "_README": "Fill in every value in square brackets before launch, then run `node legal/build.mjs --release` (it refuses while any placeholder remains; plain `node legal/build.mjs` is the development build). Keep TERMS_VERSION equal to TERMS_VERSION in backend/src/legal.ts — bumping it makes every user accept the new terms again. The values are substituted into every {{TOKEN}} in the Markdown documents, the in-app copies (frontend/src/lib/legalDocs.generated.ts) and the pages the API serves at /legal/*.",
+  "EFFECTIVE_DATE": "20 December 2026",
+  "TERMS_VERSION": "2026-12-20",
+  "MIN_AGE": "18",
+  "COMPANY_NAME": "[COMPANY LEGAL NAME, e.g. Example Technologies Private Limited]",
+  "COMPANY_ADDRESS": "[REGISTERED OFFICE ADDRESS IN INDIA]",
+  "CITY_JURISDICTION": "[CITY, e.g. Bengaluru], India",
+  "SUPPORT_EMAIL": "[support@your-domain]",
+  "GRIEVANCE_OFFICER_NAME": "[GRIEVANCE OFFICER FULL NAME]",
+  "GRIEVANCE_OFFICER_DESIGNATION": "Grievance Officer",
+  "GRIEVANCE_EMAIL": "[grievance@your-domain]",
+  "GRIEVANCE_PHONE": "[+91 XXXXX XXXXX — optional, remove the line if not offered]",
+  "GRIEVANCE_HOURS": "Monday to Friday, 10:00 to 18:00 IST (except public holidays)",
+  "PUBLIC_BASE_URL": "[https://your-api-host]"
+}

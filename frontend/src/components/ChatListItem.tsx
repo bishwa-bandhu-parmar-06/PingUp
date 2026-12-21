@@ -1,0 +1,113 @@
+import React, { useEffect } from 'react';
+import { Animated, Pressable, View, useAnimatedValue } from 'react-native';
+import { BarChart3, BellOff, Camera, Check, Heart, LogOut, Mic, Pin, Video as VideoIcon } from 'lucide-react-native';
+import type { Chat, Message } from '@/data/types';
+import { getPerson } from '@/data/people';
+import { chatPreview } from '@/store/AppStore';
+import { isUnread } from '@/store/reducer';
+import { colors, fonts } from '@/theme';
+import { AppText } from './AppText';
+import { Avatar } from './Avatar';
+import { Badge } from './Badge';
+import { TypingText } from './Feedback';
+import { motionOff } from './Motion';
+import { TickIcon } from './TickIcon';
+
+/** Selected-row tint: maroon over the background (text stays ≥ 7:1, secondary ≥ 5.6:1). */
+const SELECTED_BG = 'rgba(139,30,63,0.24)';
+
+/** Check badge that springs onto the avatar when the row is selected (native-driver scale). */
+function SelectCheck({ on }: { on: boolean }) {
+  const s = useAnimatedValue(on ? 1 : 0);
+  useEffect(() => {
+    if (motionOff()) { s.setValue(on ? 1 : 0); return; }
+    Animated.spring(s, { toValue: on ? 1 : 0, useNativeDriver: true, speed: 22, bounciness: on ? 10 : 0 }).start();
+  }, [on, s]);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: 'absolute', right: -2, bottom: -2, width: 22, height: 22, borderRadius: 11,
+        backgroundColor: colors.accent, borderWidth: 2, borderColor: colors.bg, alignItems: 'center', justifyContent: 'center',
+        opacity: s, transform: [{ scale: s }],
+      }}
+    >
+      <Check size={13} color={colors.white} strokeWidth={3.5} />
+    </Animated.View>
+  );
+}
+
+export function ChatListItem({ chat, messages, onPress, onLongPress, selected = false, selecting = false }: {
+  chat: Chat;
+  messages?: Message[];
+  onPress: () => void;
+  onLongPress?: () => void;
+  selected?: boolean;
+  /** selection mode is on (changes the accessibility role/hint) */
+  selecting?: boolean;
+}) {
+  const p = chatPreview(chat, messages);
+  const person = getPerson(chat.avatarId);
+  const unread = isUnread(chat);
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={320}
+      android_ripple={{ color: 'rgba(255,255,255,0.06)' }}
+      accessibilityRole={selecting ? 'checkbox' : 'button'}
+      accessibilityState={selecting ? { checked: selected } : undefined}
+      accessibilityLabel={`${chat.title}${unread ? ', unread' : ''}${chat.muted ? ', muted' : ''}${chat.pinned ? ', pinned' : ''}`}
+      accessibilityHint={selecting ? 'Toggles selection' : 'Opens the chat. Long-press to select.'}
+      style={({ pressed }) => [
+        { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 10 },
+        selected ? { backgroundColor: SELECTED_BG } : pressed && { backgroundColor: 'rgba(255,255,255,0.03)' },
+      ]}
+    >
+      <View>
+        <Avatar id={chat.avatarId} size={52} online={!selected && chat.type === 'direct' && person.online} />
+        <SelectCheck on={selected} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+          <AppText variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>{chat.isSelf ? `${getPerson('me').name} (You)` : chat.title}</AppText>
+          <AppText variant="caption" color={unread && !chat.muted ? colors.accentText : colors.textSecondary} style={unread && !chat.muted ? { fontFamily: fonts.semibold } : undefined}>
+            {p.time}
+          </AppText>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 2 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
+            {chat.typing && !chat.left ? (
+              <TypingText variant="caption" style={{ fontSize: 13.5 }} />
+            ) : (
+              <>
+                {chat.left ? <LogOut size={14} color={colors.textSecondary} /> : null}
+                {p.fromMe ? <TickIcon status={p.status} /> : null}
+                {p.kind === 'photo' ? <Camera size={15} color={colors.textSecondary} /> : null}
+                {p.kind === 'video' ? <VideoIcon size={15} color={colors.textSecondary} /> : null}
+                {p.kind === 'voice' ? <Mic size={15} color={colors.accentText} /> : null}
+                {p.kind === 'poll' ? <BarChart3 size={15} color={colors.textSecondary} /> : null}
+                <AppText variant="caption" color={colors.textSecondary} numberOfLines={1} style={{ fontSize: 13.5, flexShrink: 1 }}>
+                  {p.sender ? <AppText variant="caption" color="rgba(242,242,245,0.85)" style={{ fontSize: 13.5 }}>{p.sender}: </AppText> : null}
+                  {p.fromMe && chat.type === 'direct' && !p.status ? 'You: ' : ''}
+                  {p.text || (chat.left ? 'You left' : '')}
+                </AppText>
+              </>
+            )}
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {chat.favorite ? <Heart size={13} color={colors.textSecondary} fill={colors.textSecondary} /> : null}
+            {chat.muted ? <BellOff size={15} color={colors.textSecondary} /> : null}
+            {chat.pinned && !unread ? <Pin size={15} color={colors.textSecondary} /> : null}
+            {chat.unread > 0 ? (
+              <Badge count={chat.unread} muted={chat.muted} />
+            ) : chat.markedUnread ? (
+              // "marked as unread": WhatsApp shows a count-less dot
+              <View accessibilityLabel="Marked as unread" style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: chat.muted ? colors.borderStrong : colors.accent }} />
+            ) : null}
+          </View>
+        </View>
+      </View>
+    </Pressable>
+  );
+}

@@ -1,0 +1,230 @@
+/**
+ * PingUp API client — framework-free so it can be unit-tested in Node.
+ *
+ * Session model (matches the backend):
+ * - access token: short-lived JWT, kept in memory only
+ * - refresh token: long-lived, rotated on every use, kept in the OS keystore (expo-secure-store)
+ *
+ * "Never auto-logout": when the access token expires we refresh silently and retry the request.
+ * The session is only dropped when the server says the refresh token itself is dead (the user logged
+ * out on this device, reset their password, or the token was stolen and reused). Network errors,
+ * timeouts and 5xx never log anyone out.
+ */
+
+export interface TokenStorage {
+  get(): Promise<StoredSession | null>;
+  set(session: StoredSession): Promise<void>;
+  clear(): Promise<void>;
+}
+export interface StoredSession { refreshToken: string; deviceId: string; userId?: string }
+
+export interface AuthPayload {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  deviceId: string;
+  user: ApiUser;
+}
+export interface ApiUser {
+  id: string;
+  name: string;
+  username: string;
+  email: string;
+  /** the owner proved the address (emailed code or Google) */
+  emailVerified?: boolean;
+  googleLinked?: boolean;
+  /** null until a Google sign-in user adds one */
+  mobile: string | null;
+  about: string;
+  avatarUrl: string | null;
+  /** signed in with Google and hasn't added a mobile number yet */
+  needsMobileSetup?: boolean;
+  hasPassword?: boolean;
+  /** DPDP consent record (servers from Dec 2026) */
+  consent?: { termsVersion: string | null; acceptedAt: string | null; ageConfirmed: boolean; currentVersion: string; needsConsent: boolean };
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details?: { fields?: Record<string, string>; field?: string; [k: string]: unknown },
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+  /** offline / DNS / timeout — the request never got an answer */
+  get isNetwork() { return this.status === 0; }
+  /** first field-level message, for showing under an input */
+  fieldError(field: string): string | undefined {
+    if (this.details?.fields?.[field]) return this.details.fields[field];
+    if (this.details?.field === field) return this.message;
+    return undefined;
+  }
+}
+
+/** Codes meaning "this session is over" → clear it. Anything else keeps the user signed in. */
+const DEAD_SESSION = new Set([
+  'invalid_refresh', 'refresh_expired', 'refresh_reused', 'invalid_refresh_token', 'refresh_token_reused', 'session_revoked', 'unauthorized',
+  /** single-device login: this phone was replaced by a newer sign-in */
+  'signed_in_elsewhere',
+]);
+/** Codes meaning "the access token needs a refresh". */
+const STALE_ACCESS = new Set(['token_expired', 'invalid_token', 'session_revoked']);
+
+export interface ApiClientOptions {
+  baseUrl: string;
+  storage: TokenStorage;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  /** called once when the server ends the session (not on network failures) */
+  onSessionEnded?: (reason: string) => void;
+  device?: { name?: string; platform?: 'ios' | 'android' | 'web' | 'other' };
+}
+
+export interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  query?: Record<string, string | number | boolean | undefined>;
+  /** default true: attach the access token (and refresh it if needed) */
+  auth?: boolean;
+  signal?: AbortSignal;
+}
+
+export function createApiClient(opts: ApiClientOptions) {
+  const doFetch = opts.fetch ?? fetch;
+  const base = opts.baseUrl.replace(/\/+$/, '') + '/api/v1';
+  let accessToken: string | null = null;
+  let accessExp = 0;
+  let refreshing: Promise<string> | null = null;
+  const listeners = new Set<(token: string | null) => void>();
+
+  const setAccess = (token: string | null, expiresIn = 0) => {
+    accessToken = token;
+    // refresh a minute early so requests don't race the expiry
+    accessExp = token ? Date.now() + Math.max(0, expiresIn - 60) * 1000 : 0;
+    listeners.forEach((l) => l(token));
+  };
+
+  async function raw<T>(path: string, o: RequestOptions, token: string | null): Promise<T> {
+    const qs = o.query
+      ? '?' + Object.entries(o.query).filter(([, v]) => v !== undefined).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&')
+      : '';
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 15_000);
+    o.signal?.addEventListener('abort', () => ctrl.abort());
+    let res: Response;
+    try {
+      res = await doFetch(base + path + qs, {
+        method: o.method ?? (o.body === undefined ? 'GET' : 'POST'),
+        headers: {
+          Accept: 'application/json',
+          ...(o.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+        signal: ctrl.signal,
+      });
+    } catch {
+      throw new ApiError(0, 'network', 'Can’t reach PingUp — check your connection');
+    } finally {
+      clearTimeout(timer);
+    }
+    if (res.status === 204) return undefined as T;
+    const json = (await res.json().catch(() => null)) as { error?: { code: string; message: string; details?: ApiError['details'] } } | null;
+    if (!res.ok) {
+      const e = json?.error;
+      throw new ApiError(res.status, e?.code ?? `http_${res.status}`, e?.message ?? 'Something went wrong', e?.details);
+    }
+    return json as T;
+  }
+
+  let ending: Promise<void> | null = null;
+  /** Idempotent: force_logout + session:revoked + a failed refresh can all report the same end. */
+  function endSession(reason: string): Promise<void> {
+    ending ??= (async () => {
+      setAccess(null);
+      await opts.storage.clear();
+      opts.onSessionEnded?.(reason);
+    })().finally(() => { ending = null; });
+    return ending;
+  }
+
+  /** Single-flight: concurrent callers share one refresh (the server rotates the token each time). */
+  function refresh(): Promise<string> {
+    refreshing ??= (async () => {
+      try {
+        const stored = await opts.storage.get();
+        if (!stored) throw new ApiError(401, 'no_session', 'Please log in');
+        const r = await raw<AuthPayload>('/auth/refresh', { body: { refreshToken: stored.refreshToken, device: opts.device } }, null);
+        await opts.storage.set({ refreshToken: r.refreshToken, deviceId: r.deviceId, userId: r.user.id });
+        setAccess(r.accessToken, r.expiresIn);
+        return r.accessToken;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) await endSession(err.code);
+        throw err;
+      } finally {
+        refreshing = null;
+      }
+    })();
+    return refreshing;
+  }
+
+  async function validAccess(): Promise<string> {
+    if (accessToken && Date.now() < accessExp) return accessToken;
+    return refresh();
+  }
+
+  async function request<T>(path: string, o: RequestOptions = {}): Promise<T> {
+    if (o.auth === false) return raw<T>(path, o, null);
+    const token = await validAccess();
+    try {
+      return await raw<T>(path, o, token);
+    } catch (err) {
+      // the token went stale between our check and the server's: refresh once and retry
+      if (err instanceof ApiError && err.status === 401 && STALE_ACCESS.has(err.code)) {
+        if (accessToken === token) setAccess(null);
+        const fresh = await refresh();
+        return raw<T>(path, o, fresh);
+      }
+      throw err;
+    }
+  }
+
+  /** Store a fresh login/signup/reset result. */
+  async function adopt(r: AuthPayload) {
+    await opts.storage.set({ refreshToken: r.refreshToken, deviceId: r.deviceId, userId: r.user.id });
+    setAccess(r.accessToken, r.expiresIn);
+    return r;
+  }
+
+  return {
+    request,
+    adopt,
+    refresh,
+    /** for the socket handshake */
+    getAccessToken: validAccess,
+    hasSession: async () => !!(await opts.storage.get()),
+    /** server id of the signed-in user (stored with the session) */
+    currentUserId: async () => (await opts.storage.get())?.userId,
+    onAccessToken: (fn: (token: string | null) => void) => {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+    /** Logout this device: the server revokes its refresh token. Local state is cleared even offline. */
+    async logout() {
+      const stored = await opts.storage.get();
+      try {
+        if (stored) await raw('/auth/logout', { body: { refreshToken: stored.refreshToken } }, null);
+      } catch {
+        /* offline: still sign out locally */
+      }
+      await endSession('logged_out');
+    },
+    endSession,
+    isDeadSessionCode: (code: string) => DEAD_SESSION.has(code),
+  };
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;

@@ -1,0 +1,456 @@
+import { and, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
+import type { AppContext } from '../context.js';
+import type { Q } from '../db/index.js';
+import { aboutHistory, blocks, chatMembers, chats, privacyExceptions, sessions, users, type PrivacyLevel, type PrivacyListKey, type User } from '../db/schema.js';
+import { badRequest, notFound } from '../utils/errors.js';
+import { normalizeMobile } from '../utils/identity.js';
+import { TERMS_VERSION } from '../legal.js';
+
+type Level = PrivacyLevel;
+export const PRIVACY_LISTS: PrivacyListKey[] = ['lastSeen', 'avatar', 'about', 'groups'];
+/** WhatsApp rule: everyone · my contacts · my contacts except (the excluded) · nobody */
+export const visible = (level: Level, isContact: boolean, excluded = false) =>
+  level === 'everyone' || ((level === 'contacts' || level === 'except') && isContact && !(level === 'except' && excluded));
+
+/** For each owner: the settings whose "My contacts except…" list contains `viewer`. */
+export async function exclusionsFor(db: Q, viewer: string, owners: string[]): Promise<Map<string, Set<PrivacyListKey>>> {
+  const out = new Map<string, Set<PrivacyListKey>>();
+  if (!owners.length) return out;
+  const rows = await db
+    .select({ owner: privacyExceptions.ownerId, setting: privacyExceptions.setting })
+    .from(privacyExceptions)
+    .where(and(eq(privacyExceptions.userId, viewer), inArray(privacyExceptions.ownerId, owners)));
+  for (const r of rows) {
+    if (!out.has(r.owner)) out.set(r.owner, new Set());
+    out.get(r.owner)!.add(r.setting);
+  }
+  return out;
+}
+
+async function exclusionListOf(db: Q, owner: string, setting: PrivacyListKey): Promise<Set<string>> {
+  const rows = await db.select({ id: privacyExceptions.userId }).from(privacyExceptions).where(and(eq(privacyExceptions.ownerId, owner), eq(privacyExceptions.setting, setting)));
+  return new Set(rows.map((r) => r.id));
+}
+
+/** Of `viewers`, who may see `owner`'s last seen and who may see when they're online. */
+async function presenceAudience(db: Q, owner: User, viewers: string[]) {
+  const [contacts, blocked, excl] = await Promise.all([contactIdsOf(db, owner.id, viewers), blockedBetween(db, owner.id, viewers), exclusionListOf(db, owner.id, 'lastSeen')]);
+  const seen = viewers.filter((id) => !blocked.has(id) && visible(owner.privacyLastSeen, contacts.has(id), excl.has(id)));
+  const online = owner.privacyOnline === 'everyone' ? viewers.filter((id) => !blocked.has(id)) : seen;
+  return { seen: new Set(seen), online: new Set(online) };
+}
+
+/** Which of `targets` `adder` may add to a group directly (the rest get an invite) — Settings › Privacy › Groups. */
+export async function canAddToGroup(db: Q, adder: string, targets: Pick<User, 'id' | 'privacyGroups'>[]): Promise<Set<string>> {
+  const ok = new Set<string>();
+  const strict = targets.filter((t) => t.privacyGroups !== 'everyone');
+  for (const t of targets) if (t.privacyGroups === 'everyone') ok.add(t.id);
+  if (!strict.length) return ok;
+  const [contactsOfAdder, excl] = await Promise.all([
+    contactIdsOf(db, adder, strict.map((t) => t.id)),
+    exclusionsFor(db, adder, strict.map((t) => t.id)),
+  ]);
+  for (const t of strict) {
+    if (visible(t.privacyGroups, contactsOfAdder.has(t.id), !!excl.get(t.id)?.has('groups'))) ok.add(t.id);
+  }
+  return ok;
+}
+
+/** My own account (includes private fields and settings). */
+export function toMe(u: User) {
+  return {
+    id: u.id,
+    name: u.name,
+    username: u.username,
+    email: u.email,
+    /** the owner proved the address (emailed code, or Google) */
+    emailVerified: !!u.emailVerifiedAt,
+    mobile: u.mobile,
+    about: u.about,
+    avatarUrl: u.avatarUrl,
+    /** signed in with Google and hasn't added a mobile number yet */
+    needsMobileSetup: !u.mobile,
+    hasPassword: !!u.passwordHash,
+    googleLinked: !!u.googleId,
+    settings: {
+      privacy: { lastSeen: u.privacyLastSeen, online: u.privacyOnline, avatar: u.privacyAvatar, about: u.privacyAbout, groups: u.privacyGroups },
+      readReceipts: u.readReceipts,
+      statusAudience: u.statusAudience,
+      keepArchived: u.keepArchived,
+      defaultDisappearingSeconds: u.defaultDisappearingSeconds,
+    },
+    /** DPDP consent record; needsConsent = accepted an older version (or none) → the app asks again */
+    consent: {
+      termsVersion: u.termsVersion,
+      acceptedAt: u.termsAcceptedAt?.toISOString() ?? null,
+      ageConfirmed: !!u.ageConfirmedAt,
+      currentVersion: TERMS_VERSION,
+      needsConsent: u.termsVersion !== TERMS_VERSION || !u.ageConfirmedAt,
+    },
+    createdAt: u.createdAt.toISOString(),
+  };
+}
+
+/** Records (or renews) consent to the current Terms / Privacy Policy and the age confirmation. */
+export async function recordConsent(ctx: AppContext, userId: string, termsVersion: string) {
+  const now = new Date();
+  const [u] = await ctx.db.update(users).set({ termsVersion, termsAcceptedAt: now, ageConfirmedAt: now }).where(eq(users.id, userId)).returning();
+  if (!u) throw notFound('User');
+  return toMe(u);
+}
+
+export type PublicUser = ReturnType<typeof toPublic>;
+/** Someone else as `viewer` may see them — avatar/about/last-seen follow their privacy settings and blocks. */
+export function toPublic(u: User, rel: { isContact: boolean; blocked: boolean; online?: boolean; excluded?: Set<PrivacyListKey> }) {
+  const hide = rel.blocked;
+  const ex = (k: PrivacyListKey) => !!rel.excluded?.has(k);
+  const showSeen = !hide && visible(u.privacyLastSeen, rel.isContact, ex('lastSeen'));
+  // "Who can see when I'm online": everyone (even with my last seen hidden), or the same people as last seen
+  const showOnline = !hide && (u.privacyOnline === 'everyone' || showSeen);
+  return {
+    id: u.id,
+    name: u.name,
+    username: u.username,
+    mobile: u.mobile,
+    about: !hide && visible(u.privacyAbout, rel.isContact, ex('about')) ? u.about : null,
+    avatarUrl: !hide && visible(u.privacyAvatar, rel.isContact, ex('avatar')) ? u.avatarUrl : null,
+    online: showOnline ? !!rel.online : null,
+    lastSeenAt: showSeen && !rel.online ? (u.lastSeenAt?.toISOString() ?? null) : null,
+  };
+}
+
+/** Contacts = people I share a 1-to-1 chat with (the address book itself never leaves the phone). */
+export async function contactIdsOf(db: Q, userId: string, among?: string[]): Promise<Set<string>> {
+  if (among && !among.length) return new Set();
+  const rows = await db
+    .select({ id: chatMembers.userId })
+    .from(chatMembers)
+    .innerJoin(chats, and(eq(chats.id, chatMembers.chatId), eq(chats.type, 'direct')))
+    .where(
+      and(
+        ne(chatMembers.userId, userId),
+        sql`${chatMembers.chatId} in (select chat_id from chat_members where user_id = ${userId})`,
+        among ? inArray(chatMembers.userId, among) : undefined,
+      ),
+    );
+  return new Set(rows.map((r) => r.id));
+}
+
+/** Every user I share any chat with (who should hear about my presence). */
+export async function relatedUserIds(db: Q, userId: string): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ id: chatMembers.userId })
+    .from(chatMembers)
+    .where(
+      and(
+        ne(chatMembers.userId, userId),
+        sql`${chatMembers.leftAt} is null`,
+        sql`${chatMembers.chatId} in (select chat_id from chat_members where user_id = ${userId} and left_at is null)`,
+      ),
+    );
+  return rows.map((r) => r.id);
+}
+
+/** Pairs (either direction) with a block between `userId` and any of `others`. */
+export async function blockedBetween(db: Q, userId: string, others: string[]): Promise<Set<string>> {
+  if (!others.length) return new Set();
+  const rows = await db
+    .select({ a: blocks.blockerId, b: blocks.blockedId })
+    .from(blocks)
+    .where(or(and(eq(blocks.blockerId, userId), inArray(blocks.blockedId, others)), and(eq(blocks.blockedId, userId), inArray(blocks.blockerId, others))));
+  return new Set(rows.map((r) => (r.a === userId ? r.b : r.a)));
+}
+
+export async function isBlockedEitherWay(db: Q, a: string, b: string) {
+  return (await blockedBetween(db, a, [b])).has(b);
+}
+
+/** Batch → public profiles as seen by `viewerId`. */
+export async function publicProfiles(ctx: AppContext, viewerId: string, ids: string[]): Promise<Map<string, PublicUser>> {
+  const uniq = [...new Set(ids)].filter(Boolean);
+  if (!uniq.length) return new Map();
+  const [rows, contacts, blocked, excluded] = await Promise.all([
+    ctx.db.select().from(users).where(inArray(users.id, uniq)),
+    contactIdsOf(ctx.db, viewerId, uniq),
+    blockedBetween(ctx.db, viewerId, uniq),
+    exclusionsFor(ctx.db, viewerId, uniq),
+  ]);
+  return new Map(
+    rows.map((u) => [
+      u.id,
+      u.id === viewerId
+        ? { ...toPublic(u, { isContact: true, blocked: false, online: true }), about: u.about, avatarUrl: u.avatarUrl }
+        : toPublic(u, { isContact: contacts.has(u.id), blocked: blocked.has(u.id), online: ctx.presence.isOnline(u.id), excluded: excluded.get(u.id) }),
+    ]),
+  );
+}
+
+export async function getMe(ctx: AppContext, userId: string) {
+  const [u] = await ctx.db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!u) throw notFound('User');
+  return toMe(u);
+}
+
+export async function getProfile(ctx: AppContext, viewerId: string, userId: string) {
+  const p = (await publicProfiles(ctx, viewerId, [userId])).get(userId);
+  if (!p) throw notFound('User');
+  const [{ blockedByMe }] = await ctx.db
+    .select({ blockedByMe: sql<boolean>`exists (select 1 from ${blocks} where blocker_id = ${viewerId} and blocked_id = ${userId})` })
+    .from(sql`(select 1) as one`);
+  return { ...p, blockedByMe };
+}
+
+/** How many past About texts are kept per user (oldest dropped first). */
+export const ABOUT_HISTORY_MAX = 100;
+
+/**
+ * A profile photo URL is accepted only if it is a file this user uploaded as an avatar to our storage
+ * (no tracking pixels or someone else's picture).
+ */
+export function isOwnAvatarUrl(ctx: AppContext, userId: string, url: string): boolean {
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  const path = u.pathname;
+  if (ctx.config.storage.provider === 'local') return /^https?:$/.test(u.protocol) && path.startsWith(`/media/avatar/${userId}/`);
+  const c = ctx.config.cloudinary;
+  return !!c && u.protocol === 'https:' && u.host === 'res.cloudinary.com' && path.startsWith(`/${c.cloudName}/image/upload/avatar/${userId}/`);
+}
+
+export async function updateProfile(ctx: AppContext, userId: string, patch: { name?: string; about?: string; avatarUrl?: string | null }) {
+  if (patch.avatarUrl && !isOwnAvatarUrl(ctx, userId, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with PingUp first');
+  const now = new Date();
+  const [u] = await ctx.db.update(users).set({ ...patch, updatedAt: now }).where(eq(users.id, userId)).returning();
+  if (patch.about?.trim()) await rememberAbout(ctx, userId, patch.about.trim(), now);
+  const related = await relatedUserIds(ctx.db, userId);
+  // contacts refetch the profile (privacy-checked) when something they may see changed
+  ctx.realtime.toUsers(related, 'user:updated', {
+    userId, name: u.name, ...(patch.avatarUrl !== undefined ? { avatarChanged: true } : {}), ...(patch.about !== undefined ? { aboutChanged: true } : {}),
+  });
+  return toMe(u);
+}
+
+async function rememberAbout(ctx: AppContext, userId: string, text: string, at: Date) {
+  await ctx.db
+    .insert(aboutHistory)
+    .values({ userId, text, usedAt: at })
+    .onConflictDoUpdate({ target: [aboutHistory.userId, aboutHistory.text], set: { usedAt: at } });
+  // keep the newest ABOUT_HISTORY_MAX
+  await ctx.db.execute(sql`
+    DELETE FROM ${aboutHistory} WHERE ${aboutHistory.userId} = ${userId} AND ${aboutHistory.id} NOT IN (
+      SELECT ${aboutHistory.id} FROM ${aboutHistory} WHERE ${aboutHistory.userId} = ${userId} ORDER BY ${aboutHistory.usedAt} DESC LIMIT ${ABOUT_HISTORY_MAX}
+    )`);
+}
+
+/** My past About texts, newest first. */
+export async function listAboutHistory(ctx: AppContext, userId: string) {
+  const rows = await ctx.db
+    .select({ id: aboutHistory.id, text: aboutHistory.text, usedAt: aboutHistory.usedAt })
+    .from(aboutHistory)
+    .where(eq(aboutHistory.userId, userId))
+    .orderBy(sql`${aboutHistory.usedAt} DESC`)
+    .limit(ABOUT_HISTORY_MAX);
+  return rows.map((r) => ({ id: r.id, text: r.text, usedAt: r.usedAt.toISOString() }));
+}
+
+/** Forget one entry (only my own; someone else's id is simply not found). */
+export async function deleteAboutHistory(ctx: AppContext, userId: string, id: string) {
+  const r = await ctx.db.delete(aboutHistory).where(and(eq(aboutHistory.userId, userId), eq(aboutHistory.id, id))).returning({ id: aboutHistory.id });
+  if (!r.length) throw notFound('About');
+}
+
+export async function clearAboutHistory(ctx: AppContext, userId: string) {
+  await ctx.db.delete(aboutHistory).where(eq(aboutHistory.userId, userId));
+}
+
+export async function updateSettings(
+  ctx: AppContext,
+  userId: string,
+  s: {
+    privacy?: { lastSeen?: Level; avatar?: Level; about?: Level; online?: 'everyone' | 'same'; groups?: 'everyone' | 'contacts' | 'except' };
+    /** replaces that setting's "My contacts except…" list */
+    exceptions?: Partial<Record<PrivacyListKey, string[]>>;
+    readReceipts?: boolean;
+    keepArchived?: boolean;
+    defaultDisappearingSeconds?: number;
+    statusAudience?: 'contacts' | 'except' | 'only';
+  },
+) {
+  const [u] = await ctx.db
+    .update(users)
+    .set({
+      privacyLastSeen: s.privacy?.lastSeen,
+      privacyAvatar: s.privacy?.avatar,
+      privacyAbout: s.privacy?.about,
+      privacyOnline: s.privacy?.online,
+      privacyGroups: s.privacy?.groups,
+      readReceipts: s.readReceipts,
+      keepArchived: s.keepArchived,
+      defaultDisappearingSeconds: s.defaultDisappearingSeconds,
+      statusAudience: s.statusAudience,
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, userId))
+    .returning();
+  if (s.exceptions) await setExceptions(ctx, userId, s.exceptions);
+  if (s.privacy || s.exceptions) {
+    // contacts refetch my profile (privacy-checked): a photo / About may have appeared or gone
+    const related = await relatedUserIds(ctx.db, userId);
+    ctx.realtime.toUsers(related, 'user:updated', { userId, name: u.name, avatarChanged: true, aboutChanged: true });
+  }
+  return toMe(u);
+}
+
+async function setExceptions(ctx: AppContext, owner: string, lists: Partial<Record<PrivacyListKey, string[]>>) {
+  for (const key of PRIVACY_LISTS) {
+    const ids = lists[key];
+    if (!ids) continue;
+    const uniq = [...new Set(ids)].filter((id) => id !== owner);
+    // only real accounts (unknown ids are dropped)
+    const real = uniq.length ? (await ctx.db.select({ id: users.id }).from(users).where(inArray(users.id, uniq))).map((r) => r.id) : [];
+    await ctx.db.transaction(async (tx) => {
+      await tx.delete(privacyExceptions).where(and(eq(privacyExceptions.ownerId, owner), eq(privacyExceptions.setting, key)));
+      if (real.length) await tx.insert(privacyExceptions).values(real.map((userId) => ({ ownerId: owner, setting: key, userId })));
+    });
+  }
+}
+
+/** Settings › Privacy: my choices plus each "My contacts except…" list (as profiles). */
+export async function getPrivacy(ctx: AppContext, userId: string) {
+  const [u] = await ctx.db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!u) throw notFound('User');
+  const rows = await ctx.db.select({ setting: privacyExceptions.setting, id: privacyExceptions.userId }).from(privacyExceptions).where(eq(privacyExceptions.ownerId, userId));
+  const profiles = await publicProfiles(ctx, userId, rows.map((r) => r.id));
+  const exceptions = Object.fromEntries(PRIVACY_LISTS.map((k) => [k, rows.filter((r) => r.setting === k).map((r) => profiles.get(r.id)).filter(Boolean)]));
+  return { privacy: toMe(u).settings.privacy, readReceipts: u.readReceipts, exceptions };
+}
+
+export async function setPushToken(ctx: AppContext, userId: string, deviceId: string, token: string | null) {
+  await ctx.db.update(sessions).set({ pushToken: token }).where(and(eq(sessions.familyId, deviceId), eq(sessions.userId, userId), sql`${sessions.revokedAt} is null`));
+}
+
+/**
+ * Find people by mobile number (exact, any format), @username (prefix) or name (contains).
+ * People who blocked me are left out.
+ */
+export async function searchUsers(ctx: AppContext, viewerId: string, q: string, limit = 20) {
+  const term = q.trim();
+  if (term.length < 2) throw badRequest('query_too_short', 'Type at least 2 characters');
+  const mobile = /^[+\d(][\d\s().-]{4,}$/.test(term) ? normalizeMobile(term, ctx.config.defaultCountry) : undefined;
+  // an email address finds its owner only on an exact match (no partial matches to harvest addresses)
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(term) ? term.toLowerCase() : undefined;
+  const esc = term.replace(/^@/, '').replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase();
+  const where = email
+    ? sql`lower(${users.email}) = ${email}`
+    : mobile
+    ? eq(users.mobile, mobile)
+    : term.startsWith('@')
+      ? ilike(users.username, `${esc}%`)
+      : or(ilike(users.username, `${esc}%`), sql`lower(${users.name}) like ${'%' + esc + '%'}`);
+  const rows = await ctx.db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(where, ne(users.id, viewerId), sql`not exists (select 1 from ${blocks} b where b.blocker_id = ${users.id} and b.blocked_id = ${viewerId})`))
+    .orderBy(users.name)
+    .limit(limit);
+  const profiles = await publicProfiles(ctx, viewerId, rows.map((r) => r.id));
+  return rows.map((r) => profiles.get(r.id)!).filter(Boolean);
+}
+
+/** Contact sync: which of these phone numbers are on PingUp? (numbers are normalised, never stored) */
+export async function lookupMobiles(ctx: AppContext, viewerId: string, mobiles: string[]) {
+  const map = new Map<string, string>(); // e164 → as given
+  for (const m of mobiles) {
+    const n = normalizeMobile(m, ctx.config.defaultCountry);
+    if (n && !map.has(n)) map.set(n, m);
+  }
+  if (!map.size) return [];
+  const rows = await ctx.db
+    .select({ id: users.id, mobile: users.mobile })
+    .from(users)
+    .where(and(inArray(users.mobile, [...map.keys()]), ne(users.id, viewerId), sql`not exists (select 1 from ${blocks} b where b.blocker_id = ${users.id} and b.blocked_id = ${viewerId})`));
+  const profiles = await publicProfiles(ctx, viewerId, rows.map((r) => r.id));
+  return rows.map((r) => ({ query: map.get(r.mobile!)!, user: profiles.get(r.id)! }));
+}
+
+/**
+ * New chat search: is this one typed number on PingUp? Normalised with the same helper as sign-up
+ * (`normalizeMobile`), so "98765 43210", "098765 43210" and "+91 98765 43210" are one number. Nothing is
+ * stored or logged. Someone who blocked me — or whom I blocked — looks like "not on PingUp".
+ * Rate-limited per user (limit.numberLookup) so it can't be used to walk number ranges.
+ */
+export async function lookupNumber(ctx: AppContext, viewerId: string, input: string) {
+  const number = normalizeMobile(input, ctx.config.defaultCountry);
+  if (!number) throw badRequest('invalid_mobile', 'That isn’t a valid phone number');
+  const [row] = await ctx.db
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        eq(users.mobile, number),
+        sql`not exists (select 1 from ${blocks} b where (b.blocker_id = ${users.id} and b.blocked_id = ${viewerId}) or (b.blocker_id = ${viewerId} and b.blocked_id = ${users.id}))`,
+      ),
+    )
+    .limit(1);
+  if (!row) return { number, self: false, user: null };
+  if (row.id === viewerId) return { number, self: true, user: null };
+  const user = (await publicProfiles(ctx, viewerId, [row.id])).get(row.id) ?? null;
+  return { number, self: false, user };
+}
+
+/**
+ * Hashed contact sync: which of these sha256(E.164) hashes belong to PingUp users? Only matches come
+ * back; the hashes themselves are neither stored nor logged. Me, and anyone blocked either way, never match.
+ */
+export async function syncContacts(ctx: AppContext, viewerId: string, hashes: string[]) {
+  const uniq = [...new Set(hashes.map((h) => h.toLowerCase()))];
+  if (!uniq.length) return [];
+  const rows = await ctx.db
+    .select({ id: users.id, mobileHash: users.mobileHash })
+    .from(users)
+    .where(
+      and(
+        inArray(users.mobileHash, uniq),
+        ne(users.id, viewerId),
+        sql`not exists (select 1 from ${blocks} b where (b.blocker_id = ${users.id} and b.blocked_id = ${viewerId}) or (b.blocker_id = ${viewerId} and b.blocked_id = ${users.id}))`,
+      ),
+    );
+  const profiles = await publicProfiles(ctx, viewerId, rows.map((r) => r.id));
+  return rows.flatMap((r) => {
+    const p = profiles.get(r.id);
+    return p ? [{ id: p.id, name: p.name, username: p.username, avatarUrl: p.avatarUrl, about: p.about, mobileHash: r.mobileHash! }] : [];
+  });
+}
+
+export async function block(ctx: AppContext, userId: string, targetId: string) {
+  if (userId === targetId) throw badRequest('cannot_block_self', 'You can’t block yourself');
+  const [t] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, targetId)).limit(1);
+  if (!t) throw notFound('User');
+  await ctx.db.insert(blocks).values({ blockerId: userId, blockedId: targetId }).onConflictDoNothing();
+}
+
+export async function unblock(ctx: AppContext, userId: string, targetId: string) {
+  await ctx.db.delete(blocks).where(and(eq(blocks.blockerId, userId), eq(blocks.blockedId, targetId)));
+}
+
+export async function listBlocked(ctx: AppContext, userId: string) {
+  const rows = await ctx.db.select({ id: blocks.blockedId }).from(blocks).where(eq(blocks.blockerId, userId));
+  const profiles = await publicProfiles(ctx, userId, rows.map((r) => r.id));
+  return rows.map((r) => profiles.get(r.id)!).filter(Boolean);
+}
+
+/** Presence fan-out on connect/disconnect, respecting each subject's last-seen privacy and blocks. */
+export async function broadcastPresence(ctx: AppContext, userId: string, online: boolean) {
+  const lastSeenAt = online ? null : new Date();
+  const [u] = online
+    ? await ctx.db.select().from(users).where(eq(users.id, userId)).limit(1)
+    : await ctx.db.update(users).set({ lastSeenAt: lastSeenAt! }).where(eq(users.id, userId)).returning();
+  if (!u) return;
+  const related = await relatedUserIds(ctx.db, userId);
+  if (!related.length) return;
+  const { seen, online: canSeeOnline } = await presenceAudience(ctx.db, u, related);
+  // last seen goes only to who may see it; "online" may reach more people (Who can see when I'm online)
+  const withSeen = related.filter((id) => seen.has(id) && canSeeOnline.has(id));
+  const onlineOnly = related.filter((id) => canSeeOnline.has(id) && !seen.has(id));
+  ctx.realtime.toUsers(withSeen, 'presence', { userId, online, lastSeenAt: lastSeenAt?.toISOString() ?? null });
+  ctx.realtime.toUsers(onlineOnly, 'presence', { userId, online, lastSeenAt: null });
+}

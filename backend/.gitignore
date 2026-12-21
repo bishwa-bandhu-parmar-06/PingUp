@@ -1,0 +1,22 @@
+node_modules/
+dist/
+.env
+.data/
+*.log
+
+# Firebase Admin service-account key (secret: never commit)
+firebase-service-account.json
+*service-account*.json
+
+# Signing keys / local data / backups
+*.keystore
+*.jks
+*.p8
+*.p12
+*.key
+*.pem
+*firebase-adminsdk*.json
+*.db
+*.sqlite
+*.pubak
+PingUpBackup/

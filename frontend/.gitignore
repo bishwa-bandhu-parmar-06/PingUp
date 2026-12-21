@@ -1,0 +1,58 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+# local API URL
+.env
+
+# Firebase Android app config (kept out of git by choice; EAS cloud builds need it uploaded another way)
+google-services.json
+
+# Firebase admin keys / keystores / backups / local DBs (see root .gitignore too)
+*service-account*.json
+*firebase-adminsdk*.json
+*.keystore
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.pubak
+PingUpBackup/

@@ -1,0 +1,271 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { FlatList, LayoutAnimation, Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  ArrowLeft, CalendarDays, Check, Grid3x3, Keyboard as KeyboardIcon, Link as LinkIcon, Phone, QrCode, UserPlus, Video, X,
+  type LucideIcon,
+} from 'lucide-react-native';
+import { AppText } from '@/components/AppText';
+import { Avatar } from '@/components/Avatar';
+import { IconButton } from '@/components/IconButton';
+import { Screen } from '@/components/Screen';
+import { getPerson } from '@/data/people';
+import type { UserId } from '@/data/types';
+import { isGroupId, startGroupCall } from '@/lib/calls';
+import { requireOnline } from '@/lib/connectivity';
+import { makeQuery, numberLookupTarget, searchBook } from '@/lib/contactSearch';
+import { groupCall, MAX_CALL_PEOPLE, useGroupCall } from '@/lib/groupCall';
+import { nav } from '@/lib/nav';
+import { prettyE164 } from '@/lib/phone';
+import { useContacts } from '@/lib/useContacts';
+import { useNumberLookup } from '@/lib/useNumberLookup';
+import { usePeople } from '@/lib/usePeople';
+import { LIMITS } from '@/lib/validation';
+import { useApp } from '@/store/AppStore';
+import { colors, fonts, radii } from '@/theme';
+
+type Row =
+  | { kind: 'action'; key: string; label: string; icon: LucideIcon; onPress?: () => void; trailing?: { icon: LucideIcon; label: string; onPress: () => void } }
+  | { kind: 'label'; key: string; text: string }
+  | { kind: 'person'; key: string; id: UserId; name: string; sub?: string }
+  | { kind: 'note'; key: string; text: string };
+
+/** How many people "Frequently contacted" shows. */
+const FREQUENT = 5;
+const AVATAR = 46;
+
+/** Chips appearing / leaving and the bar swapping in slide instead of jumping. */
+const animate = () => LayoutAnimation.configureNext(LayoutAnimation.create(180, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity));
+
+/** Round outlined call button in the selection bar. */
+function RoundCall({ icon: Icon, label, onPress }: { icon: LucideIcon; label: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4}
+      style={({ pressed }) => ({ width: 52, height: 52, borderRadius: 26, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: pressed ? colors.accentTint : colors.surface, alignItems: 'center', justifyContent: 'center' })}>
+      <Icon size={22} color={colors.accentText} />
+    </Pressable>
+  );
+}
+
+/**
+ * Calls → New call (WhatsApp): auto-focused search (name, number or @username) with a keypad ⇄
+ * keyboard switch; New call link, Call a number, New contact (+ QR), Schedule call; Frequently
+ * contacted and Contacts on PingUp with tick circles. Picked people show as chips under the search
+ * with round video / voice buttons. Opens offline too — only starting the call needs the internet.
+ * `?add=1` adds people to the call you're in.
+ */
+export default function NewCall() {
+  const { add } = useLocalSearchParams<{ add?: string }>();
+  const adding = add === '1';
+  const { state, toast } = useApp();
+  const { room } = useGroupCall();
+  const insets = useSafeAreaInsets();
+  const { book } = useContacts();
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState<UserId[]>([]);
+  const [dialpad, setDialpad] = useState(false);
+  const input = useRef<TextInputInstance>(null);
+  const term = q.trim();
+  const numberish = !!makeQuery(term)?.digits;
+  const { ids: people } = usePeople(numberish ? '' : q);
+  const lookup = useNumberLookup(useMemo(() => numberLookupTarget(term, book), [term, book]));
+
+  const inCall = new Set(adding && room ? [...room.joined, ...room.ringing] : []);
+  const roomLeft = adding && room ? MAX_CALL_PEOPLE - room.joined.length - room.ringing.length : MAX_CALL_PEOPLE - 1;
+  const max = Math.max(0, roomLeft);
+
+  /** the name I saved them under, else their PingUp name */
+  const savedName = useMemo(() => new Map((book?.onPingUp ?? []).map((r) => [r.user.id, r.contactName.trim() || r.user.name])), [book]);
+  const nameOf = (id: UserId) => savedName.get(id) ?? getPerson(id).name;
+  const firstOf = (id: UserId) => nameOf(id).split(' ')[0];
+
+  /** keypad ⇄ keyboard: Android swaps the keyboard itself when keyboardType changes; we only make sure
+   *  the box has focus (e.g. after "Call a number", or once the keyboard was dismissed by scrolling) */
+  const setPad = (on: boolean) => {
+    setDialpad(on);
+    requestAnimationFrame(() => input.current?.focus());
+  };
+
+  const toggle = (id: UserId) => {
+    if (state.blocked.includes(id)) return toast(`Unblock ${firstOf(id)} to call`);
+    if (inCall.has(id)) return toast(`${firstOf(id)} is already in this call`);
+    if (!picked.includes(id) && picked.length >= max) {
+      return toast(max ? `You can add up to ${max} ${max === 1 ? 'person' : 'people'}` : `Calls can have up to ${MAX_CALL_PEOPLE} people`);
+    }
+    animate();
+    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  };
+
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = [];
+    if (!term && !adding && !picked.length) {
+      out.push({ kind: 'action', key: 'a-link', label: 'New call link', icon: LinkIcon, onPress: () => nav.push('/call-link') });
+      out.push({ kind: 'action', key: 'a-number', label: 'Call a number', icon: Grid3x3, onPress: () => nav.push('/keypad') });
+      out.push({ kind: 'action', key: 'a-contact', label: 'New contact', icon: UserPlus, onPress: () => nav.push('/new-contact'),
+        trailing: { icon: QrCode, label: 'Share or scan a PingUp QR code', onPress: () => nav.push('/profile-qr') } });
+      out.push({ kind: 'action', key: 'a-schedule', label: 'Schedule call', icon: CalendarDays, onPress: () => nav.push('/schedule-call') });
+    }
+    const seen = new Set<string>();
+    const push = (id: UserId, sub?: string) => {
+      if (seen.has(id) || id === 'me' || isGroupId(id)) return false;
+      seen.add(id);
+      out.push({ kind: 'person', key: `p-${id}`, id, name: nameOf(id), sub });
+      return true;
+    };
+    if (!term) {
+      // the people I call most, topped up with my most recent 1:1 chats
+      const counts = new Map<string, number>();
+      state.callLogs.forEach((c) => { if (!c.isGroup && !isGroupId(c.personId)) counts.set(c.personId, (counts.get(c.personId) ?? 0) + 1); });
+      const freq = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+      for (const c of state.chats) if (freq.length < FREQUENT * 2 && c.type === 'direct' && !c.isSelf && !c.archived && !freq.includes(c.avatarId)) freq.push(c.avatarId);
+      const top = freq.filter((id) => id !== 'me' && !state.blocked.includes(id)).slice(0, FREQUENT);
+      if (top.length) {
+        out.push({ kind: 'label', key: 'l-freq', text: 'Frequently contacted' });
+        top.forEach((id) => push(id));
+      }
+    }
+    const found = searchBook(book, term);
+    const contactRows = found.onPingUp.filter((r) => !seen.has(r.user.id)).sort((a, b) => (a.contactName || a.user.name).localeCompare(b.contactName || b.user.name));
+    const inBook = new Set(found.onPingUp.map((r) => r.user.id));
+    const others = people.filter((id) => !seen.has(id) && !inBook.has(id));
+    if (contactRows.length) {
+      out.push({ kind: 'label', key: 'l-all', text: 'Contacts on PingUp' });
+      contactRows.forEach((r) => push(r.user.id));
+    }
+    if (others.length) {
+      out.push({ kind: 'label', key: 'l-others', text: book ? 'Others on PingUp' : 'People you chat with' });
+      others.forEach((id) => push(id));
+    }
+    if (lookup?.state === 'found') push(lookup.userId, prettyE164(lookup.number));
+    else if (lookup?.state === 'searching') out.push({ kind: 'note', key: 'n-busy', text: `Checking ${prettyE164(lookup.number)}…` });
+    else if (lookup?.state === 'invite') out.push({ kind: 'note', key: 'n-inv', text: `${prettyE164(lookup.number)} isn’t on PingUp` });
+    if (term && !out.some((r) => r.kind === 'person') && !lookup) out.push({ kind: 'note', key: 'n-none', text: `No results for “${term}”` });
+    return out;
+    // nameOf only reads current values
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [term, adding, picked.length, state.callLogs, state.chats, state.blocked, book, people, lookup, savedName]);
+
+  const go = (media: 'voice' | 'video') => {
+    if (!picked.length) return;
+    // offline-first: the screen opened fine; only the call itself needs the internet — stay here if not
+    if (!requireOnline()) return;
+    if (adding) {
+      void groupCall.add(picked).then((ok) => { if (ok) router.back(); });
+      return;
+    }
+    router.back();
+    startGroupCall(picked, media);
+  };
+
+  return (
+    <Screen>
+      {/* search: ← · input · keypad ⇄ keyboard (× clears) */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginHorizontal: 12, marginTop: 8, paddingLeft: 4, paddingRight: 4, height: 54, borderRadius: radii.pill, backgroundColor: colors.raised }}>
+        <IconButton icon={ArrowLeft} label="Back" onPress={() => router.back()} />
+        <TextInput
+          ref={input}
+          value={q}
+          onChangeText={setQ}
+          autoFocus={!adding}
+          keyboardType={dialpad ? 'phone-pad' : 'default'}
+          autoCorrect={false}
+          autoCapitalize="none"
+          maxLength={LIMITS.search.max}
+          placeholder="Name, number, @username"
+          placeholderTextColor={colors.textTertiary}
+          selectionColor={colors.accentText}
+          style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 16, paddingVertical: 0, paddingHorizontal: 4 }}
+          accessibilityLabel="Search people to call"
+          returnKeyType="search"
+        />
+        {q ? <IconButton icon={X} label="Clear" onPress={() => setQ('')} /> : null}
+        <IconButton icon={dialpad ? KeyboardIcon : Grid3x3} label={dialpad ? 'Use keyboard' : 'Use number keypad'} onPress={() => setPad(!dialpad)} />
+      </View>
+
+      {/* 0 picked: the limit · 1+ picked: chips + round video / voice buttons */}
+      <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border, minHeight: 46, justifyContent: 'center' }}>
+        {picked.length ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingRight: 12 }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, gap: 14 }}>
+              {picked.map((id) => (
+                <Pressable key={id} onPress={() => toggle(id)} accessibilityRole="button" accessibilityLabel={`Remove ${firstOf(id)}`} style={{ alignItems: 'center', width: 60 }}>
+                  <View>
+                    <Avatar id={id} size={52} />
+                    <View style={{ position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.borderStrong, borderWidth: 2, borderColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
+                      <X size={11} color={colors.text} strokeWidth={3} />
+                    </View>
+                  </View>
+                  <AppText variant="caption" numberOfLines={1} color={colors.textSecondary} style={{ marginTop: 4 }}>{firstOf(id)}</AppText>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <View style={{ flexDirection: 'row', gap: 12, paddingLeft: 8 }}>
+              {adding ? (
+                <RoundCall icon={UserPlus} label="Add to call" onPress={() => go('voice')} />
+              ) : (
+                <>
+                  <RoundCall icon={Video} label="Video call" onPress={() => go('video')} />
+                  <RoundCall icon={Phone} label="Voice call" onPress={() => go('voice')} />
+                </>
+              )}
+            </View>
+          </View>
+        ) : (
+          <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', paddingVertical: 12 }}>
+            {max ? `Add up to ${max} ${max === 1 ? 'person' : 'people'}` : 'This call is full'}
+          </AppText>
+        )}
+      </View>
+
+      <FlatList
+        data={rows}
+        keyExtractor={(r) => r.key}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+        renderItem={({ item }) => {
+          if (item.kind === 'label') return <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 6, fontFamily: fonts.medium }}>{item.text}</AppText>;
+          if (item.kind === 'note') return <AppText color={colors.textSecondary} style={{ paddingHorizontal: 16, paddingVertical: 16 }}>{item.text}</AppText>;
+          if (item.kind === 'action') {
+            const Icon = item.icon;
+            const T = item.trailing;
+            return (
+              <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 8 }}>
+                <Pressable onPress={item.onPress ?? (() => setPad(true))} accessibilityRole="button" accessibilityLabel={item.label} style={({ pressed }) => ({ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: pressed ? colors.raised : 'transparent' })}>
+                  <View style={{ width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon size={21} color={colors.white} />
+                  </View>
+                  <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }}>{item.label}</AppText>
+                </Pressable>
+                {T ? <IconButton icon={T.icon} label={T.label} onPress={T.onPress} /> : null}
+              </View>
+            );
+          }
+          const p = getPerson(item.id);
+          const on = picked.includes(item.id);
+          const already = inCall.has(item.id);
+          const sub = already ? 'Already in this call' : item.sub ?? p.about;
+          return (
+            <Pressable
+              onPress={() => toggle(item.id)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: on, disabled: already }}
+              accessibilityLabel={item.name}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, paddingVertical: 9, opacity: already ? 0.5 : 1, backgroundColor: pressed ? colors.raised : 'transparent' })}
+            >
+              <Avatar id={item.id} size={AVATAR} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} numberOfLines={1}>{item.name}</AppText>
+                {sub ? <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{sub}</AppText> : null}
+              </View>
+              <View style={{ width: 24, height: 24, borderRadius: 12, borderWidth: on ? 0 : 2, borderColor: colors.textSecondary, backgroundColor: on ? colors.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+                {on ? <Check size={15} color={colors.white} strokeWidth={3} /> : null}
+              </View>
+            </Pressable>
+          );
+        }}
+      />
+    </Screen>
+  );
+}

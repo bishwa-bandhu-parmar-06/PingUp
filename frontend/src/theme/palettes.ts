@@ -1,0 +1,142 @@
+/**
+ * App theme palettes: a dark and a light base, recoloured by the chosen accent. Pure (no React Native),
+ * so it is unit-tested. `colors` (theme/colors.ts) is filled from `resolvePalette()`.
+ */
+
+export type ThemeMode = 'dark' | 'light';
+export type ThemePref = 'dark' | 'light' | 'system';
+
+export interface Palette {
+  bg: string; surface: string; raised: string; border: string; borderStrong: string;
+  accent: string; accentHover: string; accentText: string; accentTint: string;
+  bubbleSent: string; bubbleRecv: string;
+  text: string; textSecondary: string; textTertiary: string;
+  online: string; success: string; selection: string; danger: string; endCall: string;
+  tickPending: string; tickSent: string; tickDelivered: string;
+  white: string; black: string; scrim: string;
+}
+
+/* ---------------- colour maths ---------------- */
+const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+export function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h.slice(0, 6);
+  const n = parseInt(full, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+export const rgbToHex = (r: number, g: number, b: number) => `#${[r, g, b].map((v) => clamp(v).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+/** a → b by t (0 = a, 1 = b) */
+export function mix(a: string, b: string, t: number): string {
+  const [r1, g1, b1] = hexToRgb(a);
+  const [r2, g2, b2] = hexToRgb(b);
+  return rgbToHex(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t);
+}
+export const rgba = (hex: string, alpha: number) => {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r},${g},${b},${alpha})`;
+};
+/** WCAG relative luminance */
+export function luminance(hex: string): number {
+  const c = hexToRgb(hex).map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+export function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+/** Lighten (towards white) or darken until it reaches `min` contrast on `bg`. */
+export function readableOn(color: string, bg: string, min = 4.5): string {
+  const toward = luminance(bg) < 0.4 ? '#FFFFFF' : '#000000';
+  let c = color;
+  for (let t = 0; t <= 1.0001 && contrast(c, bg) < min; t += 0.05) c = mix(color, toward, t);
+  return c;
+}
+/** Black or white text, whichever reads better on `bg`. */
+export const inkOn = (bg: string) => (contrast('#FFFFFF', bg) >= contrast('#111114', bg) ? '#FFFFFF' : '#111114');
+
+/* ---------------- accents ---------------- */
+export interface Accent { id: string; label: string; hex: string }
+export const ACCENTS: readonly Accent[] = [
+  { id: 'maroon', label: 'PingUp Maroon', hex: '#8B1E3F' },
+  { id: 'rose', label: 'Rose', hex: '#D6336C' },
+  { id: 'coral', label: 'Coral', hex: '#E8590C' },
+  { id: 'amber', label: 'Amber', hex: '#D97706' },
+  { id: 'emerald', label: 'Emerald', hex: '#059669' },
+  { id: 'teal', label: 'Teal', hex: '#0D9488' },
+  { id: 'ocean', label: 'Ocean', hex: '#0284C7' },
+  { id: 'indigo', label: 'Indigo', hex: '#4F46E5' },
+  { id: 'violet', label: 'Violet', hex: '#7C3AED' },
+  { id: 'grape', label: 'Grape', hex: '#9333EA' },
+  { id: 'slate', label: 'Slate', hex: '#475569' },
+  { id: 'graphite', label: 'Graphite', hex: '#3F3F46' },
+];
+export const DEFAULT_ACCENT = 'maroon';
+export const accentById = (id: string) => ACCENTS.find((a) => a.id === id) ?? ACCENTS[0];
+
+/* ---------------- bases ---------------- */
+const DARK_BASE = {
+  bg: '#0F0F12', surface: '#18181D', raised: '#1F1F25', border: '#26262E', borderStrong: '#3A3A44',
+  bubbleRecv: '#24242B',
+  text: '#F2F2F5', textSecondary: '#9A9AA5', textTertiary: '#84848F',
+  tickPending: '#9A9AA5', tickSent: '#A3A3AD', tickDelivered: '#E2E2E8',
+  danger: '#F5536E', scrim: 'rgba(0,0,0,0.65)',
+};
+const LIGHT_BASE = {
+  bg: '#F7F5F6', surface: '#FFFFFF', raised: '#FFFFFF', border: '#E6E1E3', borderStrong: '#CFC8CB',
+  bubbleRecv: '#FFFFFF',
+  text: '#16161A', textSecondary: '#5E5E69', textTertiary: '#6B6B76',
+  tickPending: '#7A7A85', tickSent: '#6B6B76', tickDelivered: '#5E5E69',
+  danger: '#C8102E', scrim: 'rgba(0,0,0,0.45)',
+};
+const SHARED = {
+  online: '#22C55E', success: '#34D399', selection: 'rgba(0,168,132,0.22)', endCall: '#E5484D',
+  white: '#FFFFFF', black: '#000000',
+};
+
+export function resolvePalette(mode: ThemeMode, accentId: string): Palette {
+  const a = accentById(accentId).hex;
+  if (mode === 'dark') {
+    // PingUp's original maroon tokens are kept exactly for the default accent
+    const maroon = accentId === 'maroon';
+    return {
+      ...DARK_BASE, ...SHARED,
+      accent: a,
+      accentHover: maroon ? '#A6264C' : mix(a, '#FFFFFF', 0.12),
+      accentText: maroon ? '#E0577F' : readableOn(mix(a, '#FFFFFF', 0.25), DARK_BASE.bg, 5),
+      accentTint: rgba(a, 0.28),
+      bubbleSent: maroon ? '#5C162B' : mix(a, '#000000', 0.42),
+    };
+  }
+  return {
+    ...LIGHT_BASE, ...SHARED,
+    accent: a,
+    accentHover: mix(a, '#000000', 0.12),
+    accentText: readableOn(a, LIGHT_BASE.bg, 4.8),
+    accentTint: rgba(a, 0.14),
+    // a pale tint of the accent (dark text on it), like a light-mode messenger
+    bubbleSent: mix(a, '#FFFFFF', 0.84),
+    tickSent: '#6B6B76',
+  };
+}
+
+/** "System" follows the phone (unknown → dark, PingUp's home look). */
+export const resolveMode = (pref: ThemePref, system: string | null | undefined): ThemeMode =>
+  pref === 'system' ? (system === 'light' ? 'light' : 'dark') : pref;
+
+export interface AppThemeSetting { mode: ThemePref; accent: string }
+export const DEFAULT_APP_THEME: AppThemeSetting = { mode: 'dark', accent: DEFAULT_ACCENT };
+
+export function parseAppTheme(raw: string | null | undefined): AppThemeSetting {
+  try {
+    const v = raw ? (JSON.parse(raw) as Partial<AppThemeSetting>) : null;
+    const mode = v && (v.mode === 'dark' || v.mode === 'light' || v.mode === 'system') ? v.mode : DEFAULT_APP_THEME.mode;
+    const accent = v && typeof v.accent === 'string' && ACCENTS.some((x) => x.id === v.accent) ? v.accent : DEFAULT_ACCENT;
+    return { mode, accent };
+  } catch {
+    return DEFAULT_APP_THEME;
+  }
+}
+export const themeLabel = (pref: ThemePref) => (pref === 'dark' ? 'Dark' : pref === 'light' ? 'Light' : 'System default');

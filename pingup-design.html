@@ -1,0 +1,1285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PingUp — Design System & Screens</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: { extend: {
+    colors: {
+      bg:'#0F0F12', surface:'#18181D', raised:'#1F1F25',
+      accent:{ DEFAULT:'#8B1E3F', hover:'#A6264C', soft:'#E0577F' },
+      sent:'#5C162B', recv:'#24242B', ink:'#F2F2F5', mute:'#9A9AA5', line:'#26262E'
+    },
+    fontFamily:{ display:['Montserrat','sans-serif'], sans:['Inter','sans-serif'] }
+  } }
+}
+</script>
+<style>
+:root{
+  --bg:#0F0F12; --surface:#18181D; --raised:#1F1F25;
+  --accent:#8B1E3F; --accent-hover:#A6264C; --accent-soft:#E0577F;
+  --sent:#5C162B; --recv:#24242B; --ink:#F2F2F5; --mute:#9A9AA5; --line:#26262E;
+  --tick-sent:#8E8E98; --tick-delivered:#E2E2E8; --read:#38BDF8;
+  --online:#22C55E; --danger:#F43F5E; --success:#34D399;
+}
+html,body{height:100%}
+body{background:#09090B;color:var(--ink);font-family:Inter,sans-serif;-webkit-font-smoothing:antialiased}
+button{cursor:pointer}
+input,textarea{color:var(--ink)}
+.no-sb::-webkit-scrollbar,.scroll::-webkit-scrollbar{display:none}
+.no-sb,.scroll{scrollbar-width:none}
+#main::-webkit-scrollbar{width:10px;height:10px}#main::-webkit-scrollbar-thumb{background:#26262E;border-radius:10px}
+
+/* ---------- Phone frame ---------- */
+.phone{width:390px;height:844px;border-radius:46px;background:var(--bg);overflow:hidden;position:relative;flex-shrink:0;
+  box-shadow:0 0 0 9px #17171c,0 0 0 10px #2c2c35,0 40px 90px -20px rgba(0,0,0,.8);transition:box-shadow .3s}
+.phone.flash{box-shadow:0 0 0 9px #17171c,0 0 0 12px var(--accent-soft),0 40px 90px -20px rgba(139,30,63,.6)}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);overflow:hidden}
+.scroll{flex:1;min-height:0;overflow-y:auto}
+.gesture{position:absolute;left:50%;bottom:7px;transform:translateX(-50%);width:120px;height:4px;border-radius:4px;background:rgba(242,242,245,.45);pointer-events:none;z-index:60}
+
+/* ---------- Primitives ---------- */
+.icon-btn{width:40px;height:40px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .15s}
+.icon-btn:hover{background:rgba(255,255,255,.06)}
+.btn-primary{width:100%;height:52px;border-radius:14px;background:var(--accent);color:#fff;font-weight:600;font-size:15.5px;transition:background .15s,transform .1s;display:flex;align-items:center;justify-content:center;gap:8px}
+.btn-primary:hover{background:var(--accent-hover)}.btn-primary:active{transform:scale(.98)}
+.btn-secondary{width:100%;height:52px;border-radius:14px;background:var(--surface);border:1px solid var(--line);color:var(--ink);font-weight:600;font-size:15px;display:flex;align-items:center;justify-content:center;gap:8px}
+.btn-secondary:hover{background:var(--raised)}
+.field{display:flex;align-items:center;gap:12px;height:52px;padding:0 16px;border-radius:14px;background:var(--surface);border:1px solid var(--line);transition:border-color .15s,box-shadow .15s}
+.field.focus,.field:focus-within{border-color:var(--accent-soft);box-shadow:0 0 0 3px rgba(224,87,127,.18)}
+.badge{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--accent);color:#fff;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;line-height:1}
+.badge.muted{background:#3A3A44;color:#D4D4DA}
+.label{display:flex;align-items:center;gap:6px;padding:10px 20px 4px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.chip-f{height:32px;padding:0 14px;border-radius:999px;background:var(--surface);border:1px solid var(--line);font-size:13px;font-weight:500;color:var(--mute);white-space:nowrap;flex-shrink:0;transition:all .15s}
+.chip-f.on{background:rgba(139,30,63,.28);border-color:rgba(224,87,127,.45);color:var(--ink)}
+.tg{width:46px;height:28px;border-radius:999px;background:#3A3A44;position:relative;flex-shrink:0;transition:background .2s}
+.tg span{position:absolute;top:4px;left:4px;width:20px;height:20px;border-radius:50%;background:#F2F2F5;transition:transform .2s cubic-bezier(.3,.7,.4,1.2)}
+.tg.on{background:var(--accent)}.tg.on span{transform:translateX(18px)}
+.chk{width:20px;height:20px;border-radius:6px;border:2px solid #4A4A55;display:inline-flex;align-items:center;justify-content:center;color:#fff}
+.chk.on{background:var(--accent);border-color:var(--accent)}
+.rdo{width:22px;height:22px;border-radius:50%;border:2px solid #5A5A66;display:grid;place-items:center;flex-shrink:0}
+.radio-opt.on .rdo{border-color:var(--accent-soft)}
+.radio-opt.on .rdo::after{content:'';width:11px;height:11px;border-radius:50%;background:var(--accent-soft)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.card > .row + .row{border-top:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:14px;padding:13px 16px;cursor:pointer;transition:background .15s}
+.row:hover{background:rgba(255,255,255,.03)}
+.fab{width:58px;height:58px;border-radius:18px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 12px 28px -6px rgba(139,30,63,.7);transition:background .15s,transform .15s}
+.fab:hover{background:var(--accent-hover);transform:translateY(-1px)}
+
+/* ---------- Chat ---------- */
+.wall{background-color:var(--bg);background-image:radial-gradient(rgba(255,255,255,.04) 1px,transparent 1.2px);background-size:18px 18px}
+.bubble{max-width:80%;padding:7px 10px 7px 11px;border-radius:16px;font-size:14.5px;line-height:1.4;word-wrap:break-word;user-select:none}
+.bubble.recv{background:var(--recv)}.bubble.sent{background:var(--sent)}
+.bubble.recv.tail{border-top-left-radius:6px}.bubble.sent.tail{border-top-right-radius:6px}
+.meta{float:right;margin:7px 0 -5px 12px;font-size:11px;color:rgba(242,242,245,.55);display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+.react-pill{position:absolute;bottom:-14px;display:inline-flex;align-items:center;gap:2px;padding:2px 7px;border-radius:999px;background:var(--raised);border:1px solid var(--line);font-size:12.5px;line-height:18px;box-shadow:0 0 0 2px var(--bg)}
+.divider-chip{padding:4px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--line);font-size:12px;color:var(--mute);font-weight:500}
+.quote{border-left:3px solid var(--accent-soft);background:rgba(0,0,0,.22);border-radius:10px;padding:6px 8px 6px 9px;margin-bottom:5px;display:flex;gap:8px;align-items:center}
+.mention{color:var(--accent-soft);font-weight:600;background:rgba(224,87,127,.13);padding:0 4px;border-radius:6px}
+.wave i{display:block;width:3px;border-radius:3px;background:rgba(242,242,245,.32);transition:background .1s}
+.wave i.on{background:var(--accent-soft)}
+.pop{animation:pop .25s cubic-bezier(.2,.8,.3,1.2)}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}
+.dots::after{content:'';animation:dots 1.4s steps(4) infinite}
+@keyframes dots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
+.member .mchk{width:24px;height:24px;border-radius:50%;border:2px solid #4A4A55;display:flex;align-items:center;justify-content:center;color:#fff;transition:all .15s}
+.member .mchk svg{opacity:0;transform:scale(.5);transition:all .15s}
+.member.sel .mchk{background:var(--accent);border-color:var(--accent)}
+.member.sel .mchk svg{opacity:1;transform:none}
+.pchk{width:20px;height:20px;border-radius:50%;border:2px solid #6A6A76;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.popt.on .pchk{background:var(--accent-soft);border-color:var(--accent-soft)}
+.popt .pchk svg{opacity:0}.popt.on .pchk svg{opacity:1}
+
+/* ---------- Status / calls ---------- */
+.seg{flex:1;height:3px;border-radius:3px;background:rgba(255,255,255,.35);overflow:hidden}
+.seg i{display:block;height:100%;background:#fff;width:0}
+.seg.done i{width:100%}
+.seg.active i{animation:seg 5s linear infinite}
+@keyframes seg{from{width:0}to{width:100%}}
+.pulse-ring{position:absolute;inset:0;border-radius:50%;border:2px solid rgba(224,87,127,.5);animation:pring 2.4s ease-out infinite}
+.pulse-ring.d2{animation-delay:1.2s}
+@keyframes pring{from{transform:scale(1);opacity:.9}to{transform:scale(1.7);opacity:0}}
+.ctl{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;color:var(--mute)}
+.ctl > span:first-child{width:58px;height:58px;border-radius:50%;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center;color:var(--ink);transition:all .15s}
+.ctl.on > span:first-child{background:var(--ink);color:#111}
+.vctl{width:52px;height:52px;border-radius:50%;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;color:#fff;transition:all .15s}
+.vctl.on{background:#fff;color:#111}
+.end-call{background:#E5484D!important;color:#fff!important}
+.end-call:hover{background:#F2555A!important}
+.glass{background:rgba(15,15,18,.55);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.speaking{box-shadow:inset 0 0 0 2.5px var(--accent-soft)}
+.eq{display:flex;align-items:flex-end;gap:2px;height:12px}
+.eq i{width:3px;background:var(--accent-soft);border-radius:2px;animation:eq .8s ease-in-out infinite}
+.eq i:nth-child(2){animation-delay:.2s}.eq i:nth-child(3){animation-delay:.4s}
+@keyframes eq{0%,100%{height:3px}50%{height:12px}}
+.pin-dot{width:14px;height:14px;border-radius:50%;border:2px solid #5A5A66;transition:all .15s}
+.pin-dot.f{background:var(--ink);border-color:var(--ink)}
+.pin-dot.ok{background:var(--success);border-color:var(--success)}
+.pin-key{height:64px;border-radius:999px;font-family:Montserrat;font-size:26px;font-weight:600;display:flex;align-items:center;justify-content:center;transition:background .12s}
+.pin-key:hover{background:rgba(255,255,255,.06)}.pin-key:active{background:rgba(255,255,255,.12)}
+.loader i{width:7px;height:7px;border-radius:50%;background:var(--accent-soft);animation:ld 1.2s infinite ease-in-out}
+.loader i:nth-child(2){animation-delay:.15s}.loader i:nth-child(3){animation-delay:.3s}
+@keyframes ld{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}
+.swatch{width:44px;height:44px;border-radius:14px;border:2px solid transparent;transition:all .15s;flex-shrink:0}
+.swatch.on{border-color:var(--accent-soft);box-shadow:0 0 0 3px rgba(224,87,127,.2)}
+
+/* ---------- Shell ---------- */
+.nav-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:7px 10px;border-radius:10px;font-size:13px;color:#B4B4BE;transition:all .12s}
+.nav-item:hover{background:rgba(255,255,255,.04);color:var(--ink)}
+.nav-item.on{background:rgba(139,30,63,.25);color:var(--ink)}
+.nav-item .n{font-size:11px;color:#5E5E68;font-variant-numeric:tabular-nums;width:18px}
+.seg-ctl button{padding:6px 12px;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--mute)}
+.seg-ctl button.on{background:var(--accent);color:#fff}
+.ds-card{background:#121216;border:1px solid var(--line);border-radius:20px;overflow:hidden}
+.ds-card-h{padding:14px 20px;border-bottom:1px solid var(--line);font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);display:flex;justify-content:space-between}
+kbd{font-family:Inter;font-size:11px;padding:1px 6px;border-radius:5px;border:1px solid #33333C;background:#17171C;color:#C8C8D0}
+</style>
+</head>
+<body>
+<div class="flex h-screen overflow-hidden">
+  <aside class="w-[272px] shrink-0 bg-[#0C0C0F] border-r border-line flex flex-col">
+    <div class="px-5 pt-5 pb-4 flex items-center gap-3 border-b border-line">
+      <div id="sideLogo"></div>
+      <div>
+        <div class="font-display font-extrabold text-[19px] leading-none">Ping<span class="text-accent-soft">Up</span></div>
+        <div class="text-[11px] text-mute mt-1">UI/UX Kit · 24 screens</div>
+      </div>
+    </div>
+    <div class="px-4 py-3 space-y-3 border-b border-line">
+      <div class="seg-ctl flex bg-surface border border-line rounded-[10px] p-1" id="modeCtl">
+        <button data-mode="proto" class="flex-1">Prototype</button>
+        <button data-mode="canvas" class="flex-1">Canvas</button>
+      </div>
+      <div class="flex items-center justify-between text-[12px] text-mute">
+        <span>Read tick colour</span>
+        <div class="seg-ctl flex bg-surface border border-line rounded-[10px] p-0.5" id="tickCtl">
+          <button data-read="#38BDF8" class="on !py-1 !px-2.5">Cyan</button>
+          <button data-read="#F43F5E" class="!py-1 !px-2.5">Rose</button>
+        </div>
+      </div>
+    </div>
+    <nav id="sideNav" class="flex-1 overflow-y-auto no-sb px-3 py-3"></nav>
+    <div class="px-5 py-3 border-t border-line text-[11px] text-mute leading-relaxed">
+      <kbd>←</kbd> <kbd>→</kbd> step through screens · long-press a bubble · type &amp; send in chat
+    </div>
+  </aside>
+  <main id="main" class="flex-1 overflow-auto"></main>
+</div>
+
+<script>
+/* =====================================================================
+   ICONS (Lucide-style, 24px grid, 2px stroke)
+   ===================================================================== */
+const ICONS = {
+  arrowLeft:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  phone:'<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  video:'<path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+  videoOff:'<path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06A.5.5 0 0 1 22 7.87v8.2"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/>',
+  more:'<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
+  smile:'<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
+  paperclip:'<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  mic:'<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+  micOff:'<path d="m2 2 20 20"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/>',
+  send:'<path d="M14.54 21.69a.5.5 0 0 0 .94-.03l6.5-19a.5.5 0 0 0-.64-.64l-19 6.5a.5.5 0 0 0-.03.94l7.93 3.18a2 2 0 0 1 1.11 1.11z"/><path d="m21.85 2.15-10.94 10.94"/>',
+  camera:'<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  image:'<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
+  file:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
+  mapPin:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+  user:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  contact:'<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7 21v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2"/>',
+  users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  userPlus:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>',
+  chart:'<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  reply:'<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
+  forward:'<polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/>',
+  pencil:'<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+  copy:'<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  star:'<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  trash:'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2"/>',
+  message:'<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  messagePlus:'<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h8"/><path d="M12 8v8"/>',
+  updates:'<circle cx="12" cy="12" r="9.5" stroke-dasharray="3.2 2.6"/><circle cx="12" cy="12" r="4.5"/>',
+  settings:'<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',
+  pin:'<path d="M12 17v5"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>',
+  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  bellOff:'<path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>',
+  check:'<path d="M20 6 9 17l-5-5"/>',
+  checks:'<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
+  clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  lock:'<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  fingerprint:'<path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .13-5.35 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/>',
+  eye:'<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff:'<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/>',
+  volume:'<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+  bluetooth:'<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
+  switchCam:'<path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/>',
+  share:'<path d="m9 10 3-3 3 3"/><path d="M12 13V7"/><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M12 17v4"/><path d="M8 21h8"/>',
+  link:'<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  qr:'<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>',
+  arrowDownLeft:'<path d="M17 7 7 17"/><path d="M17 17H7V7"/>',
+  arrowUpRight:'<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
+  chevronRight:'<path d="m9 18 6-6-6-6"/>',
+  chevronDown:'<path d="m6 9 6 6 6-6"/>',
+  chevronUp:'<path d="m18 15-6-6-6 6"/>',
+  shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  timer:'<path d="M10 2h4"/><path d="m12 14 3-3"/><circle cx="12" cy="14" r="8"/>',
+  palette:'<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z"/>',
+  key:'<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+  help:'<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  database:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+  x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  play:'<polygon points="6 3 20 12 6 21 6 3" fill="currentColor"/>',
+  pause:'<rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/>',
+  mail:'<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  at:'<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
+  moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  archive:'<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+  backspace:'<path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z"/><path d="m18 9-6 6"/><path d="m12 9 6 6"/>',
+  type:'<polyline points="4 7 4 4 20 4 20 7"/><path d="M9 20h6"/><path d="M12 4v16"/>',
+  wifiOff:'<path d="M12 20h.01"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2-1.52"/><path d="M2 8.82a15 15 0 0 1 4.18-2.64"/><path d="M22 8.82a15 15 0 0 0-11.29-3.76"/><path d="m2 2 20 20"/>',
+  heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+  logOut:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><path d="M21 12H9"/>',
+  flag:'<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/>',
+  layout:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/>',
+  sparkles:'<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
+  layers:'<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+};
+const ic = (n, c='w-5 h-5', sw=2) =>
+  `<svg class="${c} shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]||''}</svg>`;
+
+/* =====================================================================
+   DATA — people (gradient avatars so the file works offline)
+   ===================================================================== */
+const P = {
+  me:{n:'Aditya Verma',g:['#A6264C','#3B0A1A']},
+  priya:{n:'Priya Iyer',g:['#DB2777','#4C0519']},
+  rohan:{n:'Rohan Mehta',g:['#0891B2','#083344']},
+  ananya:{n:'Ananya Reddy',g:['#7C3AED','#2E1065']},
+  kabir:{n:'Kabir Singh',g:['#D97706','#451A03']},
+  sneha:{n:'Sneha Patil',g:['#059669','#022C22']},
+  vikram:{n:'Vikram Nair',g:['#2563EB','#172554']},
+  ishita:{n:'Ishita Banerjee',g:['#C026D3','#4A044E']},
+  arjun:{n:'Arjun Kapoor',g:['#64748B','#0F172A']},
+  meera:{n:'Meera Joshi',g:['#E11D48','#500724']},
+  dev:{n:'Dev Malhotra',g:['#0D9488','#042F2E']},
+  tanvi:{n:'Tanvi Desai',g:['#EA580C','#431407']},
+  mom:{n:'Mom',g:['#BE123C','#4C0519'],init:'M'},
+  goa:{n:'Goa Trip 2027 🌴',g:['#F59E0B','#7C2D12'],emoji:'🏝️'},
+  core:{n:'PingUp Core Team',g:['#8B1E3F','#1F1F25'],emoji:'🚀'},
+};
+const initials = n => n.split(' ').filter(w=>/^[A-Za-z]/.test(w)).slice(0,2).map(w=>w[0]).join('');
+const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = s => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+
+/* Avatar: size, online dot, status ring (new|seen) with N segments */
+function av(k, s=48, o={}){
+  const p = P[k], fs = Math.round(s*.36), bgc = o.bg || 'var(--bg)';
+  let ring = '';
+  if (o.ring){
+    const seg = o.seg||1, col = o.ring==='seen' ? '#4A4A55' : '#E0577F';
+    const bg = seg>1
+      ? `repeating-conic-gradient(${col} 0 ${360/seg-7}deg, transparent ${360/seg-7}deg ${360/seg}deg)`
+      : (o.ring==='seen' ? col : 'conic-gradient(#F43F5E,#8B1E3F,#E0577F,#F43F5E)');
+    ring = `<div class="absolute -inset-[5px] rounded-full" style="background:${bg}"></div><div class="absolute -inset-[2.5px] rounded-full" style="background:${bgc}"></div>`;
+  }
+  const dot = Math.max(10, Math.round(s*.25));
+  return `<div class="relative shrink-0" style="width:${s}px;height:${s}px">${ring}
+    <div class="relative w-full h-full rounded-full flex items-center justify-center font-semibold text-white select-none" style="background:linear-gradient(140deg,${p.g[0]},${p.g[1]});font-size:${p.emoji?Math.round(fs*1.25):fs}px">${p.emoji||p.init||initials(p.n)}</div>
+    ${o.online?`<span class="absolute rounded-full" style="right:${s>60?3:0}px;bottom:${s>60?3:0}px;width:${dot}px;height:${dot}px;background:var(--online);box-shadow:0 0 0 2.5px ${bgc}"></span>`:''}
+  </div>`;
+}
+
+/* Message status: pending (offline queue) | sent | delivered | read */
+function tick(s){
+  return {
+    pending:`<span title="Pending — queued offline" style="color:var(--mute)">${ic('clock','w-[13px] h-[13px]',2.4)}</span>`,
+    sent:`<span title="Sent" style="color:var(--tick-sent)">${ic('check','w-4 h-4',2.4)}</span>`,
+    delivered:`<span title="Delivered" style="color:var(--tick-delivered)">${ic('checks','w-4 h-4',2.4)}</span>`,
+    read:`<span title="Read" style="color:var(--read)">${ic('checks','w-4 h-4',2.4)}</span>`,
+  }[s] || '';
+}
+
+const logo = (s=56) => `<div class="rounded-[30%] flex items-center justify-center shrink-0" style="width:${s}px;height:${s}px;background:linear-gradient(145deg,#B12A55,#5C162B);box-shadow:0 ${s/5}px ${s/1.6}px -${s/6}px rgba(139,30,63,.75), inset 0 1px 0 rgba(255,255,255,.18)">
+  <svg viewBox="0 0 24 24" style="width:${s*.56}px;height:${s*.56}px" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="m8.5 13.6 3.5-3.5 3.5 3.5"/></svg></div>`;
+
+/* =====================================================================
+   SHARED UI PIECES
+   ===================================================================== */
+const SB = (o={}) => `<div class="h-9 px-6 flex items-center justify-between text-[13px] font-semibold shrink-0 z-30 ${o.abs?'absolute top-0 inset-x-0 text-white':'relative'}" style="${o.bg?`background:${o.bg}`:''}">
+  <span>9:41</span><span class="absolute left-1/2 top-[11px] -translate-x-1/2 w-[11px] h-[11px] rounded-full bg-black ring-1 ring-white/10"></span>
+  <span class="flex items-center gap-1.5">
+    <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="4.3" y="5.5" width="3" height="6.5" rx="1"/><rect x="8.6" y="3" width="3" height="9" rx="1"/><rect x="12.9" y="0" width="3" height="12" rx="1"/></svg>
+    <svg width="15" height="12" viewBox="0 0 24 18" fill="currentColor"><path d="M12 18l-3.6-4.3a5.6 5.6 0 0 1 7.2 0z"/><path d="M5.2 9.9a10.6 10.6 0 0 1 13.6 0l-1.9 2.3a7.6 7.6 0 0 0-9.8 0z" opacity=".9"/><path d="M1.6 5.6a16.3 16.3 0 0 1 20.8 0l-1.9 2.3a13.3 13.3 0 0 0-17 0z" opacity=".9"/></svg>
+    <span class="relative w-[24px] h-[12px] rounded-[3.5px] border border-current/60 p-[1.5px]" style="border-color:currentColor;opacity:.95"><span class="block h-full w-[76%] rounded-[1.5px] bg-current"></span></span>
+  </span></div>`;
+
+const appBar = (title, o={}) => `<div class="h-16 px-1.5 flex items-center gap-1 shrink-0 ${o.flat?'':'bg-surface border-b border-line'}">
+  ${o.back?`<button data-go="${o.back}" class="icon-btn" aria-label="Back">${ic('arrowLeft')}</button>`:'<span class="w-3"></span>'}
+  <div class="flex-1 min-w-0 px-1"><div class="font-display font-semibold text-[19px] truncate leading-tight">${title}</div>${o.sub?`<div class="text-[12.5px] text-mute mt-0.5 ${o.subCls||''}">${o.sub}</div>`:''}</div>
+  ${o.right||''}</div>`;
+
+const tg = on => `<button class="tg ${on?'on':''}" role="switch" aria-checked="${on}"><span></span></button>`;
+
+const NAV = [['chats','Chats','message'],['updates','Updates','updates'],['calls','Calls','phone'],['settings','Settings','settings']];
+const bottomNav = a => `<nav class="shrink-0 bg-surface border-t border-line pt-2.5 pb-7 grid grid-cols-4 relative z-10">${NAV.map(([id,l,i])=>`
+  <button data-go="${id}" class="flex flex-col items-center gap-1">
+    <span class="relative h-8 w-16 rounded-full flex items-center justify-center transition ${a===id?'bg-accent text-white':'text-mute'}">${ic(i,'w-[22px] h-[22px]')}
+      ${id==='chats'?`<span class="badge absolute -top-1.5 right-1.5 !h-[18px] !min-w-[18px] !text-[10px]" style="box-shadow:0 0 0 2px var(--surface);${a==='chats'?'background:#F2F2F5;color:#8B1E3F':''}">4</span>`:''}
+      ${id==='updates'?'<span class="absolute top-0.5 right-4 w-2 h-2 rounded-full bg-accent-soft" style="box-shadow:0 0 0 2px var(--surface)"></span>':''}
+    </span>
+    <span class="text-[11.5px] ${a===id?'text-ink font-semibold':'text-mute font-medium'}">${l}</span>
+  </button>`).join('')}</nav>`;
+
+const chatItem = ({k,last,time,unread=0,muted=false,t=null,online=false,typing=false,pinned=false,go='chat'}) => `
+  <button data-go="${go}" class="w-full flex items-center gap-3.5 px-4 py-2.5 text-left hover:bg-white/[.03] transition">
+    ${av(k,52,{online})}
+    <div class="flex-1 min-w-0">
+      <div class="flex items-baseline justify-between gap-2">
+        <span class="font-semibold text-[15.5px] truncate">${P[k].n}</span>
+        <span class="text-[12px] shrink-0 ${unread&&!muted?'text-accent-soft font-semibold':'text-mute'}">${time}</span>
+      </div>
+      <div class="flex items-center justify-between gap-2 mt-0.5">
+        <span class="flex items-center gap-1 min-w-0 text-[13.5px] text-mute ${typing?'italic':''}">${t?tick(t):''}<span class="truncate flex items-center gap-1">${last}</span></span>
+        <span class="flex items-center gap-1.5 shrink-0 text-mute">${muted?ic('bellOff','w-[15px] h-[15px]'):''}${pinned&&!unread?ic('pin','w-[15px] h-[15px]'):''}${unread?`<span class="badge ${muted?'muted':''}">${unread}</span>`:''}</span>
+      </div>
+    </div>
+  </button>`;
+
+/* bubbles */
+function bubble(side, body, time, t, o={}){
+  const s = side==='s';
+  return `<div class="flex ${s?'justify-end':'justify-start'} ${o.tail?'mt-2':''} ${o.react?'mb-4':''}">
+    <div class="bubble ${s?'sent':'recv'} ${o.tail?'tail':''} lp relative ${o.cls||''}" style="${o.style||''}">
+      ${o.name?`<div class="text-[12.5px] font-semibold mb-0.5" style="color:${o.nc}">${o.name}</div>`:''}
+      ${body}<span class="meta">${o.star?ic('star','w-3 h-3 fill-current'):''}${o.edited?'Edited · ':''}${time}${s?`<span class="tk">${tick(t)}</span>`:''}</span>
+      ${o.react?`<span class="react-pill ${s?'right-2':'left-2'}">${o.react}</span>`:''}
+    </div></div>`;
+}
+const bR = (b,time,o) => bubble('r',b,time,null,o);
+const bS = (b,time,t,o) => bubble('s',b,time,t,o);
+const NC = {rohan:'#22D3EE',ananya:'#A78BFA',kabir:'#FBBF24',sneha:'#34D399',dev:'#2DD4BF',ishita:'#E879F9'};
+const gR = (k,body,time,o={}) => `<div class="flex items-start gap-2 ${o.first!==false?'mt-2':''} ${o.react?'mb-4':''}">
+  ${o.first!==false?av(k,30):'<span class="w-[30px] shrink-0"></span>'}
+  <div class="bubble recv ${o.first!==false?'tail':''} lp relative" style="${o.style||''}">${o.first!==false?`<div class="text-[12.5px] font-semibold mb-0.5" style="color:${NC[k]}">${P[k].n.split(' ')[0]} <span class="font-normal text-mute text-[11px]">~ ${P[k].n.split(' ')[1]}</span></div>`:''}${body}<span class="meta">${time}</span>${o.react?`<span class="react-pill left-2">${o.react}</span>`:''}</div></div>`;
+
+const WAVE = [6,10,16,9,20,24,14,8,18,26,22,12,7,15,21,11,6,17,25,19,10,8,14,22,16,9,12,18,8,5];
+const voice = (dur, sec, who='priya') => `<div class="flex items-center gap-2.5 w-[252px] pt-0.5" data-voice data-dur="${sec}">
+  <div class="relative">${av(who,40,{bg:'var(--recv)'})}<span class="absolute -bottom-0.5 -right-0.5 w-[18px] h-[18px] rounded-full bg-accent flex items-center justify-center" style="box-shadow:0 0 0 2px var(--recv)">${ic('mic','w-2.5 h-2.5',3)}</span></div>
+  <button class="vplay w-8 h-8 rounded-full flex items-center justify-center text-ink shrink-0" aria-label="Play voice note">${ic('play','w-[18px] h-[18px]')}</button>
+  <div class="flex-1 min-w-0">
+    <div class="wave flex items-center gap-[2.5px] h-7">${WAVE.map(h=>`<i style="height:${h}px"></i>`).join('')}</div>
+    <div class="flex justify-between text-[11px] text-mute -mb-1"><span class="vtime">${dur}</span></div>
+  </div>
+  <button class="vspeed h-6 min-w-[38px] px-2 rounded-full bg-white/10 hover:bg-white/15 text-[11px] font-bold shrink-0 self-start mt-1" aria-label="Playback speed">1x</button>
+</div>`;
+
+const parkImg = (w=248,h=186) => `<div class="relative rounded-[12px] overflow-hidden" style="width:${w}px;height:${h}px;background:linear-gradient(180deg,#9AD8F5 0%,#FCE7B2 62%,#F7C98B 100%)">
+  <svg viewBox="0 0 248 186" class="absolute inset-0 w-full h-full" preserveAspectRatio="xMidYMid slice">
+    <circle cx="196" cy="46" r="20" fill="#FFF4D6" opacity=".95"/>
+    <path d="M0 132 Q62 112 124 126 T248 118 V186 H0Z" fill="#3F8F4E"/>
+    <path d="M0 150 Q80 136 150 150 T248 146 V186 H0Z" fill="#2F7A3F"/>
+    <path d="M110 186 Q128 150 156 138 L170 140 Q142 156 136 186Z" fill="#E8D3A8" opacity=".9"/>
+    <g fill="#1F5F31"><circle cx="34" cy="98" r="30"/><circle cx="64" cy="108" r="24"/><circle cx="12" cy="112" r="20"/><circle cx="214" cy="104" r="28"/><circle cx="236" cy="92" r="22"/></g>
+    <g fill="#2B7A3E"><circle cx="46" cy="84" r="20"/><circle cx="222" cy="86" r="18"/></g>
+    <rect x="31" y="118" width="6" height="22" fill="#5B3A22"/><rect x="211" y="122" width="6" height="20" fill="#5B3A22"/>
+    <g fill="#B91C1C"><rect x="92" y="96" width="44" height="30" rx="2"/><polygon points="88,96 114,78 140,96"/></g>
+    <g fill="#FDE68A"><rect x="99" y="104" width="7" height="9"/><rect x="111" y="104" width="7" height="9"/><rect x="123" y="104" width="7" height="9"/></g>
+  </svg></div>`;
+
+/* =====================================================================
+   SCREEN BLOCKS
+   ===================================================================== */
+const chatsBody = () => `<div class="scroll pb-6">
+  <div class="px-4 pt-1 pb-3"><div class="field !h-[46px] !rounded-full !gap-2.5">${ic('search','w-[18px] h-[18px] text-mute')}<input class="flex-1 bg-transparent outline-none text-[15px] placeholder:text-mute min-w-0" placeholder="Search chats, people, messages"></div></div>
+  <div class="px-4 pb-2 flex gap-2 overflow-x-auto no-sb" data-chips>${['All','Unread · 4','Groups','Favourites'].map((c,i)=>`<button class="chip-f ${i===0?'on':''}">${c}</button>`).join('')}</div>
+  <button class="w-full flex items-center gap-3.5 px-4 py-3 text-left hover:bg-white/[.03]"><span class="w-[52px] flex justify-center text-mute">${ic('archive')}</span><span class="flex-1 font-medium text-[15px]">Archived</span><span class="text-[12.5px] text-mute">3</span></button>
+  <div class="label">${ic('pin','w-3.5 h-3.5')} Pinned</div>
+  ${chatItem({k:'priya',last:'<span class="dots">typing</span>',typing:true,time:'10:16',online:true,pinned:true})}
+  ${chatItem({k:'goa',last:'<span class="text-ink/85">Rohan:</span> Villa confirmed!! 🎉',time:'10:09',unread:12,pinned:true,go:'group-chat'})}
+  <div class="label mt-1">All chats</div>
+  ${chatItem({k:'mom',last:'Khana khaya? 🍛 Call me when free',time:'9:48',unread:2,muted:true})}
+  ${chatItem({k:'rohan',last:'You: Bhai PPT bhej de, deadline 6 baje',t:'read',time:'9:30',online:true})}
+  ${chatItem({k:'ananya',last:'You: Running 5 mins late, sorry!',t:'pending',time:'9:12'})}
+  ${chatItem({k:'core',last:'Dev: Pushed build 0.9.3 to internal testing 🚀',time:'8:55',unread:3,muted:true,go:'group-chat'})}
+  ${chatItem({k:'kabir',last:`${ic('camera','w-4 h-4')} Photo`,t:'sent',time:'Yesterday'})}
+  ${chatItem({k:'sneha',last:`${ic('mic','w-4 h-4 text-accent-soft')} 0:18`,time:'Yesterday',unread:1,online:true})}
+  ${chatItem({k:'vikram',last:'Haha sahi hai 😂',t:'delivered',time:'Yesterday'})}
+  ${chatItem({k:'ishita',last:'See you at the pandal tonight 🪔',time:'Mon'})}
+  ${chatItem({k:'meera',last:'Thank you so much! ❤️',time:'Sun'})}
+  <div class="text-center text-[12px] text-mute pt-5 pb-24 flex items-center justify-center gap-1.5">${ic('lock','w-3.5 h-3.5')} Your personal messages are end-to-end encrypted</div>
+</div>`;
+
+const homeHeader = () => `<div class="h-14 pl-5 pr-2 flex items-center justify-between shrink-0">
+  <div class="font-display font-extrabold text-[26px] tracking-tight">Ping<span class="text-accent-soft">Up</span></div>
+  <div class="flex"><button class="icon-btn">${ic('qr')}</button><button class="icon-btn">${ic('camera')}</button><button class="icon-btn">${ic('more')}</button></div></div>`;
+
+const chatHeader = () => `<div class="h-16 pl-1 pr-1 flex items-center bg-surface border-b border-line shrink-0 relative z-10">
+  <button data-go="chats" class="icon-btn" aria-label="Back">${ic('arrowLeft')}</button>
+  <button data-go="chats" class="flex items-center flex-1 min-w-0 text-left">${av('priya',40,{online:true,bg:'var(--surface)'})}
+  <div class="min-w-0 ml-2.5"><div class="font-semibold text-[16px] leading-tight truncate">Priya Iyer</div><div class="presence text-[12.5px] text-mute">online</div></div></button>
+  <button data-go="video-call" class="icon-btn" aria-label="Video call">${ic('video')}</button><button data-go="voice-call" class="icon-btn" aria-label="Voice call">${ic('phone')}</button><button class="icon-btn">${ic('more')}</button></div>`;
+
+const chatMsgs = () => `
+  <div class="flex justify-center mt-1 mb-2"><span class="divider-chip">Today</span></div>
+  <div class="flex justify-center mb-1"><span class="divider-chip !text-[11.5px] flex items-center gap-1.5 text-center !bg-[#1A1410] !border-[#3A2A1A] !text-[#E8C98A]">${ic('lock','w-3 h-3')} Messages and calls are end-to-end encrypted</span></div>
+  ${bR('Heyy! Did you reach Bengaluru safely? 🚆','10:02',{tail:1})}
+  ${bS('Yes!! Just checked in. Traffic from Majestic was insane 😅','10:04','read',{tail:1})}
+  ${bR(`${parkImg()}<div class="px-1.5 pt-1.5">Look what I found near Cubbon Park 🌳</div>`,'10:06',{tail:1,style:'padding:4px 4px 7px 4px'})}
+  ${bS(`<div class="quote"><div class="min-w-0 flex-1"><div class="text-[12.5px] font-semibold text-accent-soft">Priya Iyer</div><div class="text-[13px] text-ink/70 flex items-center gap-1 truncate">${ic('image','w-3.5 h-3.5')} Look what I found near…</div></div><div class="w-9 h-9 rounded-md shrink-0" style="background:linear-gradient(180deg,#9AD8F5,#3F8F4E)"></div></div>So pretty!! Save some filter coffee for me ☕`,'10:07','read',{tail:1,react:'❤️😂 <span class="text-mute text-[11px] font-semibold ml-0.5">2</span>'})}
+  ${bR(voice('0:42',42),'10:12',{tail:1})}
+  ${bR(`<div class="flex items-center gap-2.5 pr-1 py-0.5"><span class="w-9 h-9 rounded-full border-2 border-dashed border-accent-soft text-accent-soft flex items-center justify-center font-bold text-[13px] font-display">1</span><span><span class="block font-medium">Photo</span><span class="block text-[12px] text-mute">View once · tap to open</span></span></div>`,'10:14')}
+  ${bS('Calling you after my meeting, okay? 📞','10:15','delivered',{tail:1})}
+  ${bS('Also send me the Airbnb link for Goa 🙏','10:16','pending')}`;
+
+const inputBar = (o={}) => `<div class="shrink-0 px-2 pt-2 pb-8 flex items-end gap-2 bg-bg relative z-10">
+  <div class="flex-1 flex items-center bg-surface border border-line rounded-[26px] px-1 min-h-[50px]">
+    <button class="icon-btn text-mute" aria-label="Emoji">${ic('smile')}</button>
+    <input class="chat-input flex-1 bg-transparent outline-none text-[15px] placeholder:text-mute min-w-0 px-1" placeholder="Message">
+    <button data-go="${o.attach?'chat':'chat-attach'}" class="icon-btn ${o.attach?'text-accent-soft':'text-mute'}" aria-label="Attach">${ic(o.attach?'x':'paperclip')}</button>
+    <button class="icon-btn text-mute" aria-label="Camera">${ic('camera')}</button>
+  </div>
+  <button class="send-btn w-[50px] h-[50px] rounded-full bg-accent hover:bg-accent-hover text-white flex items-center justify-center shrink-0 transition" aria-label="Record voice / Send"><span class="mic">${ic('mic','w-[22px] h-[22px]')}</span><span class="snd hidden">${ic('send','w-[21px] h-[21px]')}</span></button></div>`;
+
+const offlineChip = () => `<div class="shrink-0 flex justify-center pb-1 bg-bg pt-1.5"><span class="flex items-center gap-2 text-[12px] text-mute bg-surface border border-line rounded-full px-3 py-1.5">${ic('wifiOff','w-3.5 h-3.5 text-accent-soft')} You're offline · 1 message queued</span></div>`;
+
+const chatBase = (overlay='', o={}) => `${chatHeader()}
+  <div class="relative flex-1 min-h-0 flex flex-col">
+    <div class="scroll wall msgs px-3 pt-2 pb-3 flex flex-col gap-[3px]">${chatMsgs()}</div>${overlay}
+  </div>${offlineChip()}${inputBar(o)}`;
+
+/* group chat */
+const pollOpts = [['Jan 10 – 14',3,['rohan','ananya','kabir']],['Jan 17 – 21',5,['sneha','dev','ishita','tanvi','vikram']],['Jan 24 – 28',1,['arjun']]];
+const poll = () => {
+  const total = pollOpts.reduce((a,o)=>a+o[1],0);
+  return `<div class="w-[262px]" data-poll>
+  <div class="font-semibold text-[15px] leading-snug">Which week works for everyone? 🗓️</div>
+  <div class="text-[12px] text-mute mt-1 mb-2 flex items-center gap-1">${ic('chart','w-3.5 h-3.5')} Select one · <span class="ptotal">${total}</span> votes</div>
+  ${pollOpts.map((o,i)=>`<div class="popt cursor-pointer py-1.5" data-v="${o[1]}">
+    <div class="flex items-center gap-2.5"><span class="pchk">${ic('check','w-3 h-3 text-[#18181D]',3.5)}</span><span class="flex-1 text-[14px]">${o[0]}</span>
+      <span class="flex -space-x-1.5">${o[2].slice(0,2).map(k=>`<span class="rounded-full" style="box-shadow:0 0 0 1.5px var(--recv)">${av(k,18)}</span>`).join('')}</span>
+      <span class="pcount text-[13px] text-mute w-4 text-right">${o[1]}</span></div>
+    <div class="ml-[30px] mt-1.5 h-[5px] rounded-full bg-white/10 overflow-hidden"><div class="pbar h-full rounded-full bg-accent-soft transition-all duration-300" style="width:${o[1]/total*100}%"></div></div></div>`).join('')}
+  <div class="border-t border-white/10 mt-2 pt-2 -mb-1 text-center text-[13.5px] font-semibold text-accent-soft">View votes</div></div>`;
+};
+
+const groupHeader = () => `<div class="h-16 pl-1 pr-1 flex items-center bg-surface border-b border-line shrink-0">
+  <button data-go="chats" class="icon-btn">${ic('arrowLeft')}</button>
+  <button data-go="group-info" class="flex items-center flex-1 min-w-0 text-left">${av('goa',40)}
+    <div class="min-w-0 ml-2.5"><div class="font-semibold text-[16px] leading-tight truncate">Goa Trip 2027 🌴</div><div class="gpresence text-[12.5px] text-mute truncate">Rohan, Ananya, Kabir, Sneha, You</div></div></button>
+  <button data-go="group-video" class="icon-btn">${ic('video')}</button><button data-go="voice-call" class="icon-btn">${ic('phone')}</button><button class="icon-btn">${ic('more')}</button></div>`;
+
+/* settings helpers */
+const srow = (i,t,s='',o={}) => `<div ${o.go?`data-go="${o.go}"`:''} class="row">
+  <span class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style="background:${o.c||'rgba(255,255,255,.06)'};color:${o.ic||'var(--ink)'}">${ic(i,'w-5 h-5')}</span>
+  <span class="flex-1 min-w-0"><span class="block text-[15px] font-medium ${o.danger?'text-[color:var(--danger)]':''}">${t}</span>${s?`<span class="block text-[12.5px] text-mute mt-0.5 ${o.wrap?'':'truncate'}">${s}</span>`:''}</span>
+  ${o.right!==undefined?o.right:ic('chevronRight','w-4 h-4 text-mute')}</div>`;
+const val = v => `<span class="flex items-center gap-1 text-[13px] text-mute shrink-0">${v}${ic('chevronRight','w-4 h-4')}</span>`;
+const secLabel = t => `<div class="px-5 pt-5 pb-2 text-[12px] font-semibold tracking-[.06em] uppercase text-mute">${t}</div>`;
+const radio = (t,on,sub='') => `<div class="radio-opt row ${on?'on':''}"><span class="rdo"></span><span class="flex-1"><span class="block text-[15px]">${t}</span>${sub?`<span class="block text-[12.5px] text-mute">${sub}</span>`:''}</span></div>`;
+
+/* video "people" */
+const person = (bg, o={}) => `<div class="absolute inset-0 overflow-hidden" style="background:${bg}">
+  <svg viewBox="0 0 200 300" preserveAspectRatio="xMidYMax slice" class="absolute inset-0 w-full h-full">
+    ${o.long?`<path d="M58 146 C50 88 80 80 100 80 C126 80 150 90 142 150 L148 228 C126 236 74 236 52 228Z" fill="${o.hair||'#1b1210'}"/>`:''}
+    <path d="M22 300 C28 232 66 206 100 206 C134 206 172 232 178 300Z" fill="${o.shirt||'#334155'}"/>
+    <rect x="87" y="168" width="26" height="44" rx="11" fill="${o.skin||'#B97A5B'}"/>
+    <ellipse cx="100" cy="138" rx="35" ry="43" fill="${o.skin||'#B97A5B'}"/>
+    ${o.long?`<path d="M64 132 C62 98 84 88 100 88 C122 88 140 100 136 130 C126 110 112 106 96 108 C82 110 70 118 64 132Z" fill="${o.hair||'#1b1210'}"/>`
+            :`<path d="M64 134 C58 96 84 86 100 86 C122 86 144 96 137 136 C133 116 121 106 100 106 C82 106 70 116 64 134Z" fill="${o.hair||'#1b1210'}"/>`}
+    ${o.glasses?'<g fill="none" stroke="#111" stroke-width="3"><circle cx="86" cy="140" r="10"/><circle cx="114" cy="140" r="10"/><path d="M96 140h8"/></g>':''}
+  </svg>
+  <div class="absolute inset-0" style="background:radial-gradient(ellipse at 50% 30%,transparent 40%,rgba(0,0,0,.35))"></div></div>`;
+
+const vbar = (extra='') => `<div class="glass rounded-[28px] px-3 py-3 flex items-center justify-between border border-white/10">
+  <button class="vctl" aria-label="Switch camera">${ic('switchCam','w-[22px] h-[22px]')}</button>
+  <button class="vctl" aria-label="Camera on/off">${ic('video','w-[22px] h-[22px]')}</button>
+  <button class="vctl" aria-label="Mute">${ic('mic','w-[22px] h-[22px]')}</button>
+  <button class="vctl" aria-label="Share screen">${ic('share','w-[22px] h-[22px]')}</button>
+  ${extra}
+  <button data-go="calls" class="vctl end-call !w-[60px]" aria-label="End call">${ic('phone','w-6 h-6 rotate-[135deg]')}</button></div>`;
+
+/* status items */
+const stItem = (k,time,seg,seen) => `<button data-go="status-viewer" class="w-full flex items-center gap-4 px-5 py-2.5 text-left hover:bg-white/[.03]">
+  ${av(k,50,{ring:seen?'seen':'new',seg})}<div><div class="font-semibold text-[15.5px]">${P[k].n}</div><div class="text-[13px] text-mute">${time}</div></div></button>`;
+
+const callRow = (k,dir,when,media='phone',cnt='') => {
+  const missed = dir==='missed', col = missed?'var(--danger)':'var(--success)';
+  const target = media==='video' ? (k==='goa'||k==='core'?'group-video':'video-call') : 'voice-call';
+  return `<div class="flex items-center gap-3.5 px-4 py-2.5 hover:bg-white/[.03]">
+    <button data-go="${k==='goa'?'group-chat':'chat'}">${av(k,50)}</button>
+    <div class="flex-1 min-w-0"><div class="font-semibold text-[15.5px] truncate" style="${missed?'color:var(--danger)':''}">${P[k].n}${cnt?` <span class="font-normal text-mute">${cnt}</span>`:''}</div>
+      <div class="flex items-center gap-1 text-[13px] text-mute mt-0.5"><span style="color:${col}">${ic(dir==='out'?'arrowUpRight':'arrowDownLeft','w-4 h-4',2.4)}</span>${when}</div></div>
+    <button data-go="${target}" class="icon-btn" aria-label="Call back">${ic(media)}</button></div>`;
+};
+
+/* =====================================================================
+   SCREENS
+   ===================================================================== */
+const SECTIONS = [
+  ['auth','Splash & Auth'],['home','Home · Chats'],['chat','1-to-1 Chat'],['group','Groups'],
+  ['updates','Updates (Status)'],['calls','Calls'],['settings','Settings & Security'],
+];
+
+const SCREENS = [
+/* ---------- AUTH ---------- */
+{id:'splash',sec:'auth',t:'Splash',
+ note:'Brand moment shown during cold start while the socket connects and the local message DB hydrates. Keep under ~1.2s.',
+ tips:['Click anywhere to continue to Login'],
+ r:()=>`<div class="flex-1 relative flex flex-col items-center justify-center overflow-hidden">
+   <div class="absolute w-[560px] h-[560px] rounded-full" style="background:radial-gradient(circle,rgba(139,30,63,.42),transparent 62%);top:90px"></div>
+   <div class="relative">${logo(108)}</div>
+   <div class="relative font-display font-extrabold text-[42px] tracking-tight mt-7 leading-none">Ping<span class="text-accent-soft">Up</span></div>
+   <div class="relative text-mute text-[15px] mt-3">Stay close. Ping instantly.</div>
+   <div class="absolute bottom-16 flex flex-col items-center gap-4"><div class="loader flex gap-1.5"><i></i><i></i><i></i></div>
+     <div class="text-[12px] text-mute flex items-center gap-1.5">${ic('lock','w-3.5 h-3.5')} End-to-end encrypted</div></div>
+   <button data-go="login" class="absolute inset-0" aria-label="Continue"></button></div>`},
+
+{id:'login',sec:'auth',t:'Log in',
+ note:'Username or email + password. Inline validation on blur; primary CTA is the only maroon element so the eye lands on it.',
+ tips:['Eye icon toggles password visibility','“Create account” → Sign up','“Log in” → Chats'],
+ r:()=>`<div class="scroll px-6 pt-8 pb-10 flex flex-col">
+   ${logo(54)}
+   <h1 class="font-display font-bold text-[30px] mt-8 leading-tight">Welcome back</h1>
+   <p class="text-mute text-[15px] mt-2">Log in to keep pinging your people.</p>
+   <div class="mt-8 space-y-4">
+     ${field('Username or email','at','aditya.verma')}
+     ${field('Password','lock','pingup@2026',{pw:true,focus:true})}
+   </div>
+   <div class="flex justify-between items-center mt-4 text-[13.5px]"><label class="flex items-center gap-2 text-mute cursor-pointer"><span class="chk on">${ic('check','w-3 h-3',3.5)}</span>Remember me</label><button class="text-accent-soft font-semibold">Forgot password?</button></div>
+   <button data-go="chats" class="btn-primary mt-9">Log in</button>
+   <div class="flex items-center gap-3 my-6 text-[12px] text-mute"><span class="flex-1 h-px bg-line"></span>or<span class="flex-1 h-px bg-line"></span></div>
+   <button class="btn-secondary">${ic('fingerprint','w-5 h-5 text-accent-soft')} Log in with passkey</button>
+   <div class="flex-1"></div>
+   <p class="text-center text-[14px] text-mute mt-10">New to PingUp? <button data-go="signup" class="text-ink font-semibold underline decoration-accent-soft underline-offset-4">Create account</button></p></div>`},
+
+{id:'signup',sec:'auth',t:'Sign up',
+ note:'Live username availability check and a 4-step password strength meter. Terms checkbox gates the CTA.',
+ tips:['“Create account” → Profile setup'],
+ r:()=>`${appBar('',{back:'login',flat:true})}<div class="scroll px-6 pb-10 flex flex-col">
+   <h1 class="font-display font-bold text-[30px] leading-tight">Create your account</h1>
+   <p class="text-mute text-[15px] mt-2">Pick a username your friends can find you by.</p>
+   <div class="mt-7 space-y-4">
+     ${field('Username','at','aditya.v',{ok:true,hint:`<div class="text-[12.5px] mt-1.5 flex items-center gap-1" style="color:var(--success)">${ic('check','w-3.5 h-3.5',3)} @aditya.v is available</div>`})}
+     ${field('Email','mail','aditya.verma@gmail.com')}
+     ${field('Password','lock','Chai&Code#42',{pw:true,focus:true,hint:`<div class="flex gap-1.5 mt-2.5">${[1,1,1,0].map(f=>`<span class="flex-1 h-1 rounded-full ${f?'bg-accent-soft':'bg-line'}"></span>`).join('')}</div><div class="text-[12.5px] text-mute mt-1.5">Strong · 12+ characters with a symbol</div>`})}
+   </div>
+   <label class="flex items-start gap-3 mt-6 text-[13.5px] text-mute leading-snug cursor-pointer"><span class="chk on mt-0.5 shrink-0">${ic('check','w-3 h-3',3.5)}</span><span>I agree to PingUp's <span class="text-ink font-medium">Terms of Service</span> and <span class="text-ink font-medium">Privacy Policy</span></span></label>
+   <button data-go="profile-setup" class="btn-primary mt-8">Create account</button>
+   <p class="text-center text-[14px] text-mute mt-6">Already have an account? <button data-go="login" class="text-ink font-semibold underline decoration-accent-soft underline-offset-4">Log in</button></p></div>`},
+
+{id:'profile-setup',sec:'auth',t:'Profile setup',
+ note:'Final onboarding step. DP upload with camera badge, display name and an About line with quick-pick suggestions.',
+ tips:['“Continue” → Chats'],
+ r:()=>`${appBar('',{back:'signup',flat:true,right:`<span class="text-[13px] text-mute pr-4">Step 2 of 2</span>`})}
+   <div class="px-6"><div class="h-1 rounded-full bg-line overflow-hidden"><div class="h-full w-full bg-accent-soft rounded-full"></div></div></div>
+   <div class="scroll px-6 pt-6 pb-10 flex flex-col">
+   <h1 class="font-display font-bold text-[28px] leading-tight">Set up your profile</h1>
+   <p class="text-mute text-[15px] mt-2">This is how friends will see you on PingUp.</p>
+   <div class="flex justify-center mt-8"><button class="relative w-[124px] h-[124px] rounded-full border-2 border-dashed border-[#3A3A44] bg-surface flex flex-col items-center justify-center gap-1.5 text-mute hover:border-accent-soft transition">
+     ${ic('camera','w-7 h-7')}<span class="text-[12px] font-medium">Add photo</span>
+     <span class="absolute bottom-1 right-1 w-9 h-9 rounded-full bg-accent text-white flex items-center justify-center" style="box-shadow:0 0 0 3px var(--bg)">${ic('plus','w-5 h-5',2.5)}</span></button></div>
+   <div class="mt-8 space-y-4">
+     ${field('Display name','user','Aditya Verma')}
+     <div><label class="block text-[13px] font-medium text-mute mb-2">About</label>
+       <div class="field !h-auto !items-start !py-3.5 focus"><textarea rows="2" class="flex-1 bg-transparent outline-none text-[15px] resize-none leading-snug">Building PingUp ✨ | Chai &gt; Coffee</textarea></div>
+       <div class="text-right text-[12px] text-mute mt-1.5">34 / 139</div></div>
+   </div>
+   <div class="flex flex-wrap gap-2 mt-1" data-chips>${['Available','At work 💼','Busy','🎧 In the zone','Sleeping 😴'].map((c,i)=>`<button class="chip-f">${c}</button>`).join('')}</div>
+   <button data-go="chats" class="btn-primary mt-9">Continue</button>
+   <button data-go="chats" class="text-[14px] text-mute font-medium mt-4">Skip for now</button></div>`},
+
+/* ---------- HOME ---------- */
+{id:'chats',sec:'home',t:'Chats (Home)',
+ note:'Pinned section, filter chips, online dots, unread maroon badges, muted bell, and message-status ticks — including the clock for a message still queued offline (Ananya).',
+ tips:['Tap Priya → 1-to-1 chat','Tap Goa Trip → group chat','FAB → new chat / group menu','Bottom nav switches tabs'],
+ r:()=>`${homeHeader()}${chatsBody()}
+   <button data-go="chats-fab" class="fab absolute right-4 bottom-[108px] z-20" aria-label="New chat">${ic('messagePlus','w-6 h-6')}</button>
+   ${bottomNav('chats')}`},
+
+{id:'chats-fab',sec:'home',t:'New chat menu (FAB open)',
+ note:'FAB expands into a speed-dial: New group, New chat, New contact, Scan QR. Scrim dims content; tap outside to close.',
+ tips:['New group → Create group','Tap scrim → close'],
+ r:()=>`${homeHeader()}${chatsBody()}${bottomNav('chats')}
+   <div data-go="chats" class="absolute inset-0 z-30 bg-black/65 backdrop-blur-[2px]"></div>
+   <div class="absolute right-4 bottom-[108px] z-40 flex flex-col items-end gap-3">
+     ${[['qr','Scan QR code','chats'],['userPlus','New contact','chats'],['users','New group','create-group'],['message','New chat','chat']].map(([i,l,g])=>`
+       <button data-go="${g}" class="flex items-center gap-3 group"><span class="px-3.5 py-2 rounded-xl bg-surface border border-line text-[14px] font-medium shadow-lg">${l}</span>
+       <span class="w-12 h-12 rounded-2xl bg-raised border border-line flex items-center justify-center group-hover:bg-accent transition">${ic(i)}</span></button>`).join('')}
+     <button data-go="chats" class="fab" aria-label="Close">${ic('x','w-6 h-6')}</button>
+   </div>`},
+
+/* ---------- CHAT ---------- */
+{id:'chat',sec:'chat',t:'1-to-1 Chat',
+ note:'Date divider, received/sent bubbles, image + caption, quoted reply with reactions pill, voice note with speed toggle, View-once, and a pending (clock) message waiting for network.',
+ tips:['Type a message & press Enter → watch clock → ✓ → ✓✓ → read','Play the voice note; tap 1x to cycle speed','Long-press / right-click a bubble → action sheet','Paperclip → attachments','Header icons → voice / video call'],
+ r:()=>chatBase()},
+
+{id:'chat-attach',sec:'chat',t:'Attachment sheet',
+ note:'Six attachment types in a 3×2 grid. Each has its own tint for fast recognition; sheet sits above the input so the draft stays visible.',
+ tips:['Tap ✕ or the scrim to close'],
+ r:()=>chatBase(`<div data-go="chat" class="absolute inset-0 bg-black/50"></div>
+   <div class="absolute left-3 right-3 bottom-2 bg-surface border border-line rounded-[24px] px-4 pt-6 pb-5 grid grid-cols-3 gap-y-6 shadow-2xl pop">
+   ${[['file','Document','#7C3AED'],['camera','Camera','#E11D48'],['image','Gallery','#2563EB'],['mapPin','Location','#059669'],['contact','Contact','#0891B2'],['chart','Poll','#D97706']].map(([i,l,c])=>`
+     <button class="flex flex-col items-center gap-2"><span class="w-[58px] h-[58px] rounded-full flex items-center justify-center text-white" style="background:linear-gradient(140deg,${c},${c}99)">${ic(i,'w-6 h-6')}</span><span class="text-[12.5px] text-mute font-medium">${l}</span></button>`).join('')}
+   </div>`,{attach:true})},
+
+{id:'chat-actions',sec:'chat',t:'Message actions (long-press)',
+ note:'Focused bubble lifts above a blurred scrim with a quick-reaction bar. Sheet lists Reply, Forward, Copy, Star, Edit (15-min window), Pin, Info and both Delete options.',
+ tips:['Tap a reaction or the scrim → back to chat'],
+ r:()=>`${chatBase()}
+   <div class="absolute inset-0 z-40 flex flex-col">
+     <div data-go="chat" class="absolute inset-0 bg-black/70 backdrop-blur-[3px]"></div>
+     <div class="relative flex-1 flex flex-col justify-end items-end px-3 pb-4 gap-2 pointer-events-none">
+       <div class="pointer-events-auto flex items-center gap-0.5 bg-surface border border-line rounded-full px-2 py-1.5 shadow-2xl pop">
+         ${['👍','❤️','😂','😮','😢','🙏'].map(e=>`<button data-go="chat" class="w-10 h-10 rounded-full text-[24px] hover:bg-white/10 hover:scale-110 transition">${e}</button>`).join('')}
+         <button class="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center text-mute">${ic('plus')}</button></div>
+       <div class="bubble sent tail" style="max-width:300px">Calling you after my meeting, okay? 📞<span class="meta">10:15<span>${tick('delivered')}</span></span></div>
+     </div>
+     <div class="relative bg-surface rounded-t-[26px] border-t border-line pb-8 pop">
+       <div class="w-10 h-1 rounded-full bg-[#3A3A44] mx-auto mt-2.5 mb-3"></div>
+       <div class="grid grid-cols-4 gap-2 px-4 pb-3">${[['reply','Reply'],['forward','Forward'],['copy','Copy'],['star','Star']].map(([i,l])=>`<button data-go="chat" class="flex flex-col items-center gap-1.5 py-3 rounded-2xl bg-white/[.05] hover:bg-white/[.09]">${ic(i)}<span class="text-[12px] font-medium">${l}</span></button>`).join('')}</div>
+       <div class="border-t border-line">
+         ${[['pencil','Edit','Available for 15 min after sending'],['pin','Pin message',''],['info','Message info','Delivered 10:15'],['trash','Delete for me',''],].map(([i,l,s])=>`<div data-go="chat" class="row !py-3">${ic(i,'w-5 h-5 text-mute')}<span class="flex-1"><span class="block text-[15px]">${l}</span>${s?`<span class="block text-[12px] text-mute">${s}</span>`:''}</span></div>`).join('')}
+         <div data-go="chat" class="row !py-3" style="color:var(--danger)">${ic('trash','w-5 h-5')}<span class="text-[15px] font-medium">Delete for everyone</span></div>
+       </div></div>
+   </div>`},
+
+/* ---------- GROUP ---------- */
+{id:'group-chat',sec:'group',t:'Group chat',
+ note:'Sender names (consistent per-member colour) + mini avatars on the first bubble of a run, system events, @mention highlight and an interactive poll.',
+ tips:['Vote in the poll; tap again to change','Tap the group name → Group info'],
+ r:()=>`${groupHeader()}<div class="scroll wall msgs px-3 pt-2 pb-3 flex flex-col gap-[3px]">
+   <div class="flex justify-center my-2"><span class="divider-chip">Today</span></div>
+   <div class="flex justify-center mb-1"><span class="divider-chip !text-[11.5px]">Kabir added Sneha</span></div>
+   ${gR('rohan','Guys villa in Anjuna is confirmed!! 🎉<br>₹4,200/night, split 6 ways','10:02',{react:'🔥🎉 <span class="text-mute text-[11px] font-semibold ml-0.5">5</span>'})}
+   ${gR('ananya','Yesss finally 😭🙌','10:03')}
+   ${gR('kabir','<span class="mention">@Aditya</span> can you book the train tickets? You always have IRCTC open na 😂','10:05')}
+   ${bS('On it 🫡 Konkan Kanya Express, sleeper ok for everyone?','10:06','read',{tail:1})}
+   ${gR('rohan',poll(),'10:08',{style:'padding:10px 12px 8px'})}
+   ${gR('sneha','Count me in for scuba at Grande Island 🤿','10:09')}
+   ${gR('sneha','Also <span class="mention">@Rohan</span> don\'t forget the speaker this time','10:09',{first:false})}
+ </div>${inputBar()}`},
+
+{id:'create-group',sec:'group',t:'Create group',
+ note:'Single screen: group icon, name + description, selected-member chips and a searchable multi-select contact list. Confirm with the check FAB.',
+ tips:['Tap contacts to add/remove — chips & count update','✓ FAB → Group chat'],
+ r:()=>{
+   const ppl=[['rohan',1,'Bhai, kal milte hai'],['ananya',1,'Design · Hyderabad'],['kabir',1,'🏏 Cricket > everything'],['sneha',0,'At the gym 💪'],['vikram',0,'Available'],['ishita',0,'Kolkata ❤️'],['dev',0,'Shipping things 🚀'],['meera',0,'Busy'],['tanvi',0,'Hey there! I am using PingUp']];
+   const chip = k => `<div class="flex flex-col items-center gap-1 w-[58px] shrink-0"><div class="relative">${av(k,48)}<span class="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#3A3A44] flex items-center justify-center" style="box-shadow:0 0 0 2px var(--bg)">${ic('x','w-3 h-3',3)}</span></div><span class="text-[11.5px] text-mute truncate w-full text-center">${P[k].n.split(' ')[0]}</span></div>`;
+   window._chip = chip;
+   return `${appBar('New group',{back:'chats',sub:'<span class="sel-count">3</span> of 256 members selected'})}
+   <div class="scroll pb-28">
+     <div class="flex items-center gap-4 px-5 pt-5">
+       <button class="w-[68px] h-[68px] rounded-full bg-surface border-2 border-dashed border-[#3A3A44] flex items-center justify-center text-mute shrink-0">${ic('camera','w-6 h-6')}</button>
+       <div class="flex-1 field !h-[52px] focus"><input class="flex-1 bg-transparent outline-none text-[15.5px] font-medium min-w-0" value="Goa Trip 2027 🌴">${ic('smile','w-5 h-5 text-mute')}</div></div>
+     <div class="px-5 mt-3"><div class="field !h-auto !py-3"><textarea rows="2" class="flex-1 bg-transparent outline-none text-[14px] resize-none leading-snug placeholder:text-mute" placeholder="Group description (optional)">Jan trip planning — tickets, villa, budget & memes only 🏖️</textarea></div></div>
+     <div class="px-5 mt-5 text-[12px] font-semibold tracking-[.06em] uppercase text-mute">Members</div>
+     <div class="sel-chips flex gap-2 px-5 pt-3 pb-1 overflow-x-auto no-sb">${ppl.filter(p=>p[1]).map(p=>chip(p[0])).join('')}</div>
+     <div class="px-5 mt-3"><div class="field !h-11 !rounded-full">${ic('search','w-[18px] h-[18px] text-mute')}<input class="flex-1 bg-transparent outline-none text-[14.5px] placeholder:text-mute min-w-0" placeholder="Search name or username"></div></div>
+     <div class="mt-2">${ppl.map(([k,s,a])=>`<div class="member ${s?'sel':''} flex items-center gap-3.5 px-5 py-2.5 cursor-pointer hover:bg-white/[.03]" data-k="${k}">${av(k,46)}<div class="flex-1 min-w-0"><div class="font-semibold text-[15px]">${P[k].n}</div><div class="text-[13px] text-mute truncate">${a}</div></div><span class="mchk">${ic('check','w-3.5 h-3.5',3.5)}</span></div>`).join('')}</div>
+   </div>
+   <button data-go="group-chat" class="fab absolute right-5 bottom-10 z-20 !rounded-full" aria-label="Create group">${ic('check','w-7 h-7',2.5)}</button>`}},
+
+{id:'group-info',sec:'group',t:'Group info & admin',
+ note:'Identity block, quick actions, invite link + QR, admin-only toggles, member list with Admin badges, and destructive actions last.',
+ tips:['Admin toggles are live','Back → Group chat'],
+ r:()=>`${appBar('',{back:'group-chat',flat:true,right:`<button class="icon-btn">${ic('more')}</button>`})}
+ <div class="scroll pb-10 -mt-2">
+   <div class="flex flex-col items-center text-center px-6">
+     ${av('goa',104)}
+     <div class="font-display font-bold text-[23px] mt-4">Goa Trip 2027 🌴</div>
+     <div class="text-[13.5px] text-mute mt-1">Group · 8 members</div></div>
+   <div class="grid grid-cols-4 gap-2.5 px-4 mt-5">${[['phone','Audio','voice-call'],['video','Video','group-video'],['userPlus','Add','create-group'],['search','Search','group-chat']].map(([i,l,g])=>`<button data-go="${g}" class="flex flex-col items-center gap-1.5 py-3 rounded-2xl bg-surface border border-line hover:bg-raised"><span class="text-accent-soft">${ic(i)}</span><span class="text-[12.5px] font-medium">${l}</span></button>`).join('')}</div>
+   <div class="card mx-4 mt-4 px-4 py-3.5 !block"><div class="text-[14.5px]">Jan trip planning — tickets, villa, budget &amp; memes only 🏖️</div><div class="text-[12.5px] text-mute mt-1">Created by Rohan Mehta · 12 Dec 2026</div></div>
+   ${secLabel('Invite')}
+   <div class="card mx-4">
+     ${srow('link','pingup.app/g/Gx7Kq2Lm','Anyone with the link can join',{c:'rgba(139,30,63,.25)',ic:'var(--accent-soft)',right:`<button class="icon-btn text-mute">${ic('copy','w-[18px] h-[18px]')}</button>`})}
+     ${srow('qr','Show group QR code','Scan to join instantly',{c:'rgba(139,30,63,.25)',ic:'var(--accent-soft)'})}
+   </div>
+   ${secLabel(`<span class="inline-flex items-center gap-1.5">${ic('shield','w-3.5 h-3.5')} Admin controls</span>`)}
+   <div class="card mx-4">
+     ${srow('message','Only admins can send messages','Members can still read & react',{right:tg(false)})}
+     ${srow('pencil','Only admins can edit group info','Name, icon, description',{right:tg(true)})}
+     ${srow('userPlus','Approve new members','Admins review join requests',{right:tg(true)})}
+   </div>
+   <div class="flex items-center justify-between px-5 pt-5 pb-2"><span class="text-[12px] font-semibold tracking-[.06em] uppercase text-mute">8 members</span><button class="text-mute">${ic('search','w-[18px] h-[18px]')}</button></div>
+   <div class="card mx-4">
+     <div data-go="create-group" class="row"><span class="w-10 h-10 rounded-full bg-accent flex items-center justify-center">${ic('userPlus','w-5 h-5')}</span><span class="text-[15px] font-medium">Add members</span></div>
+     ${[['me','You','Building PingUp ✨',1],['rohan','Rohan Mehta','Bhai, kal milte hai',1],['ananya','Ananya Reddy','Design · Hyderabad',0],['kabir','Kabir Singh','🏏 Cricket > everything',0],['sneha','Sneha Patil','At the gym 💪',0]].map(([k,n,a,ad])=>`
+       <div class="row">${av(k,40)}<span class="flex-1 min-w-0"><span class="block text-[15px] font-medium">${n}</span><span class="block text-[12.5px] text-mute truncate">${a}</span></span>${ad?'<span class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-accent/25 text-accent-soft border border-accent-soft/30">Admin</span>':''}</div>`).join('')}
+     <div class="row justify-center text-[14px] text-accent-soft font-semibold">View all (8)</div>
+   </div>
+   <div class="card mx-4 mt-4">
+     ${srow('logOut','Exit group','',{c:'rgba(244,63,94,.12)',ic:'var(--danger)',danger:1,right:''})}
+     ${srow('flag','Report group','',{c:'rgba(244,63,94,.12)',ic:'var(--danger)',danger:1,right:''})}
+   </div></div>`},
+
+/* ---------- UPDATES ---------- */
+{id:'updates',sec:'updates',t:'Updates tab',
+ note:'My status card, recent updates with segmented rings (one segment per story) and a greyed “Viewed” list. Two FABs: text status + camera.',
+ tips:['My status → own status & viewers','Any contact → full-screen viewer'],
+ r:()=>`<div class="h-14 pl-5 pr-2 flex items-center justify-between shrink-0"><div class="font-display font-bold text-[24px]">Updates</div><div class="flex"><button class="icon-btn">${ic('search')}</button><button class="icon-btn">${ic('more')}</button></div></div>
+ <div class="scroll pb-6">
+   <button data-go="my-status" class="mx-4 w-[calc(100%-32px)] card !flex items-center gap-4 px-4 py-3.5 text-left hover:bg-raised">
+     <div class="relative">${av('me',56,{ring:'new',seg:2,bg:'var(--surface)'})}<span class="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-accent flex items-center justify-center" style="box-shadow:0 0 0 2.5px var(--surface)">${ic('plus','w-3.5 h-3.5',3)}</span></div>
+     <div class="flex-1"><div class="font-semibold text-[16px]">My status</div><div class="text-[13px] text-mute">2 updates · 24 views</div></div>
+     <span class="text-mute">${ic('eye','w-5 h-5')}</span></button>
+   <div class="label !pt-5">Recent updates</div>
+   ${stItem('rohan','12 minutes ago',3,0)}
+   ${stItem('ishita','Today, 8:15 AM',1,0)}
+   ${stItem('meera','Today, 7:40 AM',2,0)}
+   ${stItem('dev','Yesterday, 11:02 PM',4,0)}
+   <div class="label !pt-5">Viewed updates</div>
+   ${stItem('ananya','Today, 9:05 AM',1,1)}
+   ${stItem('vikram','Yesterday, 6:30 PM',2,1)}
+   <button class="w-full flex items-center justify-between px-5 py-4 text-[14px] text-mute">Muted updates (3) ${ic('chevronDown','w-4 h-4')}</button>
+ </div>
+ <div class="absolute right-4 bottom-[108px] z-20 flex flex-col items-center gap-3">
+   <button class="w-11 h-11 rounded-[14px] bg-raised border border-line flex items-center justify-center shadow-lg">${ic('pencil','w-[18px] h-[18px]')}</button>
+   <button class="fab">${ic('camera','w-6 h-6')}</button></div>
+ ${bottomNav('updates')}`},
+
+{id:'status-viewer',sec:'updates',t:'Status viewer',
+ note:'Full-bleed story with segmented progress, author + time, caption on a bottom gradient and a reply box with quick reactions.',
+ tips:['Progress segment animates','✕ → Updates'],
+ r:()=>`<div class="absolute inset-0" style="background:linear-gradient(180deg,#1E1B4B 0%,#5B2155 30%,#C2410C 58%,#FDBA74 66%)">
+   <svg viewBox="0 0 390 844" preserveAspectRatio="xMidYMid slice" class="absolute inset-0 w-full h-full">
+     <circle cx="195" cy="545" r="58" fill="#FFE4B5" opacity=".95"/>
+     <rect x="0" y="560" width="390" height="284" fill="#3B1E4A"/>
+     <path d="M0 560 H390 V600 Q195 580 0 600Z" fill="#7C3A5C" opacity=".7"/>
+     <g fill="#FCD9A8" opacity=".5"><rect x="140" y="580" width="110" height="3" rx="1.5"/><rect x="160" y="596" width="70" height="2" rx="1"/><rect x="175" y="610" width="40" height="2" rx="1"/></g>
+     <g fill="#1A0F24"><rect x="0" y="470" width="30" height="92"/><rect x="34" y="440" width="22" height="122"/><rect x="58" y="488" width="38" height="74"/><rect x="300" y="452" width="26" height="110"/><rect x="328" y="476" width="34" height="86"/><rect x="364" y="430" width="26" height="132"/></g>
+     <path d="M-10 700 Q195 640 400 720 L400 760 Q195 680 -10 740Z" fill="#120A18"/>
+     <g fill="#FDE68A">${Array.from({length:16},(_,i)=>`<circle cx="${10+i*25}" cy="${703-Math.sin(i/15*Math.PI)*32+(i>8?(i-8)*3:0)}" r="2.6"/>`).join('')}</g>
+   </svg>
+   <div class="absolute inset-x-0 top-0 h-40" style="background:linear-gradient(rgba(0,0,0,.55),transparent)"></div>
+   <div class="absolute inset-x-0 bottom-0 h-72" style="background:linear-gradient(transparent,rgba(0,0,0,.85))"></div></div>
+ ${SB({abs:true})}
+ <div class="relative z-20 pt-10 px-3">
+   <div class="flex gap-1">${['done','active',''].map(c=>`<div class="seg ${c}"><i></i></div>`).join('')}</div>
+   <div class="flex items-center gap-3 mt-3 text-white">
+     <button data-go="updates" class="icon-btn !w-8">${ic('arrowLeft')}</button>${av('rohan',38)}
+     <div class="flex-1"><div class="font-semibold text-[15px]">Rohan Mehta</div><div class="text-[12px] text-white/70">12 minutes ago</div></div>
+     <button class="icon-btn">${ic('volume','w-5 h-5')}</button><button data-go="updates" class="icon-btn">${ic('x')}</button></div></div>
+ <div class="flex-1"></div>
+ <div class="relative z-20 text-center px-8 pb-6 text-white text-[17px] font-medium leading-snug" style="text-shadow:0 1px 8px rgba(0,0,0,.6)">Marine Drive never gets old 🌅<br><span class="text-[13px] text-white/70">Mumbai</span></div>
+ <div class="relative z-20 flex flex-col items-center text-white/80 text-[12px] pb-2">${ic('chevronUp','w-4 h-4')}</div>
+ <div class="relative z-20 flex items-center gap-2 px-3 pb-9">
+   <div class="flex-1 h-12 rounded-full border border-white/40 bg-black/25 backdrop-blur flex items-center px-4 gap-2"><input class="flex-1 bg-transparent outline-none text-[15px] text-white placeholder:text-white/70 min-w-0" placeholder="Reply to Rohan…">${ic('smile','w-5 h-5 text-white/80')}</div>
+   <button class="w-12 h-12 rounded-full bg-black/25 border border-white/40 backdrop-blur text-white flex items-center justify-center hover:text-[color:var(--danger)]">${ic('heart','w-[22px] h-[22px]')}</button></div>`},
+
+{id:'my-status',sec:'updates',t:'My status · views',
+ note:'Own text-status with view count. Swipe-up sheet lists viewers with time and any reaction they left.',
+ tips:['✕ → Updates'],
+ r:()=>`<div class="absolute inset-0" style="background:radial-gradient(circle at 30% 20%,#A6264C,#5C162B 45%,#1F0A12)"></div>
+ ${SB({abs:true})}
+ <div class="relative z-20 pt-10 px-3">
+   <div class="flex gap-1">${['done','active'].map(c=>`<div class="seg ${c}"><i></i></div>`).join('')}</div>
+   <div class="flex items-center gap-3 mt-3 text-white"><button data-go="updates" class="icon-btn !w-8">${ic('arrowLeft')}</button>${av('me',38)}
+   <div class="flex-1"><div class="font-semibold text-[15px]">My status</div><div class="text-[12px] text-white/70">Today, 8:02 AM</div></div><button class="icon-btn">${ic('more')}</button></div></div>
+ <div class="relative z-10 flex-1 flex items-center justify-center px-10 -mt-24"><div class="font-display font-bold text-[30px] text-center leading-tight">Shipping PingUp v1 this week 🚀<br><span class="text-[17px] font-medium text-white/70 font-sans">Beta testers, check your DMs 👀</span></div></div>
+ <div class="absolute inset-x-0 bottom-0 z-30 bg-surface rounded-t-[26px] border-t border-line pb-8">
+   <div class="w-10 h-1 rounded-full bg-[#3A3A44] mx-auto mt-2.5"></div>
+   <div class="flex items-center justify-between px-5 pt-3 pb-2"><span class="font-semibold text-[15px] flex items-center gap-2">${ic('eye','w-[18px] h-[18px] text-accent-soft')} Viewed by 24</span><button class="text-mute">${ic('trash','w-[18px] h-[18px]')}</button></div>
+   ${[['priya','Just now','❤️'],['rohan','5 min ago','🔥'],['ananya','12 min ago',''],['kabir','40 min ago','😂']].map(([k,t,r])=>`<div class="flex items-center gap-3.5 px-5 py-2">${av(k,42,{bg:'var(--surface)'})}<div class="flex-1"><div class="font-medium text-[15px]">${P[k].n}</div><div class="text-[12.5px] text-mute">${t}</div></div><span class="text-[20px]">${r}</span></div>`).join('')}
+ </div>`},
+
+/* ---------- CALLS ---------- */
+{id:'calls',sec:'calls',t:'Calls tab',
+ note:'Create-call-link entry, Favourites row, then history with direction arrows (green in/out, rose missed) and one-tap call-back.',
+ tips:['Phone/video icons start the matching call screen'],
+ r:()=>`<div class="h-14 pl-5 pr-2 flex items-center justify-between shrink-0"><div class="font-display font-bold text-[24px]">Calls</div><div class="flex"><button class="icon-btn">${ic('search')}</button><button class="icon-btn">${ic('more')}</button></div></div>
+ <div class="scroll pb-6">
+   <div class="flex gap-4 px-5 pb-4 overflow-x-auto no-sb">
+     ${['priya','rohan','mom','ananya','kabir'].map(k=>`<button data-go="voice-call" class="flex flex-col items-center gap-1.5 w-[58px] shrink-0">${av(k,54)}<span class="text-[12px] text-mute truncate w-full text-center">${P[k].n.split(' ')[0]}</span></button>`).join('')}
+   </div>
+   <div class="row !px-4"><span class="w-[50px] h-[50px] rounded-full bg-accent flex items-center justify-center shrink-0">${ic('link','w-[22px] h-[22px] -rotate-45')}</span><span class="flex-1"><span class="block font-semibold text-[15.5px]">Create call link</span><span class="block text-[13px] text-mute">Share a link for your PingUp call</span></span></div>
+   <div class="label !pt-4">Recent</div>
+   ${callRow('priya','out','Today, 10:20 AM','video')}
+   ${callRow('rohan','missed','Today, 9:41 AM','phone',' (2)')}
+   ${callRow('goa','in','Today, 8:15 AM','video')}
+   ${callRow('mom','in','Yesterday, 9:02 PM','phone')}
+   ${callRow('kabir','out','Yesterday, 6:47 PM','phone')}
+   ${callRow('ananya','missed','Yesterday, 1:10 PM','video')}
+   ${callRow('core','out','Mon, 11:00 AM','video')}
+   ${callRow('vikram','in','Sun, 4:22 PM','phone')}
+   <div class="text-center text-[12px] text-mute pt-4 pb-20 flex items-center justify-center gap-1.5">${ic('lock','w-3.5 h-3.5')} Your personal calls are end-to-end encrypted</div>
+ </div>
+ <button class="fab absolute right-4 bottom-[108px] z-20" aria-label="New call">${ic('phone','w-6 h-6')}</button>
+ ${bottomNav('calls')}`},
+
+{id:'voice-call',sec:'calls',t:'Voice call (active)',
+ note:'Large avatar with soft pulse, live timer, 4 controls (speaker, video, mute, bluetooth) on a raised panel, and a dominant end-call button.',
+ tips:['Controls toggle on/off','Timer runs live','End call → Calls'],
+ r:()=>`<div class="absolute inset-0" style="background:radial-gradient(120% 70% at 50% 18%,rgba(139,30,63,.55),transparent 60%),var(--bg)"></div>
+ <div class="relative z-10 flex-1 flex flex-col">
+   <div class="flex items-center justify-between px-2 pt-1"><button data-go="chat" class="icon-btn">${ic('chevronDown')}</button><span class="text-[12px] text-mute flex items-center gap-1.5">${ic('lock','w-3.5 h-3.5')} End-to-end encrypted</span><button data-go="create-group" class="icon-btn">${ic('userPlus')}</button></div>
+   <div class="flex flex-col items-center mt-16">
+     <div class="relative"><span class="pulse-ring"></span><span class="pulse-ring d2"></span>${av('priya',136)}</div>
+     <div class="font-display font-bold text-[28px] mt-9">Priya Iyer</div>
+     <div class="call-timer text-[16px] text-mute mt-2 font-medium tabular-nums" data-s="272">04:32</div>
+     <div class="mt-4 flex items-center gap-1.5 text-[12px] text-mute bg-white/5 rounded-full px-3 py-1">${ic('bluetooth','w-3.5 h-3.5 text-accent-soft')} Connected to boAt Airdopes</div>
+   </div>
+   <div class="flex-1"></div>
+   <div class="bg-surface/90 backdrop-blur rounded-t-[30px] border-t border-line px-6 pt-7 pb-10">
+     <div class="grid grid-cols-4 gap-2">
+       <button class="ctl on"><span>${ic('volume','w-6 h-6')}</span>Speaker</button>
+       <button data-go="video-call" class="ctl"><span>${ic('video','w-6 h-6')}</span>Video</button>
+       <button class="ctl"><span>${ic('micOff','w-6 h-6')}</span>Mute</button>
+       <button class="ctl on"><span>${ic('bluetooth','w-6 h-6')}</span>Bluetooth</button>
+     </div>
+     <div class="flex justify-center mt-8"><button data-go="calls" class="w-[72px] h-[72px] rounded-full end-call flex items-center justify-center shadow-[0_12px_30px_-6px_rgba(229,72,77,.6)]" aria-label="End call">${ic('phone','w-8 h-8 rotate-[135deg]')}</button></div>
+   </div></div>`},
+
+{id:'video-call',sec:'calls',t:'Video call · 1-to-1',
+ note:'Remote video full-bleed, draggable PiP self-view, top info pill and a floating glass control bar (switch camera, video, mic, screen share, end).',
+ tips:['Controls toggle on/off','End → Calls'],
+ r:()=>`${person('linear-gradient(160deg,#4A3A33,#2A1F1B 60%,#17110F)',{long:true,skin:'#C58C6D',shirt:'#9F1239',hair:'#1a100c'})}
+ ${SB({abs:true})}
+ <div class="relative z-20 pt-11 px-3 flex items-start justify-between">
+   <div class="glass rounded-2xl px-3 py-2 flex items-center gap-2 border border-white/10"><button data-go="chat" class="text-white">${ic('chevronDown','w-5 h-5')}</button><div><div class="font-semibold text-[14.5px] leading-tight">Priya Iyer</div><div class="call-timer text-[12px] text-white/70 tabular-nums" data-s="75">01:15</div></div><span class="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/15">HD</span></div>
+   <div class="relative w-[108px] h-[156px] rounded-[18px] overflow-hidden border-2 border-white/20 shadow-2xl">${person('linear-gradient(160deg,#2B3A4A,#141C26)',{skin:'#A86F4F',shirt:'#1F2937',glasses:true})}<button class="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full glass flex items-center justify-center text-white">${ic('switchCam','w-3.5 h-3.5')}</button></div>
+ </div>
+ <div class="flex-1"></div>
+ <div class="relative z-20 px-4 pb-10">${vbar()}</div>`},
+
+{id:'group-video',sec:'calls',t:'Group video call',
+ note:'2×2 grid with active-speaker outline + equaliser, mic-off badges, floating self PiP and the shared control bar with a participants button.',
+ tips:['End → Calls'],
+ r:()=>{
+   const tiles=[['rohan','linear-gradient(160deg,#1E3A47,#0D1A21)',{skin:'#B07A58',shirt:'#0E7490'},1,0],['ananya','linear-gradient(160deg,#3B2D4F,#18122A)',{long:true,skin:'#C99377',shirt:'#6D28D9'},0,1],['kabir','linear-gradient(160deg,#4A3A22,#1E170D)',{skin:'#A26A48',shirt:'#B45309',hair:'#2a1a0a'},0,0],['sneha','linear-gradient(160deg,#1F3B2F,#0C1A14)',{long:true,skin:'#B98066',shirt:'#047857'},0,1]];
+   return `${SB({bg:'#0F0F12'})}
+   <div class="flex items-center gap-2 px-2 h-14 shrink-0"><button data-go="group-chat" class="icon-btn">${ic('chevronDown')}</button><div class="flex-1"><div class="font-semibold text-[15.5px]">Goa Trip 2027 🌴</div><div class="text-[12px] text-mute">5 participants · <span class="call-timer tabular-nums" data-s="728">12:08</span></div></div><button data-go="create-group" class="icon-btn">${ic('userPlus')}</button></div>
+   <div class="flex-1 grid grid-cols-2 grid-rows-2 gap-2 px-2 pb-2 min-h-0">
+     ${tiles.map(([k,bg,o,spk,muted])=>`<div class="relative rounded-[18px] overflow-hidden ${spk?'speaking':''}">${person(bg,o)}
+       <div class="absolute left-2 bottom-2 glass rounded-full pl-1 pr-2.5 py-1 flex items-center gap-1.5 text-[12px] font-medium">${av(k,20)}${P[k].n.split(' ')[0]}</div>
+       ${muted?`<span class="absolute top-2 right-2 w-7 h-7 rounded-full glass flex items-center justify-center text-[color:var(--danger)]">${ic('micOff','w-3.5 h-3.5')}</span>`:''}
+       ${spk?'<span class="absolute top-2.5 right-2.5 glass rounded-full px-2 py-1.5"><span class="eq"><i></i><i></i><i></i></span></span>':''}</div>`).join('')}
+     <div class="absolute right-4 bottom-[118px] w-[92px] h-[128px] rounded-[16px] overflow-hidden border-2 border-white/25 shadow-2xl z-10">${person('linear-gradient(160deg,#2B3A4A,#141C26)',{skin:'#A86F4F',shirt:'#1F2937',glasses:true})}<span class="absolute left-1.5 bottom-1.5 text-[10.5px] font-semibold glass rounded-full px-2 py-0.5">You</span></div>
+   </div>
+   <div class="px-3 pb-9 pt-1 shrink-0">${vbar(`<button class="vctl relative" aria-label="Participants">${ic('users','w-[22px] h-[22px]')}<span class="absolute -top-1 -right-1 badge !h-[18px] !min-w-[18px] !text-[10px]">5</span></button>`)}</div>`}},
+
+/* ---------- SETTINGS ---------- */
+{id:'settings',sec:'settings',t:'Settings',
+ note:'Profile card with QR, then grouped rows with tinted icon tiles. Every row is ≥ 56 px tall for comfortable touch.',
+ tips:['Privacy → Privacy & security','Chats → Theme & wallpaper','App lock → Lock screen'],
+ r:()=>`<div class="h-14 pl-5 pr-2 flex items-center justify-between shrink-0"><div class="font-display font-bold text-[24px]">Settings</div><button class="icon-btn">${ic('search')}</button></div>
+ <div class="scroll pb-8">
+   <div data-go="profile-setup" class="mx-4 card !flex items-center gap-4 p-4 cursor-pointer hover:bg-raised">${av('me',64,{bg:'var(--surface)'})}
+     <div class="flex-1 min-w-0"><div class="font-display font-semibold text-[18px]">Aditya Verma</div><div class="text-[13px] text-mute truncate">Building PingUp ✨ | Chai &gt; Coffee</div><div class="text-[12.5px] text-accent-soft mt-0.5">@aditya.v</div></div>
+     <button class="w-10 h-10 rounded-full bg-white/[.06] flex items-center justify-center text-accent-soft">${ic('qr','w-5 h-5')}</button></div>
+   <div class="card mx-4 mt-4">
+     ${srow('key','Account','Security notifications, change email',{c:'rgba(37,99,235,.16)',ic:'#60A5FA'})}
+     ${srow('lock','Privacy','Last seen, read receipts, disappearing',{go:'privacy',c:'rgba(139,30,63,.28)',ic:'var(--accent-soft)'})}
+     ${srow('fingerprint','App lock','Fingerprint · On',{go:'app-lock',c:'rgba(5,150,105,.16)',ic:'#34D399'})}
+   </div>
+   <div class="card mx-4 mt-3">
+     ${srow('message','Chats','Theme, wallpaper, chat history',{go:'appearance',c:'rgba(124,58,237,.18)',ic:'#A78BFA'})}
+     ${srow('bell','Notifications','Message, group & call tones',{c:'rgba(217,119,6,.18)',ic:'#FBBF24'})}
+     ${srow('database','Storage and data','Network usage, auto-download',{c:'rgba(8,145,178,.18)',ic:'#22D3EE'})}
+   </div>
+   <div class="card mx-4 mt-3">
+     ${srow('help','Help','Help centre, contact us, privacy policy')}
+     ${srow('users','Invite a friend','')}
+   </div>
+   <div class="text-center text-[12px] text-mute mt-6">PingUp v1.0.0 (build 42)<br>Made with ❤️ in India</div>
+ </div>${bottomNav('settings')}`},
+
+{id:'privacy',sec:'settings',t:'Privacy & security',
+ note:'Visibility pickers (value shown inline), read-receipts toggle with explanation, default disappearing timer, then security entries.',
+ tips:['Toggles are live','Default timer → Disappearing messages','App lock → Lock screen'],
+ r:()=>`${appBar('Privacy',{back:'settings'})}<div class="scroll pb-10">
+   ${secLabel('Who can see my personal info')}
+   <div class="card mx-4">
+     ${srow('clock','Last seen & online','',{right:val('My contacts')})}
+     ${srow('user','Profile photo','',{right:val('Everyone')})}
+     ${srow('info','About','',{right:val('My contacts')})}
+     ${srow('updates','Status','',{right:val('3 excluded')})}
+   </div>
+   <div class="card mx-4 mt-3">
+     ${srow('checks','Read receipts','If off, you won\'t send or receive read receipts. Always on for groups.',{wrap:1,right:tg(true)})}
+     ${srow('eyeOff','Hide typing indicator','Others won\'t see when you\'re typing',{wrap:1,right:tg(false)})}
+   </div>
+   ${secLabel('Disappearing messages')}
+   <div class="card mx-4">${srow('timer','Default message timer','Applies to new chats you start',{go:'disappearing',right:val('7 days'),c:'rgba(139,30,63,.28)',ic:'var(--accent-soft)'})}</div>
+   ${secLabel('Security')}
+   <div class="card mx-4">
+     ${srow('fingerprint','App lock','',{go:'app-lock',right:val('Fingerprint')})}
+     ${srow('lock','Chat lock','',{right:val('2 chats')})}
+     ${srow('shield','Two-step verification','',{right:val('On')})}
+     ${srow('x','Blocked contacts','',{right:val('3')})}
+     ${srow('phone','Silence unknown callers','',{right:tg(true)})}
+   </div></div>`},
+
+{id:'disappearing',sec:'settings',t:'Disappearing messages',
+ note:'Explains the feature before asking for a choice. Single-select radio list; selection persists immediately.',
+ tips:['Pick a timer'],
+ r:()=>`${appBar('Disappearing messages',{back:'privacy'})}<div class="scroll pb-10">
+   <div class="flex flex-col items-center text-center px-8 pt-8">
+     <div class="relative w-28 h-28 rounded-full flex items-center justify-center" style="background:radial-gradient(circle,rgba(139,30,63,.45),rgba(139,30,63,.08))"><span class="w-20 h-20 rounded-full bg-accent flex items-center justify-center shadow-[0_10px_30px_-6px_rgba(139,30,63,.8)]">${ic('timer','w-10 h-10',1.8)}</span></div>
+     <div class="font-display font-bold text-[21px] mt-6">Make messages disappear</div>
+     <p class="text-[14px] text-mute mt-2 leading-relaxed">New messages in chats you start will vanish after the selected duration. Existing messages aren't affected.</p></div>
+   ${secLabel('Default message timer')}
+   <div class="card mx-4" data-radio>
+     ${radio('24 hours',false)}${radio('7 days',true,'Recommended')}${radio('90 days',false)}${radio('Off',false)}
+   </div>
+   <div class="card mx-4 mt-4">${srow('message','Apply timer to existing chats','Choose individual chats',{})}</div>
+   <p class="px-6 mt-4 text-[12.5px] text-mute leading-relaxed">${ic('info','w-3.5 h-3.5 inline -mt-0.5 mr-1')}Anyone in the chat can still screenshot or forward messages before they disappear.</p></div>`},
+
+{id:'app-lock',sec:'settings',t:'App lock (Fingerprint / PIN)',
+ note:'Shown on resume when App lock is on. Biometric prompt first, 4-digit PIN fallback with large 64 px keys.',
+ tips:['Enter 4 digits → unlock animation','Tap fingerprint → unlock'],
+ r:()=>`<div class="absolute inset-0" style="background:radial-gradient(90% 50% at 50% 12%,rgba(139,30,63,.38),transparent 60%),var(--bg)"></div>
+ <div class="relative z-10 flex-1 flex flex-col items-center px-8 pt-10">
+   ${logo(60)}
+   <div class="font-display font-bold text-[22px] mt-5">PingUp is locked</div>
+   <div class="pin-msg text-[13.5px] text-mute mt-1.5">Use fingerprint or enter your PIN</div>
+   <div class="flex gap-4 mt-7">${'<span class="pin-dot"></span>'.repeat(4)}</div>
+   <div class="grid grid-cols-3 gap-x-6 gap-y-2.5 mt-auto mb-4 w-full max-w-[290px]">
+     ${['1','2','3','4','5','6','7','8','9'].map(d=>`<button class="pin-key" data-k="${d}">${d}</button>`).join('')}
+     <button class="pin-key fp-btn !text-accent-soft" aria-label="Use fingerprint">${ic('fingerprint','w-7 h-7')}</button>
+     <button class="pin-key" data-k="0">0</button>
+     <button class="pin-key text-mute" data-k="del" aria-label="Delete">${ic('backspace','w-6 h-6')}</button>
+   </div>
+   <button class="text-[13.5px] text-accent-soft font-semibold mb-10">Forgot PIN?</button>
+ </div>`},
+
+{id:'appearance',sec:'settings',t:'Theme & wallpaper',
+ note:'Theme radio (Dark recommended), live wallpaper preview with 6 swatches and a dimming slider, plus chat behaviour toggles.',
+ tips:['Tap a swatch → preview updates'],
+ r:()=>`${appBar('Chats',{back:'settings'})}<div class="scroll pb-10">
+   ${secLabel('Theme')}
+   <div class="card mx-4" data-radio>${radio(`<span class="inline-flex items-center gap-2">${ic('moon','w-4 h-4 text-accent-soft')} Dark</span>`,true,'Recommended for PingUp')}${radio(`<span class="inline-flex items-center gap-2">${ic('layers','w-4 h-4 text-mute')} System default</span>`,false)}${radio(`<span class="inline-flex items-center gap-2">${ic('sun','w-4 h-4 text-mute')} Light</span>`,false,'Coming soon')}</div>
+   ${secLabel('Wallpaper')}
+   <div class="card mx-4 p-4 !block">
+     <div class="wall-preview rounded-[16px] h-[170px] p-3 flex flex-col gap-1.5 justify-end border border-line transition-all" style="background:radial-gradient(rgba(255,255,255,.05) 1px,transparent 1.2px) 0 0/16px 16px,#0F0F12">
+       <div class="bubble recv tail !text-[13px] self-start">Kal movie chalein? 🍿<span class="meta">9:20</span></div>
+       <div class="bubble sent tail !text-[13px] self-end">Pakka! Book kar de 🎬<span class="meta">9:21${tick('read')}</span></div></div>
+     <div class="flex gap-2.5 mt-4 overflow-x-auto no-sb" data-swatches>
+       ${[['radial-gradient(rgba(255,255,255,.05) 1px,transparent 1.2px) 0 0/16px 16px,#0F0F12','#0F0F12',1],['linear-gradient(160deg,#2A0D18,#0F0F12)','#2A0D18'],['linear-gradient(160deg,#1E1433,#0F0F12)','#1E1433'],['linear-gradient(160deg,#0C1A2B,#0F0F12)','#0C1A2B'],['linear-gradient(160deg,#0E2219,#0F0F12)','#0E2219'],['#000000','#000']].map(([bg,c,on])=>`<button class="swatch ${on?'on':''}" data-bg="${bg}" style="background:${c}"></button>`).join('')}
+     </div>
+     <div class="flex items-center gap-3 mt-4 text-[13px] text-mute">${ic('sun','w-4 h-4')}<input type="range" min="0" max="100" value="40" class="flex-1 accent-[#E0577F]">${ic('moon','w-4 h-4')}</div>
+   </div>
+   ${secLabel('Chat settings')}
+   <div class="card mx-4">
+     ${srow('type','Font size','',{right:val('Medium')})}
+     ${srow('send','Enter is send','Return key sends the message',{right:tg(false)})}
+     ${srow('image','Media visibility','Show new media in gallery',{right:tg(true)})}
+     ${srow('archive','Chat backup','Last backup: Today, 2:00 AM',{})}
+   </div></div>`},
+];
+
+/* field helper (declared after use in templates; hoisted as function) */
+function field(l,i,v,o={}){
+  return `<div><label class="block text-[13px] font-medium text-mute mb-2">${l}</label>
+    <div class="field ${o.focus?'focus':''}">${ic(i,'w-[18px] h-[18px] text-mute')}
+      <input class="flex-1 bg-transparent outline-none text-[15px] min-w-0" ${o.pw?'type="password"':''} value="${v}">
+      ${o.pw?`<button class="pw-eye text-mute hover:text-ink" aria-label="Show password">${ic('eye','w-[18px] h-[18px]')}</button>`:''}
+      ${o.ok?`<span style="color:var(--success)">${ic('check','w-[18px] h-[18px]',2.6)}</span>`:''}
+    </div>${o.hint||''}</div>`;
+}
+
+const byId = Object.fromEntries(SCREENS.map(s=>[s.id,s]));
+const frame = s => `<div class="phone" data-screen="${s.id}"><div class="screen">${s.noSB||['status-viewer','my-status','video-call','group-video'].includes(s.id)?'':SB()}${s.r()}</div><div class="gesture"></div></div>`;
+
+/* =====================================================================
+   DESIGN SYSTEM PAGE
+   ===================================================================== */
+const COLORS = [
+  ['Background','color/bg','#0F0F12','App & chat background'],
+  ['Surface','color/surface','#18181D','Headers, cards, bottom nav, sheets'],
+  ['Raised','color/raised','#1F1F25','Popovers, menus, pressed rows'],
+  ['Border','color/border','#26262E','Dividers & 1px strokes'],
+  ['Accent','color/accent','#8B1E3F','CTAs, send, active tab, unread badge'],
+  ['Accent · Hover','color/accent-hover','#A6264C','Hover / pressed accent'],
+  ['Accent · Text','color/accent-text','#E0577F','Accent as text/icon on dark (5.3:1 AA)'],
+  ['Sent bubble','color/bubble-sent','#5C162B','Outgoing messages'],
+  ['Received bubble','color/bubble-recv','#24242B','Incoming messages'],
+  ['Text · Primary','color/text-primary','#F2F2F5','Names, message text (17.4:1)'],
+  ['Text · Secondary','color/text-secondary','#9A9AA5','Timestamps, last seen, typing (7.0:1)'],
+  ['Online','color/online','#22C55E','Presence dot'],
+  ['Success','color/success','#34D399','Validation, call direction'],
+  ['Danger','color/danger','#F43F5E','Missed calls, delete, errors'],
+];
+const TYPE = [
+  ['Display','Montserrat','800','40 / 44','-0.02em','PingUp','font-display font-extrabold text-[40px] leading-[44px] tracking-tight'],
+  ['Heading 1','Montserrat','700','30 / 36','0','Welcome back','font-display font-bold text-[30px] leading-9'],
+  ['Heading 2','Montserrat','700','22 / 28','0','Goa Trip 2027 🌴','font-display font-bold text-[22px] leading-7'],
+  ['Title','Montserrat','600','19 / 24','0','Settings','font-display font-semibold text-[19px] leading-6'],
+  ['Body · Strong','Inter','600','15.5 / 22','0','Priya Iyer','font-semibold text-[15.5px]'],
+  ['Body · Message','Inter','400','14.5 / 20','0','So pretty!! Save some filter coffee for me ☕','text-[14.5px] leading-5'],
+  ['Label','Inter','500','13 / 18','0','Username or email','font-medium text-[13px] text-mute'],
+  ['Caption','Inter','400','12 / 16','0','Today, 10:20 AM · online','text-[12px] text-mute'],
+  ['Overline','Inter','600','12 / 16','0.06em','PINNED','text-[12px] font-semibold tracking-[.06em] text-mute'],
+  ['Micro','Inter','700','11 / 14','0','12','text-[11px] font-bold'],
+];
+const dsSec = (n,t,d) => `<div class="flex items-end justify-between gap-6 mt-16 mb-6 pb-4 border-b border-line"><div><div class="text-[12px] font-semibold text-accent-soft tracking-[.15em]">${n}</div><h2 class="font-display font-bold text-[28px] mt-1">${t}</h2></div><p class="text-[13.5px] text-mute max-w-md text-right">${d}</p></div>`;
+const dsCard = (t,body,meta='') => `<div class="ds-card"><div class="ds-card-h"><span>${t}</span><span class="normal-case tracking-normal font-normal">${meta}</span></div><div class="p-6">${body}</div></div>`;
+
+function DS(){
+  return `<div class="max-w-[1240px] mx-auto px-10 py-12">
+  <div class="flex items-center gap-5">${logo(68)}<div><div class="text-[11.5px] uppercase tracking-[.22em] text-mute font-semibold">Design System · v1.0 · Dec 2026</div><h1 class="font-display font-extrabold text-[46px] leading-none mt-2">Ping<span class="text-accent-soft">Up</span> UI Kit</h1></div></div>
+  <p class="text-mute max-w-3xl mt-6 text-[15px] leading-relaxed">A premium, dark-first messaging system built around one rich maroon accent. Every token below is named the way it should appear as a <span class="text-ink">Figma variable</span>, and every component maps to a Figma component with auto-layout. Mobile frames are <span class="text-ink">390 × 844</span> on a <span class="text-ink">4 pt grid</span>.</p>
+  <div class="flex gap-3 mt-6"><button data-go="splash" class="btn-primary !w-auto px-6 !h-11 !text-[14px]">${ic('play','w-4 h-4')} Open prototype</button><button id="toCanvas" class="btn-secondary !w-auto px-6 !h-11 !text-[14px]">${ic('layout','w-4 h-4')} View all screens</button></div>
+
+  ${dsSec('01','Colour','Semantic tokens. Two were added to the brief — Accent·Text and Raised — because maroon fails contrast as small text on charcoal.')}
+  <div class="grid grid-cols-4 xl:grid-cols-7 gap-3">${COLORS.map(([n,t,h,u])=>`<div class="ds-card !rounded-2xl"><div class="h-20 border-b border-line" style="background:${h}"></div><div class="p-3"><div class="text-[13px] font-semibold">${n}</div><div class="text-[11.5px] text-mute font-mono mt-0.5">${h}</div><div class="text-[11px] text-[#6E6E78] font-mono">${t}</div><div class="text-[11.5px] text-mute mt-1.5 leading-snug">${u}</div></div></div>`).join('')}</div>
+
+  <div class="grid grid-cols-2 gap-4 mt-4">
+   ${dsCard('Message status ticks',`<div class="grid grid-cols-4 gap-3">${[['pending','Pending','Clock · #9A9AA5','Queued offline'],['sent','Sent','Single · #8E8E98','Reached server'],['delivered','Delivered','Double · #E2E2E8','On their device'],['read','Read','Double · var(--read)','Opened']].map(([s,l,c,d])=>`<div class="rounded-2xl bg-sent px-3 py-4 flex flex-col items-center text-center gap-2"><span class="scale-150 h-6 flex items-center">${tick(s)}</span><div class="text-[13px] font-semibold">${l}</div><div class="text-[10.5px] text-ink/60 font-mono leading-tight">${c}</div><div class="text-[11px] text-ink/60">${d}</div></div>`).join('')}</div><div class="text-[12px] text-mute mt-4">Read colour is switchable in the sidebar (Cyan #38BDF8 default — clearer against the wine bubble than Rose).</div>`,'shown on Sent bubble')}
+   ${dsCard('Gradients & elevation',`<div class="grid grid-cols-3 gap-3">
+      <div><div class="h-20 rounded-2xl" style="background:linear-gradient(145deg,#B12A55,#5C162B)"></div><div class="text-[12px] mt-2 font-medium">Brand mark</div><div class="text-[11px] text-mute font-mono">145° #B12A55→#5C162B</div></div>
+      <div><div class="h-20 rounded-2xl" style="background:radial-gradient(circle at 50% 20%,rgba(139,30,63,.55),transparent 65%),#0F0F12"></div><div class="text-[12px] mt-2 font-medium">Hero glow</div><div class="text-[11px] text-mute font-mono">accent 55% radial</div></div>
+      <div><div class="h-20 rounded-2xl bg-surface flex items-center justify-center"><span class="fab !w-12 !h-12">${ic('plus')}</span></div><div class="text-[12px] mt-2 font-medium">Shadow · FAB</div><div class="text-[11px] text-mute font-mono">0 12 28 -6 accent/70</div></div></div>`)}
+  </div>
+
+  ${dsSec('02','Typography','Montserrat for identity & headings, Inter for everything people read for long. Never go below 11 px.')}
+  <div class="ds-card"><table class="w-full text-left">
+    <thead><tr class="text-[11px] uppercase tracking-[.08em] text-mute border-b border-line"><th class="px-6 py-3 font-semibold">Style</th><th class="font-semibold">Family · Weight</th><th class="font-semibold">Size / LH</th><th class="font-semibold">Tracking</th><th class="font-semibold">Specimen</th></tr></thead>
+    <tbody>${TYPE.map(([n,f,w,s,tr,ex,c])=>`<tr class="border-b border-line last:border-0"><td class="px-6 py-4 text-[13px] font-semibold w-[150px]">${n}</td><td class="text-[12.5px] text-mute w-[170px]">${f} · ${w}</td><td class="text-[12.5px] text-mute font-mono w-[110px]">${s}</td><td class="text-[12.5px] text-mute font-mono w-[90px]">${tr}</td><td class="py-4 pr-6"><span class="${c}">${ex}</span></td></tr>`).join('')}</tbody></table></div>
+
+  ${dsSec('03','Spacing, radii & layout','4 pt base grid. Generous 16 px screen gutters. Radii stay between 12 and 18 for surfaces; pills and avatars are fully round.')}
+  <div class="grid grid-cols-3 gap-4">
+   ${dsCard('Spacing scale',`<div class="space-y-2.5">${[4,8,12,16,20,24,32,40].map(v=>`<div class="flex items-center gap-4"><span class="text-[12px] font-mono text-mute w-14">space/${v}</span><span class="h-3 rounded bg-accent-soft/80" style="width:${v*4}px"></span><span class="text-[12px] text-mute">${v}px</span></div>`).join('')}</div>`)}
+   ${dsCard('Corner radius',`<div class="grid grid-cols-3 gap-4">${[['6','Bubble tail'],['10','Chips · quote'],['12','Image · tile'],['14','Inputs · buttons'],['16','Bubbles'],['18','Cards · FAB'],['24','Sheets'],['46','Device'],['∞','Avatar · pill']].map(([r,l])=>`<div class="flex flex-col items-center gap-1.5"><span class="w-14 h-14 bg-raised border border-[#3A3A44]" style="border-radius:${r==='∞'?'999px':r+'px'}"></span><span class="text-[12px] font-mono">${r}</span><span class="text-[10.5px] text-mute text-center leading-tight">${l}</span></div>`).join('')}</div>`)}
+   ${dsCard('Mobile frame anatomy',`<div class="space-y-2 text-[13px]">${[['Frame','390 × 844'],['Status bar','36'],['App bar','56 – 64'],['List item','72 (avatar 52)'],['Input bar','50 + 8 padding'],['Bottom nav','80 incl. 28 gesture'],['FAB','58, 16 from edge'],['Touch target','≥ 44 × 44'],['Gutter','16 / 20']].map(([a,b])=>`<div class="flex justify-between border-b border-line/70 pb-2 last:border-0"><span class="text-mute">${a}</span><span class="font-mono text-[12.5px]">${b}</span></div>`).join('')}</div>`)}
+  </div>
+
+  ${dsSec('04','Core components','Live components — the same code renders every screen. Hover, click and toggle them.')}
+  <div class="grid grid-cols-3 gap-4">
+   ${dsCard('Buttons',`<div class="space-y-3"><button class="btn-primary">Primary · Log in</button><button class="btn-primary !bg-accent-hover">Primary · Hover</button><button class="btn-secondary">Secondary</button><div class="flex gap-3"><button class="btn-secondary !text-[color:var(--danger)] flex-1">Destructive</button><button class="flex-1 h-[52px] text-accent-soft font-semibold text-[15px]">Text button</button></div>
+     <div class="flex items-center gap-3 pt-1"><button class="icon-btn bg-white/5">${ic('phone')}</button><button class="icon-btn bg-white/5">${ic('video')}</button><button class="w-[50px] h-[50px] rounded-full bg-accent flex items-center justify-center">${ic('send')}</button><button class="w-[50px] h-[50px] rounded-full bg-accent flex items-center justify-center">${ic('mic')}</button><span class="fab !w-[50px] !h-[50px] !rounded-[16px]">${ic('messagePlus')}</span></div></div>`,'52 h · r14')}
+   ${dsCard('Inputs',`<div class="space-y-4">${field('Default','at','aditya.verma')}${field('Focused · password','lock','pingup@2026',{pw:true,focus:true})}<div class="field !h-[46px] !rounded-full">${ic('search','w-[18px] h-[18px] text-mute')}<input class="flex-1 bg-transparent outline-none text-[14.5px] placeholder:text-mute" placeholder="Search pill"></div></div>`,'52 h · r14')}
+   ${dsCard('Avatars & presence',`<div class="flex items-end gap-4">${av('priya',32)}${av('rohan',40,{online:true,bg:'#121216'})}${av('ananya',52,{online:true,bg:'#121216'})}${av('goa',64,{bg:'#121216'})}${av('me',72,{bg:'#121216'})}</div>
+     <div class="text-[12px] text-mute mt-3">32 · 40 · 52 · 64 · 72 — gradient fallback with initials when no DP.</div>
+     <div class="flex items-center gap-6 mt-6">${av('rohan',52,{ring:'new',bg:'#121216'})}${av('meera',52,{ring:'new',seg:3,bg:'#121216'})}${av('vikram',52,{ring:'seen',seg:2,bg:'#121216'})}</div>
+     <div class="text-[12px] text-mute mt-3">Status rings: new · new (3 segments) · viewed</div>`)}
+   ${dsCard('Badges, chips & labels',`<div class="flex flex-wrap items-center gap-3"><span class="badge">3</span><span class="badge">12</span><span class="badge">99+</span><span class="badge muted">5</span><span class="w-2.5 h-2.5 rounded-full bg-accent-soft"></span><span class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-accent/25 text-accent-soft border border-accent-soft/30">Admin</span><span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/15">HD</span></div>
+     <div class="flex flex-wrap gap-2 mt-5" data-chips><button class="chip-f on">All</button><button class="chip-f">Unread · 4</button><button class="chip-f">Groups</button></div>
+     <div class="flex flex-wrap gap-2 mt-5"><span class="divider-chip">Today</span><span class="divider-chip">Kabir added Sneha</span></div>
+     <div class="mt-5 text-[14.5px]">Hey <span class="mention">@Aditya</span> — mention style</div>`)}
+   ${dsCard('Toggles, radio & checks',`<div class="space-y-4"><div class="flex items-center justify-between"><span class="text-[14px]">Read receipts</span>${tg(true)}</div><div class="flex items-center justify-between"><span class="text-[14px]">Only admins can send</span>${tg(false)}</div>
+     <div class="card" data-radio>${radio('7 days',true)}${radio('Off',false)}</div><div class="flex gap-3 items-center text-[13.5px]"><span class="chk on">${ic('check','w-3 h-3',3.5)}</span>Checked <span class="chk ml-3"></span>Unchecked</div></div>`)}
+   ${dsCard('Bottom navigation',`<div class="rounded-2xl overflow-hidden border border-line -mx-1">${bottomNav('chats').replace('pb-7','pb-3')}</div><div class="rounded-2xl overflow-hidden border border-line -mx-1 mt-3">${bottomNav('calls').replace('pb-7','pb-3')}</div><div class="text-[12px] text-mute mt-3">Active = maroon pill (64×32) + semibold label. Badge inverts on the active pill.</div>`)}
+  </div>
+  <div class="grid grid-cols-2 gap-4 mt-4">
+   ${dsCard('Chat list item',`<div class="rounded-2xl border border-line overflow-hidden bg-bg -mx-1">
+     ${chatItem({k:'goa',last:'<span class="text-ink/85">Rohan:</span> Villa confirmed!! 🎉',time:'10:09',unread:12,pinned:true,go:'group-chat'})}
+     ${chatItem({k:'rohan',last:'You: Bhai PPT bhej de',t:'read',time:'9:30',online:true})}
+     ${chatItem({k:'ananya',last:'You: Running 5 mins late, sorry!',t:'pending',time:'9:12'})}
+     ${chatItem({k:'mom',last:'Khana khaya? 🍛',time:'9:48',unread:2,muted:true})}</div>`,'72 h · avatar 52')}
+   ${dsCard('Message bubbles',`<div class="wall rounded-2xl border border-line p-3 flex flex-col gap-[3px] -mx-1">
+     ${bR('Received · first in run (6px tail corner)','10:02',{tail:1})}
+     ${bR('Received · follow-up','10:02')}
+     ${bS('Sent · read','10:04','read',{tail:1})}
+     ${bS(`<div class="quote"><div class="min-w-0"><div class="text-[12.5px] font-semibold text-accent-soft">Priya Iyer</div><div class="text-[13px] text-ink/70 truncate">Look what I found near Cubbon…</div></div></div>Quoted reply + reactions`,'10:07','delivered',{tail:1,react:'❤️😂 <span class="text-mute text-[11px] font-semibold ml-0.5">2</span>'})}
+     ${bS('Offline — waiting to send','10:16','pending')}
+     ${bR(voice('0:42',42),'10:12',{tail:1})}</div>`,'max 80% · r16')}
+  </div>
+  <div class="grid grid-cols-2 gap-4 mt-4">
+   ${dsCard('Input bar',`<div class="rounded-2xl overflow-hidden border border-line -mx-1">${inputBar().replace('pb-8','pb-2')}</div><div class="text-[12px] text-mute mt-3">Mic morphs into Send as soon as the field has text.</div>`)}
+   ${dsCard('Iconography',`<div class="grid grid-cols-10 gap-y-4 gap-x-2">${['message','updates','phone','video','settings','search','camera','paperclip','mic','send','smile','image','file','mapPin','contact','chart','reply','forward','pencil','copy','star','trash','pin','bellOff','lock','fingerprint','shield','timer','link','qr'].map(i=>`<div class="flex flex-col items-center gap-1 text-ink" title="${i}">${ic(i,'w-[22px] h-[22px]')}<span class="text-[9.5px] text-[#6E6E78]">${i}</span></div>`).join('')}</div><div class="text-[12px] text-mute mt-4">Lucide · 24 px grid · 2 px stroke · round caps. Use the official <span class="text-ink">Lucide Icons</span> Figma plugin.</div>`)}
+  </div>
+
+  ${dsSec('05','Figma handoff','How to get this into Figma on the Free plan.')}
+  <div class="grid grid-cols-3 gap-4 text-[13.5px] leading-relaxed">
+   ${dsCard('1 · Import',`<ol class="list-decimal pl-4 space-y-2 text-mute"><li>Switch to <span class="text-ink">Canvas</span> mode (all 24 frames).</li><li>Install the free <span class="text-ink">html.to.design</span> plugin in Figma.</li><li>Import this file (or its hosted URL) at 390 px width — each phone becomes a frame.</li><li>Free tier has a monthly import cap, so import the Canvas page once rather than screen by screen.</li></ol>`)}
+   ${dsCard('2 · Tokenise',`<ul class="list-disc pl-4 space-y-2 text-mute"><li>Create a <span class="text-ink">Color</span> variable collection with the 14 tokens above (names already slash-grouped).</li><li>Create text styles from the Typography table.</li><li>Number variables for <span class="text-ink">space/*</span> and <span class="text-ink">radius/*</span>.</li></ul>`)}
+   ${dsCard('3 · Componentise',`<ul class="list-disc pl-4 space-y-2 text-mute"><li>Components: Avatar (size, online, ring), Badge, Tick (4 states), Bubble (side × tail × type), ChatListItem, InputBar, BottomNav (active), Toggle, Row.</li><li>All built as horizontal/vertical auto-layout with fixed 16 px padding.</li><li>Free plan: keep them in one file (3 pages max) — Foundations, Components, Screens.</li></ul>`)}
+  </div>
+  <div class="h-16"></div></div>`;
+}
+
+/* =====================================================================
+   SHELL / RENDERING
+   ===================================================================== */
+const state = { view:'ds', mode:'proto', cur:'splash', zoom:0.7 };
+
+function renderNav(){
+  const order = SCREENS.map(s=>s.id);
+  let html = `<button data-nav="ds" class="nav-item ${state.view==='ds'?'on':''} mb-2">${ic('palette','w-4 h-4 text-accent-soft')}<span class="font-semibold">Design System</span></button>`;
+  SECTIONS.forEach(([sid,st])=>{
+    html += `<div class="px-2.5 pt-4 pb-1.5 text-[10.5px] font-semibold tracking-[.12em] uppercase text-[#5E5E68]">${st}</div>`;
+    SCREENS.filter(s=>s.sec===sid).forEach(s=>{
+      html += `<button data-nav="${s.id}" class="nav-item ${state.view==='screens'&&state.cur===s.id?'on':''}"><span class="n">${String(order.indexOf(s.id)+1).padStart(2,'0')}</span>${s.t}</button>`;
+    });
+  });
+  document.getElementById('sideNav').innerHTML = html;
+  document.querySelectorAll('#modeCtl button').forEach(b=>b.classList.toggle('on', state.view==='screens' && b.dataset.mode===state.mode));
+}
+
+function fitScale(){ return Math.min(1, (window.innerHeight-56)/864); }
+
+function renderMain(){
+  const m = document.getElementById('main');
+  if (state.view==='ds'){ m.innerHTML = DS(); m.scrollTop = 0; return; }
+  if (state.mode==='proto'){
+    const s = byId[state.cur], i = SCREENS.indexOf(s), sec = SECTIONS.find(x=>x[0]===s.sec)[1];
+    m.innerHTML = `<div class="min-h-full flex items-center justify-center gap-14 px-10 py-6">
+      <div id="protoPhone" style="zoom:${fitScale()}">${frame(s)}</div>
+      <div class="w-[320px] shrink-0">
+        <div class="text-[11px] font-semibold tracking-[.14em] uppercase text-accent-soft">${String(i+1).padStart(2,'0')} · ${sec}</div>
+        <h2 class="font-display font-bold text-[28px] mt-2 leading-tight">${s.t}</h2>
+        <p class="text-[14px] text-mute mt-3 leading-relaxed">${s.note}</p>
+        ${s.tips?.length?`<div class="mt-6 ds-card !rounded-2xl"><div class="ds-card-h !py-3">Try it</div><ul class="p-4 space-y-2.5 text-[13.5px]">${s.tips.map(t=>`<li class="flex gap-2.5"><span class="text-accent-soft mt-0.5">${ic('sparkles','w-4 h-4')}</span><span>${t}</span></li>`).join('')}</ul></div>`:''}
+        <div class="flex gap-2 mt-6">
+          <button class="nav-prev btn-secondary !h-11 !text-[13.5px]" ${i===0?'disabled style="opacity:.4"':''}>${ic('arrowLeft','w-4 h-4')} Prev</button>
+          <button class="nav-next btn-primary !h-11 !text-[13.5px]" ${i===SCREENS.length-1?'disabled style="opacity:.4"':''}>Next ${ic('arrowLeft','w-4 h-4 rotate-180')}</button>
+        </div>
+        <div class="text-[12px] text-mute mt-4">${i+1} / ${SCREENS.length} · 390 × 844</div>
+      </div></div>`;
+    return;
+  }
+  // canvas
+  m.innerHTML = `<div class="sticky top-0 z-50 bg-[#09090B]/85 backdrop-blur border-b border-line px-8 h-14 flex items-center justify-between">
+      <div class="font-display font-semibold text-[15px]">All screens <span class="text-mute font-sans font-normal text-[13px] ml-2">${SCREENS.length} frames · 390 × 844</span></div>
+      <label class="flex items-center gap-3 text-[12.5px] text-mute">Zoom <input id="zoom" type="range" min="35" max="100" value="${state.zoom*100}" class="accent-[#E0577F] w-40"><span id="zoomVal" class="w-10 font-mono">${Math.round(state.zoom*100)}%</span></label></div>
+    <div id="canvas" style="zoom:${state.zoom}" class="px-16 pb-24">
+      ${SECTIONS.map(([sid,st],si)=>`<section class="pt-16"><div class="flex items-baseline gap-4 mb-8"><span class="font-display font-extrabold text-[48px] text-accent-soft/40">${String(si+1).padStart(2,'0')}</span><h2 class="font-display font-bold text-[40px]">${st}</h2></div>
+        <div class="flex flex-wrap gap-x-16 gap-y-14">${SCREENS.filter(s=>s.sec===sid).map(s=>`<div><div class="mb-4 text-[20px] font-semibold text-mute"><span class="text-[#5E5E68] font-mono mr-2">${String(SCREENS.indexOf(s)+1).padStart(2,'0')}</span>${s.t}</div>${frame(s)}</div>`).join('')}</div></section>`).join('')}
+    </div>`;
+}
+
+function render(){ renderNav(); renderMain(); }
+
+function go(id){
+  if (!byId[id]) return;
+  state.cur = id;
+  if (state.view==='screens' && state.mode==='canvas'){
+    renderNav();
+    const f = document.querySelector(`#canvas .phone[data-screen="${id}"]`);
+    if (f){ f.scrollIntoView({behavior:'smooth',block:'center',inline:'center'}); f.classList.add('flash'); setTimeout(()=>f.classList.remove('flash'),1400); }
+    return;
+  }
+  state.view = 'screens';
+  render();
+}
+
+/* =====================================================================
+   INTERACTIONS (event delegation — works in both modes)
+   ===================================================================== */
+function sendMsg(scr){
+  const inp = scr.querySelector('.chat-input'), txt = inp.value.trim();
+  if (!txt) return;
+  const msgs = scr.querySelector('.msgs');
+  const d = new Date(), time = `${d.getHours()%12||12}:${String(d.getMinutes()).padStart(2,'0')}`;
+  const w = document.createElement('div'); w.innerHTML = bS(esc(txt), time, 'pending', {tail:1});
+  const node = w.firstElementChild; node.classList.add('pop'); msgs.appendChild(node);
+  msgs.scrollTo({top:msgs.scrollHeight,behavior:'smooth'});
+  inp.value = ''; toggleSend(inp);
+  const tk = node.querySelector('.tk');
+  setTimeout(()=>tk.innerHTML=tick('sent'),1200);
+  setTimeout(()=>tk.innerHTML=tick('delivered'),2400);
+  setTimeout(()=>tk.innerHTML=tick('read'),3800);
+}
+function toggleSend(inp){
+  const btn = inp.closest('.screen')?.querySelector('.send-btn') || inp.closest('.ds-card')?.querySelector('.send-btn'); if(!btn) return;
+  const has = !!inp.value.trim();
+  btn.querySelector('.mic').classList.toggle('hidden',has); btn.querySelector('.snd').classList.toggle('hidden',!has);
+}
+function voiceToggle(v){
+  const btn = v.querySelector('.vplay');
+  if (v._t){ clearInterval(v._t); v._t=null; btn.innerHTML=ic('play','w-[18px] h-[18px]'); return; }
+  const bars=[...v.querySelectorAll('.wave i')], dur=+v.dataset.dur; let p=+(v.dataset.p||0);
+  btn.innerHTML=ic('pause','w-[18px] h-[18px]');
+  v._t=setInterval(()=>{
+    p += 0.1*parseFloat(v.dataset.speed||1);
+    if (p>=dur){ p=0; clearInterval(v._t); v._t=null; btn.innerHTML=ic('play','w-[18px] h-[18px]'); }
+    v.dataset.p=p; const k=Math.floor(p/dur*bars.length);
+    bars.forEach((b,i)=>b.classList.toggle('on',i<k));
+    v.querySelector('.vtime').textContent = p===0 ? `0:${String(dur).padStart(2,'0')}` : `0:${String(Math.floor(p)).padStart(2,'0')}`;
+  },100);
+}
+function pin(scr, k){
+  let n=+(scr.dataset.pin||0);
+  if (k==='del') n=Math.max(0,n-1); else if (n<4) n++;
+  scr.dataset.pin=n;
+  const dots=[...scr.querySelectorAll('.pin-dot')];
+  dots.forEach((d,i)=>{d.classList.toggle('f',i<n); d.classList.remove('ok');});
+  if (n===4 || k==='fp') unlock(scr,dots);
+}
+function unlock(scr,dots){
+  dots.forEach(d=>d.classList.add('ok'));
+  const msg=scr.querySelector('.pin-msg'); msg.textContent='Unlocked ✓'; msg.style.color='var(--success)';
+  setTimeout(()=>{ scr.dataset.pin=0; dots.forEach(d=>d.classList.remove('f','ok')); msg.textContent='Use fingerprint or enter your PIN'; msg.style.color=''; },1100);
+}
+
+document.addEventListener('click', e=>{
+  const t = e.target;
+  let el;
+  if ((el=t.closest('[data-nav]'))){ const id=el.dataset.nav; if(id==='ds'){state.view='ds';render();} else go(id); return; }
+  if ((el=t.closest('#modeCtl button'))){ state.mode=el.dataset.mode; state.view='screens'; render(); if(state.mode==='canvas') setTimeout(()=>go(state.cur),50); return; }
+  if ((el=t.closest('#tickCtl button'))){ document.documentElement.style.setProperty('--read',el.dataset.read); document.querySelectorAll('#tickCtl button').forEach(b=>b.classList.toggle('on',b===el)); return; }
+  if (t.closest('#toCanvas')){ state.mode='canvas'; state.view='screens'; render(); return; }
+  if (t.closest('.nav-prev')){ const i=SCREENS.indexOf(byId[state.cur]); if(i>0) go(SCREENS[i-1].id); return; }
+  if (t.closest('.nav-next')){ const i=SCREENS.indexOf(byId[state.cur]); if(i<SCREENS.length-1) go(SCREENS[i+1].id); return; }
+  if ((el=t.closest('.pw-eye'))){ const inp=el.parentElement.querySelector('input'); const show=inp.type==='password'; inp.type=show?'text':'password'; el.innerHTML=ic(show?'eyeOff':'eye','w-[18px] h-[18px]'); return; }
+  if ((el=t.closest('.tg'))){ el.classList.toggle('on'); el.setAttribute('aria-checked',el.classList.contains('on')); return; }
+  if ((el=t.closest('.chk'))){ el.classList.toggle('on'); el.innerHTML = el.classList.contains('on')?ic('check','w-3 h-3',3.5):''; return; }
+  if ((el=t.closest('.radio-opt'))){ const g=el.closest('[data-radio]'); g&&g.querySelectorAll('.radio-opt').forEach(r=>r.classList.remove('on')); el.classList.add('on'); return; }
+  if ((el=t.closest('.chip-f'))){ const g=el.closest('[data-chips]'); g&&g.querySelectorAll('.chip-f').forEach(c=>c.classList.remove('on')); el.classList.add('on'); return; }
+  if ((el=t.closest('.swatch'))){ const g=el.closest('[data-swatches]'); g.querySelectorAll('.swatch').forEach(s=>s.classList.remove('on')); el.classList.add('on'); const pv=el.closest('.card').querySelector('.wall-preview'); pv.style.background=el.dataset.bg; return; }
+  if ((el=t.closest('.popt'))){
+    const card=el.closest('[data-poll]'), opts=[...card.querySelectorAll('.popt')], i=opts.indexOf(el), prev=card.dataset.sel;
+    if (prev!==undefined){ const po=opts[+prev]; po.dataset.v=+po.dataset.v-1; po.classList.remove('on'); }
+    if (String(i)!==prev){ el.dataset.v=+el.dataset.v+1; el.classList.add('on'); card.dataset.sel=i; } else delete card.dataset.sel;
+    const total=opts.reduce((a,o)=>a+ +o.dataset.v,0);
+    opts.forEach(o=>{ o.querySelector('.pcount').textContent=o.dataset.v; o.querySelector('.pbar').style.width=(total? o.dataset.v/total*100:0)+'%'; });
+    card.querySelector('.ptotal').textContent=total; return;
+  }
+  if ((el=t.closest('.vplay'))){ voiceToggle(el.closest('[data-voice]')); return; }
+  if ((el=t.closest('.vspeed'))){ const v=el.closest('[data-voice]'); const sp={'1':'1.5','1.5':'2','2':'1'}[v.dataset.speed||'1']; v.dataset.speed=sp; el.textContent=sp+'x'; el.classList.toggle('!bg-accent',sp!=='1'); return; }
+  if ((el=t.closest('.member'))){
+    el.classList.toggle('sel'); const scr=el.closest('.screen'); const sel=[...scr.querySelectorAll('.member.sel')];
+    scr.querySelector('.sel-count').textContent=sel.length; scr.querySelector('.sel-chips').innerHTML=sel.map(x=>window._chip(x.dataset.k)).join(''); return;
+  }
+  if ((el=t.closest('.ctl')) && !el.dataset.go){ el.classList.toggle('on'); return; }
+  if ((el=t.closest('.vctl')) && !el.dataset.go){ el.classList.toggle('on'); return; }
+  if ((el=t.closest('.pin-key'))){ const scr=el.closest('.screen'); if(el.classList.contains('fp-btn')) pin(scr,'fp'); else pin(scr,el.dataset.k); return; }
+  if ((el=t.closest('.send-btn'))){ const scr=el.closest('.screen'); if(scr && scr.querySelector('.msgs')) sendMsg(scr); return; }
+  if ((el=t.closest('[data-go]'))){ e.preventDefault(); go(el.dataset.go); return; }
+});
+document.addEventListener('input', e=>{
+  if (e.target.matches('.chat-input')) toggleSend(e.target);
+  if (e.target.id==='zoom'){ state.zoom=e.target.value/100; document.getElementById('canvas').style.zoom=state.zoom; document.getElementById('zoomVal').textContent=e.target.value+'%'; }
+});
+document.addEventListener('keydown', e=>{
+  if (e.target.matches('.chat-input') && e.key==='Enter'){ e.preventDefault(); const scr=e.target.closest('.screen'); if(scr&&scr.querySelector('.msgs')) sendMsg(scr); return; }
+  if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (state.view==='screens' && state.mode==='proto'){
+    const i=SCREENS.indexOf(byId[state.cur]);
+    if (e.key==='ArrowRight' && i<SCREENS.length-1) go(SCREENS[i+1].id);
+    if (e.key==='ArrowLeft' && i>0) go(SCREENS[i-1].id);
+  }
+});
+/* long-press on a bubble → action sheet */
+let lpTimer=null;
+document.addEventListener('pointerdown', e=>{ const b=e.target.closest('.phone .lp'); if(!b) return; lpTimer=setTimeout(()=>{lpTimer=null; go('chat-actions');},480); });
+['pointerup','pointerleave','pointercancel'].forEach(ev=>document.addEventListener(ev,()=>{ if(lpTimer){clearTimeout(lpTimer);lpTimer=null;} }, true));
+document.addEventListener('contextmenu', e=>{ if(e.target.closest('.phone .lp')){ e.preventDefault(); go('chat-actions'); } });
+window.addEventListener('resize', ()=>{ const p=document.getElementById('protoPhone'); if(p) p.style.zoom=fitScale(); });
+
+/* live tickers: call timers + presence */
+setInterval(()=>document.querySelectorAll('.call-timer').forEach(el=>{ const s=(+el.dataset.s||0)+1; el.dataset.s=s; el.textContent=fmt(s); }),1000);
+let pres=0;
+setInterval(()=>{ pres^=1;
+  document.querySelectorAll('.presence').forEach(el=>{ el.innerHTML = pres?'<span class="dots">typing</span>':'online'; });
+  document.querySelectorAll('.gpresence').forEach(el=>{ el.innerHTML = pres?'<span class="dots">Rohan is typing</span>':'Rohan, Ananya, Kabir, Sneha, You'; });
+},3500);
+
+document.getElementById('sideLogo').innerHTML = logo(38);
+render();
+</script>
+</body>
+</html>

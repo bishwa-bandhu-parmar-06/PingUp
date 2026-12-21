@@ -1,0 +1,72 @@
+# ─── PingUp root .gitignore (public repo: never commit secrets) ───
+
+# Dependencies & build output
+node_modules/
+dist/
+build/
+web-build/
+.expo/
+.kotlin/
+.gradle/
+*.tsbuildinfo
+expo-env.d.ts
+
+# Generated native projects (recreated by `expo prebuild` / `expo run:android`)
+frontend/android/
+frontend/ios/
+**/android/app/build/
+**/android/build/
+**/android/.cxx/
+
+# Environment files: only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# Firebase / Google credentials
+google-services.json
+GoogleService-Info.plist
+firebase-service-account.json
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Signing keys, certificates, keystores
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pfx
+*.key
+*.pem
+*.mobileprovision
+keystore.properties
+credentials.json
+
+# Local databases & runtime data
+.data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Backups
+*.pubak
+PingUpBackup/
+*.bak
+
+# Local scratch / previews
+_preview/
+
+# Logs & OS / editor noise
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.metro-health-check*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/settings.local.json

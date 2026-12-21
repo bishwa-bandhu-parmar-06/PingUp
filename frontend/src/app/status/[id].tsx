@@ -1,0 +1,293 @@
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
+import { ArrowLeft, Bell, BellOff, ChevronUp, CircleDashed, Forward, Heart, Repeat2, SendHorizontal, Volume2, VolumeX, X } from 'lucide-react-native';
+import { AppText } from '@/components/AppText';
+import { Avatar } from '@/components/Avatar';
+import { EmptyState } from '@/components/Controls';
+import { Header } from '@/components/Header';
+import { IconButton } from '@/components/IconButton';
+import { MarineDriveScene, ParkScene } from '@/components/Illustrations';
+import { FloatingEmoji, PopOnChange, PressableScale } from '@/components/Motion';
+import { Screen } from '@/components/Screen';
+import { BottomSheet } from '@/components/Sheets';
+import { StatusMusicLoop, StatusVideo, StatusVoice } from '@/components/status/StatusPlayback';
+import { StoryProgress } from '@/components/StoryProgress';
+import { firstName, getPerson } from '@/data/people';
+import { LIMITS, safeId } from '@/lib/validation';
+import { statusFontStyle } from '@/lib/statusStyle';
+import { canForward, canRepost, editAsMyStatus, forwardStatus } from '@/lib/statusReshare';
+import { nowMs } from '@/lib/time';
+import { statusTime } from '@/services/api/mappers';
+import { useApp } from '@/store/AppStore';
+import { colors, fonts } from '@/theme';
+
+/** How long the progress bar runs: a video / voice status for its own length (5 s otherwise). */
+function timedFor(item?: { kind: string; durationSec?: number; music?: { durationSec: number } }): number {
+  if (item?.music && item.kind !== 'video' && item.kind !== 'voice') return Math.round(item.music.durationSec * 1000);
+  if (!item || (item.kind !== 'video' && item.kind !== 'voice')) return 5000;
+  return Math.max(3000, Math.round((item.durationSec ?? 15) * 1000) + 400);
+}
+
+const STATUS_REACTIONS = ['😍', '😂', '😮', '😢', '👏', '🔥', '🙏', '💯'];
+const HEART = '❤️';
+
+/** 14 · Full-screen status viewer — progress, tap left/right, like + emoji reactions, reply, mute. */
+export default function StatusViewer() {
+  const id = safeId(useLocalSearchParams<{ id: string }>().id);
+  const { state, viewStatus, reactStatus, replyStatus, toggleMuteStatus, postStatus, toast } = useApp();
+  const insets = useSafeAreaInsets();
+  const s = state.statuses.find((x) => x.id === id);
+  // live: start at the first update I haven't seen yet
+  const [seg, setSeg] = useState(() => Math.max(0, s?.items?.findIndex((i) => !i.viewed) ?? 0));
+  const [reply, setReply] = useState('');
+  const [soundOff, setSoundOff] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [trayOpen, setTrayOpen] = useState(false);
+  const [burst, setBurst] = useState<{ key: number; emoji: string } | null>(null);
+  /** ⇄ Share (only when the owner allowed sharing) */
+  const [shareOpen, setShareOpen] = useState(false);
+  const [sharing, setSharing] = useState<null | 'forward' | 'repost'>(null);
+
+  const item = s?.items?.[seg];
+  /** what views / reactions / replies refer to: the current update (live) or the person's row (demo) */
+  const key = item?.id ?? s?.id;
+  useEffect(() => { if (key) viewStatus(key); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!s) {
+    return (
+      <Screen>
+        <Header title="Status" />
+        <EmptyState title="This status is no longer available" sub="Status updates disappear after 24 hours." />
+      </Screen>
+    );
+  }
+
+  const p = getPerson(s.personId);
+  const statusKey = key ?? s.id;
+  const segments = s.items?.length ?? s.segments;
+  const myReaction = state.statusReactions[statusKey];
+  const liked = myReaction === HEART;
+  const muted = state.mutedStatus.includes(s.personId);
+  const next = () => (seg < segments - 1 ? setSeg(seg + 1) : router.back());
+  const scene = item ? (item.kind === 'text' ? 'text' : 'media') : s.scene;
+  const caption = item ? (item.kind === 'text' ? item.text : item.caption) ?? '' : s.caption;
+  const time = item ? statusTime(item.at, nowMs()) : s.time;
+  const prev = () => setSeg(Math.max(0, seg - 1));
+
+  const react = (emoji: string) => {
+    const removing = myReaction === emoji;
+    Haptics.impactAsync(removing ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    reactStatus(statusKey, removing ? null : emoji);
+    setTrayOpen(false);
+    if (!removing) {
+      setBurst({ key: Date.now(), emoji });
+      toast(`${emoji} sent to ${firstName(s.personId)}`);
+    }
+  };
+  const held = typing || trayOpen || shareOpen || !!sharing;
+  const shareable = !!item && (canForward(item) || canRepost(item));
+  const doShare = async (how: 'forward' | 'repost') => {
+    if (!item || sharing) return;
+    setSharing(how);
+    try {
+      if (how === 'repost' && item.kind === 'text') {
+        const ok = await postStatus({ kind: 'text', text: item.text ?? '', background: item.background ?? '#5B3FD9', font: item.font });
+        if (ok) toast('Added to your status');
+      } else {
+        const ok = how === 'forward' ? await forwardStatus(item) : await editAsMyStatus(item);
+        if (!ok) toast('Couldn’t get this status — check your connection');
+      }
+    } finally {
+      setSharing(null);
+      setShareOpen(false);
+    }
+  };
+  const sendReply = () => {
+    if (replyStatus(statusKey, reply)) {
+      toast(`Reply sent to ${firstName(s.personId)}`);
+      setReply('');
+    }
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#000' }}>
+      {item?.kind === 'video' && item.mediaUrl ? (
+        <StatusVideo uri={item.mediaUrl} paused={held} muted={soundOff} label={caption ? `Video: ${caption}` : 'Video status'} overlayUrl={item.overlayUrl} />
+      ) : item?.kind === 'voice' && item.mediaUrl ? (
+        <StatusVoice uri={item.mediaUrl} personId={s.personId} durationSec={item.durationSec ?? 10} background={item.background} paused={held} muted={soundOff} seed={item.id} />
+      ) : scene === 'media' && item?.mediaUrl ? (
+        <Image source={{ uri: item.mediaUrl }} style={StyleSheet.absoluteFill} resizeMode="contain" accessibilityLabel={caption ? `Photo: ${caption}` : 'Photo status'} />
+      ) : item?.kind === 'text' && item.background ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: item.background }]} />
+      ) : scene === 'marine-drive' ? <MarineDriveScene /> : scene === 'park' ? (
+        <View style={StyleSheet.absoluteFill}><ParkScene width="100%" height="100%" radius={0} /></View>
+      ) : (
+        <LinearGradient colors={[p.gradient[0], p.gradient[1], '#0F0F12']} style={StyleSheet.absoluteFill} start={{ x: 0.2, y: 0 }} end={{ x: 0.8, y: 1 }} />
+      )}
+      {item?.music ? <StatusMusicLoop key={item.id} music={item.music} paused={held} muted={soundOff} /> : null}
+      <LinearGradient colors={['rgba(0,0,0,0.55)', 'transparent']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 170 }} />
+      <LinearGradient colors={['transparent', 'rgba(0,0,0,0.85)']} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 320 }} />
+
+      {/* tap zones */}
+      <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
+        <Pressable style={{ flex: 1 }} onPress={prev} accessibilityLabel="Previous update" />
+        <Pressable style={{ flex: 2 }} onPress={next} accessibilityLabel="Next update" />
+      </View>
+
+      <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 10 }}>
+        <StoryProgress key={statusKey} count={segments} index={seg} duration={timedFor(item)} paused={held} onDone={next} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 }}>
+          <IconButton icon={ArrowLeft} label="Back" color="#fff" onPress={() => router.back()} box={36} />
+          <Avatar id={s.personId} size={38} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 15, flexShrink: 1 }} color="#fff" numberOfLines={1}>{p.name}</AppText>
+              {muted ? <BellOff size={13} color="rgba(255,255,255,0.75)" accessibilityLabel="Muted" /> : null}
+            </View>
+            <AppText variant="caption" color="rgba(255,255,255,0.7)" numberOfLines={1}>{time}</AppText>
+          </View>
+          {shareable ? <IconButton icon={Repeat2} label="Share this status" color="#fff" onPress={() => setShareOpen(true)} /> : null}
+          <IconButton icon={muted ? Bell : BellOff} label={muted ? `Unmute ${p.name}` : `Mute ${p.name}`} color="#fff" onPress={() => toggleMuteStatus(s.personId)} />
+          <IconButton icon={soundOff ? VolumeX : Volume2} label={soundOff ? 'Unmute sound' : 'Mute sound'} color="#fff" onPress={() => setSoundOff((m) => !m)} />
+          <IconButton icon={X} label="Close" color="#fff" onPress={() => router.back()} />
+        </View>
+      </View>
+
+      {item?.music ? (
+        <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginLeft: 58, marginTop: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.4)', maxWidth: '75%' }}>
+          <AppText style={{ fontSize: 12 }} color="#fff">♪</AppText>
+          <AppText numberOfLines={1} style={{ fontFamily: fonts.medium, fontSize: 12.5, flexShrink: 1 }} color="#fff">{[item.music.title, item.music.artist].filter(Boolean).join(' · ')}</AppText>
+        </View>
+      ) : null}
+      {item?.mentionedMe || item?.closeFriends ? (
+        <View pointerEvents="none" style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, marginTop: 10 }}>
+          {item.mentionedMe ? (
+            <View style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.45)' }}>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 13 }} color="#fff">@ Mentioned you</AppText>
+            </View>
+          ) : null}
+          {item.closeFriends ? (
+            <View style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.45)' }}>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 13 }} color="#fff">💜 Close friends</AppText>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+      <View style={{ flex: 1 }} pointerEvents="none" />
+      {scene === 'text' ? (
+        <View pointerEvents="none" style={{ position: 'absolute', top: '33%', left: 32, right: 32, alignItems: 'center' }}>
+          <AppText variant="h1" color="#fff" style={[{ textAlign: 'center', fontSize: 30, lineHeight: 38 }, statusFontStyle(item?.font)]}>{caption}</AppText>
+        </View>
+      ) : (
+        <View pointerEvents="none" style={{ alignItems: 'center', paddingHorizontal: 32, paddingBottom: 14 }}>
+          {caption ? <AppText style={{ fontFamily: fonts.medium, fontSize: 17, textAlign: 'center', textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 8 }} color="#fff">{caption}</AppText> : null}
+          {s.place ? <AppText variant="caption" color="rgba(255,255,255,0.7)">{s.place}</AppText> : null}
+        </View>
+      )}
+
+      {burst ? <FloatingEmoji key={burst.key} emoji={burst.emoji} onDone={() => setBurst(null)} /> : null}
+      <BottomSheet visible={shareOpen} onClose={() => (sharing ? undefined : setShareOpen(false))} title="Share status">
+        <AppText color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingBottom: 8, fontSize: 14 }}>{`${firstName(s.personId)} allowed sharing this status.`}</AppText>
+        {item && canForward(item) ? (
+          <Pressable onPress={() => void doShare('forward')} disabled={!!sharing} accessibilityRole="button"
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? colors.raised : 'transparent' })}>
+            <Forward size={22} color={colors.text} />
+            <View style={{ flex: 1 }}>
+              <AppText style={{ fontSize: 16 }}>Forward</AppText>
+              <AppText variant="caption" color={colors.textSecondary}>Send it in chats</AppText>
+            </View>
+            {sharing === 'forward' ? <ActivityIndicator color={colors.accentText} /> : null}
+          </Pressable>
+        ) : null}
+        {item && canRepost(item) ? (
+          <Pressable onPress={() => void doShare('repost')} disabled={!!sharing} accessibilityRole="button"
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? colors.raised : 'transparent' })}>
+            <CircleDashed size={22} color={colors.text} />
+            <View style={{ flex: 1 }}>
+              <AppText style={{ fontSize: 16 }}>Add to my status</AppText>
+              <AppText variant="caption" color={colors.textSecondary}>{item.kind === 'text' ? 'Post the same words to your status' : 'Opens the editor first'}</AppText>
+            </View>
+            {sharing === 'repost' ? <ActivityIndicator color={colors.accentText} /> : null}
+          </Pressable>
+        ) : null}
+        {item?.kind === 'video' && item.overlayUrl ? (
+          <AppText variant="caption" color={colors.textTertiary} style={{ paddingHorizontal: 20, paddingTop: 6 }}>Stickers and text on the video aren’t included.</AppText>
+        ) : null}
+      </BottomSheet>
+
+      <KeyboardAvoidingView behavior="padding">
+        {myReaction ? (
+          <View style={{ alignItems: 'center', paddingBottom: 8 }}>
+            <PopOnChange trigger={myReaction}>
+              <Pressable
+                onPress={() => react(myReaction)}
+                accessibilityRole="button"
+                accessibilityLabel={`You reacted ${myReaction}. Tap to remove`}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}
+              >
+                <AppText style={{ fontSize: 16 }}>{myReaction}</AppText>
+                <AppText variant="caption" color="#fff">You reacted · tap to undo</AppText>
+              </Pressable>
+            </PopOnChange>
+          </View>
+        ) : null}
+
+        {trayOpen ? (
+          <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 4, marginHorizontal: 16, marginBottom: 10, padding: 8, borderRadius: 24, backgroundColor: 'rgba(15,15,18,0.82)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }}>
+            {STATUS_REACTIONS.map((e) => (
+              <PressableScale key={e} onPress={() => react(e)} scaleTo={0.8} accessibilityLabel={myReaction === e ? `Remove ${e}` : `React ${e}`} style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: myReaction === e ? 'rgba(224,87,127,0.3)' : 'transparent' }}>
+                <AppText style={{ fontSize: 28, lineHeight: 34 }}>{e}</AppText>
+              </PressableScale>
+            ))}
+          </View>
+        ) : null}
+
+        <Pressable onPress={() => setTrayOpen((o) => !o)} accessibilityRole="button" accessibilityLabel={trayOpen ? 'Hide reactions' : 'Show reactions'} style={{ alignItems: 'center', paddingBottom: 4 }} hitSlop={10}>
+          <View style={{ transform: [{ rotate: trayOpen ? '180deg' : '0deg' }] }}>
+            <ChevronUp size={20} color="rgba(255,255,255,0.85)" />
+          </View>
+        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: insets.bottom + 12 }}>
+          <View style={{ flex: 1, height: 50, borderRadius: 25, borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)', backgroundColor: 'rgba(0,0,0,0.3)', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 8 }}>
+            <TextInput
+              value={reply}
+              onChangeText={setReply}
+              onFocus={() => { setTyping(true); setTrayOpen(false); }}
+              onBlur={() => setTyping(false)}
+              onSubmitEditing={sendReply}
+              returnKeyType="send"
+              maxLength={LIMITS.statusReply.max}
+              placeholder={`Reply to ${firstName(s.personId)}…`}
+              placeholderTextColor="rgba(255,255,255,0.7)"
+              selectionColor={colors.accentText}
+              accessibilityLabel={`Reply to ${p.name}`}
+              style={{ flex: 1, color: '#fff', fontFamily: fonts.regular, fontSize: 15 }}
+            />
+          </View>
+          {reply.trim() ? (
+            <PressableScale onPress={sendReply} accessibilityLabel="Send reply" style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
+              <SendHorizontal size={21} color="#fff" />
+            </PressableScale>
+          ) : (
+            <PressableScale
+              onPress={() => react(HEART)}
+              scaleTo={0.8}
+              accessibilityRole="button"
+              accessibilityState={{ selected: liked }}
+              accessibilityLabel={liked ? 'Unlike status' : 'Like status'}
+              style={{ width: 50, height: 50, borderRadius: 25, borderWidth: 1, borderColor: liked ? colors.danger : 'rgba(255,255,255,0.4)', backgroundColor: liked ? 'rgba(244,63,94,0.18)' : 'rgba(0,0,0,0.3)', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <PopOnChange trigger={liked} peak={1.45}>
+                <Heart size={23} color={liked ? colors.danger : '#fff'} fill={liked ? colors.danger : 'none'} />
+              </PopOnChange>
+            </PressableScale>
+          )}
+        </View>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}

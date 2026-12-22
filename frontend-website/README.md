@@ -26,7 +26,7 @@ npm run build                # production build, type-checked
 
 ## Legal text
 
-The legal pages are **not** written here. They come from `legal/*.md` and `legal/legal.config.json`, the same source as the app and the API. To update them, edit the Markdown or config, then run from the repo root:
+The legal pages are **not** written here. They come from `legal/*.md` and `legal/legal.config.json`, the same source as the app and the API. That folder is kept outside this repository, in `D:\PingUp-Docs`. To update the pages, edit the Markdown or config, then run from `D:\PingUp-Docs`:
 
 ```bash
 node legal/build.mjs                  # all three copies: app, API, website

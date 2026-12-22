@@ -1,5 +1,14 @@
 # ─── PingUp root .gitignore (public repo: never commit secrets) ───
 
+# Only the three code folders (plus CI) go to GitHub. Documents, store pictures and reports live in
+# D:\PingUp-Docs; anything else placed here is ignored.
+/*
+!/backend/
+!/frontend/
+!/frontend-website/
+!/.github/
+!/.gitignore
+
 # Dependencies & build output
 node_modules/
 dist/

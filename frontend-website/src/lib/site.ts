@@ -4,10 +4,12 @@ import { LEGAL_CONTACT, LEGAL_HAS_PLACEHOLDERS } from '@/content/legalDocs.gener
 const clean = (v: string | undefined) => (v ?? '').trim().replace(/\/+$/, '');
 
 /**
- * The existing PingUp API (backend/). Inlined at build time, so set it in Vercel before deploying.
- * Empty = the forms fall back to email.
+ * The existing PingUp API (backend/). Inlined at build time. NEXT_PUBLIC_API_URL in Vercel overrides the
+ * live address; in local development, empty = the forms fall back to email.
  */
-export const API_URL = clean(process.env.NEXT_PUBLIC_API_URL);
+export const API_URL =
+  clean(process.env.NEXT_PUBLIC_API_URL) ||
+  (process.env.NODE_ENV === 'production' ? 'https://pingup-l3dl.onrender.com' : '');
 
 /** Public URL of this website, for canonical links, Open Graph, robots.txt and sitemap.xml. */
 export const SITE_URL =

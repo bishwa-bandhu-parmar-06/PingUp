@@ -14,6 +14,9 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   const r = Router();
   const authed = [requireAuth(ctx), limit.api];
 
+  /* app updates: public, so a signed-out or very old app can ask too ------ */
+  r.get('/app/version', (_req, res) => { res.json(ctx.config.appVersion); });
+
   /* auth ------------------------------------------------------------- */
   const a = authController(ctx);
   r.post('/auth/signup', limit.signup, a.signup);

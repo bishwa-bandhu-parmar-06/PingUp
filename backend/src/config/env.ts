@@ -11,6 +11,7 @@ const bool = z
   .enum(['true', 'false', '1', '0'])
   .transform((v) => v === 'true' || v === '1');
 const opt = z.string().trim().min(1).optional();
+const appVersion = z.string().trim().regex(/^\d+\.\d+\.\d+$/, 'must look like 1.2.0').optional();
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -96,6 +97,16 @@ const schema = z.object({
   /** undelivered encrypted envelopes are deleted after this many days */
   RELAY_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
 
+  /**
+   * App updates (GET /app/version). LATEST = newest version people can install (older apps offer the update);
+   * MIN = oldest version still allowed (older apps must update). Unset = no prompts.
+   */
+  APP_LATEST_VERSION: appVersion,
+  APP_MIN_VERSION: appVersion,
+  APP_UPDATE_URL: z.url({ protocol: /^https$/ }).default('https://play.google.com/store/apps/details?id=app.pingup.mobile'),
+  /** "What's new", one short line shown in the update prompt */
+  APP_UPDATE_NOTES: z.string().trim().max(300).optional(),
+
   /** ISO country used to normalise mobile numbers typed without a country code */
   DEFAULT_COUNTRY: z.string().length(2).default('IN'),
   CALL_RING_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(30),
@@ -134,6 +145,8 @@ export interface Config {
   ice: { iceServers: { urls: string | string[]; username?: string; credential?: string }[] };
   mediaRetention: { deleteAfterDownload: boolean; ttlDays: number; keepSelfChat: boolean };
   e2ee: { allowPlaintext: boolean; relayTtlDays: number };
+  /** what GET /app/version answers; null = that prompt is off */
+  appVersion: { latest: string | null; minimum: string | null; url: string; notes: string | null };
 }
 
 const DEV_SECRET = 'dev-only-insecure-secret-change-me-0123456789abcdef';
@@ -185,6 +198,11 @@ export function loadConfig(input: NodeJS.ProcessEnv = process.env): Config {
   const refreshDays = e.JWT_REFRESH_EXPIRES ? Math.ceil(parseDuration(e.JWT_REFRESH_EXPIRES, 'JWT_REFRESH_EXPIRES') / 86_400) : e.REFRESH_TOKEN_TTL_DAYS;
   if (refreshDays < 1 || refreshDays > 730) throw new Error('JWT_REFRESH_EXPIRES must be between 1d and 730d');
 
+  // a minimum nobody can install would lock every user out of the app
+  if (e.APP_MIN_VERSION && (!e.APP_LATEST_VERSION || newer(e.APP_MIN_VERSION, e.APP_LATEST_VERSION))) {
+    throw new Error('APP_MIN_VERSION must not be higher than APP_LATEST_VERSION (set both)');
+  }
+
   const hasCloudinary = all(e.CLOUDINARY_CLOUD_NAME, e.CLOUDINARY_API_KEY, e.CLOUDINARY_API_SECRET);
   const provider = e.STORAGE_PROVIDER ?? (hasCloudinary ? 'cloudinary' : 'local');
   if (provider === 'cloudinary' && !hasCloudinary) throw new Error('STORAGE_PROVIDER=cloudinary needs CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET');
@@ -214,7 +232,15 @@ export function loadConfig(input: NodeJS.ProcessEnv = process.env): Config {
     ice: { iceServers: iceServers(e) },
     mediaRetention: { deleteAfterDownload: e.MEDIA_DELETE_AFTER_DOWNLOAD === 'true', ttlDays: e.MEDIA_TTL_DAYS, keepSelfChat: e.MEDIA_KEEP_SELF_CHAT === 'true' },
     e2ee: { allowPlaintext: e.ALLOW_PLAINTEXT_MESSAGES === 'true', relayTtlDays: e.RELAY_TTL_DAYS },
+    appVersion: { latest: e.APP_LATEST_VERSION ?? null, minimum: e.APP_MIN_VERSION ?? null, url: e.APP_UPDATE_URL, notes: e.APP_UPDATE_NOTES ?? null },
   };
+}
+
+/** a > b, for two x.y.z versions */
+function newer(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
+  const i = x.findIndex((n, k) => n !== y[k]);
+  return i >= 0 && x[i] > y[i];
 }
 
 /** The configured path, then the same file name in Render's Secret Files folder (the path may come from a local .env). */

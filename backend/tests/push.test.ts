@@ -56,6 +56,7 @@ describe('FCM message', () => {
     const b = fcmAccount({ FIREBASE_SERVICE_ACCOUNT: Buffer.from(JSON.stringify({ project_id: 'p', client_email: 'e@x', private_key: pem })).toString('base64'), FIREBASE_SERVICE_ACCOUNT_FILE: undefined })!;
     assert.equal(b.projectId, 'p');
     assert.equal(fcmAccount({ FIREBASE_SERVICE_ACCOUNT: undefined, FIREBASE_SERVICE_ACCOUNT_FILE: undefined }), undefined);
+    assert.equal(fcmAccount({ FIREBASE_SERVICE_ACCOUNT: undefined, FIREBASE_SERVICE_ACCOUNT_FILE: 'D:\\missing\\no-such-key.json' }), undefined, 'a missing key file only turns push off');
     assert.throws(() => fcmAccount({ FIREBASE_SERVICE_ACCOUNT: '{"project_id":"p","private_key":"SECRETVALUE"}', FIREBASE_SERVICE_ACCOUNT_FILE: undefined }), (e: Error) => !e.message.includes('SECRETVALUE'));
   });
 });

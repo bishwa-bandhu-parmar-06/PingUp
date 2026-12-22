@@ -1,3 +1,4 @@
+import './config/load-env.js'; // must stay first
 import { loadConfig } from './config/env.js';
 import { startServer } from './server.js';
 import { logger } from './utils/logger.js';

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 
 /**
@@ -216,15 +217,25 @@ export function loadConfig(input: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
+/** The configured path, then the same file name in Render's Secret Files folder (the path may come from a local .env). */
+function readKeyFile(file: string): string | undefined {
+  for (const p of [file, path.posix.join('/etc/secrets', path.win32.basename(file))]) {
+    try {
+      return readFileSync(p, 'utf8').trim() || undefined;
+    } catch {
+      // try the next place
+    }
+  }
+  return undefined;
+}
+
 /** The Firebase service account from FIREBASE_SERVICE_ACCOUNT (JSON / base64) or FIREBASE_SERVICE_ACCOUNT_FILE. */
 export function fcmAccount(e: Pick<Env, 'FIREBASE_SERVICE_ACCOUNT' | 'FIREBASE_SERVICE_ACCOUNT_FILE'>): Config['fcm'] {
   let raw = e.FIREBASE_SERVICE_ACCOUNT?.trim();
   if (!raw && e.FIREBASE_SERVICE_ACCOUNT_FILE) {
-    try {
-      raw = readFileSync(e.FIREBASE_SERVICE_ACCOUNT_FILE.trim(), 'utf8');
-    } catch {
-      throw new Error('FIREBASE_SERVICE_ACCOUNT_FILE: the file can’t be read');
-    }
+    raw = readKeyFile(e.FIREBASE_SERVICE_ACCOUNT_FILE.trim());
+    // push is optional: a missing key file must not take the whole API down
+    if (!raw) console.warn('[env] FIREBASE_SERVICE_ACCOUNT_FILE: the file can’t be read, so push notifications are OFF. On Render, add it under Environment > Secret Files.');
   }
   if (!raw) return undefined;
   if (!raw.startsWith('{')) raw = Buffer.from(raw, 'base64').toString('utf8');

@@ -1,7 +1,7 @@
 # PingUp API
 
 Real-time chat backend for the PingUp app: **Node 22 · Express 5 · Socket.io 4 · TypeScript · PostgreSQL (Drizzle ORM)**.
-Built for the Android app, on free tiers: Neon Postgres, Render/Railway hosting, Gmail SMTP for email codes, Cloudinary for media and Google Sign-In. 1-to-1 calls are WebRTC with Socket.io signalling.
+Built for the Android app, on free tiers: Neon Postgres, Render/Railway hosting, Brevo SMTP for email codes, Cloudinary for media and Google Sign-In. 1-to-1 calls are WebRTC with Socket.io signalling.
 
 ```
 src/
@@ -24,7 +24,7 @@ scripts/load-test.ts  100+ concurrent Socket.io clients
 ```powershell
 cd backend
 npm install
-Copy-Item .env.example .env
+Copy-Item .env.development.example .env.development
 npm run dev
 ```
 
@@ -34,13 +34,16 @@ To point the app at it, set `EXPO_PUBLIC_API_URL` in `frontend/.env`. Use `http:
 
 | Script | What it does |
 | --- | --- |
-| `npm run dev` | watch mode (tsx) |
-| `npm run build` / `npm start` | compile to `dist/`, run compiled |
+| `npm run dev` | watch mode (tsx), loads `.env.development` |
+| `npm run build` / `npm start` | compile to `dist/`, run compiled in production mode, loads `.env.production` if present |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | integration tests (auth, messaging, chats, groups, polls, status, calls, media) |
+| `npm run check:env-keys` | warn if a variable is missing from one of the env files (names only, never values). When you add a variable, add it to all four |
 | `npm run load-test` | 120 concurrent sockets (env: `USERS`, `MESSAGES`, `LOAD_TEST_URL`) |
 | `npm run db:generate` | new SQL migration after editing `src/db/schema.ts` |
-| `npm run db:migrate` | apply migrations (the server also does this on boot) |
+| `npm run db:migrate` | apply migrations to the development database (the server also does this on boot) |
+
+Variables that are already set (the Render dashboard, your shell) always win over the env files, `NODE_ENV` included. The logic is in `src/config/load-env.ts`.
 
 ## Free-tier deployment
 
@@ -49,18 +52,33 @@ To point the app at it, set `EXPO_PUBLIC_API_URL` in `frontend/.env`. Use `http:
 2. Copy the **pooled** connection string (host contains `-pooler`), which includes `?sslmode=require`. Set it as `DATABASE_URL`.
 3. Migrations run automatically at startup, or you can run `npm run db:migrate` with `DATABASE_URL` set.
 
-### 2. Email OTP: Gmail App Password
-- **Gmail:** turn on 2-Step Verification, then Google Account → Security → *App passwords*, create one for "PingUp". Set `MAIL_PROVIDER=smtp`, `SMTP_USER=you@gmail.com`, `SMTP_PASS=<16-char app password>`, `MAIL_FROM="PingUp <you@gmail.com>"`. The limit is about 500 emails a day.
+### 2. Email OTP: Brevo SMTP
+Render's **free** instances block SMTP ports 25, 465 and 587, so production sends through Brevo on port 2525.
+
+1. Sign up at **brevo.com**, then add and verify your sender address (Settings → *Senders, Domains & Dedicated IPs*). A domain you own, authenticated in Brevo, delivers far better than a gmail.com address. Brevo replaces free addresses such as gmail.com with one of its own.
+2. Settings → *SMTP & API* → **SMTP** tab: copy the **Login** and generate an **SMTP key** (not an API key).
+3. Set these on Render:
+   - `EMAIL_PROVIDER=smtp`
+   - `EMAIL_FROM=PingUp <your-verified-sender>`
+   - `SMTP_HOST=smtp-relay.brevo.com`
+   - `SMTP_PORT=2525`
+   - `SMTP_USER=<Login>`
+   - `SMTP_PASS=<SMTP key>`
+4. If codes don't arrive, look at Transactional → *Logs* in Brevo, and at Security → *Authorized IPs*: Render's addresses must not be blocked. A new account may need transactional email activated first (a support ticket from your Brevo account).
+
+Local development can keep using Gmail (`smtp.gmail.com`, port 465, an App Password), or `EMAIL_PROVIDER=console`.
 
 ### 3. API host: Render (or Railway)
 1. Push the repo to GitHub. On **render.com** → New → *Web Service* → pick the repo, **Root directory** `backend`.
-2. Build command: `npm ci --include=dev && npm run build` (TypeScript is a dev dependency, and `NODE_ENV=production` would otherwise skip it). Start command: `npm start`. Health check path: `/health`.
+2. Build command: `npm ci --include=dev && npm run build` (TypeScript is a dev dependency, and `NODE_ENV=production` would otherwise skip it). Start command: `npm start`. Health check path: `/health`. Set `NODE_VERSION=22`, the version CI tests with.
 3. Environment variables:
-   - `NODE_ENV=production`
+   - `.env.production.example` lists them all and marks the required ones
+   - `NODE_ENV=production`; leave `PORT` unset (Render injects it)
    - `DATABASE_URL`
-   - `JWT_ACCESS_SECRET` and `OTP_SECRET`: generate each with `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`
+   - `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` and `OTP_SECRET`: generate each with `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`
    - the mail settings
    - the Cloudinary and Google keys below
+   - push: paste the Firebase key JSON into `FIREBASE_SERVICE_ACCOUNT`, or add it as a Secret File and set `FIREBASE_SERVICE_ACCOUNT_FILE=/etc/secrets/firebase-service-account.json`
 4. Render's free instances sleep after 15 minutes idle, and the first request after that takes about 30 s. Railway's trial and Fly.io's free allowance stay warm. WebSockets work on all three.
 
 ### 4. Media: Cloudinary

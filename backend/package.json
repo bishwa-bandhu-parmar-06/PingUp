@@ -6,17 +6,18 @@
   "type": "module",
   "main": "dist/index.js",
   "engines": {
-    "node": ">=22.9"
+    "node": ">=22.9 <23"
   },
   "scripts": {
-    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.build.json",
-    "start": "node --env-file-if-exists=.env dist/index.js",
+    "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
+    "db:migrate": "tsx src/db/migrate.ts",
     "test": "tsx --test --test-concurrency=1 \"tests/**/*.test.ts\"",
-    "load-test": "tsx scripts/load-test.ts"
+    "load-test": "tsx scripts/load-test.ts",
+    "check:env-keys": "tsx scripts/check-env-keys.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",

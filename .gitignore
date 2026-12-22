@@ -18,10 +18,11 @@ frontend/ios/
 **/android/build/
 **/android/.cxx/
 
-# Environment files: only .env.example is committed
+# Environment files: only the .example templates are committed
 .env
 .env.*
 !.env.example
+!.env.*.example
 
 # Firebase / Google credentials
 google-services.json

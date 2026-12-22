@@ -86,7 +86,7 @@ export async function startServer(opts: {
   const calls = new CallManager(ctx);
   ctx.calls = calls;
   const groupCalls = new GroupCallManager(ctx, calls);
-  const app = createApp(ctx, { health: () => ({ activeCalls: calls.activeCount(), db_kind: database.kind }) });
+  const app = createApp(ctx, { health: () => ({ activeCalls: calls.activeCount(), db_kind: database.kind, push: !!config.fcm }) });
   const http = createServer(app);
   // keep-alive slightly above typical load balancer idle timeouts
   http.keepAliveTimeout = 65_000;

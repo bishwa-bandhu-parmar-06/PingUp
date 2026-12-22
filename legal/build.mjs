@@ -3,10 +3,12 @@
  * Builds the user-facing legal documents from the Markdown in this folder — one source of truth:
  *   - frontend/src/lib/legalDocs.generated.ts  (shown in the app: Settings › Legal, signup links)
  *   - backend/src/web/legalDocs.generated.ts   (served publicly at <api>/legal/<slug> for Play Console)
+ *   - frontend-website/src/content/legalDocs.generated.ts  (the public website on Vercel)
  *
  *   node legal/build.mjs              development: placeholders allowed, DRAFT notes kept
  *   node legal/build.mjs --release    refuses while legal.config.json still has [placeholders];
  *                                     strips the "DRAFT — …" review notes
+ *   --only=website                    writes just one target (frontend, backend or website)
  *
  * Supported Markdown: # / ## / ### headings, paragraphs, - and 1. lists, > quotes, | tables |, ---,
  * **bold**, `code`, [links](https://…) and bare https:// URLs / email addresses (auto-linked).
@@ -195,11 +197,34 @@ export const LEGAL_CONTACT = ${JSON.stringify(contact, null, 2)} as const;
 
 export const LEGAL_DOCS: Record<LegalDocId, LegalDoc> = ${JSON.stringify(Object.fromEntries(built.map((d) => [d.id, { title: d.title, blocks: d.blocks }])))};
 `;
-writeFileSync(path.join(here, '../frontend/src/lib/legalDocs.generated.ts'), fe);
-
 const be = `${banner('node legal/build.mjs')}export const LEGAL_VERSION = ${JSON.stringify(config.TERMS_VERSION)};
 export const LEGAL_PAGES: Record<string, { title: string; html: string }> = ${JSON.stringify(Object.fromEntries(built.map((d) => [d.slug, { title: d.title, html: html(d.blocks) }])), null, 2)};
 `;
-writeFileSync(path.join(here, '../backend/src/web/legalDocs.generated.ts'), be);
 
-console.log(`legal: built ${built.length} documents (${release ? 'release' : 'development'}) → frontend/src/lib/legalDocs.generated.ts, backend/src/web/legalDocs.generated.ts`);
+// the public website (frontend-website/, deployed on Vercel): same blocks as the app, self-contained types
+const web = `${banner('node legal/build.mjs')}import type { LegalDoc, LegalDocId } from './legalTypes';
+
+export const LEGAL_VERSION = ${JSON.stringify(config.TERMS_VERSION)};
+export const LEGAL_EFFECTIVE_DATE = ${JSON.stringify(config.EFFECTIVE_DATE)};
+export const LEGAL_MIN_AGE = ${Number(config.MIN_AGE)};
+/** true while legal.config.json still has [placeholders]: the site shows a draft notice */
+export const LEGAL_HAS_PLACEHOLDERS = ${placeholders.length > 0};
+export const LEGAL_CONTACT = ${JSON.stringify(contact, null, 2)} as const;
+
+export const LEGAL_DOCS: Record<LegalDocId, LegalDoc> = ${JSON.stringify(Object.fromEntries(built.map((d) => [d.id, { title: d.title, blocks: d.blocks }])))};
+`;
+
+// --only=website|frontend|backend writes just that target (default: all three)
+const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7);
+const targets = [
+  ['frontend', '../frontend/src/lib/legalDocs.generated.ts', fe],
+  ['backend', '../backend/src/web/legalDocs.generated.ts', be],
+  ['website', '../frontend-website/src/content/legalDocs.generated.ts', web],
+].filter(([name]) => !only || name === only);
+if (!targets.length) {
+  console.error(`legal/build.mjs: unknown --only target "${only}" (frontend, backend or website)`);
+  process.exit(1);
+}
+for (const [, file, src] of targets) writeFileSync(path.join(here, file), src);
+
+console.log(`legal: built ${built.length} documents (${release ? 'release' : 'development'}) → ${targets.map(([, f]) => f.slice(3)).join(', ')}`);

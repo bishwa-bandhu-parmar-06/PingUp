@@ -17,6 +17,7 @@ PingUp is a full-stack mobile messenger: a React Native (Expo) Android app, a No
   - [Frontend (Android app)](#2-frontend-android-app)
 - [Environment variables](#environment-variables)
 - [Testing and checks](#testing-and-checks)
+- [CI/CD](#cicd)
 - [Security notes](#security-notes)
 - [Legal and compliance](#legal-and-compliance)
 - [License](#license)
@@ -213,6 +214,48 @@ cd backend
 npm run typecheck
 npm test
 ```
+
+---
+
+## CI/CD
+
+[`.github/workflows/backend-ci.yml`](.github/workflows/backend-ci.yml) runs on GitHub Actions (Ubuntu, Node.js 22) for:
+
+- every push to `main`, `feature/**` or `fix/**`
+- every pull request targeting `main`
+- a manual run (Actions → Backend CI → *Run workflow*)
+
+It only runs when something under `backend/` or the workflow file itself changes, so frontend-only commits skip it.
+
+Steps, all inside `backend/`:
+
+| Step | Command |
+| --- | --- |
+| Install | `npm ci` (npm cache keyed on `backend/package-lock.json`) |
+| Type check | `npx tsc --noEmit` |
+| Tests | `npm test`: integration tests against a real server on an in-memory PGlite database |
+| Build | `npm run build` (`tsc -p tsconfig.build.json` → `dist/`) |
+
+CI needs **no secrets**. The tests use their own throwaway values (`backend/tests/helpers.ts`), and the job's token is read-only. A newer push to the same branch cancels the older run. To block merging a red pull request, turn on branch protection for `main` (Settings → Branches) and make the **Typecheck, test, build** check required.
+
+### Adding a deploy step later
+
+The backend runs on Render (see [`backend/README.md`](backend/README.md)). The simplest CD is a Render **deploy hook** called after CI passes on `main`:
+
+1. Render → your service → Settings → *Deploy Hook*: copy the URL.
+2. GitHub → Settings → Secrets and variables → Actions → *New repository secret*: `RENDER_DEPLOY_HOOK_URL`.
+3. Turn off Render's own auto-deploy, so only green commits ship. Then add a job to the workflow:
+
+```yaml
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+```
+
+Runtime secrets (`DATABASE_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `OTP_SECRET`, `SMTP_USER`, `SMTP_PASS`, `CLOUDINARY_*`, `GOOGLE_CLIENT_ID`, `FIREBASE_SERVICE_ACCOUNT`, `TURN_*`, `GRIEVANCE_EMAIL`) belong in the hosting provider's environment settings, not in GitHub. Add them as GitHub secrets only if a workflow itself needs them, for example to run `npm run db:migrate` from CI.
 
 ---
 

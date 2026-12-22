@@ -235,6 +235,8 @@ describe('calls: ICE, screen share, consented recording', () => {
     assert.ok(r.body.iceServers[0].urls.some((x: string) => x.startsWith('stun:')));
     assert.deepEqual(r.body.iceServers[1], { urls: ['turn:turn.example.org:3478'], username: 'u', credential: 'p' });
     assert.throws(() => loadConfig({ NODE_ENV: 'test', TURN_URL: 'http://bad' }), /TURN_URL/);
+    const bare = loadConfig({ NODE_ENV: 'test', TURN_URL: 'relay.example.com:3478, turns:relay.example.com:5349', TURN_USERNAME: 'u', TURN_CREDENTIAL: 'c' });
+    assert.deepEqual(bare.ice.iceServers.at(-1)!.urls, ['turn:relay.example.com:3478', 'turns:relay.example.com:5349'], 'a missing turn: prefix is added');
     assert.throws(() => loadConfig({ NODE_ENV: 'test', TURN_URL: 'turn:x:3478' }), /TURN_USERNAME/);
   });
 

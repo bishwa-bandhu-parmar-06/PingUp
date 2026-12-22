@@ -251,13 +251,19 @@ export function fcmAccount(e: Pick<Env, 'FIREBASE_SERVICE_ACCOUNT' | 'FIREBASE_S
   return { projectId: j.project_id, clientEmail: j.client_email, privateKey: j.private_key.replace(/\\n/g, '\n') };
 }
 
+/** Comma-separated TURN list. "turn.example.com:3478" (how providers often show it) means "turn:turn.example.com:3478". */
+function turnUrls(list: string): string[] {
+  return list.split(',').map((s) => s.trim()).filter(Boolean)
+    .map((u) => (/^[\w-]+(\.[\w-]+)+(:\d+)?(\?transport=(udp|tcp))?$/.test(u) ? `turn:${u}` : u));
+}
+
 /** STUN (free, public) + an optional TURN relay. Bad URLs fail at boot, not mid-call. */
 function iceServers(e: Env): Config['ice']['iceServers'] {
   const stun = e.STUN_URLS.split(',').map((s) => s.trim()).filter(Boolean);
   for (const u of stun) if (!/^stuns?:[^\s]+$/.test(u)) throw new Error(`STUN_URLS: "${u}" must start with stun: or stuns:`);
   const out: Config['ice']['iceServers'] = stun.length ? [{ urls: stun }] : [];
   if (e.TURN_URL) {
-    const turn = e.TURN_URL.split(',').map((s) => s.trim()).filter(Boolean);
+    const turn = turnUrls(e.TURN_URL);
     for (const u of turn) if (!/^turns?:[^\s]+$/.test(u)) throw new Error(`TURN_URL: "${u}" must start with turn: or turns:`);
     if (!e.TURN_USERNAME || !e.TURN_CREDENTIAL) throw new Error('TURN_URL needs TURN_USERNAME and TURN_CREDENTIAL');
     out.push({ urls: turn, username: e.TURN_USERNAME, credential: e.TURN_CREDENTIAL });

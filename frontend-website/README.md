@@ -19,7 +19,7 @@ Every page is pre-rendered at build time, so refreshing any URL on Vercel works 
 ```bash
 cd frontend-website
 npm install
-cp .env.example .env.local   # optional: set NEXT_PUBLIC_API_URL to your API
+cp .env.example .env.local   # optional: `npm run dev` already uses http://localhost:4000
 npm run dev                  # http://localhost:3000
 npm run build                # production build, type-checked
 ```
@@ -42,7 +42,7 @@ While `legal.config.json` still has `[placeholders]`, the site shows a "Draft" n
   1. `POST {NEXT_PUBLIC_API_URL}/account/delete/request` with the email; the API emails a 6-digit code.
   2. `POST {NEXT_PUBLIC_API_URL}/account/delete/confirm` with the email and code; the account is deleted.
 
-  If the API URL isn't set or can't be reached, the form offers an email request to the Grievance Officer instead.
+  If the API can't be reached, the form offers an email request to the Grievance Officer instead.
 - **Support** (`/support`): the API has no public contact endpoint yet, so the form opens the visitor's email app with a pre-filled message to `SUPPORT_EMAIL`. Grievances and data requests go to `GRIEVANCE_EMAIL`.
 
 The API must accept requests from the site's origin. Backend `CORS_ORIGIN` is `*` by default; if you restrict it, add the website's domain.
@@ -56,4 +56,4 @@ The API must accept requests from the site's origin. Backend `CORS_ORIGIN` is `*
 | Build Command | `npm run build` (default) |
 | Output Directory | leave default (`.next`, managed by Vercel) |
 | Install Command | `npm install` (default) |
-| Environment variables | `NEXT_PUBLIC_API_URL` (required for the deletion form), `NEXT_PUBLIC_SITE_URL` (optional) |
+| Environment variables | `NEXT_PUBLIC_API_URL` (optional; defaults to the live API), `NEXT_PUBLIC_SITE_URL` (optional) |

@@ -3,13 +3,18 @@ import { LEGAL_CONTACT, LEGAL_HAS_PLACEHOLDERS } from '@/content/legalDocs.gener
 /** Strip a trailing slash so `${API_URL}/path` never doubles it. */
 const clean = (v: string | undefined) => (v ?? '').trim().replace(/\/+$/, '');
 
+const LIVE_API_URL = 'https://pingup-l3dl.onrender.com';
+const LOCAL_API_URL = 'http://localhost:4000';
+const configuredApiUrl = clean(process.env.NEXT_PUBLIC_API_URL);
+
 /**
- * The existing PingUp API (backend/). Inlined at build time. NEXT_PUBLIC_API_URL in Vercel overrides the
- * live address; in local development, empty = the forms fall back to email.
+ * The PingUp API (backend/), inlined at build time. NEXT_PUBLIC_API_URL overrides the defaults, except that
+ * `next dev` never uses the live API and a production build never uses a local http:// one.
  */
 export const API_URL =
-  clean(process.env.NEXT_PUBLIC_API_URL) ||
-  (process.env.NODE_ENV === 'production' ? 'https://pingup-l3dl.onrender.com' : '');
+  process.env.NODE_ENV === 'production'
+    ? /^https:\/\//i.test(configuredApiUrl) ? configuredApiUrl : LIVE_API_URL
+    : configuredApiUrl && configuredApiUrl.toLowerCase() !== LIVE_API_URL ? configuredApiUrl : LOCAL_API_URL;
 
 /** Public URL of this website, for canonical links, Open Graph, robots.txt and sitemap.xml. */
 export const SITE_URL =

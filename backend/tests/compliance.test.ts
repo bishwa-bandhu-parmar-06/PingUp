@@ -1,15 +1,20 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { eq } from 'drizzle-orm';
-import { reports, users } from '../src/db/schema.js';
+import { callEvents, callLinks, reports, statuses, users } from '../src/db/schema.js';
 import { TERMS_VERSION } from '../src/legal.js';
 import { keyFromMediaUrl } from '../src/services/media.service.js';
 import { CONSENT, PASSWORD, auth, signup, startTestServer, type TestServer } from './helpers.js';
 
 let s: TestServer;
-before(async () => { s = await startTestServer({ GRIEVANCE_EMAIL: 'grievance@pingup.test' }); });
-after(async () => { await s.close(); });
+const mediaDir = mkdtempSync(path.join(tmpdir(), 'pingup-compliance-'));
+before(async () => { s = await startTestServer({ GRIEVANCE_EMAIL: 'grievance@pingup.test', MEDIA_DIR: mediaDir }); });
+after(async () => { await s.close(); rmSync(mediaDir, { recursive: true, force: true }); });
 const api = () => s.api;
 const T = { timeout: 30_000 };
 
@@ -32,6 +37,14 @@ describe('consent at signup (DPDP)', T, () => {
     const renewed = await api().post('/api/v1/users/me/consent').set(auth(u)).send({ termsVersion: TERMS_VERSION, ageConfirmed: true });
     assert.equal(renewed.status, 200);
     assert.equal(renewed.body.consent.needsConsent, false);
+  });
+
+  test('only the current terms version can be accepted', async () => {
+    const u = await signup(s);
+    const old = await api().post('/api/v1/users/me/consent').set(auth(u)).send({ termsVersion: '2000-01-01', ageConfirmed: true });
+    assert.equal(old.status, 409);
+    assert.equal(old.body.error.code, 'terms_outdated');
+    assert.equal(old.body.error.details.currentVersion, TERMS_VERSION);
   });
 });
 
@@ -73,7 +86,9 @@ describe('account deletion (Play policy, right to erasure)', T, () => {
 
   test('with an emailed code (Google-only accounts)', async () => {
     const u = await signup(s);
-    assert.equal((await api().post('/api/v1/users/me/delete-code').set(auth(u))).status, 200);
+    const first = await api().post('/api/v1/users/me/delete-code').set(auth(u));
+    assert.equal(first.status, 200);
+    assert.equal(first.body.sent, true);
     const mail = s.mailer.outbox.at(-1)!;
     assert.equal(mail.to, u.email);
     assert.match(mail.subject, /delet/i);
@@ -81,6 +96,30 @@ describe('account deletion (Play policy, right to erasure)', T, () => {
     assert.equal((await api().delete('/api/v1/users/me').set(auth(u)).send({ code: code === '000000' ? '111111' : '000000' })).status, 403);
     const ok = await api().delete('/api/v1/users/me').set(auth(u)).send({ code });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  });
+
+  test('every file behind a status (photo, song, sticker layer) and call covers go too', async () => {
+    const u = await signup(s);
+    const file = (purpose: string, ext: string, owner = u.id) => {
+      const key = `${purpose}/${owner}/2026/12/${randomUUID()}.${ext}`;
+      const at = path.join(mediaDir, key);
+      mkdirSync(path.dirname(at), { recursive: true });
+      writeFileSync(at, 'x');
+      return { key, at, url: `http://localhost/media/${key}` };
+    };
+    const [media, music, overlay, cover, someoneElses] = [file('status', 'mp4'), file('status', 'mp3'), file('status', 'png'), file('avatar', 'jpg'), file('status', 'jpg', randomUUID())];
+    await s.ctx.db.insert(statuses).values({
+      userId: u.id, kind: 'video', expiresAt: new Date(Date.now() + 3600_000),
+      media: { url: media.url, key: media.key, mimeType: 'video/mp4', size: 1 },
+      music: { url: music.url, key: music.key, mimeType: 'audio/mpeg', size: 1, title: 'Song', startSec: 0, durationSec: 5 },
+      overlay: { url: overlay.url, key: overlay.key, mimeType: 'image/png', size: 1 },
+    });
+    await s.ctx.db.insert(callLinks).values({ code: 'compliancecover1', creatorId: u.id, media: 'video' });
+    await s.ctx.db.insert(callEvents).values({ hostId: u.id, title: 'Call', cover: cover.url, startsAt: new Date(), endsAt: new Date(Date.now() + 3600_000), linkCode: 'compliancecover1' });
+
+    assert.equal((await api().delete('/api/v1/users/me').set(auth(u)).send({ password: u.password })).status, 200);
+    for (const [name, f] of Object.entries({ media, music, overlay, cover })) assert.equal(existsSync(f.at), false, `${name} deleted`);
+    assert.equal(existsSync(someoneElses.at), true, 'other people’s files are untouched');
   });
 
   test('a login code cannot be used to delete', async () => {
@@ -120,7 +159,7 @@ describe('account deletion (Play policy, right to erasure)', T, () => {
 });
 
 describe('abuse reports (IT Rules grievance mechanism)', T, () => {
-  test('report a user (and block them) → reference + 24 h / 15 day promise + grievance email', async () => {
+  test('report a user (and block them) → reference + 24 h / 7 day promise + grievance email', async () => {
     const a = await signup(s);
     const b = await signup(s);
     const before = s.mailer.outbox.length;
@@ -128,6 +167,7 @@ describe('abuse reports (IT Rules grievance mechanism)', T, () => {
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.match(r.body.reference, /^PU-[A-Z0-9]{6}$/);
     assert.match(r.body.message, /24 hours/);
+    assert.match(r.body.message, /7 days/);
     const blocked = (await api().get('/api/v1/users/me/blocked').set(auth(a))).body.users.map((u: { id: string }) => u.id);
     assert.ok(blocked.includes(b.id), 'block: true also blocked them');
     const mail = s.mailer.outbox.slice(before).find((m) => m.to === 'grievance@pingup.test');

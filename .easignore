@@ -1,0 +1,43 @@
+# What `eas build` uploads: only the app. EAS uses this file INSTEAD of every .gitignore, so secrets are listed here too.
+/*
+!/frontend
+
+# Rebuilt from app.json on EAS. If this folder were uploaded, EAS would skip app.json and the plugins.
+/frontend/android
+/frontend/ios
+
+node_modules
+.expo
+.claude
+dist
+build
+web-build
+.gradle
+.kotlin
+.cxx
+*.tsbuildinfo
+/frontend/tests
+
+# Secrets and local settings (EAS gets its own from the project's environment variables)
+.env
+.env.*
+!.env.example
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*firebase-adminsdk*.json
+credentials.json
+keystore.properties
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pfx
+*.key
+*.pem
+*.mobileprovision
+*.db
+*.sqlite
+*.pubak
+*.log
+PingUpBackup

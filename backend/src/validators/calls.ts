@@ -11,7 +11,11 @@ export const iceSchema = z.object({
 });
 export const screenShareSchema = z.object({ callId: uuid });
 export const recordingStartSchema = z.object({ callId: uuid, mode: z.enum(['manual', 'auto']).default('manual') });
+/** Calls tab: delete some entries from my call log (long-press → select → delete) */
+export const callLogDeleteSchema = z.object({ callIds: z.array(uuid).min(1).max(200) });
 export const mediaStateSchema = z.object({ callId: uuid, video: z.boolean(), lowData: z.boolean() });
+/** "Add participant" on a live 1-to-1 call (the room limit is checked by the call manager) */
+export const addPeopleSchema = z.object({ callId: uuid, userIds: z.array(uuid).min(1).max(10) });
 
 export const uploadSchema = z.object({
   purpose: z.enum(['message', 'status', 'avatar']),

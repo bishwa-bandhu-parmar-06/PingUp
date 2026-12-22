@@ -351,6 +351,8 @@ export const statuses = pgTable(
     font: varchar('font', { length: 16 }),
     /** who may see this one: all my status audience, or only my close friends */
     audience: varchar('audience', { length: 16 }).notNull().default('contacts').$type<'contacts' | 'close_friends'>(),
+    /** who could see it when it was posted (snapshot): later privacy changes don't widen or narrow it. Null on older rows. */
+    viewers: jsonb('viewers').$type<string[]>(),
     /** people mentioned (@) in it — each could see it when it was posted */
     mentions: jsonb('mentions').$type<string[]>(),
     /** a song on a photo / text / video status: the audio file and the part of it that plays */
@@ -646,3 +648,11 @@ export const callEventGuests = pgTable(
   },
   (t) => [primaryKey({ columns: [t.eventId, t.userId] }), index('call_event_guests_user_idx').on(t.userId)],
 );
+
+/** Password-login lockouts (services/loginGuard.ts), keyed by a hash of the identifier so they survive restarts. */
+export const loginLockouts = pgTable('login_lockouts', {
+  keyHash: varchar('key_hash', { length: 64 }).primaryKey(),
+  failures: integer('failures').notNull(),
+  firstAt: ts('first_at').notNull(),
+  lockedUntil: ts('locked_until'),
+});

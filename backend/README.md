@@ -42,6 +42,7 @@ To point the app at it, set `EXPO_PUBLIC_API_URL` in `frontend/.env`. Use `http:
 | `npm run load-test` | 120 concurrent sockets (env: `USERS`, `MESSAGES`, `LOAD_TEST_URL`) |
 | `npm run db:generate` | new SQL migration after editing `src/db/schema.ts` |
 | `npm run db:migrate` | apply migrations to the development database (the server also does this on boot) |
+| `npm run db:seed-reviewer` | create or restore the Google Play review account from `REVIEW_TEST_EMAIL` and `REVIEW_TEST_PASSWORD` (safe to rerun). For its fixed login code, also set `REVIEW_TEST_EMAIL` and `REVIEW_TEST_OTP` on Render |
 
 Variables that are already set (the Render dashboard, your shell) always win over the env files, `NODE_ENV` included. The logic is in `src/config/load-env.ts`.
 

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 /**
- * Typed, validated configuration. Everything comes from environment variables (see .env.example).
+ * Typed, validated configuration. Everything comes from environment variables (see load-env.ts and .env.*.example).
  * In `production`, secrets are mandatory; in development/test, safe throwaway defaults are used and
  * optional integrations (Gmail SMTP, Cloudinary, Google Sign-In) simply switch themselves off.
  */
@@ -46,9 +46,15 @@ const schema = z.object({
   LOGIN_LOCKOUT_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
   /** One signed-in device per account: a new login signs the previous device out (force_logout). 'false' = multi-device. */
   SINGLE_DEVICE_LOGIN: z.enum(['true', 'false']).default('true'),
+  /**
+   * Google Play review account: "Email OTP" login with exactly this email accepts this fixed code, and nothing
+   * is emailed to the address. Both must be set, otherwise the feature is off. No other account is affected.
+   */
+  REVIEW_TEST_EMAIL: z.string().trim().toLowerCase().pipe(z.email()).optional(),
+  REVIEW_TEST_OTP: z.string().trim().regex(/^\d{6}$/, 'must be 6 digits').optional(),
 
   MAIL_PROVIDER: z.enum(['console', 'smtp']).default('console'),
-  MAIL_FROM: z.string().default('PingUp <no-reply@pingup.app>'),
+  MAIL_FROM: z.string().default('PingUp <bikash101205@gmail.com>'),
   SMTP_HOST: z.string().default('smtp.gmail.com'),
   SMTP_PORT: z.coerce.number().int().default(465),
   SMTP_USER: opt,
@@ -82,6 +88,12 @@ const schema = z.object({
   TURN_URL: opt,
   TURN_USERNAME: opt,
   TURN_CREDENTIAL: opt,
+  /**
+   * coturn `use-auth-secret` / `static-auth-secret`: when set, each signed-in user gets a TURN password
+   * that expires (TURN_CREDENTIAL_TTL), instead of one shared TURN_USERNAME / TURN_CREDENTIAL
+   */
+  TURN_SECRET: opt,
+  TURN_CREDENTIAL_TTL: z.string().default('24h'),
 
   /** Media retention in cloud storage: delete once every recipient downloaded it, and/or after N days (0 = never) */
   MEDIA_DELETE_AFTER_DOWNLOAD: z.enum(['true', 'false']).default('true'),
@@ -110,6 +122,8 @@ const schema = z.object({
   /** ISO country used to normalise mobile numbers typed without a country code */
   DEFAULT_COUNTRY: z.string().length(2).default('IN'),
   CALL_RING_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(30),
+  /** a phone in a live call that loses its connection (Wi-Fi ↔ mobile data) gets this long to come back */
+  CALL_RECONNECT_GRACE_SECONDS: z.coerce.number().int().min(0).max(120).default(20),
 });
 
 export type Env = z.infer<typeof schema>;
@@ -124,6 +138,8 @@ export interface Config {
   db: { url?: string; poolMax: number; ssl?: boolean; pgliteDir: string };
   jwt: { accessSecret: string; accessTtlSeconds: number; refreshTtlDays: number };
   otp: { secret: string; ttlMinutes: number; maxAttempts: number; resendCooldownSeconds: number };
+  /** Google Play review account (see REVIEW_TEST_EMAIL); undefined = off */
+  review?: { email: string; otp: string };
   /** per-account brute-force lockout for password login */
   login: { maxFailures: number; lockoutMinutes: number; singleDevice: boolean };
   mail: { provider: Env['MAIL_PROVIDER']; from: string; smtp: { host: string; port: number; user?: string; pass?: string } };
@@ -142,7 +158,12 @@ export interface Config {
   fcm?: { projectId: string; clientEmail: string; privateKey: string };
   defaultCountry: string;
   callRingTimeoutMs: number;
-  ice: { iceServers: { urls: string | string[]; username?: string; credential?: string }[] };
+  callReconnectGraceMs: number;
+  ice: {
+    iceServers: { urls: string | string[]; username?: string; credential?: string }[];
+    /** time-limited TURN passwords (coturn REST API) — wins over a static TURN entry */
+    turnSecret?: { urls: string[]; secret: string; ttlSeconds: number };
+  };
   mediaRetention: { deleteAfterDownload: boolean; ttlDays: number; keepSelfChat: boolean };
   e2ee: { allowPlaintext: boolean; relayTtlDays: number };
   /** what GET /app/version answers; null = that prompt is off */
@@ -220,6 +241,7 @@ export function loadConfig(input: NodeJS.ProcessEnv = process.env): Config {
     storage: { provider, mediaDir: e.MEDIA_DIR, localSecret: `${secret('OTP_SECRET')}:media` },
     cloudinary: hasCloudinary ? { cloudName: e.CLOUDINARY_CLOUD_NAME!, apiKey: e.CLOUDINARY_API_KEY!, apiSecret: e.CLOUDINARY_API_SECRET! } : undefined,
     otp: { secret: secret('OTP_SECRET'), ttlMinutes: e.OTP_TTL_MINUTES, maxAttempts: e.OTP_MAX_ATTEMPTS, resendCooldownSeconds: e.OTP_RESEND_COOLDOWN_SECONDS },
+    review: e.REVIEW_TEST_EMAIL && e.REVIEW_TEST_OTP ? { email: e.REVIEW_TEST_EMAIL, otp: e.REVIEW_TEST_OTP } : undefined,
     login: { maxFailures: e.LOGIN_MAX_FAILURES, lockoutMinutes: e.LOGIN_LOCKOUT_MINUTES, singleDevice: e.SINGLE_DEVICE_LOGIN === 'true' },
     mail: { provider: e.MAIL_PROVIDER, from: e.MAIL_FROM, smtp: { host: e.SMTP_HOST, port: e.SMTP_PORT, user: e.SMTP_USER, pass: e.SMTP_PASS } },
     grievanceEmail: e.GRIEVANCE_EMAIL,
@@ -229,7 +251,8 @@ export function loadConfig(input: NodeJS.ProcessEnv = process.env): Config {
     fcm: fcmAccount(e),
     defaultCountry: e.DEFAULT_COUNTRY.toUpperCase(),
     callRingTimeoutMs: e.CALL_RING_TIMEOUT_SECONDS * 1000,
-    ice: { iceServers: iceServers(e) },
+    callReconnectGraceMs: e.CALL_RECONNECT_GRACE_SECONDS * 1000,
+    ice: { iceServers: iceServers(e), turnSecret: turnSecret(e) },
     mediaRetention: { deleteAfterDownload: e.MEDIA_DELETE_AFTER_DOWNLOAD === 'true', ttlDays: e.MEDIA_TTL_DAYS, keepSelfChat: e.MEDIA_KEEP_SELF_CHAT === 'true' },
     e2ee: { allowPlaintext: e.ALLOW_PLAINTEXT_MESSAGES === 'true', relayTtlDays: e.RELAY_TTL_DAYS },
     appVersion: { latest: e.APP_LATEST_VERSION ?? null, minimum: e.APP_MIN_VERSION ?? null, url: e.APP_UPDATE_URL, notes: e.APP_UPDATE_NOTES ?? null },
@@ -291,8 +314,18 @@ function iceServers(e: Env): Config['ice']['iceServers'] {
   if (e.TURN_URL) {
     const turn = turnUrls(e.TURN_URL);
     for (const u of turn) if (!/^turns?:[^\s]+$/.test(u)) throw new Error(`TURN_URL: "${u}" must start with turn: or turns:`);
-    if (!e.TURN_USERNAME || !e.TURN_CREDENTIAL) throw new Error('TURN_URL needs TURN_USERNAME and TURN_CREDENTIAL');
+    if (e.TURN_SECRET) return out; // per-user, short-lived passwords instead (turnSecret)
+    if (!e.TURN_USERNAME || !e.TURN_CREDENTIAL) throw new Error('TURN_URL needs TURN_USERNAME and TURN_CREDENTIAL (or TURN_SECRET)');
     out.push({ urls: turn, username: e.TURN_USERNAME, credential: e.TURN_CREDENTIAL });
   }
   return out;
+}
+
+function turnSecret(e: Env): Config['ice']['turnSecret'] {
+  if (!e.TURN_SECRET) return undefined;
+  if (!e.TURN_URL) throw new Error('TURN_SECRET needs TURN_URL');
+  if (e.TURN_SECRET.length < 16) throw new Error('TURN_SECRET must be at least 16 characters');
+  const ttlSeconds = parseDuration(e.TURN_CREDENTIAL_TTL, 'TURN_CREDENTIAL_TTL');
+  if (!(ttlSeconds >= 600 && ttlSeconds <= 7 * 86_400)) throw new Error('TURN_CREDENTIAL_TTL must be between 10m and 7d');
+  return { urls: turnUrls(e.TURN_URL), secret: e.TURN_SECRET, ttlSeconds };
 }

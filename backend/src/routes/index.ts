@@ -107,7 +107,8 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   const e = e2eeController(ctx);
   r.post('/keys/bundle', ...authed, e.uploadBundle);
   r.get('/keys/count', ...authed, e.count);
-  r.post('/keys/identities', ...authed, e.identities);
+  // 30/min/user on top of the service's hourly id budget
+  r.post('/keys/identities', ...authed, limit.identities, e.identities);
   r.get('/keys/bundle/:userId', ...authed, limit.search, e.fetchBundle);
   r.post('/relay/send', ...authed, e.send);
   r.get('/relay/pending', ...authed, e.pending);
@@ -152,6 +153,11 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   // "Decline" on a call notification: no sign-in, a token that can only decline that one call
   r.post('/calls/:id/decline-from-push', limit.refresh, async (req, res) => {
     const out = ctx.calls ? await ctx.calls.declineFromPush(String(req.params.id), String((req.body as { token?: unknown })?.token ?? '')) : { declined: false };
+    res.json(out);
+  });
+  // the same for a group call ringing on the notification (token for that one room and person)
+  r.post('/group-calls/:id/decline-from-push', limit.refresh, async (req, res) => {
+    const out = ctx.groupCalls ? await ctx.groupCalls.declineFromPush(String(req.params.id), String((req.body as { token?: unknown })?.token ?? '')) : { declined: false };
     res.json(out);
   });
   r.get('/calls/ice-servers', ...authed, k.iceServers);

@@ -1,7 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { chatMembers, chats, reports, users, type ReportEvidence } from '../db/schema.js';
-import { GRIEVANCE_ACK_HOURS, GRIEVANCE_RESOLVE_DAYS } from '../legal.js';
+import { GRIEVANCE_ACK_HOURS, GRIEVANCE_RESOLVE_DAYS, URGENT_ACTION_HOURS } from '../legal.js';
 import { randomCode } from '../utils/crypto.js';
 import { badRequest, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
@@ -31,8 +31,8 @@ export interface ReportInput {
   exitGroup?: boolean;
 }
 
-/** Categories reviewed first (IT Rules: sexual / non-consensual imagery has a 24-hour removal window). */
-const URGENT: ReportReason[] = ['child_safety', 'sexual', 'violence'];
+/** Categories reviewed first (IT Rules: intimate imagery and impersonation have a removal window of hours). */
+const URGENT: ReportReason[] = ['child_safety', 'sexual', 'violence', 'impersonation'];
 
 export async function createReport(ctx: AppContext, me: string, input: ReportInput) {
   if (input.targetUserId === me) throw badRequest('cannot_report_self', 'You can’t report yourself');
@@ -121,8 +121,10 @@ function notifyGrievanceOfficer(ctx: AppContext, r: typeof reports.$inferSelect)
   const subject = `${urgent ? '[URGENT] ' : ''}PingUp report ${r.reference}: ${r.reason} (${r.targetType})`;
   const text = [
     `New report ${r.reference}`,
-    `Category: ${r.reason}${urgent ? ' — review within 24 hours' : ''}`,
+    `Category: ${r.reason}${urgent ? ` — act within ${URGENT_ACTION_HOURS} hours` : ''}`,
     `Target: ${r.targetType}${r.targetUserId ? ` · user ${r.targetUserId}` : ''}${r.chatId ? ` · chat ${r.chatId}` : ''}`,
+    // a user report that points at one item without a chat is a status update
+    ...(r.targetType === 'user' && r.messageId && !r.chatId ? [`Status update: ${r.messageId} — its media is deleted 24 hours after posting; review it before then`] : []),
     `Attached messages: ${r.evidence.length}`,
     `Filed: ${r.createdAt.toISOString()}`,
     '',

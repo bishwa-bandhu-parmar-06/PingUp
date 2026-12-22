@@ -1,9 +1,9 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { identityKeys, oneTimePreKeys } from '../db/schema.js';
-import { notFound } from '../utils/errors.js';
+import { notFound, tooMany } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
-import { isBlockedEitherWay, relatedUserIds } from './user.service.js';
+import { blockedBetween, isBlockedEitherWay, relatedUserIds } from './user.service.js';
 
 /**
  * Public-key directory for end-to-end encryption (X3DH pre-key bundles). The server only ever stores
@@ -132,15 +132,37 @@ function takeOtkAllowance(me: string, target: string, now = Date.now()): boolean
   return true;
 }
 /** Tests: forget the allowance bookkeeping. */
-export const resetOtkAllowance = () => otkTaken.clear();
+export const resetOtkAllowance = () => { otkTaken.clear(); identityTaken.clear(); };
 
 /** Current identity keys (no one-time key popped) — for security codes and reinstall detection. */
 export async function identities(ctx: AppContext, me: string, userIds: string[]): Promise<Record<string, string | null>> {
-  const rows = userIds.length
-    ? await ctx.db.select({ userId: identityKeys.userId, identityKey: identityKeys.identityKey }).from(identityKeys).where(inArray(identityKeys.userId, userIds))
+  // a budget of ids looked up per hour: enough for a phone re-checking all its chats, too little to
+  // sweep the directory for "who has keys"
+  if (!takeIdentityAllowance(me, userIds.length)) throw tooMany('Too many key lookups — try again later');
+  // a block either way hides the keys, like fetchBundle does
+  const hidden = await blockedBetween(ctx.db, me, userIds.filter((u) => u !== me));
+  const asked = userIds.filter((u) => !hidden.has(u));
+  const rows = asked.length
+    ? await ctx.db.select({ userId: identityKeys.userId, identityKey: identityKeys.identityKey }).from(identityKeys).where(inArray(identityKeys.userId, asked))
     : [];
   const map = new Map(rows.map((r) => [r.userId, r.identityKey]));
   return Object.fromEntries(userIds.map((u) => [u, map.get(u) ?? null]));
+}
+
+/** Identity lookups per requester per hour (in memory, like the HTTP rate limits — see middleware/rateLimit.ts). */
+export const IDENTITY_LOOKUPS_PER_HOUR = 20_000;
+const identityTaken = new Map<string, { at: number; n: number }[]>();
+function takeIdentityAllowance(me: string, n: number, now = Date.now()): boolean {
+  if (identityTaken.size > 50_000) identityTaken.clear(); // bounded memory
+  const recent = (identityTaken.get(me) ?? []).filter((x) => now - x.at < 3_600_000);
+  const used = recent.reduce((s, x) => s + x.n, 0);
+  if (used + n > IDENTITY_LOOKUPS_PER_HOUR) {
+    identityTaken.set(me, recent);
+    return false;
+  }
+  recent.push({ at: now, n });
+  identityTaken.set(me, recent);
+  return true;
 }
 
 /** Test / admin helper: how many one-time keys someone has left. */

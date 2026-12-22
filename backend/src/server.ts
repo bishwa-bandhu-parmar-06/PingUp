@@ -19,6 +19,7 @@ import { FcmPush, NoPush, type PushService } from './services/push.service.js';
 import { createGoogleVerifier, type GoogleVerifier } from './services/google.service.js';
 import { RealtimeHub } from './services/realtime.js';
 import { purgeExpiredStatuses } from './services/status.service.js';
+import { persistLoginGuard, purgeLoginLockouts } from './services/loginGuard.js';
 import { registerSockets } from './sockets/index.js';
 import { logger } from './utils/logger.js';
 
@@ -44,6 +45,7 @@ async function cleanup(ctx: AppContext) {
   const encMedia = await cleanupRelayMedia(ctx, now);
   if (media || relay || encMedia) logger.info('cleanup', { media, relay, encMedia });
   await ctx.db.delete(otps).where(lt(otps.expiresAt, new Date(now.getTime() - 86_400_000)));
+  await purgeLoginLockouts(ctx, now);
   await ctx.db.delete(cancelledSends).where(lt(cancelledSends.createdAt, new Date(now.getTime() - 7 * 86_400_000)));
   await ctx.db
     .delete(sessions)
@@ -83,9 +85,12 @@ export async function startServer(opts: {
     push: opts.push ?? (config.fcm ? new FcmPush(database.db, config.fcm) : new NoPush()),
     google: opts.google ?? createGoogleVerifier(config),
   };
+  // login lockouts saved before a restart still apply
+  await persistLoginGuard(ctx);
   const calls = new CallManager(ctx);
   ctx.calls = calls;
   const groupCalls = new GroupCallManager(ctx, calls);
+  ctx.groupCalls = groupCalls;
   const app = createApp(ctx, { health: () => ({ activeCalls: calls.activeCount(), db_kind: database.kind, push: !!config.fcm }) });
   const http = createServer(app);
   // keep-alive slightly above typical load balancer idle timeouts
@@ -96,8 +101,10 @@ export async function startServer(opts: {
     cors: { origin: config.corsOrigins === '*' ? true : config.corsOrigins },
     // signalling + encrypted envelopes (a 256-member group's key rotation is ~150 KB); media goes to storage
     maxHttpBufferSize: 1024 * 1024,
-    pingInterval: 25_000,
-    pingTimeout: 20_000,
+    // a dead connection (airplane mode, lost Wi-Fi) is noticed within ~30 s instead of ~45 s, so the
+    // app's "Waiting for network…" / offline queue kick in sooner (heartbeats are tiny)
+    pingInterval: 20_000,
+    pingTimeout: 10_000,
     connectionStateRecovery: { maxDisconnectionDuration: 2 * 60_000, skipMiddlewares: false },
   });
   realtime.attach(io);

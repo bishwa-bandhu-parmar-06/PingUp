@@ -4,6 +4,7 @@ import { me } from '../middleware/auth.js';
 import * as calls from '../services/call.service.js';
 import * as events from '../services/callevent.service.js';
 import * as groups from '../services/group.service.js';
+import { iceServersFor } from '../services/ice.service.js';
 import { createUploadUrl, storeLocalUpload } from '../services/media.service.js';
 import * as status from '../services/status.service.js';
 import { callEventSchema, createLinkSchema, linkCode, rsvpSchema, updateLinkSchema, uploadSchema } from '../validators/calls.js';
@@ -67,9 +68,10 @@ export const statusController = (ctx: AppContext) => ({
 export const callsController = (ctx: AppContext) => ({
   history: async (req: Request, res: Response) => res.json({ calls: await calls.callHistory(ctx, me(req)) }),
   /** WebRTC ICE servers: STUN + the optional TURN relay (credentials only go to signed-in users) */
-  iceServers: async (_req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'private, max-age=3600');
-    res.json({ iceServers: ctx.config.ice.iceServers, ttlSeconds: 3600 });
+  iceServers: async (req: Request, res: Response) => {
+    const r = iceServersFor(ctx.config.ice, me(req));
+    res.setHeader('Cache-Control', `private, max-age=${r.ttlSeconds}`);
+    res.json(r);
   },
   clear: async (req: Request, res: Response) => {
     await calls.clearCallHistory(ctx, me(req));

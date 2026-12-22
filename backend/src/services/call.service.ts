@@ -5,6 +5,7 @@ import { callParticipants, calls, users } from '../db/schema.js';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { getOrCreateDirect } from './chat.service.js';
+import { MAX_CALL_PARTICIPANTS } from './groupcall.service.js';
 import { blockedBetween, publicProfiles } from './user.service.js';
 
 type Media = 'voice' | 'video';
@@ -23,6 +24,10 @@ interface LiveCall {
   declinedRecording?: Set<string>;
 }
 export type RecordingMode = 'manual' | 'auto';
+/** The group call side of "Add participant" (GroupCallManager): a live 1-to-1 call becomes a room. */
+export interface GroupAdopter {
+  adoptOneToOne(c: { callId: string; hostId: string; peerId: string; media: Media; answeredAt: Date }, invitees: string[]): Promise<{ room: Record<string, unknown>; rung: string[] }>;
+}
 
 /**
  * 1-to-1 call signalling (WebRTC offer/answer/ICE are relayed, never inspected) + the call log.
@@ -50,6 +55,13 @@ export function verifyDeclineToken(secret: string, callId: string, token: string
 export class CallManager {
   private live = new Map<string, LiveCall>();
   private byUser = new Map<string, string>();
+  /** live-call participants whose connection dropped: hung up when this runs out (cancelled if they're back) */
+  private graces = new Map<string, NodeJS.Timeout>();
+  private clearGrace(userId: string) {
+    const t = this.graces.get(userId);
+    if (t) clearTimeout(t);
+    this.graces.delete(userId);
+  }
   constructor(private ctx: AppContext) {}
 
   /** set by the group call manager: someone in a group call is busy for 1-to-1 calls too */
@@ -69,6 +81,8 @@ export class CallManager {
   }
   private finish(call: LiveCall) {
     clearTimeout(call.timer);
+    this.clearGrace(call.callerId);
+    this.clearGrace(call.calleeId);
     this.live.delete(call.id);
     if (this.byUser.get(call.callerId) === call.id) this.byUser.delete(call.callerId);
     if (this.byUser.get(call.calleeId) === call.id) this.byUser.delete(call.calleeId);
@@ -80,6 +94,11 @@ export class CallManager {
     if (!callee) throw notFound('User');
     // a block either way: the caller just can't reach them (don't reveal who blocked whom)
     if ((await blockedBetween(this.ctx.db, me, [toUserId])).has(toUserId)) throw forbidden('user_unavailable', 'This person can’t be called right now');
+    // both called each other at the same moment: my phone is already ringing with their call
+    const theirs = this.live.get(this.byUser.get(me) ?? '');
+    if (theirs && theirs.state === 'ringing' && theirs.callerId === toUserId && theirs.calleeId === me) {
+      throw conflict('incoming_call', 'They’re calling you right now — answer their call');
+    }
     if (this.busy(me)) throw conflict('already_in_call', 'You’re already on a call');
 
     const chatId = await getOrCreateDirect(this.ctx, me, toUserId);
@@ -103,7 +122,8 @@ export class CallManager {
     this.byUser.set(toUserId, call.id);
 
     const from = (await publicProfiles(this.ctx, toUserId, [me])).get(me);
-    this.ctx.realtime.toUser(toUserId, 'call:incoming', { callId: call.id, chatId, media, from });
+    // `dt`: the backgrounded app's call notification can Decline with it (same token as the push)
+    this.ctx.realtime.toUser(toUserId, 'call:incoming', { callId: call.id, chatId, media, from, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, toUserId) });
     if (!this.ctx.presence.isOnline(toUserId)) {
       void this.ctx.push.sendToUser(toUserId, {
         title: from?.name ?? 'PingUp',
@@ -185,7 +205,7 @@ export class CallManager {
     void publicProfiles(this.ctx, userId, [call.callerId]).then((p) => {
       if (this.live.get(call.id)?.state !== 'ringing') return;
       void getOrCreateDirect(this.ctx, call.callerId, userId).then((chatId) => {
-        this.ctx.realtime.toUser(userId, 'call:incoming', { callId: call.id, chatId, media: call.media, from: p.get(call.callerId) });
+        this.ctx.realtime.toUser(userId, 'call:incoming', { callId: call.id, chatId, media: call.media, from: p.get(call.callerId), dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, userId) });
       });
     }).catch(() => {});
   }
@@ -272,11 +292,47 @@ export class CallManager {
     return { recording: false };
   }
 
-  /** Low-data mode / camera off: lets the other side show "Video paused to save data". */
-  mediaState(me: string, callId: string, state: { video: boolean; lowData: boolean }) {
-    const { peer } = this.ongoing(me, callId);
-    this.ctx.realtime.toUser(peer, 'call:media-state', { callId, from: me, ...state });
-    return { ok: true };
+  /**
+   * Low-data mode / camera off: lets the other side show "video paused". Video turned on in a voice
+   * call is the voice → video switch (the phones renegotiate the media themselves): from then on it's
+   * a video call (screen share allowed, the call log says video).
+   */
+  async mediaState(me: string, callId: string, state: { video: boolean; lowData: boolean }) {
+    const { call, peer } = this.ongoing(me, callId);
+    if (state.video && call.media === 'voice') {
+      call.media = 'video';
+      await this.ctx.db.update(calls).set({ media: 'video' }).where(eq(calls.id, callId)).catch((err: Error) => {
+        logger.warn('call media upgrade not saved', { callId, err: err.message });
+      });
+    }
+    this.ctx.realtime.toUser(peer, 'call:media-state', { callId, from: me, ...state, media: call.media });
+    return { ok: true, media: call.media };
+  }
+
+  /**
+   * "Add participant": the live 1-to-1 call becomes a group call (mesh room, same call id, so the call
+   * log shows one call with everyone). Both people move into the room without ringing again; the people
+   * added are rung. Nobody blocked by — or blocking — either person can be added.
+   */
+  async addPeople(me: string, callId: string, userIds: string[], group: GroupAdopter) {
+    const { call, peer } = this.ongoing(me, callId);
+    const wanted = [...new Set(userIds)].filter((id) => id !== me && id !== peer);
+    if (!wanted.length) throw badRequest('no_participants', 'Pick someone who isn’t in this call yet');
+    if (wanted.length + 2 > MAX_CALL_PARTICIPANTS) throw badRequest('too_many_participants', `Calls can have up to ${MAX_CALL_PARTICIPANTS} people`);
+    const found = (await this.ctx.db.select({ id: users.id }).from(users).where(inArray(users.id, wanted))).map((u) => u.id);
+    const [byMe, byPeer] = await Promise.all([blockedBetween(this.ctx.db, me, found), blockedBetween(this.ctx.db, peer, found)]);
+    const ok = found.filter((id) => !byMe.has(id) && !byPeer.has(id));
+    if (!ok.length) throw forbidden('user_unavailable', wanted.length === 1 ? 'This person can’t be added to the call' : 'These people can’t be added to the call');
+    if (ok.every((id) => this.busy(id))) throw conflict('busy', ok.length === 1 ? 'They’re on another call' : 'They’re all on other calls');
+    if (!this.live.has(callId)) throw new AppError(404, 'call_not_found', 'This call has already ended');
+
+    await this.ctx.db.update(calls).set({ isGroup: true, chatId: null }).where(eq(calls.id, callId));
+    this.finish(call);
+    const { room, rung } = await group.adoptOneToOne({ callId, hostId: me, peerId: peer, media: call.media, answeredAt: call.answeredAt ?? new Date() }, ok);
+    const [forPeer, forMe] = await Promise.all([publicProfiles(this.ctx, peer, [me, ...ok]), publicProfiles(this.ctx, me, [peer, ...ok])]);
+    // the other person's phone moves into the room and waits for my offer (no ring)
+    this.ctx.realtime.toUser(peer, 'call:to-group', { callId, from: me, room: { ...room, peers: [] }, people: [...forPeer.values()] });
+    return { room: { ...room, peers: [peer] }, rung, people: [...forMe.values()] };
   }
 
   /** WebRTC offer / answer / ICE: relayed to the other participant only. */
@@ -286,17 +342,45 @@ export class CallManager {
     this.ctx.realtime.toUser(peer, event, { callId, from: me, ...data });
   }
 
-  /** Last socket of a user went away: hang up their live call (callee going offline keeps ringing → push). */
+  /**
+   * Last socket of a user went away. Ringing: the caller hanging up ends it (callee going offline keeps
+   * ringing → push). Answered: a network switch (Wi-Fi ↔ mobile data) drops the socket for a moment, so
+   * the call gets CALL_RECONNECT_GRACE_SECONDS to come back (media may still flow; the phones restart
+   * ICE over the new network) before it's ended as "connection lost".
+   */
   async onUserOffline(userId: string) {
     const callId = this.byUser.get(userId);
     const call = callId ? this.live.get(callId) : undefined;
     if (!call) return;
     if (call.state === 'ringing' && userId === call.calleeId) return;
+    const grace = this.ctx.config.callReconnectGraceMs;
+    if (call.state === 'ongoing' && grace > 0) {
+      this.clearGrace(userId);
+      const t = setTimeout(() => {
+        this.graces.delete(userId);
+        if (this.ctx.presence.isOnline(userId)) return;
+        void this.end(userId, call.id, 'connection_lost').catch(() => {});
+      }, grace);
+      t.unref?.();
+      this.graces.set(userId, t);
+      this.ctx.realtime.toUser(this.peerOf(call, userId), 'call:peer-reconnecting', { callId: call.id, from: userId });
+      return;
+    }
     await this.end(userId, call.id, 'connection_lost').catch(() => {});
+  }
+
+  /** A socket of a user (re)connected: a dropped connection during a live call is back in time. */
+  onUserOnline(userId: string) {
+    if (!this.graces.has(userId)) return;
+    this.clearGrace(userId);
+    const call = this.live.get(this.byUser.get(userId) ?? '');
+    if (call) this.ctx.realtime.toUser(this.peerOf(call, userId), 'call:peer-reconnected', { callId: call.id, from: userId });
   }
 
   close() {
     for (const c of this.live.values()) clearTimeout(c.timer);
+    for (const t of this.graces.values()) clearTimeout(t);
+    this.graces.clear();
     this.live.clear();
     this.byUser.clear();
   }
@@ -332,6 +416,12 @@ export async function callHistory(ctx: AppContext, me: string, limit = 100) {
       durationSec: call.answeredAt && call.endedAt ? Math.round((call.endedAt.getTime() - call.answeredAt.getTime()) / 1000) : 0,
     };
   });
+}
+
+/** Removes the given calls from my log only (the other person keeps theirs). */
+export async function deleteCallHistory(ctx: AppContext, me: string, callIds: string[]) {
+  const gone = await ctx.db.delete(callParticipants).where(and(eq(callParticipants.userId, me), inArray(callParticipants.callId, callIds))).returning({ callId: callParticipants.callId });
+  return { deleted: gone.length };
 }
 
 export async function clearCallHistory(ctx: AppContext, me: string) {

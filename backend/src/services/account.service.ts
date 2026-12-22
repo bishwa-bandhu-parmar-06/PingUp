@@ -1,12 +1,13 @@
 import { verify } from '@node-rs/argon2';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
-import { chatMembers, chats, messages, relayMedia, statuses, users, type User } from '../db/schema.js';
+import { callEvents, chatMembers, chats, messages, relayMedia, statuses, users, type User } from '../db/schema.js';
 import { AppError, badRequest, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
-import { consumeOtp, requestOtp } from './auth.service.js';
+import { consumeOtp, requestOtpForUser } from './auth.service.js';
 import { exitGroup } from './group.service.js';
 import { deleteOwnedObject, ENC_MIME, keyFromMediaUrl } from './media.service.js';
+import { statusFiles } from './status.service.js';
 
 /**
  * Account deletion (Google Play User Data policy + DPDP Act right to erasure).
@@ -26,10 +27,11 @@ import { deleteOwnedObject, ENC_MIME, keyFromMediaUrl } from './media.service.js
 export interface DeleteProof { password?: string; code?: string }
 
 /** Email a 6-digit "confirm deletion" code to the account's registered address. */
-export async function requestDeletionCode(ctx: AppContext, userId: string) {
-  const [u] = await ctx.db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+/** Returns whether a code went out (false inside the resend cooldown: the last one is still valid). */
+export async function requestDeletionCode(ctx: AppContext, userId: string): Promise<boolean> {
+  const [u] = await ctx.db.select({ id: users.id, email: users.email, name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
   if (!u) throw notFound('User');
-  await requestOtp(ctx, u.email, 'delete');
+  return requestOtpForUser(ctx, u, 'delete');
 }
 
 /**
@@ -88,11 +90,15 @@ export async function deleteAccount(ctx: AppContext, userId: string, via: 'app' 
   const files: { key: string; mime: string }[] = [];
   const avatarKey = keyFromMediaUrl(user.avatarUrl);
   if (avatarKey) files.push({ key: avatarKey, mime: 'image/jpeg' });
-  const statusRows = await ctx.db
-    .select({ key: sql<string | null>`${statuses.media}->>'key'`, mime: sql<string | null>`${statuses.media}->>'mimeType'` })
-    .from(statuses)
-    .where(and(eq(statuses.userId, userId), isNotNull(statuses.media)));
-  for (const r of statusRows) if (r.key && r.mime) files.push({ key: r.key, mime: r.mime });
+  // every file behind a status: photo / video / voice, song and sticker layer
+  const statusRows = await ctx.db.select({ media: statuses.media, music: statuses.music, overlay: statuses.overlay }).from(statuses).where(eq(statuses.userId, userId));
+  for (const r of statusRows) for (const f of statusFiles(r)) files.push({ key: f.key, mime: f.mimeType });
+  // cover photos of calls they scheduled (built-in "preset:" covers have no file)
+  const covers = await ctx.db.select({ cover: callEvents.cover }).from(callEvents).where(eq(callEvents.hostId, userId));
+  for (const c of covers) {
+    const key = keyFromMediaUrl(c.cover);
+    if (key) files.push({ key, mime: 'image/jpeg' });
+  }
   const blobs = await ctx.db.select({ key: relayMedia.key }).from(relayMedia).where(and(eq(relayMedia.uploaderId, userId), isNull(relayMedia.purgedAt)));
   for (const b of blobs) files.push({ key: b.key, mime: ENC_MIME });
   // legacy plaintext chat files (pre-E2EE mode) that weren't purged yet

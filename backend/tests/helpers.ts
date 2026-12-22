@@ -46,7 +46,7 @@ export interface TestUser {
 
 export const PASSWORD = 'Sunrise#2026';
 /** What the app sends at signup: the terms version shown + the 18+ confirmation. */
-export const CONSENT = { termsVersion: '2026-12-20', ageConfirmed: true as const };
+export const CONSENT = { termsVersion: '2026-12-22', ageConfirmed: true as const };
 
 /** Signs up a fresh user (unique username/email/mobile). */
 export async function signup(s: TestServer, over: Partial<{ name: string; username: string; email: string; mobile: string; password: string }> = {}): Promise<TestUser> {

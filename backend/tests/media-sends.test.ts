@@ -5,11 +5,15 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { eq } from 'drizzle-orm';
 import { loadConfig, parseDuration } from '../src/config/env.js';
+import { statuses } from '../src/db/schema.js';
+import { keyFromMediaUrl } from '../src/services/media.service.js';
+import { purgeExpiredStatuses } from '../src/services/status.service.js';
 import { auth, cid, connect, emitAck, expectNo, pair, send, signup, startTestServer, waitFor, type TestServer } from './helpers.js';
 
 const mediaDir = mkdtempSync(path.join(tmpdir(), 'pingup-media-'));
@@ -109,6 +113,27 @@ describe('media: local dev storage (no keys needed)', { timeout: 20_000 }, () =>
     const st = await api().post('/api/v1/statuses').set(auth(a)).send({ kind: 'image', caption: 'sunset', media: { url: t.publicUrl, mimeType: 'image/jpeg', size: JPEG.length } });
     assert.equal(st.status, 201, JSON.stringify(st.body));
     assert.equal(st.body.media.url, t.publicUrl);
+  });
+
+  test('deleting a status deletes its stored file; expiry purges the file too', async () => {
+    const a = await signup(s);
+    const upload = async () => {
+      const t = (await api().post('/api/v1/media/upload-url').set(auth(a)).send({ purpose: 'status', mimeType: 'image/jpeg', size: JPEG.length })).body;
+      await put(t.uploadUrl, JPEG, 'image/jpeg');
+      const file = path.join(mediaDir, keyFromMediaUrl(t.publicUrl)!);
+      assert.ok(existsSync(file));
+      const st = (await api().post('/api/v1/statuses').set(auth(a)).send({ kind: 'image', media: { url: t.publicUrl, mimeType: 'image/jpeg', size: JPEG.length } })).body;
+      return { id: st.id as string, file };
+    };
+    const one = await upload();
+    assert.equal((await api().delete(`/api/v1/statuses/${one.id}`).set(auth(a))).status < 300, true);
+    for (let i = 0; i < 50 && existsSync(one.file); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(existsSync(one.file), false, 'deleted with the status');
+
+    const two = await upload();
+    await s.ctx.db.update(statuses).set({ expiresAt: new Date(Date.now() - 2 * 3_600_000) }).where(eq(statuses.id, two.id));
+    assert.equal(await purgeExpiredStatuses(s.ctx), 1);
+    assert.equal(existsSync(two.file), false, 'expired status: file gone');
   });
 
   test('voice status: audio upload, keeps its colour and length; wrong type / too long refused', async () => {

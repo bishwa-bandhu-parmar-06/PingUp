@@ -1,9 +1,9 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
-import { callLinks, callParticipants, calls, chatMembers, users } from '../db/schema.js';
+import { callLinks, callParticipants, calls, chatMembers, chats, users } from '../db/schema.js';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
-import type { CallManager } from './call.service.js';
+import { declineToken, verifyDeclineToken, type CallManager } from './call.service.js';
 import { blockedBetween, publicProfiles } from './user.service.js';
 
 /** Mesh calls: every phone connects to every other, so keep it small (WhatsApp-like UI, no media server). */
@@ -21,8 +21,17 @@ interface Room {
   ringing: Map<string, NodeJS.Timeout>;
   /** link joiners waiting for the host to let them in */
   knocking: Set<string>;
+  /** rung through a push (app closed): told by push when the ringing stops, so the notification goes */
+  pushed: Set<string>;
   answeredAt?: Date;
 }
+
+/**
+ * "Decline" on a group call's notification, with PingUp closed: a token that can only decline that one
+ * room, for that one person. Same scheme as 1-to-1 calls, on a "gcall:" id so neither works for the other.
+ */
+export const groupDeclineToken = (secret: string, roomId: string, userId: string) => declineToken(secret, `gcall:${roomId}`, userId);
+export const verifyGroupDeclineToken = (secret: string, roomId: string, token: string) => verifyDeclineToken(secret, `gcall:${roomId}`, token);
 
 /**
  * Group calls (up to 4 people) and call links. The server only keeps who's in which room and relays
@@ -65,7 +74,7 @@ export class GroupCallManager {
     const now = new Date();
     const [row] = await this.ctx.db.insert(calls).values({ callerId: me, chatId: opts.chatId ?? null, media, isGroup: true, state: 'ringing', startedAt: now }).returning();
     await this.ctx.db.insert(callParticipants).values({ callId: row.id, userId: me, joinedAt: now });
-    const r: Room = { id: row.id, hostId: me, media, chatId: opts.chatId ?? null, linkCode: opts.linkCode ?? null, approval: !!opts.approval, joined: new Set([me]), ringing: new Map(), knocking: new Set() };
+    const r: Room = { id: row.id, hostId: me, media, chatId: opts.chatId ?? null, linkCode: opts.linkCode ?? null, approval: !!opts.approval, joined: new Set([me]), ringing: new Map(), knocking: new Set(), pushed: new Set() };
     this.rooms.set(r.id, r);
     this.byUser.set(me, r.id);
     if (r.linkCode) this.byLink.set(r.linkCode, r.id);
@@ -80,6 +89,7 @@ export class GroupCallManager {
     await this.ctx.db.insert(callParticipants).values(fresh.map((userId) => ({ callId: r.id, userId }))).onConflictDoNothing();
     const profiles = await publicProfiles(this.ctx, from, [from, ...this.members(r)]);
     const fromP = profiles.get(from);
+    const groupName = r.chatId ? (await this.ctx.db.select({ title: chats.title }).from(chats).where(eq(chats.id, r.chatId)).limit(1))[0]?.title ?? '' : '';
     const rung: string[] = [];
     for (const id of fresh) {
       if (this.busy(id)) {
@@ -90,11 +100,35 @@ export class GroupCallManager {
       t.unref?.();
       r.ringing.set(id, t);
       rung.push(id);
-      this.ctx.realtime.toUser(id, 'gcall:incoming', { ...this.state(r), from: fromP, participants: this.members(r).map((u) => profiles.get(u)).filter(Boolean) });
-      if (!this.ctx.presence.isOnline(id)) void this.ctx.push.sendToUser(id, { title: fromP?.name ?? 'PingUp', body: `Incoming group ${r.media} call`, data: { type: 'group_call', roomId: r.id } });
+      const dt = groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, id);
+      this.ctx.realtime.toUser(id, 'gcall:incoming', { ...this.state(r), from: fromP, participants: this.members(r).map((u) => profiles.get(u)).filter(Boolean), dt });
+      if (!this.ctx.presence.isOnline(id)) {
+        // PingUp is closed: the phone rings full-screen (Answer / Decline) from this push alone
+        r.pushed.add(id);
+        void this.ctx.push.sendToUser(id, {
+          title: fromP?.name ?? 'PingUp',
+          body: `Incoming group ${r.media} call`,
+          data: { type: 'group_call', roomId: r.id, chatId: r.chatId ?? '', media: r.media, callerId: from, groupName, dt },
+          ttlSeconds: Math.ceil(this.ctx.config.callRingTimeoutMs / 1000),
+          collapseKey: `gcall:${r.id}`,
+        });
+      }
     }
     this.broadcast(r, 'gcall:state', this.state(r));
     return rung;
+  }
+
+  /**
+   * "Add participant" on a live 1-to-1 call (CallManager.addPeople): the call becomes a room with the
+   * same id, both people already in it (not rung again), and the people added are rung.
+   */
+  async adoptOneToOne(c: { callId: string; hostId: string; peerId: string; media: Media; answeredAt: Date }, invitees: string[]) {
+    const r: Room = { id: c.callId, hostId: c.hostId, media: c.media, chatId: null, linkCode: null, approval: false, joined: new Set([c.hostId, c.peerId]), ringing: new Map(), knocking: new Set(), pushed: new Set(), answeredAt: c.answeredAt };
+    this.rooms.set(r.id, r);
+    this.byUser.set(c.hostId, r.id);
+    this.byUser.set(c.peerId, r.id);
+    const rung = await this.ring(r, c.hostId, invitees);
+    return { room: this.state(r), rung };
   }
 
   /** Start a call with up to 3 people (or a group chat's members). */
@@ -123,6 +157,7 @@ export class GroupCallManager {
     if (this.busy(me)) throw conflict('already_in_call', 'You’re already on a call');
     clearTimeout(t);
     r.ringing.delete(me);
+    r.pushed.delete(me);
     return this.enter(r, me);
   }
 
@@ -147,16 +182,57 @@ export class GroupCallManager {
     if (!t) return { ok: true };
     clearTimeout(t);
     r.ringing.delete(me);
+    r.pushed.delete(me);
     this.broadcast(r, 'gcall:declined', { userId: me });
     this.broadcast(r, 'gcall:state', this.state(r));
     await this.maybeClose(r);
     return { ok: true };
   }
 
+  /**
+   * "Decline" on the group call notification (verified token): stops ringing this person like Decline in
+   * the app, and tells their own app (if it runs in the background) that the ringing is over.
+   */
+  async declineFromPush(roomId: string, token: string) {
+    const userId = verifyGroupDeclineToken(this.ctx.config.jwt.accessSecret, roomId, token);
+    if (!userId) throw forbidden('invalid_token', 'This link can’t decline the call');
+    if (!this.rooms.get(roomId)?.ringing.has(userId)) return { declined: false };
+    await this.decline(userId, roomId);
+    this.ctx.realtime.toUser(userId, 'gcall:ended', { roomId, reason: 'declined' });
+    return { declined: true };
+  }
+
+  /** Someone rung by push stopped ringing without answering: their phone drops the call notification. */
+  private pushMissed(r: Room, userId: string) {
+    if (!r.pushed.delete(userId) || this.ctx.presence.isOnline(userId)) return;
+    void this.ctx.db.select({ name: users.name }).from(users).where(eq(users.id, r.hostId))
+      .then(([host]) => this.ctx.push.sendToUser(userId, {
+        title: host?.name ?? 'PingUp',
+        body: `Missed group ${r.media} call`,
+        data: { type: 'missed_call', callId: r.id, media: r.media, callerId: r.hostId, group: '1' },
+        collapseKey: `gcall:${r.id}`,
+      }))
+      .catch((err) => logger.warn('group call missed push failed', { err: (err as Error).message }));
+  }
+
+  /**
+   * The app (re)connected while a group call rings for this person (e.g. opened from the call
+   * notification): ring again so the incoming-call screen can open and Answer works.
+   */
+  redeliver(userId: string) {
+    const r = [...this.rooms.values()].find((x) => x.ringing.has(userId));
+    if (!r) return;
+    void publicProfiles(this.ctx, userId, [r.hostId, ...this.members(r)]).then((profiles) => {
+      if (!this.rooms.get(r.id)?.ringing.has(userId)) return;
+      this.ctx.realtime.toUser(userId, 'gcall:incoming', { ...this.state(r), from: profiles.get(r.hostId), participants: this.members(r).map((u) => profiles.get(u)).filter(Boolean), dt: groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, userId) });
+    }).catch(() => {});
+  }
+
   private async noAnswer(roomId: string, userId: string) {
     const r = this.rooms.get(roomId);
     if (!r || !r.ringing.has(userId)) return;
     r.ringing.delete(userId);
+    this.pushMissed(r, userId);
     this.ctx.realtime.toUser(userId, 'call:missed', { callId: r.id, from: r.hostId, media: r.media, group: true });
     this.ctx.realtime.toUser(userId, 'gcall:ended', { roomId: r.id, reason: 'no_answer' });
     this.broadcast(r, 'gcall:state', this.state(r));
@@ -187,7 +263,8 @@ export class GroupCallManager {
     const keepLinkOpen = !!r.linkCode && r.joined.size === 1;
     if (r.joined.size > 0 && (!alone || keepLinkOpen)) return;
     for (const t of r.ringing.values()) clearTimeout(t);
-    const last = [...r.joined, ...r.ringing.keys(), ...r.knocking];
+    for (const u of r.ringing.keys()) this.pushMissed(r, u);
+    const last =[...r.joined, ...r.ringing.keys(), ...r.knocking];
     this.rooms.delete(r.id);
     if (r.linkCode && this.byLink.get(r.linkCode) === r.id) this.byLink.delete(r.linkCode);
     for (const u of r.joined) if (this.byUser.get(u) === r.id) this.byUser.delete(u);

@@ -32,8 +32,11 @@ export const MEDIA_RULES: Record<string, { ext: string; max: number; kind: 'imag
   'application/vnd.openxmlformats-officedocument.presentationml.presentation': { ext: 'pptx', max: 100 * MB, kind: 'document' },
   'text/plain': { ext: 'txt', max: 10 * MB, kind: 'document' },
   'application/zip': { ext: 'zip', max: 100 * MB, kind: 'document' },
-  /** end-to-end encrypted attachment: the storage only ever sees an opaque .enc blob */
-  [ENC_MIME]: { ext: 'enc', max: 48 * MB, kind: 'document' },
+  /**
+   * end-to-end encrypted attachment: the storage only ever sees an opaque .enc blob. Phones encrypt at
+   * most 32 MB (MAX_ENCRYPTED_MEDIA_BYTES in the app); AES-GCM adds a 16-byte tag — 1 KB of slack.
+   */
+  [ENC_MIME]: { ext: 'enc', max: 32 * MB + 1024, kind: 'document' },
 };
 const AVATAR_MAX = 5 * MB;
 export const UPLOAD_URL_TTL_SECONDS = 300;

@@ -11,8 +11,9 @@ import { consentSchema, deleteAccountSchema, reportSchema } from '../validators/
 export const complianceController = (ctx: AppContext) => ({
   /** Emails a code that confirms deletion (needed by Google-only accounts, optional for others). */
   deletionCode: async (req: Request, res: Response) => {
-    await account.requestDeletionCode(ctx, me(req));
-    res.json({ ok: true, expiresInMinutes: ctx.config.otp.ttlMinutes, resendAfterSeconds: ctx.config.otp.resendCooldownSeconds });
+    const sent = await account.requestDeletionCode(ctx, me(req));
+    // sent:false = still inside the resend cooldown (the previous code stays valid)
+    res.json({ ok: true, sent, expiresInMinutes: ctx.config.otp.ttlMinutes, resendAfterSeconds: ctx.config.otp.resendCooldownSeconds });
   },
   deleteMe: async (req: Request, res: Response) => {
     res.json(await account.deleteAccountWithProof(ctx, me(req), parse(deleteAccountSchema, req.body ?? {})));

@@ -347,7 +347,8 @@ async function notifyOffline(ctx: AppContext, me: string, chatId: string, groupT
       .from(chatMembers)
       .where(and(eq(chatMembers.chatId, chatId), inArray(chatMembers.userId, offline), or(isNull(chatMembers.mutedUntil), lt(chatMembers.mutedUntil, new Date()))));
     const [sender] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, me));
-    const body = dto.kind === 'text' ? (dto.text ?? '').slice(0, 120) : dto.kind === 'poll' ? '📊 Poll' : dto.kind === 'image' ? '📷 Photo' : dto.kind === 'video' ? '🎥 Video' : dto.kind === 'audio' ? '🎤 Voice message' : '📄 Document';
+    // a push never carries message text, even with ALLOW_PLAINTEXT_MESSAGES on: it goes through Google's servers
+    const body = dto.kind === 'text' ? 'New message' : dto.kind === 'poll' ? '📊 Poll' : dto.kind === 'image' ? '📷 Photo' : dto.kind === 'video' ? '🎥 Video' : dto.kind === 'audio' ? '🎤 Voice message' : '📄 Document';
     await Promise.all(
       unmuted.map((u) => ctx.push.sendToUser(u.id, { title: groupTitle ?? sender?.name ?? 'PingUp', body: groupTitle ? `${sender?.name}: ${body}` : body, data: { type: 'message', chatId, senderId: me, group: groupTitle ? '1' : '0', messageId: dto.id }, collapseKey: `chat:${chatId}` })),
     );

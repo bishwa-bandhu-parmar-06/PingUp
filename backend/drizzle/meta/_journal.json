@@ -134,6 +134,20 @@
       "when": 1799900000000,
       "tag": "0018_privacy_exceptions",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1800000000000,
+      "tag": "0019_status_viewers",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1800000001000,
+      "tag": "0020_login_lockouts",
+      "breakpoints": true
     }
   ]
 }

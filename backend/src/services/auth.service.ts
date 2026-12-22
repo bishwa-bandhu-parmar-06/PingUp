@@ -351,11 +351,15 @@ export const OTP_SENT_MESSAGE = 'If an account matches, we’ve emailed a 6-digi
 export async function requestOtp(ctx: AppContext, identifier: string, purpose: Purpose): Promise<void> {
   const user = await findByIdentifier(ctx, identifier);
   if (!user) return;
-  await requestOtpForUser(ctx, user, purpose);
+  // Google Play review account: only a login asked for with that exact email gets the fixed code. Never for
+  // other purposes: a known change_email code, for example, would let it "verify" someone else's address.
+  const { review } = ctx.config;
+  const fixedCode = review && purpose === 'login' && user.email === review.email && normalizeEmail(identifier) === review.email ? review.otp : undefined;
+  await requestOtpForUser(ctx, user, purpose, undefined, fixedCode);
 }
 
 /** Emails `user` a fresh code (silently skipped inside the resend cooldown). Returns whether one was sent. */
-export async function requestOtpForUser(ctx: AppContext, user: Pick<User, 'id' | 'email' | 'name'>, purpose: Purpose, bind?: string): Promise<boolean> {
+export async function requestOtpForUser(ctx: AppContext, user: Pick<User, 'id' | 'email' | 'name'>, purpose: Purpose, bind?: string, fixedCode?: string): Promise<boolean> {
   const { ttlMinutes, resendCooldownSeconds } = ctx.config.otp;
   const [last] = await ctx.db
     .select({ createdAt: otps.createdAt })
@@ -363,15 +367,17 @@ export async function requestOtpForUser(ctx: AppContext, user: Pick<User, 'id' |
     .where(and(eq(otps.userId, user.id), eq(otps.purpose, purpose)))
     .orderBy(desc(otps.createdAt))
     .limit(1);
-  if (last && Date.now() - last.createdAt.getTime() < resendCooldownSeconds * 1000) return false; // silently throttled
+  // (a fixed code emails nothing, so there is no inbox to protect and signing in again at once must work)
+  if (!fixedCode && last && Date.now() - last.createdAt.getTime() < resendCooldownSeconds * 1000) return false; // silently throttled
 
   const id = randomUUID();
-  const code = randomDigits(6);
+  const code = fixedCode ?? randomDigits(6);
   await ctx.db.transaction(async (tx) => {
     // a new code invalidates every earlier unused code for the same purpose
     await tx.update(otps).set({ consumedAt: new Date() }).where(and(eq(otps.userId, user.id), eq(otps.purpose, purpose), isNull(otps.consumedAt)));
     await tx.insert(otps).values({ id, userId: user.id, purpose, codeHash: codeHash(ctx, id, purpose, code, bind), expiresAt: new Date(Date.now() + ttlMinutes * 60_000) });
   });
+  if (user.email === ctx.config.review?.email) return true; // the review address has no inbox
   // Not awaited: waiting for SMTP (or answering 503 when it fails) would make a real account slower /
   // different from an unknown one — an existence oracle. Failures are logged (never the code).
   void Promise.resolve()

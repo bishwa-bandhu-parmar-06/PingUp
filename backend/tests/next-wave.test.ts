@@ -8,7 +8,9 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { loadConfig } from '../src/config/env.js';
+import { iceServersFor } from '../src/services/ice.service.js';
 import { cloudinaryDestroyRequest } from '../src/services/media.service.js';
 import { cleanupMedia, mediaDeletable, type MediaRef } from '../src/services/mediaLifecycle.service.js';
 import { auth, cid, connect, emitAck, expectNo, pair, send, signup, startTestServer, waitFor, type TestServer, type TestUser } from './helpers.js';
@@ -240,6 +242,21 @@ describe('calls: ICE, screen share, consented recording', () => {
     assert.throws(() => loadConfig({ NODE_ENV: 'test', TURN_URL: 'turn:x:3478' }), /TURN_USERNAME/);
   });
 
+  test('ICE servers with TURN_SECRET: a per-user TURN password that expires (coturn REST API)', () => {
+    const cfg = loadConfig({ NODE_ENV: 'test', TURN_URL: 'turn:turn.example.org:3478', TURN_SECRET: 'a-long-shared-turn-secret', TURN_CREDENTIAL_TTL: '1h' });
+    assert.equal(cfg.ice.iceServers.some((x) => x.credential), false, 'no shared password is handed out');
+    const now = Date.UTC(2026, 0, 1);
+    const r = iceServersFor(cfg.ice, 'user-1', now);
+    const turn = r.iceServers.at(-1)!;
+    assert.deepEqual(turn.urls, ['turn:turn.example.org:3478']);
+    assert.equal(turn.username, `${now / 1000 + 3600}:user-1`);
+    assert.equal(turn.credential, createHmac('sha1', 'a-long-shared-turn-secret').update(turn.username!).digest('base64'));
+    assert.notEqual(iceServersFor(cfg.ice, 'user-2', now).iceServers.at(-1)!.credential, turn.credential);
+    assert.equal(r.ttlSeconds, 1800, 'the app refreshes at half-life');
+    assert.throws(() => loadConfig({ NODE_ENV: 'test', TURN_SECRET: 'a-long-shared-turn-secret' }), /TURN_URL/);
+    assert.throws(() => loadConfig({ NODE_ENV: 'test', TURN_URL: 'turn:x:3478', TURN_SECRET: 'short' }), /16 characters/);
+  });
+
   test('screen share start/stop reaches the other side; one sharer; video calls only; needs a connected call', async () => {
     const c = await connected();
     const started = waitFor(c.sb, 'call:screen-share-start');
@@ -284,6 +301,19 @@ describe('calls: ICE, screen share, consented recording', () => {
     const bye = waitFor(c.sb, 'call:recording-stopped');
     assert.ok((await emitAck(c.sa, 'call:recording-stop', { callId: c.callId })).ok);
     assert.equal((await bye).reason, 'stopped');
+    c.close();
+  });
+
+  test('voice → video: turning video on in a voice call makes it a video call (peer told, screen share allowed)', async () => {
+    const c = await connected('voice');
+    assert.equal((await emitAck(c.sa, 'call:screen-share-start', { callId: c.callId })).error?.code, 'video_only');
+    const told = waitFor(c.sb, 'call:media-state');
+    const r = await emitAck<{ media: string }>(c.sa, 'call:media-state', { callId: c.callId, video: true, lowData: false });
+    assert.equal(r.data?.media, 'video');
+    const m = await told;
+    assert.equal(m.media, 'video');
+    assert.equal(m.video, true);
+    assert.ok((await emitAck(c.sa, 'call:screen-share-start', { callId: c.callId })).ok);
     c.close();
   });
 

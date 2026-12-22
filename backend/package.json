@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
+    "db:seed-reviewer": "tsx scripts/seed-reviewer.ts",
     "test": "tsx --test --test-concurrency=1 \"tests/**/*.test.ts\"",
     "load-test": "tsx scripts/load-test.ts",
     "check:env-keys": "tsx scripts/check-env-keys.ts"

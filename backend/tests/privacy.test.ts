@@ -85,6 +85,48 @@ describe('privacy settings', { timeout: 60_000 }, () => {
     assert.ok((await profileOf(other, owner)).lastSeenAt, 'other contacts see the time');
   });
 
+  test('last seen reciprocity: with mine on Nobody I don’t see anyone’s last seen (online still shows)', async () => {
+    const { owner, other } = await circle();
+    await settings(owner, { privacy: { lastSeen: 'everyone', online: 'everyone' } });
+    const so = await connect(s, owner);
+    so.disconnect();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok((await profileOf(other, owner)).lastSeenAt, 'other sees the time');
+    await settings(other, { privacy: { lastSeen: 'nobody' } });
+    assert.equal((await profileOf(other, owner)).lastSeenAt, null, 'hides own → sees nobody’s');
+    const so2 = await connect(s, owner);
+    try {
+      assert.equal((await profileOf(other, owner)).online, true, 'online still follows the owner’s choice');
+    } finally {
+      so2.disconnect();
+    }
+  });
+
+  test('status audience: an id that isn’t an account is dropped, not a failed save', async () => {
+    const { owner, friend } = await circle();
+    const r = await api().put('/api/v1/statuses/audience').set(auth(owner)).send({ audience: 'except', except: [friend.id, '00000000-0000-4000-8000-000000000000'] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.except, [friend.id]);
+  });
+
+  test('status privacy changes don’t affect statuses already posted (snapshot), only new ones', async () => {
+    const { owner, friend } = await circle();
+    const sees = async (id: string) =>
+      ((await api().get('/api/v1/statuses').set(auth(friend))).body.updates as { user: { id: string }; statuses: { id: string }[] }[])
+        .some((u) => u.user.id === owner.id && u.statuses.some((x) => x.id === id));
+    const before = (await api().post('/api/v1/statuses').set(auth(owner)).send({ kind: 'text', text: 'posted to my contacts', background: '#7C3AED' })).body;
+    assert.ok(before.id, JSON.stringify(before));
+    assert.equal(await sees(before.id), true);
+    assert.equal((await api().put('/api/v1/statuses/audience').set(auth(owner)).send({ audience: 'except', except: [friend.id] })).status, 200);
+    assert.equal(await sees(before.id), true, 'already shared: still visible');
+    assert.equal((await api().post(`/api/v1/statuses/${before.id}/view`).set(auth(friend))).status < 300, true, 'and can still be opened');
+    const after = (await api().post('/api/v1/statuses').set(auth(owner)).send({ kind: 'text', text: 'after the change', background: '#7C3AED' })).body;
+    assert.equal(await sees(after.id), false, 'new statuses follow the new setting');
+    // a block still hides even an already-shared status
+    await api().put(`/api/v1/users/${friend.id}/block`).set(auth(owner));
+    assert.equal(await sees(before.id), false, 'blocked: hidden');
+  });
+
   test('presence events respect the except list', async () => {
     const { owner, friend, other } = await circle();
     await settings(owner, { privacy: { lastSeen: 'except', online: 'same' }, exceptions: { lastSeen: [friend.id] } });

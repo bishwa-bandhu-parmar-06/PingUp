@@ -33,6 +33,8 @@ export function createLimiters(config: Config) {
     api: make(60_000, 300, 'user'),
     search: make(60_000, 30, 'user'),
     upload: make(60_000, 30, 'user'),
+    // identity-key lookups (contact sync, new chats): its own bucket so media sends never starve it
+    identities: make(60_000, 60, 'user'),
     /** Google sign-in: per IP, like login */
     google: make(15 * 60_000, 20),
     /** mobile / username setup: per user */

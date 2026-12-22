@@ -326,8 +326,9 @@ describe('status updates', T, () => {
     const { a: owner, b: hidden } = await pair(s);
     const friend = await signup(s);
     assert.equal((await api().post('/api/v1/chats/direct').set(auth(owner)).send({ userId: friend.id })).status, 200);
-    const st = (await api().post('/api/v1/statuses').set(auth(owner)).send({ kind: 'text', text: 'not for you' })).body;
+    // each status keeps the audience it was posted to (a later privacy change doesn't affect it)
     assert.equal((await api().put('/api/v1/statuses/audience').set(auth(owner)).send({ audience: 'except', userIds: [hidden.id] })).status, 200);
+    const st = (await api().post('/api/v1/statuses').set(auth(owner)).send({ kind: 'text', text: 'not for you' })).body;
     assert.equal((await api().get('/api/v1/statuses').set(auth(hidden))).body.updates.length, 0);
     // both lists are kept: switching to "only share with…" and back doesn't lose the hidden list
     const both = await api().put('/api/v1/statuses/audience').set(auth(owner)).send({ audience: 'only', only: [friend.id] });
@@ -338,15 +339,75 @@ describe('status updates', T, () => {
     assert.deepEqual([got.body.audience, got.body.except, got.body.only], ['only', [hidden.id], [friend.id]]);
     await api().put('/api/v1/statuses/audience').set(auth(owner)).send({ audience: 'contacts' });
     assert.deepEqual((await api().get('/api/v1/statuses/audience').set(auth(owner))).body.except, [hidden.id], 'kept under My contacts');
+    assert.equal((await api().get('/api/v1/statuses').set(auth(hidden))).body.updates.length, 0, 'the one posted while hidden stays hidden');
+    const st2 = (await api().post('/api/v1/statuses').set(auth(owner)).send({ kind: 'text', text: 'for all my contacts' })).body;
     assert.equal((await api().put(`/api/v1/statuses/mutes/${owner.id}`).set(auth(hidden))).body.muted, true);
     assert.equal((await api().get('/api/v1/statuses').set(auth(hidden))).body.updates[0].muted, true);
     const { sql } = await import('drizzle-orm');
-    await s.ctx.db.execute(sql`update statuses set expires_at = now() - interval '1 minute' where id = ${st.id}`);
+    await s.ctx.db.execute(sql`update statuses set expires_at = now() - interval '1 minute' where id in (${st.id}, ${st2.id})`);
     assert.equal((await api().get('/api/v1/statuses').set(auth(hidden))).body.updates.length, 0, 'expired statuses vanish');
   });
 });
 
 describe('calls', T, () => {
+  test('network switch mid-call: a dropped socket gets a grace period; back in time → call goes on', async () => {
+    const { a, b } = await pair(s);
+    const sa = await connect(s, a);
+    let sb = await connect(s, b);
+    try {
+      const incoming = waitFor(sb, 'call:incoming');
+      const { callId } = (await emitAck<{ callId: string }>(sa, 'call:invite', { toUserId: b.id, media: 'voice' })).data!;
+      await incoming;
+      const accepted = waitFor(sa, 'call:accepted');
+      assert.ok((await emitAck(sb, 'call:accept', { callId })).ok);
+      await accepted;
+
+      const dropping = waitFor(sa, 'call:peer-reconnecting', (p) => p.callId === callId);
+      sb.close(); // Wi-Fi → mobile data
+      assert.equal((await dropping).from, b.id);
+      const notEnded = expectNo(sa, 'call:ended', (p) => p.callId === callId, 600);
+      const back = waitFor(sa, 'call:peer-reconnected', (p) => p.callId === callId);
+      sb = await connect(s, b);
+      await back;
+      await notEnded;
+      // the ICE-restart offer reaches the reconnected phone
+      const offer = waitFor(sb, 'call:offer');
+      assert.ok((await emitAck(sa, 'call:offer', { callId, sdp: { type: 'offer', sdp: 'v=0 ice-restart' } })).ok);
+      assert.equal((await offer).sdp.sdp, 'v=0 ice-restart');
+      const ended = waitFor(sb, 'call:ended', (p) => p.callId === callId);
+      await emitAck(sa, 'call:end', { callId });
+      await ended;
+    } finally {
+      sa.close();
+      sb.close();
+    }
+  });
+
+  test('network switch mid-call: not back within the grace period → ended as connection lost', async () => {
+    const s2 = await startTestServer({ CALL_RECONNECT_GRACE_SECONDS: '1' });
+    try {
+      const { a, b } = await pair(s2);
+      const sa = await connect(s2, a);
+      const sb = await connect(s2, b);
+      try {
+        const incoming = waitFor(sb, 'call:incoming');
+        const { callId } = (await emitAck<{ callId: string }>(sa, 'call:invite', { toUserId: b.id, media: 'voice' })).data!;
+        await incoming;
+        const accepted = waitFor(sa, 'call:accepted');
+        assert.ok((await emitAck(sb, 'call:accept', { callId })).ok);
+        await accepted;
+        const ended = waitFor(sa, 'call:ended', (p) => p.callId === callId, 5000);
+        sb.close();
+        assert.equal((await ended).reason, 'connection_lost');
+      } finally {
+        sa.close();
+        sb.close();
+      }
+    } finally {
+      await s2.close();
+    }
+  });
+
   test('invite → ringing → accept → WebRTC relay → end; logged with duration', async () => {
     const { a, b } = await pair(s);
     const sa = await connect(s, a);
@@ -420,6 +481,9 @@ describe('calls', T, () => {
       assert.equal(busy.error!.code, 'busy');
       const own = await emitAck(sa, 'call:invite', { toUserId: c.id, media: 'voice' });
       assert.equal(own.error!.code, 'already_in_call');
+      // glare: b calls a back while a's call is still ringing on b's phone → told to answer it instead
+      const glare = await emitAck(sb, 'call:invite', { toUserId: a.id, media: 'voice' });
+      assert.equal(glare.error!.code, 'incoming_call');
       await emitAck(sa, 'call:end', { callId: inv2.data!.callId });
 
       // missed: b goes offline, nobody answers within the ring timeout (5 s here)

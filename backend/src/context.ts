@@ -18,4 +18,6 @@ export interface AppContext {
   google?: GoogleVerifier;
   /** live 1-to-1 calls (set once the call manager exists): Decline from the notification */
   calls?: { declineFromPush(callId: string, token: string): Promise<{ declined: boolean }> };
+  /** live group calls (set once the group call manager exists): Decline from the notification */
+  groupCalls?: { declineFromPush(roomId: string, token: string): Promise<{ declined: boolean }> };
 }

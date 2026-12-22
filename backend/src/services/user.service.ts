@@ -2,7 +2,7 @@ import { and, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import type { Q } from '../db/index.js';
 import { aboutHistory, blocks, chatMembers, chats, privacyExceptions, sessions, users, type PrivacyLevel, type PrivacyListKey, type User } from '../db/schema.js';
-import { badRequest, notFound } from '../utils/errors.js';
+import { AppError, badRequest, notFound } from '../utils/errors.js';
 import { normalizeMobile } from '../utils/identity.js';
 import { TERMS_VERSION } from '../legal.js';
 
@@ -32,12 +32,21 @@ async function exclusionListOf(db: Q, owner: string, setting: PrivacyListKey): P
   return new Set(rows.map((r) => r.id));
 }
 
+/** Of `ids`, who set their own last seen to Nobody (WhatsApp: then they can't see anyone else's either). */
+async function hidesOwnLastSeen(db: Q, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await db.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.privacyLastSeen, 'nobody')));
+  return new Set(rows.map((r) => r.id));
+}
+
 /** Of `viewers`, who may see `owner`'s last seen and who may see when they're online. */
 async function presenceAudience(db: Q, owner: User, viewers: string[]) {
   const [contacts, blocked, excl] = await Promise.all([contactIdsOf(db, owner.id, viewers), blockedBetween(db, owner.id, viewers), exclusionListOf(db, owner.id, 'lastSeen')]);
   const seen = viewers.filter((id) => !blocked.has(id) && visible(owner.privacyLastSeen, contacts.has(id), excl.has(id)));
   const online = owner.privacyOnline === 'everyone' ? viewers.filter((id) => !blocked.has(id)) : seen;
-  return { seen: new Set(seen), online: new Set(online) };
+  // reciprocity: a viewer who hides their own last seen from everyone doesn't see anyone else's
+  const hidesOwn = await hidesOwnLastSeen(db, seen);
+  return { seen: new Set(seen.filter((id) => !hidesOwn.has(id))), online: new Set(online) };
 }
 
 /** Which of `targets` `adder` may add to a group directly (the rest get an invite) — Settings › Privacy › Groups. */
@@ -93,6 +102,11 @@ export function toMe(u: User) {
 
 /** Records (or renews) consent to the current Terms / Privacy Policy and the age confirmation. */
 export async function recordConsent(ctx: AppContext, userId: string, termsVersion: string) {
+  // Consent is proof of *which* text was accepted: only the version the server currently serves counts
+  // (an outdated app accepting old terms would otherwise be recorded as accepting text it never showed).
+  if (termsVersion !== TERMS_VERSION) {
+    throw new AppError(409, 'terms_outdated', 'Our Terms and Privacy Policy were updated — update PingUp to review and accept the latest version.', { currentVersion: TERMS_VERSION });
+  }
   const now = new Date();
   const [u] = await ctx.db.update(users).set({ termsVersion, termsAcceptedAt: now, ageConfirmedAt: now }).where(eq(users.id, userId)).returning();
   if (!u) throw notFound('User');
@@ -101,7 +115,7 @@ export async function recordConsent(ctx: AppContext, userId: string, termsVersio
 
 export type PublicUser = ReturnType<typeof toPublic>;
 /** Someone else as `viewer` may see them — avatar/about/last-seen follow their privacy settings and blocks. */
-export function toPublic(u: User, rel: { isContact: boolean; blocked: boolean; online?: boolean; excluded?: Set<PrivacyListKey> }) {
+export function toPublic(u: User, rel: { isContact: boolean; blocked: boolean; online?: boolean; excluded?: Set<PrivacyListKey>; viewerHidesLastSeen?: boolean }) {
   const hide = rel.blocked;
   const ex = (k: PrivacyListKey) => !!rel.excluded?.has(k);
   const showSeen = !hide && visible(u.privacyLastSeen, rel.isContact, ex('lastSeen'));
@@ -115,7 +129,8 @@ export function toPublic(u: User, rel: { isContact: boolean; blocked: boolean; o
     about: !hide && visible(u.privacyAbout, rel.isContact, ex('about')) ? u.about : null,
     avatarUrl: !hide && visible(u.privacyAvatar, rel.isContact, ex('avatar')) ? u.avatarUrl : null,
     online: showOnline ? !!rel.online : null,
-    lastSeenAt: showSeen && !rel.online ? (u.lastSeenAt?.toISOString() ?? null) : null,
+    // reciprocity: with my own last seen on Nobody I don't see anyone else's (online still follows their choice)
+    lastSeenAt: showSeen && !rel.viewerHidesLastSeen && !rel.online ? (u.lastSeenAt?.toISOString() ?? null) : null,
   };
 }
 
@@ -169,18 +184,20 @@ export async function isBlockedEitherWay(db: Q, a: string, b: string) {
 export async function publicProfiles(ctx: AppContext, viewerId: string, ids: string[]): Promise<Map<string, PublicUser>> {
   const uniq = [...new Set(ids)].filter(Boolean);
   if (!uniq.length) return new Map();
-  const [rows, contacts, blocked, excluded] = await Promise.all([
+  const [rows, contacts, blocked, excluded, hidesOwn] = await Promise.all([
     ctx.db.select().from(users).where(inArray(users.id, uniq)),
     contactIdsOf(ctx.db, viewerId, uniq),
     blockedBetween(ctx.db, viewerId, uniq),
     exclusionsFor(ctx.db, viewerId, uniq),
+    hidesOwnLastSeen(ctx.db, [viewerId]),
   ]);
+  const viewerHidesLastSeen = hidesOwn.has(viewerId);
   return new Map(
     rows.map((u) => [
       u.id,
       u.id === viewerId
         ? { ...toPublic(u, { isContact: true, blocked: false, online: true }), about: u.about, avatarUrl: u.avatarUrl }
-        : toPublic(u, { isContact: contacts.has(u.id), blocked: blocked.has(u.id), online: ctx.presence.isOnline(u.id), excluded: excluded.get(u.id) }),
+        : toPublic(u, { isContact: contacts.has(u.id), blocked: blocked.has(u.id), online: ctx.presence.isOnline(u.id), excluded: excluded.get(u.id), viewerHidesLastSeen }),
     ]),
   );
 }

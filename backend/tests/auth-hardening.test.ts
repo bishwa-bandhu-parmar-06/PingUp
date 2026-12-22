@@ -329,6 +329,25 @@ describe('per-account lockout', { timeout: 60_000 }, () => {
     assert.equal(g.fail('k'), 0, 'old failures outside the window are forgotten');
     assert.equal(g.lockedFor('other'), 0);
   });
+
+  test('LoginGuard: a lockout survives a restart, stored under a hash (never the identifier)', () => {
+    const clock = 2_000_000;
+    const saved = new Map<string, { failures: number; firstAt: number; lockedUntil: number }>();
+    const g = new LoginGuard({ maxFailures: 2, lockoutMs: 60_000, now: () => clock });
+    g.onChange = (hash, e) => (e ? saved.set(hash, e) : saved.delete(hash));
+    g.fail('alice@example.com');
+    g.fail('alice@example.com');
+    assert.equal(saved.size, 1);
+    assert.ok(![...saved.keys()].some((k) => k.includes('alice')), 'identifier is hashed');
+
+    const restarted = new LoginGuard({ maxFailures: 2, lockoutMs: 60_000, now: () => clock + 10_000 });
+    restarted.hydrate([...saved].map(([hash, entry]) => ({ hash, entry })));
+    assert.equal(restarted.lockedFor('alice@example.com'), 50, 'still locked after the restart');
+
+    restarted.onChange = (hash, e) => (e ? saved.set(hash, e) : saved.delete(hash));
+    restarted.clear('alice@example.com');
+    assert.equal(saved.size, 0, 'a successful login forgets the saved row');
+  });
 });
 
 /* ------------------------------------------------------------------ */

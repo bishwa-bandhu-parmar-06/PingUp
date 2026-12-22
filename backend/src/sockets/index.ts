@@ -1,7 +1,7 @@
 import type { Server, Socket } from 'socket.io';
 import type { z } from 'zod';
 import type { AppContext } from '../context.js';
-import type { CallManager } from '../services/call.service.js';
+import { deleteCallHistory, type CallManager } from '../services/call.service.js';
 import type { GroupCallManager } from '../services/groupcall.service.js';
 import * as msgs from '../services/message.service.js';
 import { markMediaDownloaded } from '../services/mediaLifecycle.service.js';
@@ -10,7 +10,7 @@ import { isAccessLive, verifyAccess } from '../services/token.service.js';
 import { broadcastPresence } from '../services/user.service.js';
 import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
-import { callIdSchema, iceSchema, inviteSchema, mediaStateSchema, recordingStartSchema, screenShareSchema, sdpSchema, gcallStartSchema, roomSchema, gcallAddSchema, gcallSignalSchema, gcallMediaSchema, linkJoinSchema, admitSchema } from '../validators/calls.js';
+import { addPeopleSchema, callIdSchema, callLogDeleteSchema, iceSchema, inviteSchema, mediaStateSchema, recordingStartSchema, screenShareSchema, sdpSchema, gcallStartSchema, roomSchema, gcallAddSchema, gcallSignalSchema, gcallMediaSchema, linkJoinSchema, admitSchema } from '../validators/calls.js';
 import { deliveredSchema, mediaDownloadedSchema, readSchema, relayAckSchema, relayMediaSchema, relaySendSchema, sendMessageSchema, syncSchema, typingSchema } from '../validators/chats.js';
 import { parse } from '../validators/common.js';
 
@@ -38,10 +38,11 @@ class Bucket {
  * answered through an ack `{ ok, data | error }`.
  *
  * Client → server: relay:send, message:ack, relay:media-downloaded (E2EE), message:send (legacy), message:delivered, message:read, typing, sync, heartbeat,
- *   call:invite, call:ringing, call:accept, call:decline, call:end, call:offer, call:answer, call:ice-candidate
+ *   call:invite, call:ringing, call:accept, call:decline, call:end, call:offer, call:answer, call:ice-candidate,
+ *   call:add-people (1-to-1 → group call)
  * Server → client: relay:message, keys:changed, keys:low (E2EE), message:new, message:status, message:updated, message:deleted, message:reaction,
  *   message:hidden, message:starred, poll:updated, typing, presence, chat:*, chats:updated, status:*,
- *   call:*, session:revoked
+ *   call:* (incl. call:to-group), session:revoked
  */
 export function registerSockets(io: Server, ctx: AppContext, calls: CallManager, groupCalls?: GroupCallManager) {
   const m = ctx.config.rateLimitMultiplier;
@@ -65,8 +66,11 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
     const { userId, deviceId } = socket.data as SocketData;
     void socket.join([`user:${userId}`, `session:${deviceId}`]);
     if (ctx.presence.add(userId, socket.id) === 1) void broadcastPresence(ctx, userId, true).catch(() => {});
+    // back after a network switch during a live call: it isn't hung up
+    calls.onUserOnline(userId);
     // opened from a call notification (or just reconnected) while still ringing: ring again
     calls.redeliver(userId);
+    groupCalls?.redeliver(userId);
 
     const bucket = new Bucket(20 * m, 60 * m); // 20 events/s, bursts of 60
     const typingBucket = new Bucket(3 * m, 10 * m);
@@ -138,6 +142,11 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
     on('call:recording-stop', screenShareSchema, (d) => calls.recordingStop(userId, d.callId));
     on('call:recording-decline', screenShareSchema, (d) => calls.recordingDecline(userId, d.callId));
     on('call:media-state', mediaStateSchema, (d) => calls.mediaState(userId, d.callId, d));
+    on('call:log-delete', callLogDeleteSchema, (d) => deleteCallHistory(ctx, userId, d.callIds));
+    on('call:add-people', addPeopleSchema, (d) => {
+      if (!groupCalls) throw new AppError(503, 'unavailable', 'Adding people isn’t available right now');
+      return calls.addPeople(userId, d.callId, d.userIds, groupCalls);
+    });
     /* group calls (mesh, up to 4) + call links */
     if (groupCalls) {
       const g = groupCalls;

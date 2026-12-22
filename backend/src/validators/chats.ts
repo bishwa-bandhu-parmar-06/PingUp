@@ -6,8 +6,11 @@ export const directSchema = z.object({ userId: uuid });
 export const chatActionSchema = z.object({
   chatIds: uuidList(100),
   action: z.enum(['pin', 'unpin', 'mute', 'unmute', 'archive', 'unarchive', 'read', 'unread', 'favorite', 'unfavorite']),
-  /** mute duration; omit = always. WhatsApp offers 8 h / 1 week / always */
-  muteSeconds: z.union([z.literal(28_800), z.literal(604_800)]).optional(),
+  /**
+   * mute duration; omit = always. The app offers 8 h / 1 week / always, but a mute chosen offline is
+   * sent later with the time it has left, so any whole number of seconds from 1 minute to 1 week.
+   */
+  muteSeconds: z.number().int().min(60).max(604_800).optional(),
 });
 
 export const clearSchema = z.object({ keepStarred: z.boolean().default(true) });

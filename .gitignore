@@ -3,11 +3,12 @@
 # Only the three code folders (plus CI) go to GitHub. Documents, store pictures and reports live in
 # D:\PingUp-Docs; anything else placed here is ignored.
 /*
-!/backend/
-!/frontend/
-!/frontend-website/
-!/.github/
+!/backend
+!/frontend
+!/frontend-website
+!/.github
 !/.gitignore
+!/.easignore
 
 # Dependencies & build output
 node_modules/

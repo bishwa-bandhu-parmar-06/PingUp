@@ -2,9 +2,10 @@ import { and, asc, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { statusAudienceList, statusCloseFriends, statusMutes, statusViews, statuses, users, type Status } from '../db/schema.js';
 import { badRequest, forbidden, notFound } from '../utils/errors.js';
+import { logger } from '../utils/logger.js';
 import { MAX_VOICE_STATUS_SEC } from '../validators/status.js';
 import { getOrCreateDirect } from './chat.service.js';
-import { isOwnMediaUrl } from './media.service.js';
+import { deleteOwnedObject, isOwnMediaUrl, keyFromMediaUrl } from './media.service.js';
 import { sendMessage } from './message.service.js';
 import { blockedBetween, contactIdsOf, publicProfiles } from './user.service.js';
 
@@ -52,9 +53,15 @@ async function isCloseFriend(ctx: AppContext, owner: string, viewer: string) {
   return !!r;
 }
 
-/** May `viewer` see this one status? Close-friends statuses: only my close friends who are my contacts. */
-async function canSee(ctx: AppContext, viewer: string, s: Pick<Status, 'userId' | 'audience'>): Promise<boolean> {
+/**
+ * May `viewer` see this one status? Statuses posted since migration 0019 carry `viewers`, the audience
+ * worked out when it was posted: privacy changes afterwards don't affect it (as the app promises), only
+ * a block does. Older rows: the owner's current setting; close-friends statuses: only my close friends
+ * who are my contacts.
+ */
+async function canSee(ctx: AppContext, viewer: string, s: Pick<Status, 'userId' | 'audience'> & { viewers?: string[] | null }): Promise<boolean> {
   if (viewer === s.userId) return true;
+  if (s.viewers) return s.viewers.includes(viewer) && !(await blockedBetween(ctx.db, viewer, [s.userId])).has(s.userId);
   if (s.audience !== 'close_friends') return canView(ctx, viewer, s.userId);
   if ((await blockedBetween(ctx.db, viewer, [s.userId])).has(s.userId)) return false;
   return (await isCloseFriend(ctx, s.userId, viewer)) && (await contactIdsOf(ctx.db, s.userId, [viewer])).has(viewer);
@@ -84,7 +91,7 @@ export async function postStatus(ctx: AppContext, me: string, input: { kind: 'te
   const now = new Date();
   const [row] = await ctx.db
     .insert(statuses)
-    .values({ userId: me, kind: input.kind, text: input.text || null, caption: input.caption || null, media: input.media ?? null, background: input.kind === 'text' || input.kind === 'voice' ? input.background ?? null : null, font: input.kind === 'text' ? input.font ?? null : null, audience: audienceKind, mentions: mentions.length ? mentions : null, music: input.music ?? null, overlay: input.overlay ?? null, allowShare: !!input.allowShare, createdAt: now, expiresAt: new Date(now.getTime() + STATUS_TTL_MS) })
+    .values({ userId: me, kind: input.kind, text: input.text || null, caption: input.caption || null, media: input.media ?? null, background: input.kind === 'text' || input.kind === 'voice' ? input.background ?? null : null, font: input.kind === 'text' ? input.font ?? null : null, audience: audienceKind, viewers: allowed, mentions: mentions.length ? mentions : null, music: input.music ?? null, overlay: input.overlay ?? null, allowShare: !!input.allowShare, createdAt: now, expiresAt: new Date(now.getTime() + STATUS_TTL_MS) })
     .returning();
   ctx.realtime.toUsers(allowed, 'status:new', { userId: me, statusId: row.id });
   if (mentions.length) {
@@ -99,8 +106,42 @@ export async function postStatus(ctx: AppContext, me: string, input: { kind: 'te
 }
 
 export async function deleteStatus(ctx: AppContext, me: string, id: string) {
-  const r = await ctx.db.delete(statuses).where(and(eq(statuses.id, id), eq(statuses.userId, me))).returning({ id: statuses.id });
+  const r = await ctx.db.delete(statuses).where(and(eq(statuses.id, id), eq(statuses.userId, me))).returning();
   if (!r.length) throw notFound('Status');
+  // the photo / video / voice / song / sticker layer goes from storage too
+  void releaseStatusFiles(ctx, r).catch((e) => logger.warn('status media cleanup failed', { err: (e as Error).message }));
+}
+
+/** The stored files behind a status (media, song, video sticker layer), with their owner-folder keys. */
+export function statusFiles(s: Pick<Status, 'media' | 'music' | 'overlay'>): { key: string; mimeType: string }[] {
+  const out: { key: string; mimeType: string }[] = [];
+  for (const f of [s.media, s.music, s.overlay] as ({ url?: string; key?: string; mimeType?: string } | null | undefined)[]) {
+    if (!f) continue;
+    const key = f.key ?? keyFromMediaUrl(f.url);
+    if (key?.startsWith('status/')) out.push({ key, mimeType: f.mimeType ?? 'application/octet-stream' });
+  }
+  return out;
+}
+
+/**
+ * Delete the stored files of statuses that are gone (deleted or expired). A file another status still
+ * uses (a reshare pointing at the same upload) is kept. Only keys in the owner's own folder are touched.
+ */
+export async function releaseStatusFiles(ctx: AppContext, gone: Status[]): Promise<number> {
+  let deleted = 0;
+  for (const st of gone) {
+    for (const f of statusFiles(st)) {
+      const like = `%${f.key}%`;
+      const [still] = await ctx.db
+        .select({ one: sql`1` })
+        .from(statuses)
+        .where(sql`(${statuses.media}::text like ${like} or coalesce(${statuses.music}::text, '') like ${like} or coalesce(${statuses.overlay}::text, '') like ${like})`)
+        .limit(1);
+      if (still) continue;
+      if (await deleteOwnedObject(ctx, st.userId, f.key, f.mimeType)) deleted++;
+    }
+  }
+  return deleted;
 }
 
 /**
@@ -109,8 +150,11 @@ export async function deleteStatus(ctx: AppContext, me: string, id: string) {
  */
 export async function feed(ctx: AppContext, me: string) {
   const contacts = [...(await contactIdsOf(ctx.db, me))];
-  const candidates: string[] = [];
-  for (const id of contacts) if (await canView(ctx, me, id)) candidates.push(id);
+  // older statuses (no `viewers` snapshot) follow the owner's current setting; newer ones only their own audience
+  const blocked = contacts.length ? await blockedBetween(ctx.db, me, contacts) : new Set<string>();
+  const candidates = contacts.filter((id) => !blocked.has(id));
+  const currentlyAllowed = new Set<string>();
+  for (const id of candidates) if (await canView(ctx, me, id)) currentlyAllowed.add(id);
   const [mine, othersAll, muted] = await Promise.all([
     ctx.db.select().from(statuses).where(and(eq(statuses.userId, me), live())).orderBy(asc(statuses.createdAt)),
     candidates.length ? ctx.db.select().from(statuses).where(and(inArray(statuses.userId, candidates), live())).orderBy(asc(statuses.createdAt)) : Promise.resolve([] as Status[]),
@@ -118,7 +162,8 @@ export async function feed(ctx: AppContext, me: string) {
   ]);
   // close-friends statuses only from people who put me on their list
   const cfOf = new Set((await ctx.db.select({ owner: statusCloseFriends.ownerId }).from(statusCloseFriends).where(eq(statusCloseFriends.userId, me))).map((r) => r.owner));
-  const others = othersAll.filter((s) => s.audience !== 'close_friends' || cfOf.has(s.userId));
+  const others = othersAll.filter((s) =>
+    s.viewers ? s.viewers.includes(me) : currentlyAllowed.has(s.userId) && (s.audience !== 'close_friends' || cfOf.has(s.userId)));
   const ids = [...mine, ...others].map((s) => s.id);
   const views = ids.length ? await ctx.db.select().from(statusViews).where(inArray(statusViews.statusId, ids)) : [];
   const profiles = await publicProfiles(ctx, me, [...new Set(others.map((s) => s.userId))]);
@@ -171,11 +216,15 @@ export async function reactToStatus(ctx: AppContext, me: string, statusId: strin
     .onConflictDoUpdate({ target: [statusViews.statusId, statusViews.viewerId], set: { reaction: emoji, reactedAt: emoji ? now : null } });
 
   let message = null;
-  // the reaction also lands in their chat — only in legacy plaintext mode (with E2EE the phone sends
-  // that chat message itself, encrypted)
-  if (emoji && emoji !== prev?.reaction && ctx.config.e2ee.allowPlaintext) {
-    const chatId = await getOrCreateDirect(ctx, me, s.userId);
-    ({ message } = await sendMessage(ctx, me, { chatId, clientMessageId: `st_${statusId.replace(/-/g, '')}_${now.getTime()}`, kind: 'text', text: emoji, replyToStatusId: statusId }));
+  if (emoji && emoji !== prev?.reaction) {
+    // the reaction also lands in their chat — only in legacy plaintext mode (with E2EE the phone sends
+    // that chat message itself, encrypted)
+    if (ctx.config.e2ee.allowPlaintext) {
+      const chatId = await getOrCreateDirect(ctx, me, s.userId);
+      ({ message } = await sendMessage(ctx, me, { chatId, clientMessageId: `st_${statusId.replace(/-/g, '')}_${now.getTime()}`, kind: 'text', text: emoji, replyToStatusId: statusId }));
+    }
+    // the live "❤️ N new" badge and the push fire in both modes: the server already keeps the emoji on
+    // the view row (the owner's viewers list shows it), so this reveals nothing new
     const [viewer] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, me));
     ctx.realtime.toUser(s.userId, 'status:reaction', { statusId, userId: me, name: viewer?.name, emoji, at: now.toISOString() });
     if (!ctx.presence.isOnline(s.userId)) {
@@ -226,13 +275,16 @@ export async function getAudience(ctx: AppContext, me: string) {
 
 /** Choose who sees my statuses; a list given here replaces that list (the other one is kept). */
 export async function setAudience(ctx: AppContext, me: string, audience: 'contacts' | 'except' | 'only', lists: { except?: string[]; only?: string[] } = {}) {
+  // only real accounts: an id of someone who has since deleted their account would fail the whole save
+  const wanted = [...new Set([...(lists.except ?? []), ...(lists.only ?? [])])].filter((id) => id !== me);
+  const real = new Set(wanted.length ? (await ctx.db.select({ id: users.id }).from(users).where(inArray(users.id, wanted))).map((r) => r.id) : []);
   await ctx.db.transaction(async (tx) => {
     await tx.update(users).set({ statusAudience: audience }).where(eq(users.id, me));
     for (const kind of ['except', 'only'] as const) {
       const ids = lists[kind];
       if (!ids) continue;
       await tx.delete(statusAudienceList).where(and(eq(statusAudienceList.ownerId, me), eq(statusAudienceList.kind, kind)));
-      const list = [...new Set(ids)].filter((id) => id !== me);
+      const list = [...new Set(ids)].filter((id) => id !== me && real.has(id));
       if (list.length) await tx.insert(statusAudienceList).values(list.map((userId) => ({ ownerId: me, userId, kind })));
     }
   });
@@ -241,7 +293,9 @@ export async function setAudience(ctx: AppContext, me: string, audience: 'contac
 
 export async function purgeExpiredStatuses(ctx: AppContext) {
   // keep an hour of slack so in-flight viewers don't 404 mid-view
-  const r = await ctx.db.delete(statuses).where(lt(statuses.expiresAt, new Date(Date.now() - 3_600_000))).returning({ id: statuses.id });
+  const r = await ctx.db.delete(statuses).where(lt(statuses.expiresAt, new Date(Date.now() - 3_600_000))).returning();
+  // "gone after 24 hours" includes the files, not just the row
+  await releaseStatusFiles(ctx, r).catch((e) => logger.warn('status media cleanup failed', { err: (e as Error).message }));
   return r.length;
 }
 

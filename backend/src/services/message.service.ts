@@ -11,6 +11,8 @@ import { blockedBetween } from './user.service.js';
 import { isOwnMediaUrl } from './media.service.js';
 import { cleanupMedia } from './mediaLifecycle.service.js';
 
+const notExpired = () => sql`(${messages.expiresAt} is null or ${messages.expiresAt} > now())`;
+
 export const EDIT_WINDOW_MS = 15 * 60_000;
 /** A valid uuid that is nobody: hydrate as a neutral observer (system messages) */
 const NO_VIEWER = '00000000-0000-0000-0000-000000000000';
@@ -64,7 +66,7 @@ const visibleTo = (me: string) =>
     sql`(${chatMembers.leftAt} is null or ${messages.createdAt} <= ${chatMembers.leftAt})`,
     sql`(${chatMembers.clearedAt} is null or ${messages.createdAt} > ${chatMembers.clearedAt}
       or exists (select 1 from ${starredMessages} s where s.message_id = ${messages.id} and s.user_id = ${me}))`,
-    sql`(${messages.expiresAt} is null or ${messages.expiresAt} > now())`,
+    notExpired(),
     sql`not exists (select 1 from ${messageHides} h where h.message_id = ${messages.id} and h.user_id = ${me})`,
   );
 
@@ -127,7 +129,7 @@ export async function hydrateMessages(ctx: AppContext, viewer: string, rows: Mes
   const [reactions, stars, replies, statusRows, pollRows, optionRows, voteRows, ticks] = await Promise.all([
     ctx.db.select().from(messageReactions).where(inArray(messageReactions.messageId, ids)).orderBy(asc(messageReactions.createdAt)),
     ctx.db.select({ id: starredMessages.messageId }).from(starredMessages).where(and(eq(starredMessages.userId, viewer), inArray(starredMessages.messageId, ids))),
-    replyIds.length ? ctx.db.select().from(messages).where(inArray(messages.id, replyIds)) : Promise.resolve([] as MessageRow[]),
+    replyIds.length ? ctx.db.select().from(messages).where(and(inArray(messages.id, replyIds), notExpired())) : Promise.resolve([] as MessageRow[]),
     statusIds.length
       ? ctx.db.select({ id: statuses.id, userId: statuses.userId, text: statuses.text, caption: statuses.caption, kind: statuses.kind }).from(statuses).where(inArray(statuses.id, statusIds))
       : Promise.resolve([]),
@@ -242,7 +244,7 @@ export async function sendMessage(ctx: AppContext, me: string, input: SendInput)
   if (input.kind === 'poll' && !input.poll) throw badRequest('poll_required', 'Add a question and options');
   let replyRow: MessageRow | undefined;
   if (input.replyToId) {
-    [replyRow] = await ctx.db.select().from(messages).where(eq(messages.id, input.replyToId)).limit(1);
+    [replyRow] = await ctx.db.select().from(messages).where(and(eq(messages.id, input.replyToId), notExpired())).limit(1);
     if (!replyRow || replyRow.chatId !== chat.id) throw badRequest('invalid_reply', 'You can only reply to a message in this chat');
   }
 

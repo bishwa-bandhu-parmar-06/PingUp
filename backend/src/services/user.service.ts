@@ -1,4 +1,4 @@
-import { and, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, like, ne, or, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import type { Q } from '../db/index.js';
 import { aboutHistory, blocks, chatMembers, chats, privacyExceptions, sessions, users, type PrivacyLevel, type PrivacyListKey, type User } from '../db/schema.js';
@@ -382,8 +382,8 @@ export async function searchUsers(ctx: AppContext, viewerId: string, q: string, 
     : mobile
     ? eq(users.mobile, mobile)
     : term.startsWith('@')
-      ? ilike(users.username, `${esc}%`)
-      : or(ilike(users.username, `${esc}%`), sql`lower(${users.name}) like ${'%' + esc + '%'}`);
+      ? like(users.username, `${esc}%`) // usernames are always lower-case (0017), so LIKE can use the index
+      : or(like(users.username, `${esc}%`), sql`lower(${users.name}) like ${'%' + esc + '%'}`);
   const rows = await ctx.db
     .select({ id: users.id })
     .from(users)

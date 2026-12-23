@@ -90,6 +90,9 @@ export const users = pgTable(
     uniqueIndex('users_mobile_hash_uq').on(t.mobileHash),
     uniqueIndex('users_google_id_uq').on(t.googleId),
     index('users_name_idx').on(sql`lower(${t.name})`),
+    index('users_email_lower_idx').on(sql`lower(${t.email})`),
+    index('users_username_prefix_idx').on(t.username.op('varchar_pattern_ops')),
+    // 0022 also adds users_name_trgm_idx (part of a name) where the pg_trgm extension exists
   ],
 );
 
@@ -174,7 +177,7 @@ export const chats = pgTable(
     lastMessageAt: ts('last_message_at'),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('chats_direct_key_uq').on(t.directKey), uniqueIndex('chats_invite_code_uq').on(t.inviteCode)],
+  (t) => [uniqueIndex('chats_direct_key_uq').on(t.directKey), uniqueIndex('chats_invite_code_uq').on(t.inviteCode), index('chats_created_by_idx').on(t.createdBy)],
 );
 
 /** Membership + every per-user list flag (pin, mute, archive, unread, clear/delete markers). */
@@ -259,7 +262,7 @@ export const mediaDownloads = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     downloadedAt: ts('downloaded_at').notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.messageId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.messageId, t.userId] }), index('media_downloads_user_idx').on(t.userId)],
 );
 
 /** Per-recipient delivery state. Only ever moves forward (delivered → read). */
@@ -272,7 +275,7 @@ export const messageReceipts = pgTable(
     deliveredAt: ts('delivered_at').notNull().defaultNow(),
     readAt: ts('read_at'),
   },
-  (t) => [primaryKey({ columns: [t.messageId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.messageId, t.userId] }), index('message_receipts_user_idx').on(t.userId)],
 );
 
 export const messageReactions = pgTable(
@@ -283,7 +286,7 @@ export const messageReactions = pgTable(
     emoji: varchar('emoji', { length: 16 }).notNull(),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.messageId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.messageId, t.userId] }), index('message_reactions_user_idx').on(t.userId)],
 );
 
 /** "Delete for me" */
@@ -293,7 +296,7 @@ export const messageHides = pgTable(
     messageId: uuid('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   },
-  (t) => [primaryKey({ columns: [t.messageId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.messageId, t.userId] }), index('message_hides_user_idx').on(t.userId)],
 );
 
 export const starredMessages = pgTable(
@@ -303,7 +306,7 @@ export const starredMessages = pgTable(
     messageId: uuid('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.messageId] })],
+  (t) => [primaryKey({ columns: [t.userId, t.messageId] }), index('starred_messages_message_idx').on(t.messageId)],
 );
 
 export const polls = pgTable('polls', {
@@ -331,7 +334,7 @@ export const pollVotes = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.messageId, t.userId, t.optionId] })],
+  (t) => [primaryKey({ columns: [t.messageId, t.userId, t.optionId] }), index('poll_votes_user_idx').on(t.userId), index('poll_votes_option_idx').on(t.optionId)],
 );
 
 /* ------------------------------------------------------------------ */
@@ -379,7 +382,7 @@ export const statusAudienceList = pgTable(
     /** which list: "My contacts except…" or "Only share with…" (both are kept; users.status_audience picks one) */
     kind: varchar('kind', { length: 8 }).notNull().default('except').$type<'except' | 'only'>(),
   },
-  (t) => [primaryKey({ columns: [t.ownerId, t.userId, t.kind] })],
+  (t) => [primaryKey({ columns: [t.ownerId, t.userId, t.kind] }), index('status_audience_list_user_idx').on(t.userId)],
 );
 
 /** "My contacts except…" lists of Settings › Privacy, one per setting. */
@@ -390,7 +393,7 @@ export const privacyExceptions = pgTable(
     setting: varchar('setting', { length: 16 }).notNull().$type<PrivacyListKey>(),
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   },
-  (t) => [primaryKey({ columns: [t.ownerId, t.setting, t.userId] })],
+  (t) => [primaryKey({ columns: [t.ownerId, t.setting, t.userId] }), index('privacy_exceptions_user_idx').on(t.userId)],
 );
 
 /** My close friends: who sees the statuses I post to "Close friends". */
@@ -400,7 +403,7 @@ export const statusCloseFriends = pgTable(
     ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   },
-  (t) => [primaryKey({ columns: [t.ownerId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.ownerId, t.userId] }), index('status_close_friends_user_idx').on(t.userId)],
 );
 
 export const statusViews = pgTable(
@@ -413,7 +416,7 @@ export const statusViews = pgTable(
     reaction: varchar('reaction', { length: 16 }),
     reactedAt: ts('reacted_at'),
   },
-  (t) => [primaryKey({ columns: [t.statusId, t.viewerId] })],
+  (t) => [primaryKey({ columns: [t.statusId, t.viewerId] }), index('status_views_viewer_idx').on(t.viewerId)],
 );
 
 export const statusMutes = pgTable(
@@ -422,7 +425,7 @@ export const statusMutes = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     mutedUserId: uuid('muted_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.mutedUserId] })],
+  (t) => [primaryKey({ columns: [t.userId, t.mutedUserId] }), index('status_mutes_muted_idx').on(t.mutedUserId)],
 );
 
 /* ------------------------------------------------------------------ */
@@ -536,7 +539,7 @@ export const relayMedia = pgTable(
     createdAt: createdAt(),
     purgedAt: ts('purged_at'),
   },
-  (t) => [index('relay_media_created_idx').on(t.createdAt)],
+  (t) => [index('relay_media_created_idx').on(t.createdAt), index('relay_media_uploader_idx').on(t.uploaderId)],
 );
 export const relayMediaRecipients = pgTable(
   'relay_media_recipients',
@@ -545,7 +548,7 @@ export const relayMediaRecipients = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     downloadedAt: ts('downloaded_at'),
   },
-  (t) => [primaryKey({ columns: [t.key, t.userId] })],
+  (t) => [primaryKey({ columns: [t.key, t.userId] }), index('relay_media_recipients_user_idx').on(t.userId)],
 );
 
 /* ------------------------------------------------------------------ */
@@ -584,6 +587,7 @@ export const reports = pgTable(
     index('reports_status_created_idx').on(t.status, t.createdAt),
     index('reports_target_user_idx').on(t.targetUserId),
     index('reports_reporter_idx').on(t.reporterId, t.createdAt),
+    index('reports_chat_idx').on(t.chatId),
   ],
 );
 
@@ -603,7 +607,7 @@ export const groupJoinRequests = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.chatId, t.userId] })],
+  (t) => [primaryKey({ columns: [t.chatId, t.userId] }), index('group_join_requests_user_idx').on(t.userId)],
 );
 
 /** "New call link": a reusable link anyone with PingUp can open to join (or ask to join) a call. */
@@ -638,7 +642,7 @@ export const callEvents = pgTable(
     cancelledAt: ts('cancelled_at'),
     createdAt: createdAt(),
   },
-  (t) => [index('call_events_host_idx').on(t.hostId, t.startsAt)],
+  (t) => [index('call_events_host_idx').on(t.hostId, t.startsAt), index('call_events_link_idx').on(t.linkCode)],
 );
 
 export const callEventGuests = pgTable(

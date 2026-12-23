@@ -11,6 +11,9 @@ import { apiRouter } from './routes/index.js';
 import { accountDeletionRouter } from './web/accountDeletion.js';
 import { legalPagesRouter } from './web/legalPages.js';
 
+/** how long /health trusts its last successful database check */
+const HEALTH_DB_CACHE_MS = 15 * 60_000;
+
 export const startedAt = Date.now();
 
 export function createApp(ctx: AppContext, extra: { health?: () => Record<string, unknown> } = {}): Express {
@@ -28,12 +31,18 @@ export function createApp(ctx: AppContext, extra: { health?: () => Record<string
   const limit = createLimiters(ctx.config);
 
   /** Liveness + readiness for the host's health check (and for keeping free instances warm). */
+  // The host calls this every few seconds. Asking the database each time would never let Neon suspend (its
+  // free compute hours are limited), so a good answer is reused for a while; a bad one is checked again.
+  let dbOkUntil = 0;
   app.get('/health', async (_req, res) => {
     let db = 'ok';
-    try {
-      await ctx.db.execute(sql`select 1`);
-    } catch {
-      db = 'down';
+    if (Date.now() >= dbOkUntil) {
+      try {
+        await ctx.db.execute(sql`select 1`);
+        dbOkUntil = Date.now() + HEALTH_DB_CACHE_MS;
+      } catch {
+        db = 'down';
+      }
     }
     res.status(db === 'ok' ? 200 : 503).json({
       status: db === 'ok' ? 'ok' : 'degraded',

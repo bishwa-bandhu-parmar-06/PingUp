@@ -237,9 +237,14 @@ describe('message actions', { timeout: 20_000 }, () => {
     assert.equal((await api().put(`/api/v1/chats/${chatId}/disappearing`).set(auth(a)).send({ seconds: 5 })).status, 400);
     const m = (await send(s, a, chatId, 'poof')).body.message;
     assert.ok(m.expiresAt);
+    const quote = (await api().post(`/api/v1/chats/${chatId}/messages`).set(auth(b)).send({ clientMessageId: cid(), kind: 'text', text: 'nice', replyToId: m.id })).body.message;
     await s.ctx.db.execute(sql`update messages set expires_at = now() - interval '1 second' where id = ${m.id}`);
     const hist = await api().get(`/api/v1/chats/${chatId}/messages`).set(auth(b));
     assert.ok(!hist.body.messages.some((x: any) => x.id === m.id), 'expired messages are hidden immediately');
+    // …and so are quotes of it, before the cleanup job has removed the row
+    assert.ok(quote.replyTo, 'the quote was there');
+    assert.ok(!JSON.stringify(hist.body.messages).includes('poof'), 'no quote of an expired message');
+    assert.equal((await api().post(`/api/v1/chats/${chatId}/messages`).set(auth(b)).send({ clientMessageId: cid(), kind: 'text', text: 'late reply', replyToId: m.id })).status, 400);
     await s.cleanup();
     const rows = await s.ctx.db.execute(sql`select count(*)::int as n from messages where id = ${m.id}`);
     assert.equal((rows as any).rows[0].n, 0);

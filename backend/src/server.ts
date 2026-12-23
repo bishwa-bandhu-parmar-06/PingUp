@@ -34,6 +34,12 @@ export interface RunningServer {
   close: () => Promise<void>;
 }
 
+/**
+ * Expired messages and statuses are hidden the moment they expire (every read checks), so this only frees
+ * space. Every minute kept the database awake around the clock; Neon suspends after 5 idle minutes.
+ */
+const CLEANUP_EVERY_MS = 15 * 60_000;
+
 /** Housekeeping: disappeared messages, 24 h statuses, used/expired OTPs, long-dead sessions. */
 async function cleanup(ctx: AppContext) {
   const now = new Date();
@@ -57,9 +63,7 @@ async function cleanup(ctx: AppContext) {
   if (messages || statuses) logger.info('cleanup', { messages, statuses });
 }
 
-/**
- * Boot everything. Tests pass `{ memory: true }` with a MemoryMailer/MemoryPush and `port: 0`.
- */
+/** Boot everything. Tests pass `{ memory: true }` with a MemoryMailer/MemoryPush and `port: 0`. */
 export async function startServer(opts: {
   config: Config;
   database?: Database;
@@ -113,8 +117,12 @@ export async function startServer(opts: {
   await new Promise<void>((resolve) => http.listen(opts.port ?? config.port, resolve));
   const port = (http.address() as AddressInfo).port;
 
-  const interval = setInterval(() => void cleanup(ctx).catch((e) => logger.warn('cleanup failed', { err: (e as Error).message })), opts.cleanupIntervalMs ?? 60_000);
+  const runCleanup = () => void cleanup(ctx).catch((e) => logger.warn('cleanup failed', { err: (e as Error).message }));
+  const interval = setInterval(runCleanup, opts.cleanupIntervalMs ?? CLEANUP_EVERY_MS);
   interval.unref();
+  // a free host may sleep before the first interval is up: also run once, soon after waking
+  const firstCleanup = opts.cleanupIntervalMs === undefined ? setTimeout(runCleanup, 60_000) : undefined;
+  firstCleanup?.unref();
 
   let closed = false;
   return {
@@ -129,6 +137,7 @@ export async function startServer(opts: {
       if (closed) return;
       closed = true;
       clearInterval(interval);
+      clearTimeout(firstCleanup);
       calls.close();
       groupCalls.close();
       io.disconnectSockets(true);

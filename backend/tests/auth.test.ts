@@ -206,7 +206,16 @@ describe('change email', { timeout: 20_000 }, () => {
     const same = await s.api.post('/api/v1/auth/email/change/request').set(auth(u)).send({ email: u.email.toUpperCase() });
     assert.equal(same.body.error.code, 'same_email');
 
-    const req = await s.api.post('/api/v1/auth/email/change/request').set(auth(u)).send({ email: next });
+    // being signed in isn't enough: no proof, or a wrong password, sends nothing to the new address
+    const change = (proof: object) => s.api.post('/api/v1/auth/email/change/request').set(auth(u)).send({ email: next, ...proof });
+    const none = await change({});
+    assert.equal(none.status, 403);
+    assert.equal(none.body.error.code, 'proof_required');
+    assert.equal((await change({ currentPassword: 'Wrong-pass-123' })).body.error.code, 'invalid_password');
+    assert.equal((await change({ currentPassword: PASSWORD, currentCode: '123456' })).status, 400);
+    assert.equal(s.mailer.lastCode(next), undefined);
+
+    const req = await change({ currentPassword: PASSWORD });
     assert.equal(req.status, 200, JSON.stringify(req.body));
     assert.equal(req.body.sent, true);
     const code = codeFor(next); // emailed to the NEW address
@@ -226,6 +235,21 @@ describe('change email', { timeout: 20_000 }, () => {
     // can log in with the new address
     const login = await s.api.post('/api/v1/auth/login').send({ identifier: next, password: PASSWORD });
     assert.equal(login.status, 200, JSON.stringify(login.body));
+  });
+});
+
+describe('change email without the password', { timeout: 20_000 }, () => {
+  test('a code to the current address proves it, once', async () => {
+    const u = await signup(s);
+    const next = `code.${u.username}@example.com`;
+    const change = (currentCode: string) => s.api.post('/api/v1/auth/email/change/request').set(auth(u)).send({ email: next, currentCode });
+    assert.equal((await s.api.post('/api/v1/auth/email/change/code').set(auth(u)).send({})).body.sent, true);
+    const proof = codeFor(u.email);
+    assert.equal((await change(proof === '000000' ? '111111' : '000000')).status, 401);
+    assert.equal((await change(proof)).status, 200);
+    assert.equal((await change(proof)).status, 401, 'single use');
+    const ok = await s.api.post('/api/v1/auth/email/change').set(auth(u)).send({ email: next, code: codeFor(next) });
+    assert.equal(ok.body.user.email, next, JSON.stringify(ok.body));
   });
 });
 

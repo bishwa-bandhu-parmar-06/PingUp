@@ -55,12 +55,12 @@ export async function canAddToGroup(db: Q, adder: string, targets: Pick<User, 'i
   const strict = targets.filter((t) => t.privacyGroups !== 'everyone');
   for (const t of targets) if (t.privacyGroups === 'everyone') ok.add(t.id);
   if (!strict.length) return ok;
-  const [contactsOfAdder, excl] = await Promise.all([
-    contactIdsOf(db, adder, strict.map((t) => t.id)),
+  const [hasAdder, excl] = await Promise.all([
+    ownersWithContact(db, adder, strict.map((t) => t.id)),
     exclusionsFor(db, adder, strict.map((t) => t.id)),
   ]);
   for (const t of strict) {
-    if (visible(t.privacyGroups, contactsOfAdder.has(t.id), !!excl.get(t.id)?.has('groups'))) ok.add(t.id);
+    if (visible(t.privacyGroups, hasAdder.has(t.id), !!excl.get(t.id)?.has('groups'))) ok.add(t.id);
   }
   return ok;
 }
@@ -125,7 +125,7 @@ export function toPublic(u: User, rel: { isContact: boolean; blocked: boolean; o
     id: u.id,
     name: u.name,
     username: u.username,
-    mobile: u.mobile,
+    // never the mobile number: people who have it find each other by its hash (contact sync)
     about: !hide && visible(u.privacyAbout, rel.isContact, ex('about')) ? u.about : null,
     avatarUrl: !hide && visible(u.privacyAvatar, rel.isContact, ex('avatar')) ? u.avatarUrl : null,
     online: showOnline ? !!rel.online : null,
@@ -134,7 +134,10 @@ export function toPublic(u: User, rel: { isContact: boolean; blocked: boolean; o
   };
 }
 
-/** Contacts = people I share a 1-to-1 chat with (the address book itself never leaves the phone). */
+/**
+ * `userId`'s contacts = people they share a 1-to-1 chat with, once `userId` opened that chat or wrote in it
+ * (the address book itself never leaves the phone). Someone who only wrote to them is not their contact.
+ */
 export async function contactIdsOf(db: Q, userId: string, among?: string[]): Promise<Set<string>> {
   if (among && !among.length) return new Set();
   const rows = await db
@@ -144,8 +147,26 @@ export async function contactIdsOf(db: Q, userId: string, among?: string[]): Pro
     .where(
       and(
         ne(chatMembers.userId, userId),
-        sql`${chatMembers.chatId} in (select chat_id from chat_members where user_id = ${userId})`,
+        sql`${chatMembers.chatId} in (select chat_id from chat_members where user_id = ${userId} and engaged_at is not null)`,
         among ? inArray(chatMembers.userId, among) : undefined,
+      ),
+    );
+  return new Set(rows.map((r) => r.id));
+}
+
+/** The other direction: which of `owners` have `userId` as their contact (whose "My contacts" includes them). */
+export async function ownersWithContact(db: Q, userId: string, owners?: string[]): Promise<Set<string>> {
+  if (owners && !owners.length) return new Set();
+  const rows = await db
+    .select({ id: chatMembers.userId })
+    .from(chatMembers)
+    .innerJoin(chats, and(eq(chats.id, chatMembers.chatId), eq(chats.type, 'direct')))
+    .where(
+      and(
+        ne(chatMembers.userId, userId),
+        owners ? inArray(chatMembers.userId, owners) : undefined,
+        sql`${chatMembers.engagedAt} is not null`,
+        sql`${chatMembers.chatId} in (select chat_id from chat_members where user_id = ${userId})`,
       ),
     );
   return new Set(rows.map((r) => r.id));
@@ -186,7 +207,7 @@ export async function publicProfiles(ctx: AppContext, viewerId: string, ids: str
   if (!uniq.length) return new Map();
   const [rows, contacts, blocked, excluded, hidesOwn] = await Promise.all([
     ctx.db.select().from(users).where(inArray(users.id, uniq)),
-    contactIdsOf(ctx.db, viewerId, uniq),
+    ownersWithContact(ctx.db, viewerId, uniq),
     blockedBetween(ctx.db, viewerId, uniq),
     exclusionsFor(ctx.db, viewerId, uniq),
     hidesOwnLastSeen(ctx.db, [viewerId]),
@@ -371,22 +392,6 @@ export async function searchUsers(ctx: AppContext, viewerId: string, q: string, 
     .limit(limit);
   const profiles = await publicProfiles(ctx, viewerId, rows.map((r) => r.id));
   return rows.map((r) => profiles.get(r.id)!).filter(Boolean);
-}
-
-/** Contact sync: which of these phone numbers are on PingUp? (numbers are normalised, never stored) */
-export async function lookupMobiles(ctx: AppContext, viewerId: string, mobiles: string[]) {
-  const map = new Map<string, string>(); // e164 → as given
-  for (const m of mobiles) {
-    const n = normalizeMobile(m, ctx.config.defaultCountry);
-    if (n && !map.has(n)) map.set(n, m);
-  }
-  if (!map.size) return [];
-  const rows = await ctx.db
-    .select({ id: users.id, mobile: users.mobile })
-    .from(users)
-    .where(and(inArray(users.mobile, [...map.keys()]), ne(users.id, viewerId), sql`not exists (select 1 from ${blocks} b where b.blocker_id = ${users.id} and b.blocked_id = ${viewerId})`));
-  const profiles = await publicProfiles(ctx, viewerId, rows.map((r) => r.id));
-  return rows.map((r) => ({ query: map.get(r.mobile!)!, user: profiles.get(r.id)! }));
 }
 
 /**

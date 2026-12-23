@@ -278,6 +278,7 @@ export async function sendMessage(ctx: AppContext, me: string, input: SendInput)
         .set({
           markedUnread: sql`case when ${chatMembers.userId} = ${me} then false else ${chatMembers.markedUnread} end`,
           lastReadAt: sql`case when ${chatMembers.userId} = ${me} then ${now.toISOString()}::timestamptz else ${chatMembers.lastReadAt} end`,
+          engagedAt: sql`case when ${chatMembers.userId} = ${me} then coalesce(${chatMembers.engagedAt}, ${now.toISOString()}::timestamptz) else ${chatMembers.engagedAt} end`,
           archived: sql`case when ${chatMembers.userId} <> ${me} and (select u.keep_archived from users u where u.id = ${chatMembers.userId}) = false then false else ${chatMembers.archived} end`,
         })
         .where(and(eq(chatMembers.chatId, chat.id), or(eq(chatMembers.userId, me), eq(chatMembers.archived, true))));

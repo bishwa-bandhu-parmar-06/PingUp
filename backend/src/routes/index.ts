@@ -43,6 +43,7 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.post('/auth/email/verify', ...authed, limit.otpVerify, a.verifyEmail);
   r.post('/auth/password/code', ...authed, limit.otpSend, a.requestPasswordCode);
   r.post('/auth/password/set', ...authed, limit.accountDelete, a.setPassword);
+  r.post('/auth/email/change/code', ...authed, limit.otpSend, a.requestEmailProofCode);
   r.post('/auth/email/change/request', ...authed, limit.otpSend, a.requestEmailChange);
   r.post('/auth/email/change', ...authed, limit.otpVerify, a.confirmEmailChange);
   r.put('/auth/username', ...authed, limit.profileSetup, a.changeUsername);
@@ -69,7 +70,6 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.post('/reports', ...authed, limit.report, legal.report);
   r.get('/reports/mine', ...authed, legal.myReports);
   r.get('/users/search', ...authed, limit.search, u.search);
-  r.post('/users/lookup', ...authed, limit.search, u.lookup);
   // POST, so the typed number never lands in a URL / access log
   r.post('/users/lookup-number', ...authed, limit.numberLookup, u.lookupNumber);
   r.get('/users/:id', ...authed, u.profile);
@@ -173,8 +173,11 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
 
   const m = mediaController(ctx);
   r.post('/media/upload-url', ...authed, limit.upload, m.uploadUrl);
-  // local dev storage: the signed URL is the credential (like a presigned cloud upload)
-  r.put('/media/local/*key', limit.upload, express.raw({ type: () => true, limit: '101mb' }), m.localPut);
+  // local dev storage only: the signed URL is the credential (like a presigned cloud upload), checked before
+  // the body is read. With cloud storage (production) the route doesn't exist.
+  if (ctx.config.storage.provider === 'local') {
+    r.put('/media/local/*key', limit.upload, m.localCheck, express.raw({ type: () => true, limit: '101mb', inflate: false }), m.localPut);
+  }
 
   return r;
 }

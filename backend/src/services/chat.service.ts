@@ -71,10 +71,10 @@ export async function getOrCreateDirect(ctx: AppContext, me: string, otherId: st
   if (!other) throw notFound('User');
   const key = directKey(me, otherId);
   const [existing] = await ctx.db.select({ id: chats.id }).from(chats).where(eq(chats.directKey, key)).limit(1);
-  if (existing) return existing.id;
+  if (existing) return openExisting(ctx, existing.id, me);
   const [{ timer }] = await ctx.db.select({ timer: users.defaultDisappearingSeconds }).from(users).where(eq(users.id, me));
   const now = new Date();
-  return ctx.db.transaction(async (tx) => {
+  const id = await ctx.db.transaction(async (tx) => {
     const [created] = await tx
       .insert(chats)
       .values({ type: 'direct', directKey: key, createdBy: me, disappearingSeconds: timer, createdAt: now })
@@ -91,6 +91,16 @@ export async function getOrCreateDirect(ctx: AppContext, me: string, otherId: st
     ]);
     return created.id;
   });
+  return openExisting(ctx, id, me);
+}
+
+/** I opened this chat myself: the other person counts as my contact, and it's listed again if I had deleted it. */
+async function openExisting(ctx: AppContext, chatId: string, me: string): Promise<string> {
+  await ctx.db
+    .update(chatMembers)
+    .set({ deletedAt: null, engagedAt: sql`coalesce(${chatMembers.engagedAt}, now())` })
+    .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, me)));
+  return chatId;
 }
 
 export interface ChatDTO {

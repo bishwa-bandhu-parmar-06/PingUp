@@ -57,6 +57,7 @@ const PURPOSE_COPY = {
   delete: { subject: 'Confirm deleting your PingUp account', lead: 'Use this code to permanently delete your PingUp account. If you didn’t ask for this, change your password.' },
   verify_email: { subject: 'Verify your PingUp email', lead: 'Use this code to confirm this is your email address.' },
   password: { subject: 'Your PingUp password code', lead: 'Use this code to set or change your PingUp password. If you didn’t ask for this, someone may be using your account — log out other devices.' },
+  email_proof: { subject: 'Confirm it’s you to change your PingUp email', lead: 'Use this code to confirm you want to change the email of your PingUp account. If you didn’t ask for this, someone may be using your account. Don’t share this code, and log out other devices.' },
   change_email: { subject: 'Confirm your new PingUp email', lead: 'Use this code to make this your PingUp email address.' },
 } as const;
 

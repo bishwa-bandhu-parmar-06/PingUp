@@ -7,7 +7,7 @@ import { MAX_VOICE_STATUS_SEC } from '../validators/status.js';
 import { getOrCreateDirect } from './chat.service.js';
 import { deleteOwnedObject, isOwnMediaUrl, keyFromMediaUrl } from './media.service.js';
 import { sendMessage } from './message.service.js';
-import { blockedBetween, contactIdsOf, publicProfiles } from './user.service.js';
+import { blockedBetween, contactIdsOf, ownersWithContact, publicProfiles } from './user.service.js';
 
 export const STATUS_TTL_MS = 24 * 3_600_000;
 const live = () => gt(statuses.expiresAt, new Date());
@@ -149,7 +149,8 @@ export async function releaseStatusFiles(ctx: AppContext, gone: Status[]): Promi
  * recent / viewed / muted, newest first.
  */
 export async function feed(ctx: AppContext, me: string) {
-  const contacts = [...(await contactIdsOf(ctx.db, me))];
+  // the people who have me as a contact: it's the owner's choice who sees a status
+  const contacts = [...(await ownersWithContact(ctx.db, me))];
   // older statuses (no `viewers` snapshot) follow the owner's current setting; newer ones only their own audience
   const blocked = contacts.length ? await blockedBetween(ctx.db, me, contacts) : new Set<string>();
   const candidates = contacts.filter((id) => !blocked.has(id));

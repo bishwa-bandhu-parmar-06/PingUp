@@ -67,7 +67,9 @@ export const googleLinkSchema = z
 export const googleLinkMeSchema = z.object({ idToken });
 export const googleLinkCodeSchema = z.object({ idToken });
 export const emailVerifySchema = z.object({ code: otpCode });
-export const emailChangeRequestSchema = z.object({ email });
+export const emailChangeRequestSchema = z
+  .object({ email, currentPassword: z.string().min(1).max(128).optional(), currentCode: otpCode.optional() })
+  .refine((v) => !(v.currentPassword !== undefined && v.currentCode !== undefined), 'Send either the current password or the code');
 export const emailChangeSchema = z.object({ email, code: otpCode });
 export const setPasswordSchema = z
   .object({ newPassword: password, currentPassword: z.string().min(1).max(128).optional(), code: otpCode.optional() })

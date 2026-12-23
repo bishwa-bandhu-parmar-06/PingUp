@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { chatMembers, chats, pendingMessages, relayMedia, relayMediaRecipients, users } from '../db/schema.js';
-import { badRequest, forbidden, notFound } from '../utils/errors.js';
+import { AppError, badRequest, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { deleteStoredObject } from './media.service.js';
 
@@ -76,6 +76,9 @@ export function isOpaqueEnvelope(type: EnvelopeType, body: string): boolean {
   return !!g && Object.keys(g).every((k) => ['kid', 'it', 'ct', 'sig'].includes(k)) && int(g.kid) && int(g.it) && b64(g.ct, 200_000) && b64(g.sig, 128);
 }
 
+/** One message may take at most this much once its shared part is copied into every envelope (32 MB). */
+const MAX_FANOUT_CHARS = 32 * 1024 * 1024;
+
 const toDTO = (r: typeof pendingMessages.$inferSelect): RelayMessageDTO => ({
   id: r.id, messageId: r.messageId, senderId: r.senderId, chatId: r.chatId, type: r.type, body: r.body, createdAt: r.createdAt.toISOString(),
 });
@@ -103,7 +106,16 @@ export async function relaySend(ctx: AppContext, me: string, input: RelaySendInp
   if (!input.control && chat.type === 'group' && chat.adminOnlyMessages && mine.role !== 'admin') {
     throw forbidden('admins_only', 'Only admins can send messages to this group');
   }
+  // envelopes for people who aren't (or are no longer) members are refused per recipient: the phone
+  // learns it and rotates its group key. Dropped (with repeats) before the shared ciphertext is copied
+  // into each envelope, so a request can't grow far beyond the group's real size in memory.
+  const rejected = [...new Set(input.envelopes.filter((e) => !active.has(e.to)).map((e) => e.to))];
+  const seen = new Set<string>();
+  const forMembers = input.envelopes.filter((e) => active.has(e.to) && !seen.has(e.to) && seen.add(e.to));
+  input = { ...input, envelopes: forMembers };
   if (input.group !== undefined) {
+    if (chat.type !== 'group') throw badRequest('bad_envelope', 'Group envelopes are for groups only');
+    if (input.group.length * forMembers.length > MAX_FANOUT_CHARS) throw new AppError(413, 'message_too_large', 'This message is too large for this group');
     // re-assemble each recipient's full group envelope: { v, d?, g }
     let g: unknown;
     try {
@@ -130,13 +142,8 @@ export async function relaySend(ctx: AppContext, me: string, input: RelaySendInp
     if (!isOpaqueEnvelope(e.type, e.body)) throw badRequest('not_encrypted', 'Messages must be end-to-end encrypted');
     if (e.type === 'group' && chat.type !== 'group') throw badRequest('bad_envelope', 'Group envelopes are for groups only');
   }
-  // envelopes for people who aren't (or are no longer) members are refused per recipient: the phone
-  // learns it and rotates its group key
-  const rejected = input.envelopes.filter((e) => !active.has(e.to)).map((e) => e.to);
   // they blocked me: accepted, never delivered (WhatsApp behaviour — one tick)
-  const deliverable = input.envelopes.filter((e) => active.has(e.to) && !active.get(e.to)!.blockedMe);
-  const seen = new Set<string>();
-  const unique = deliverable.filter((e) => !seen.has(e.to) && seen.add(e.to));
+  const unique = input.envelopes.filter((e) => !active.get(e.to)!.blockedMe);
   const now = new Date();
 
   const inserted = unique.length
@@ -159,7 +166,7 @@ export async function relaySend(ctx: AppContext, me: string, input: RelaySendInp
         archived: sql`case when (select u.keep_archived from users u where u.id = ${chatMembers.userId}) = false then false else ${chatMembers.archived} end`,
       })
       .where(and(eq(chatMembers.chatId, chat.id), inArray(chatMembers.userId, recipients)));
-    await ctx.db.update(chatMembers).set({ deletedAt: null, markedUnread: false }).where(and(eq(chatMembers.chatId, chat.id), eq(chatMembers.userId, me)));
+    await ctx.db.update(chatMembers).set({ deletedAt: null, markedUnread: false, engagedAt: sql`coalesce(${chatMembers.engagedAt}, now())` }).where(and(eq(chatMembers.chatId, chat.id), eq(chatMembers.userId, me)));
     if (input.mediaKeys?.length) await registerMedia(ctx, me, input.mediaKeys, recipients);
     void pushOffline(ctx, me, chat, recipients, 'message');
   } else if (input.control && input.notify?.kind === 'reaction' && input.notify.to !== me && inserted.some((r) => r.recipientId === input.notify!.to)) {

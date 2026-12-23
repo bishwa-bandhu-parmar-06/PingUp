@@ -29,7 +29,6 @@ export const settingsSchema = z
 export const searchSchema = z.object({ q: z.string().trim().min(2).max(LIMITS.search), limit: z.coerce.number().int().min(1).max(50).default(20) });
 /** One typed number from New chat search (any format; normalised server-side with the auth helper). */
 export const lookupNumberSchema = z.object({ mobile: z.string().trim().min(3).max(32) });
-export const lookupSchema = z.object({ mobiles: z.array(z.string().max(24)).min(1).max(500) });
 /** Hashed contact sync: sha256(E.164) in hex, at most 500 per request (the app sends batches). */
 export const CONTACT_SYNC_MAX = 500;
 export const contactSyncSchema = z.object({

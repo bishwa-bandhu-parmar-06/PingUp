@@ -337,7 +337,7 @@ export async function completeProfile(ctx: AppContext, me: string, input: { mobi
 /* ------------------------------------------------------------------ */
 /* Email OTP (login, reset, email verification, password) — never SMS  */
 /* ------------------------------------------------------------------ */
-export type Purpose = 'login' | 'reset' | 'delete' | 'verify_email' | 'password' | 'change_email';
+export type Purpose = 'login' | 'reset' | 'delete' | 'verify_email' | 'password' | 'change_email' | 'email_proof';
 /** `bind`: something the code is only good for (change_email: the new address), mixed into the hash */
 const codeHash = (ctx: AppContext, otpId: string, purpose: Purpose, code: string, bind?: string) =>
   hmacHex(ctx.config.otp.secret, bind ? `${otpId}:${purpose}:${bind}:${code}` : `${otpId}:${purpose}:${code}`);
@@ -532,6 +532,21 @@ export async function requestPasswordCode(ctx: AppContext, me: string) {
   return { sent: await requestOtpForUser(ctx, await loadUser(ctx, me), 'password') };
 }
 
+/** The signed-in user's own password, with its own lockout (shared by password and email changes). */
+async function checkCurrentPassword(ctx: AppContext, u: User, currentPassword: string) {
+  if (!u.passwordHash) throw badRequest('no_password', 'This account has no password yet — use the emailed code');
+  const guard = loginGuardFor(ctx.config);
+  const key = `pwchange:${u.id}`;
+  const locked = guard.lockedFor(key);
+  if (locked) throw lockedError(locked);
+  if (!(await verify(u.passwordHash, currentPassword).catch(() => false))) {
+    const lockedNow = guard.fail(key);
+    if (lockedNow) throw lockedError(lockedNow);
+    throw unauthorized('invalid_password', 'Your current password is wrong');
+  }
+  guard.clear(key);
+}
+
 /**
  * Set a password (Google-only accounts) or change it. Proof: the current password, or a code just
  * emailed to the account (`password` purpose). Signs out every other device; this one stays.
@@ -539,17 +554,7 @@ export async function requestPasswordCode(ctx: AppContext, me: string) {
 export async function setPassword(ctx: AppContext, me: string, deviceId: string, input: { newPassword: string; currentPassword?: string; code?: string }) {
   const u = await loadUser(ctx, me);
   if (input.currentPassword !== undefined) {
-    if (!u.passwordHash) throw badRequest('no_password', 'This account has no password yet — use the emailed code');
-    const guard = loginGuardFor(ctx.config);
-    const key = `pwchange:${me}`;
-    const locked = guard.lockedFor(key);
-    if (locked) throw lockedError(locked);
-    if (!(await verify(u.passwordHash, input.currentPassword).catch(() => false))) {
-      const lockedNow = guard.fail(key);
-      if (lockedNow) throw lockedError(lockedNow);
-      throw unauthorized('invalid_password', 'Your current password is wrong');
-    }
-    guard.clear(key);
+    await checkCurrentPassword(ctx, u, input.currentPassword);
   } else if (input.code !== undefined) {
     await consumeOtpForUser(ctx, u, 'password', input.code);
   } else {
@@ -578,16 +583,26 @@ export async function changeUsername(ctx: AppContext, me: string, raw: string) {
   }
 }
 
+/** Change email without the password (Google-only accounts, or it's forgotten): a code to the CURRENT address. */
+export async function requestEmailProofCode(ctx: AppContext, me: string) {
+  return { sent: await requestOtpForUser(ctx, await loadUser(ctx, me), 'email_proof') };
+}
+
 /**
  * Change email, step 1: a code goes to the NEW address (bound to it — it can't confirm any other).
+ * Being signed in isn't enough: whoever controls the email controls the account, so a borrowed or stolen
+ * phone must not be able to swap it. Proof: the current password, or a code from the current address.
  * Taken addresses are refused here, so nobody waits for a code that can never work.
  */
-export async function requestEmailChange(ctx: AppContext, me: string, newEmail: string) {
+export async function requestEmailChange(ctx: AppContext, me: string, newEmail: string, proof: { currentPassword?: string; currentCode?: string }) {
   const u = await loadUser(ctx, me);
   const email = normalizeEmail(newEmail);
   if (email === normalizeEmail(u.email)) throw badRequest('same_email', 'That’s already your email');
   const [hit] = await ctx.db.select({ id: users.id }).from(users).where(and(eq(users.email, email), sql`${users.id} <> ${me}`)).limit(1);
   if (hit) throw conflict('email_taken', 'Another PingUp account uses this email', { field: 'email' });
+  if (proof.currentPassword !== undefined) await checkCurrentPassword(ctx, u, proof.currentPassword);
+  else if (proof.currentCode !== undefined) await consumeOtpForUser(ctx, u, 'email_proof', proof.currentCode);
+  else throw new AppError(403, 'proof_required', u.passwordHash ? 'Enter your password to change your email' : 'Enter the code we emailed to your current address');
   const sent = await requestOtpForUser(ctx, { id: u.id, name: u.name, email }, 'change_email', email);
   return { sent, email: maskEmail(email) };
 }

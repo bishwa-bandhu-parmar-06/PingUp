@@ -132,6 +132,8 @@ export async function pair(s: TestServer) {
   const b = await signup(s);
   const res = await s.api.post('/api/v1/chats/direct').set(auth(a)).send({ userId: b.id });
   if (res.status !== 200) throw new Error(`direct failed ${res.status}: ${JSON.stringify(res.body)}`);
+  // both opened it, so each is the other's contact (one side alone isn't enough)
+  await s.api.post('/api/v1/chats/direct').set(auth(b)).send({ userId: a.id });
   return { a, b, chatId: res.body.id as string };
 }
 

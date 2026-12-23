@@ -113,7 +113,8 @@ export async function createUploadUrl(ctx: AppContext, me: string, input: { purp
 }
 
 /** Receives a local-provider upload (signed URL from createUploadUrl). */
-export async function storeLocalUpload(ctx: AppContext, key: string, q: Record<string, unknown>, contentType: string | undefined, body: Buffer) {
+/** Is this a valid, unexpired upload link for this key and type? Needs no body, so it runs before one is read. */
+export function checkLocalUpload(ctx: AppContext, key: string, q: Record<string, unknown>, contentType: string | undefined) {
   if (ctx.config.storage.provider !== 'local') throw new AppError(404, 'not_found', 'Not found');
   const mime = String(q.mime ?? '');
   const size = Number(q.size);
@@ -123,6 +124,11 @@ export async function storeLocalUpload(ctx: AppContext, key: string, q: Record<s
   if (!safeEqual(sig, localSig(ctx.config.storage.localSecret, key, mime, size, exp))) throw new AppError(403, 'invalid_signature', 'Invalid upload link');
   if (exp < Date.now() / 1000) throw new AppError(403, 'upload_expired', 'This upload link has expired — try again');
   if ((contentType ?? '').split(';')[0].trim() !== mime) throw badRequest('media_mismatch', 'Content-Type doesn’t match the upload');
+  return { size };
+}
+
+export async function storeLocalUpload(ctx: AppContext, key: string, q: Record<string, unknown>, contentType: string | undefined, body: Buffer) {
+  const { size } = checkLocalUpload(ctx, key, q, contentType);
   if (body.length !== size) throw badRequest('size_mismatch', 'File size doesn’t match the upload');
   const file = path.join(path.resolve(ctx.config.storage.mediaDir), key);
   if (existsSync(file)) throw new AppError(409, 'already_uploaded', 'This file was already uploaded');

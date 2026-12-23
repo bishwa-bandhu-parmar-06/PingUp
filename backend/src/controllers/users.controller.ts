@@ -3,7 +3,7 @@ import type { AppContext } from '../context.js';
 import { me } from '../middleware/auth.js';
 import * as users from '../services/user.service.js';
 import { parse, uuid } from '../validators/common.js';
-import { contactSyncSchema, lookupNumberSchema, lookupSchema, pushTokenSchema, searchSchema, settingsSchema, updateProfileSchema } from '../validators/users.js';
+import { contactSyncSchema, lookupNumberSchema, pushTokenSchema, searchSchema, settingsSchema, updateProfileSchema } from '../validators/users.js';
 
 export const idParam = (req: Request, name = 'id') => parse(uuid, req.params[name]);
 
@@ -23,7 +23,6 @@ export const usersController = (ctx: AppContext) => ({
   },
   syncContacts: async (req: Request, res: Response) =>
     res.json({ matches: await users.syncContacts(ctx, me(req), parse(contactSyncSchema, req.body).hashes) }),
-  lookup: async (req: Request, res: Response) => res.json({ matches: await users.lookupMobiles(ctx, me(req), parse(lookupSchema, req.body).mobiles) }),
   lookupNumber: async (req: Request, res: Response) => res.json(await users.lookupNumber(ctx, me(req), parse(lookupNumberSchema, req.body).mobile)),
   profile: async (req: Request, res: Response) => res.json(await users.getProfile(ctx, me(req), idParam(req))),
   blocked: async (req: Request, res: Response) => res.json({ users: await users.listBlocked(ctx, me(req)) }),

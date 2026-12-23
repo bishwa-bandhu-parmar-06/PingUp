@@ -136,7 +136,7 @@ Errors always have the shape `{ "error": { "code", "message", "details?" } }`. A
 **Users:**
 - `GET|PATCH /users/me`, `PATCH /users/me/settings`, `PUT /users/me/push-token`
 - `GET /users/search?q=`: matches mobile (any format), `@username` prefix, or name
-- `POST /users/lookup {mobiles[]}`: contact sync
+- `POST /contacts/sync {hashes[]}`: contact sync (SHA-256 of each number, at most 500 a request)
 - `GET /users/:id`
 - `PUT|DELETE /users/:id/block`, `GET /users/me/blocked`
 

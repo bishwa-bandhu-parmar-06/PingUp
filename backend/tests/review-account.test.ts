@@ -73,7 +73,7 @@ describe('review account', () => {
     }
     await requestPasswordCode(s.ctx, me.user.id);
     await assert.rejects(setPassword(s.ctx, me.user.id, me.deviceId, { newPassword: 'Another#Pass1', code: CODE }), { code: 'invalid_code' });
-    await requestEmailChange(s.ctx, me.user.id, 'victim@example.test');
+    await requestEmailChange(s.ctx, me.user.id, 'victim@example.test', { currentPassword: PW });
     await assert.rejects(confirmEmailChange(s.ctx, me.user.id, 'victim@example.test', CODE), { code: 'invalid_code' });
     assert.equal(mailed(EMAIL), 0);
   });

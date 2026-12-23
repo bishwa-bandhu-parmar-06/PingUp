@@ -63,8 +63,13 @@ export const authController = (ctx: AppContext) => ({
   setPassword: async (req: Request, res: Response) => {
     res.json(await auth.setPassword(ctx, me(req), req.auth!.deviceId, parse(setPasswordSchema, req.body)));
   },
+  requestEmailProofCode: async (req: Request, res: Response) => {
+    const r = await auth.requestEmailProofCode(ctx, me(req));
+    res.json({ ...r, expiresInMinutes: ctx.config.otp.ttlMinutes, resendAfterSeconds: ctx.config.otp.resendCooldownSeconds });
+  },
   requestEmailChange: async (req: Request, res: Response) => {
-    const r = await auth.requestEmailChange(ctx, me(req), parse(emailChangeRequestSchema, req.body).email);
+    const { email, ...proof } = parse(emailChangeRequestSchema, req.body);
+    const r = await auth.requestEmailChange(ctx, me(req), email, proof);
     res.json({ ...r, expiresInMinutes: ctx.config.otp.ttlMinutes, resendAfterSeconds: ctx.config.otp.resendCooldownSeconds });
   },
   confirmEmailChange: async (req: Request, res: Response) => {

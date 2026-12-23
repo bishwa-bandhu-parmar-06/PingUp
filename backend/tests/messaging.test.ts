@@ -274,7 +274,7 @@ describe('blocking', { timeout: 20_000 }, () => {
 });
 
 describe('users & contacts', { timeout: 20_000 }, () => {
-  test('search by mobile, username and name; lookup contacts', async () => {
+  test('search by mobile, username and name; never the number', async () => {
     const u = await signup(s, { name: 'Zoya Kapoor' });
     const me = await signup(s);
     const byMobile = await api().get('/api/v1/users/search').query({ q: u.mobile }).set(auth(me));
@@ -284,9 +284,13 @@ describe('users & contacts', { timeout: 20_000 }, () => {
     const byName = await api().get('/api/v1/users/search').query({ q: 'zoya' }).set(auth(me));
     assert.ok(byName.body.users.some((x: any) => x.id === u.id));
     assert.equal(byName.body.users[0].email, undefined, 'never leak emails');
-    const lookup = await api().post('/api/v1/users/lookup').set(auth(me)).send({ mobiles: [u.mobile.replace('+91', '0'), '+15555550100'] });
-    assert.equal(lookup.body.matches.length, 1);
-    assert.equal(lookup.body.matches[0].user.id, u.id);
+    const profile = await api().get(`/api/v1/users/${u.id}`).set(auth(me));
+    for (const body of [byMobile.body, byUser.body, byName.body, profile.body]) {
+      assert.ok(!JSON.stringify(body).includes(u.mobile.slice(-10)), 'never leak mobile numbers');
+      assert.ok(!('mobile' in (body.users?.[0] ?? body)));
+    }
+    // the old bulk "which of these numbers are on PingUp" route is gone
+    assert.equal((await api().post('/api/v1/users/lookup').set(auth(me)).send({ mobiles: [u.mobile] })).status, 404);
   });
 
   test('profile update & settings', async () => {

@@ -15,7 +15,7 @@ export const privacyLevel = pgEnum('privacy_level', ['everyone', 'contacts', 'no
 export type PrivacyLevel = 'everyone' | 'contacts' | 'except' | 'nobody';
 export type PrivacyListKey = 'lastSeen' | 'avatar' | 'about' | 'groups';
 export const statusAudience = pgEnum('status_audience', ['contacts', 'except', 'only']);
-export const otpPurpose = pgEnum('otp_purpose', ['login', 'reset', 'delete', 'verify_email', 'password', 'change_email']);
+export const otpPurpose = pgEnum('otp_purpose', ['login', 'reset', 'delete', 'verify_email', 'password', 'change_email', 'email_proof']);
 export const reportTarget = pgEnum('report_target', ['user', 'message', 'group']);
 export const reportReason = pgEnum('report_reason', ['spam', 'harassment', 'hate', 'violence', 'sexual', 'child_safety', 'impersonation', 'scam', 'illegal', 'other']);
 export const reportStatus = pgEnum('report_status', ['open', 'reviewing', 'actioned', 'dismissed']);
@@ -198,6 +198,9 @@ export const chatMembers = pgTable(
     /** "Delete chat": hidden from the list until a newer message arrives (and history before it is cleared) */
     deletedAt: ts('deleted_at'),
     lastReadAt: ts('last_read_at'),
+    /** direct chats: when this user first opened the chat themself or wrote in it. Null = only the other
+     *  person did, so they are not this user's contact (see contactIdsOf) */
+    engagedAt: ts('engaged_at'),
     /** group "member tag" the member set for themselves (e.g. "Sweety", "Mom"), shown next to their name */
     memberTag: varchar('member_tag', { length: 30 }),
   },

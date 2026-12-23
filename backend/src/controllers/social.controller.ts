@@ -1,17 +1,20 @@
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import type { AppContext } from '../context.js';
 import { me } from '../middleware/auth.js';
 import * as calls from '../services/call.service.js';
 import * as events from '../services/callevent.service.js';
 import * as groups from '../services/group.service.js';
 import { iceServersFor } from '../services/ice.service.js';
-import { createUploadUrl, storeLocalUpload } from '../services/media.service.js';
+import { checkLocalUpload, createUploadUrl, storeLocalUpload } from '../services/media.service.js';
 import * as status from '../services/status.service.js';
 import { callEventSchema, createLinkSchema, linkCode, rsvpSchema, updateLinkSchema, uploadSchema } from '../validators/calls.js';
+import { badRequest } from '../utils/errors.js';
 import { parse } from '../validators/common.js';
 import { addMembersSchema, answerRequestSchema, createGroupSchema, inviteCodeParam, joinSchema, memberTagSchema, updateGroupSchema } from '../validators/groups.js';
 import { audienceSchema, closeFriendsSchema, postStatusSchema, statusReactSchema, statusReplySchema } from '../validators/status.js';
 import { idParam } from './users.controller.js';
+
+const localKey = (req: Request) => ([] as string[]).concat((req.params as Record<string, string | string[]>).key ?? []).join('/');
 
 /** Groups, status updates, calls and media — the "social" surface of the API. */
 export const groupsController = (ctx: AppContext) => ({
@@ -96,9 +99,15 @@ export const callsController = (ctx: AppContext) => ({
 export const mediaController = (ctx: AppContext) => ({
   // origin = how this phone reached us (LAN IP in Expo Go), so local-dev media URLs work on the device
   uploadUrl: async (req: Request, res: Response) => res.json(await createUploadUrl(ctx, me(req), parse(uploadSchema, req.body), `${req.protocol}://${req.get('host')}`)),
+  /** Refuses a bad, tampered or expired upload link before its body is read into memory. */
+  localCheck: (req: Request, _res: Response, next: NextFunction) => {
+    const { size } = checkLocalUpload(ctx, localKey(req), req.query as Record<string, unknown>, req.get('content-type'));
+    if (Number(req.get('content-length') ?? 0) > size) throw badRequest('size_mismatch', 'File size doesn’t match the upload');
+    next();
+  },
   /** Local storage provider only (development): receives the bytes for a signed upload URL. */
   localPut: async (req: Request, res: Response) => {
-    const key = ([] as string[]).concat((req.params as Record<string, string | string[]>).key ?? []).join('/');
+    const key = localKey(req);
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     res.status(201).json(await storeLocalUpload(ctx, key, req.query as Record<string, unknown>, req.get('content-type'), body));
   },

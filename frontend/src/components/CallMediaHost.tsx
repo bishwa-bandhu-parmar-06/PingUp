@@ -62,10 +62,8 @@ export function CallMediaHost() {
     if (callKey && call) callEngine.resetControls(call.media === 'video' ? 'video' : 'voice');
   }, [callKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // keep the call's microphone / camera alive while PingUp is in the background (Android 14+ cuts
-  // them otherwise): an "Ongoing call" foreground service from connect until hang-up
-  // started while dialling (Android refuses the microphone to a service started from the background), and
-  // again once connected and once the microphone was allowed: a repeat only updates it
+  // Foreground service that keeps the mic / camera alive in the background (Android 14+).
+  // Started while dialling, because Android refuses the mic to a service started later; a repeat only updates it.
   const serviceKey = call && call.media !== 'group'
     ? `${callKey}:${call.media}:${call.phase === 'connected'}:${engine.micOn}`
     : room && !room.waiting ? `room:${room.roomId}:${room.media}:${room.micOn}` : null;

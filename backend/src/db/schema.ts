@@ -1,7 +1,5 @@
-/**
- * PingUp database schema (Drizzle ORM, PostgreSQL).
- * Run `npm run db:generate` after editing to produce a new SQL migration in ./drizzle.
- */
+/** PingUp database schema (Drizzle ORM, PostgreSQL). Run `npm run db:generate` after editing to produce a new SQL
+ *  migration in ./drizzle. */
 import { sql } from 'drizzle-orm';
 import {
   bigint, boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, smallint, text, timestamp, uniqueIndex, uuid, varchar,
@@ -46,11 +44,8 @@ export const users = pgTable(
     passwordHash: text('password_hash'),
     /** Google account id (`sub`) when signed in with Google */
     googleId: varchar('google_id', { length: 64 }),
-    /**
-     * When the owner proved this email address (an emailed OTP, or Google with email_verified). Null =
-     * only claimed at signup. Linking Google to an unproven account removes its password first, so
-     * whoever typed someone else's email at signup can't keep a way in.
-     */
+    /** When the owner proved this email address (an emailed OTP, or Google with email_verified). Null = only
+     *  claimed at signup. */
     emailVerifiedAt: ts('email_verified_at'),
     about: varchar('about', { length: 139 }).notNull().default('Hey there! I am using PingUp'),
     avatarUrl: text('avatar_url'),
@@ -70,11 +65,8 @@ export const users = pgTable(
     defaultDisappearingSeconds: integer('default_disappearing_seconds').notNull().default(0),
     /** Bumped on password change → all access tokens issued before become invalid */
     tokenVersion: integer('token_version').notNull().default(0),
-    /**
-     * DPDP Act s.6(10) — proof of consent: which Terms / Privacy Policy version the user accepted, when,
-     * and when they confirmed they meet the minimum age. Null for accounts created before consent capture
-     * (the app asks them again).
-     */
+    /** DPDP Act s.6(10) — proof of consent: which Terms / Privacy Policy version the user accepted, when, and when
+     *  they confirmed they meet the minimum age. */
     termsVersion: varchar('terms_version', { length: 16 }),
     termsAcceptedAt: ts('terms_accepted_at'),
     ageConfirmedAt: ts('age_confirmed_at'),
@@ -239,10 +231,8 @@ export const messages = pgTable(
   ],
 );
 
-/**
- * Every About text a user has set (WhatsApp's "Select About" list): one row per distinct text, bumped
- * to the top when reused. Only the owner ever reads it.
- */
+/** Every About text a user has set (WhatsApp's "Select About" list): one row per distinct text, bumped to the top
+ *  when reused. Only the owner ever reads it. */
 export const aboutHistory = pgTable(
   'user_about_history',
   {
@@ -454,15 +444,13 @@ export const callParticipants = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     joinedAt: ts('joined_at'),
     leftAt: ts('left_at'),
+    /** removed from this person's own call log; everyone else keeps the call */
+    hiddenAt: ts('hidden_at'),
   },
   (t) => [primaryKey({ columns: [t.callId, t.userId] }), index('call_participants_user_idx').on(t.userId)],
 );
 
-/**
- * Sends the user cancelled (deleted a queued message) before the server saw them. A later
- * message:send with the same clientMessageId — e.g. a retry that was already on the wire — is refused,
- * so a deleted message can never appear. Purged after 7 days (outbox retries stop long before that).
- */
+/** Sends the user cancelled (deleted a queued message) before the server saw them. */
 export const cancelledSends = pgTable(
   'cancelled_sends',
   {
@@ -502,10 +490,8 @@ export const oneTimePreKeys = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.keyId] })],
 );
 
-/**
- * Store-and-forward relay: ciphertext waiting for its recipient. Deleted the moment the recipient's
- * phone ACKs it (after decrypting and saving it locally); anything undelivered expires after 30 days.
- */
+/** Store-and-forward relay: ciphertext waiting for its recipient. Deleted the moment the recipient's phone ACKs it
+ *  (after decrypting and saving it locally); anything undelivered expires after 30 days. */
 export const pendingMessages = pgTable(
   'pending_messages',
   {
@@ -558,11 +544,8 @@ export const relayMediaRecipients = pgTable(
 /** A message the reporter chose to attach — decrypted on *their* phone and sent by them (E2EE stays intact). */
 export interface ReportEvidence { messageId: string; senderId: string | null; sentAt: string; kind: string; text?: string; fileName?: string }
 
-/**
- * Reports of users, messages or groups. The server can't read chats, so the evidence is only what the
- * reporter attached. Reporter/target links are nulled if those accounts are deleted; the report itself
- * is kept for the grievance / legal-hold period (see legal/PRIVACY_POLICY.md).
- */
+/** Reports of users, messages or groups. The server can't read chats, so the evidence is only what the reporter
+ *  attached. */
 export const reports = pgTable(
   'reports',
   {

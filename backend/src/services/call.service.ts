@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { callParticipants, calls, users } from '../db/schema.js';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
@@ -15,6 +15,8 @@ interface LiveCall {
   calleeId: string;
   media: Media;
   state: 'ringing' | 'ongoing';
+  /** the callee's phone stops ringing at this time */
+  ringUntil: number;
   timer?: NodeJS.Timeout;
   answeredAt?: Date;
   /** who is sharing their screen right now */
@@ -104,12 +106,19 @@ export class CallManager {
       { callId: row.id, userId: me, joinedAt: now },
       { callId: row.id, userId: toUserId },
     ]);
-    if (calleeBusy) {
+    // another call may have started for either of us during those writes
+    const iAmBusy = this.busy(me);
+    const nowBusy = calleeBusy || this.busy(toUserId);
+    if (!calleeBusy && (iAmBusy || nowBusy)) {
+      await this.ctx.db.update(calls).set({ state: iAmBusy ? 'cancelled' : 'busy', endedAt: now }).where(eq(calls.id, row.id));
+    }
+    if (iAmBusy) throw conflict('already_in_call', 'You’re already on a call');
+    if (nowBusy) {
       this.ctx.realtime.toUser(toUserId, 'call:missed', { callId: row.id, from: me, media, reason: 'busy' });
       throw conflict('busy', 'On another call', { callId: row.id });
     }
 
-    const call: LiveCall = { id: row.id, callerId: me, calleeId: toUserId, media, state: 'ringing' };
+    const call: LiveCall = { id: row.id, callerId: me, calleeId: toUserId, media, state: 'ringing', ringUntil: Date.now() + this.ctx.config.callRingTimeoutMs };
     call.timer = setTimeout(() => void this.timeout(call.id), this.ctx.config.callRingTimeoutMs);
     call.timer.unref?.();
     this.live.set(call.id, call);
@@ -119,16 +128,29 @@ export class CallManager {
     const from = (await publicProfiles(this.ctx, toUserId, [me])).get(me);
     // `dt`: the backgrounded app's call notification can Decline with it (same token as the push)
     this.ctx.realtime.toUser(toUserId, 'call:incoming', { callId: call.id, chatId, media, from, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, toUserId) });
-    if (!this.ctx.presence.isOnline(toUserId)) {
-      void this.ctx.push.sendToUser(toUserId, {
-        title: from?.name ?? 'PingUp',
-        body: `Incoming ${media} call`,
-        data: { type: 'call', callId: call.id, chatId, media, callerId: me, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, toUserId) },
-        ttlSeconds: Math.ceil(this.ctx.config.callRingTimeoutMs / 1000),
-        collapseKey: `call:${call.id}`,
-      });
-    }
+    if (!this.ctx.presence.isOnline(toUserId)) this.pushRing(call, chatId, from?.name);
     return { callId: call.id, chatId };
+  }
+
+  /** Ring a phone that isn't connected, for as long as the call still rings. */
+  private pushRing(call: LiveCall, chatId: string, callerName?: string) {
+    const ttlSeconds = Math.ceil((call.ringUntil - Date.now()) / 1000);
+    if (ttlSeconds <= 0) return;
+    void this.ctx.push.sendToUser(call.calleeId, {
+      title: callerName ?? 'PingUp',
+      body: `Incoming ${call.media} call`,
+      data: { type: 'call', callId: call.id, chatId, media: call.media, callerId: call.callerId, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, call.calleeId) },
+      ttlSeconds,
+      collapseKey: `call:${call.id}`,
+    });
+  }
+
+  /** The callee's connection dropped while ringing (it may have been dead for a while): ring by push instead. */
+  private async pushRingLater(call: LiveCall) {
+    const chatId = await getOrCreateDirect(this.ctx, call.callerId, call.calleeId);
+    const from = (await publicProfiles(this.ctx, call.calleeId, [call.callerId])).get(call.callerId);
+    if (this.live.get(call.id)?.state !== 'ringing' || this.ctx.presence.isOnline(call.calleeId)) return;
+    this.pushRing(call, chatId, from?.name);
   }
 
   ringing(me: string, callId: string) {
@@ -328,7 +350,10 @@ export class CallManager {
     const callId = this.byUser.get(userId);
     const call = callId ? this.live.get(callId) : undefined;
     if (!call) return;
-    if (call.state === 'ringing' && userId === call.calleeId) return;
+    if (call.state === 'ringing' && userId === call.calleeId) {
+      await this.pushRingLater(call).catch((err: Error) => logger.warn('call push after disconnect failed', { callId: call.id, err: err.message }));
+      return;
+    }
     const grace = this.ctx.config.callReconnectGraceMs;
     if (call.state === 'ongoing' && grace > 0) {
       this.clearGrace(userId);
@@ -368,7 +393,7 @@ export async function callHistory(ctx: AppContext, me: string, limit = 100) {
     .select({ call: calls })
     .from(callParticipants)
     .innerJoin(calls, eq(calls.id, callParticipants.callId))
-    .where(eq(callParticipants.userId, me))
+    .where(and(eq(callParticipants.userId, me), isNull(callParticipants.hiddenAt)))
     .orderBy(desc(calls.startedAt))
     .limit(limit);
   if (!mine.length) return [];
@@ -396,10 +421,10 @@ export async function callHistory(ctx: AppContext, me: string, limit = 100) {
 
 /** Removes the given calls from my log only (the other person keeps theirs). */
 export async function deleteCallHistory(ctx: AppContext, me: string, callIds: string[]) {
-  const gone = await ctx.db.delete(callParticipants).where(and(eq(callParticipants.userId, me), inArray(callParticipants.callId, callIds))).returning({ callId: callParticipants.callId });
+  const gone = await ctx.db.update(callParticipants).set({ hiddenAt: new Date() }).where(and(eq(callParticipants.userId, me), inArray(callParticipants.callId, callIds), isNull(callParticipants.hiddenAt))).returning({ callId: callParticipants.callId });
   return { deleted: gone.length };
 }
 
 export async function clearCallHistory(ctx: AppContext, me: string) {
-  await ctx.db.delete(callParticipants).where(eq(callParticipants.userId, me));
+  await ctx.db.update(callParticipants).set({ hiddenAt: new Date() }).where(and(eq(callParticipants.userId, me), isNull(callParticipants.hiddenAt)));
 }

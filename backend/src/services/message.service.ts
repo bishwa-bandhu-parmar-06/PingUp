@@ -196,10 +196,8 @@ const forOthers = (dto: MessageDTO): MessageDTO => ({ ...dto, status: undefined,
 /* ------------------------------------------------------------------ */
 const MEDIA_KIND: Record<string, RegExp> = { image: /^image\//, video: /^video\//, audio: /^audio\//, document: /^(application|text)\// };
 
-/**
- * Send a message. Idempotent on (sender, clientMessageId): replaying an offline-queued send returns the
- * original message with `duplicate: true` and creates nothing.
- */
+/** Send a message. Idempotent on (sender, clientMessageId): replaying an offline-queued send returns the original
+ *  message with `duplicate: true` and creates nothing. */
 export async function sendMessage(ctx: AppContext, me: string, input: SendInput): Promise<{ message: MessageDTO; duplicate: boolean }> {
   if (!ctx.config.e2ee.allowPlaintext) throw E2EE_REQUIRED();
   const existing = await findByClientId(ctx, me, input.clientMessageId);
@@ -475,10 +473,8 @@ export async function listMessages(ctx: AppContext, me: string, chatId: string, 
   return { messages: await hydrateMessages(ctx, me, page), hasMore: rows.length > limit };
 }
 
-/**
- * Offline catch-up: everything new or changed (edited / deleted) in my chats since `since`.
- * The client stores `serverTime` and passes it next time, then acks deliveries.
- */
+/** Offline catch-up: everything new or changed (edited / deleted) in my chats since `since`. The client stores
+ *  `serverTime` and passes it next time, then acks deliveries. */
 export async function sync(ctx: AppContext, me: string, since?: string, limit = 500) {
   const serverTime = new Date();
   const s = since ? new Date(since) : new Date(0);
@@ -644,11 +640,7 @@ async function isCancelled(ctx: AppContext, me: string, clientMessageId: string)
   return !!row;
 }
 
-/**
- * Delete-before-send: the user deleted messages that were still queued / in flight on their phone.
- * A tombstone is written first, so a send still on the wire is refused (or taken back); a send the
- * server already stored is deleted for everyone (no time limit — nobody may have seen it for long).
- */
+/** Delete-before-send: the user deleted messages that were still queued / in flight on their phone. */
 export async function cancelSends(ctx: AppContext, me: string, clientMessageIds: string[]) {
   const ids = [...new Set(clientMessageIds)];
   await ctx.db.insert(cancelledSends).values(ids.map((clientMessageId) => ({ userId: me, clientMessageId }))).onConflictDoNothing();

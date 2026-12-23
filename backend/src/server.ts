@@ -34,10 +34,8 @@ export interface RunningServer {
   close: () => Promise<void>;
 }
 
-/**
- * Expired messages and statuses are hidden the moment they expire (every read checks), so this only frees
- * space. Every minute kept the database awake around the clock; Neon suspends after 5 idle minutes.
- */
+/** Expired messages and statuses are hidden the moment they expire (every read checks), so this only frees space.
+ *  Every minute kept the database awake around the clock; Neon suspends after 5 idle minutes. */
 const CLEANUP_EVERY_MS = 15 * 60_000;
 
 /** Housekeeping: disappeared messages, 24 h statuses, used/expired OTPs, long-dead sessions. */

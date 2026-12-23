@@ -134,10 +134,8 @@ export function toPublic(u: User, rel: { isContact: boolean; blocked: boolean; o
   };
 }
 
-/**
- * `userId`'s contacts = people they share a 1-to-1 chat with, once `userId` opened that chat or wrote in it
- * (the address book itself never leaves the phone). Someone who only wrote to them is not their contact.
- */
+/** `userId`'s contacts = people they share a 1-to-1 chat with, once `userId` opened that chat or wrote in it (the
+ *  address book itself never leaves the phone). Someone who only wrote to them is not their contact. */
 export async function contactIdsOf(db: Q, userId: string, among?: string[]): Promise<Set<string>> {
   if (among && !among.length) return new Set();
   const rows = await db
@@ -241,10 +239,8 @@ export async function getProfile(ctx: AppContext, viewerId: string, userId: stri
 /** How many past About texts are kept per user (oldest dropped first). */
 export const ABOUT_HISTORY_MAX = 100;
 
-/**
- * A profile photo URL is accepted only if it is a file this user uploaded as an avatar to our storage
- * (no tracking pixels or someone else's picture).
- */
+/** A profile photo URL is accepted only if it is a file this user uploaded as an avatar to our storage (no tracking
+ *  pixels or someone else's picture). */
 export function isOwnAvatarUrl(ctx: AppContext, userId: string, url: string): boolean {
   let u: URL;
   try { u = new URL(url); } catch { return false; }
@@ -366,10 +362,8 @@ export async function setPushToken(ctx: AppContext, userId: string, deviceId: st
   await ctx.db.update(sessions).set({ pushToken: token }).where(and(eq(sessions.familyId, deviceId), eq(sessions.userId, userId), sql`${sessions.revokedAt} is null`));
 }
 
-/**
- * Find people by mobile number (exact, any format), @username (prefix) or name (contains).
- * People who blocked me are left out.
- */
+/** Find people by mobile number (exact, any format), @username (prefix) or name (contains). People who blocked me
+ *  are left out. */
 export async function searchUsers(ctx: AppContext, viewerId: string, q: string, limit = 20) {
   const term = q.trim();
   if (term.length < 2) throw badRequest('query_too_short', 'Type at least 2 characters');
@@ -394,12 +388,8 @@ export async function searchUsers(ctx: AppContext, viewerId: string, q: string, 
   return rows.map((r) => profiles.get(r.id)!).filter(Boolean);
 }
 
-/**
- * New chat search: is this one typed number on PingUp? Normalised with the same helper as sign-up
- * (`normalizeMobile`), so "98765 43210", "098765 43210" and "+91 98765 43210" are one number. Nothing is
- * stored or logged. Someone who blocked me — or whom I blocked — looks like "not on PingUp".
- * Rate-limited per user (limit.numberLookup) so it can't be used to walk number ranges.
- */
+/** New chat search: is this one typed number on PingUp? Normalised with the same helper as sign-up
+ *  (`normalizeMobile`), so "98765 43210", "098765 43210" and "+91 98765 43210" are one number. */
 export async function lookupNumber(ctx: AppContext, viewerId: string, input: string) {
   const number = normalizeMobile(input, ctx.config.defaultCountry);
   if (!number) throw badRequest('invalid_mobile', 'That isn’t a valid phone number');
@@ -419,10 +409,8 @@ export async function lookupNumber(ctx: AppContext, viewerId: string, input: str
   return { number, self: false, user };
 }
 
-/**
- * Hashed contact sync: which of these sha256(E.164) hashes belong to PingUp users? Only matches come
- * back; the hashes themselves are neither stored nor logged. Me, and anyone blocked either way, never match.
- */
+/** Hashed contact sync: which of these sha256(E.164) hashes belong to PingUp users? Only matches come back; the
+ *  hashes themselves are neither stored nor logged. Me, and anyone blocked either way, never match. */
 export async function syncContacts(ctx: AppContext, viewerId: string, hashes: string[]) {
   const uniq = [...new Set(hashes.map((h) => h.toLowerCase()))];
   if (!uniq.length) return [];

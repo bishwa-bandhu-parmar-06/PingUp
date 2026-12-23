@@ -144,6 +144,7 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
       on('gcall:accept', roomSchema, (d) => g.accept(userId, d.roomId));
       on('gcall:decline', roomSchema, (d) => g.decline(userId, d.roomId));
       on('gcall:leave', roomSchema, (d) => g.leave(userId, d.roomId));
+      on('gcall:rejoin', roomSchema, (d) => g.rejoin(userId, d.roomId));
       on('gcall:add', gcallAddSchema, (d) => g.add(userId, d.roomId, d.userIds));
       on('gcall:signal', gcallSignalSchema, (d) => g.signal(userId, d));
       on('gcall:media', gcallMediaSchema, (d) => g.media(userId, d));

@@ -1,22 +1,26 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, KeyboardAvoidingView, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Animated, Image, KeyboardAvoidingView, PanResponder, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, Bell, BellOff, ChevronUp, CircleDashed, Forward, Heart, Repeat2, SendHorizontal, Volume2, VolumeX, X } from 'lucide-react-native';
+import { ArrowLeft, Bell, BellOff, ChevronUp, CircleDashed, Flag, Forward, Heart, Repeat2, SendHorizontal, Volume2, VolumeX, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
+import { useLatest } from '@/components/editor/EditCanvas';
 import { Avatar } from '@/components/Avatar';
 import { EmptyState } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
 import { MarineDriveScene, ParkScene } from '@/components/Illustrations';
 import { FloatingEmoji, PopOnChange, PressableScale } from '@/components/Motion';
-import { Screen } from '@/components/Screen';
+import { ReportSheet, type ReportTarget } from '@/components/ReportSheet';
+import { Screen, useStatusBarStyle } from '@/components/Screen';
 import { BottomSheet } from '@/components/Sheets';
 import { StatusMusicLoop, StatusVideo, StatusVoice } from '@/components/status/StatusPlayback';
 import { StoryProgress } from '@/components/StoryProgress';
 import { firstName, getPerson } from '@/data/people';
+import { nav } from '@/lib/nav';
+import { isStatusLive, liveStatusItems, parseQueue, swipeAction } from '@/lib/statusQueue';
 import { LIMITS, safeId } from '@/lib/validation';
 import { statusFontStyle } from '@/lib/statusStyle';
 import { canForward, canRepost, editAsMyStatus, forwardStatus } from '@/lib/statusReshare';
@@ -37,12 +41,24 @@ const HEART = '❤️';
 
 /** 14 · Full-screen status viewer — progress, tap left/right, like + emoji reactions, reply, mute. */
 export default function StatusViewer() {
-  const id = safeId(useLocalSearchParams<{ id: string }>().id);
+  useStatusBarStyle('light'); // always dark: light status-bar icons while focused
+  const params = useLocalSearchParams<{ id: string; next?: string }>();
+  const id = safeId(params.id);
+  /** the contacts after this one in the Updates section it was opened from (played next, like WhatsApp) */
+  const queue = useMemo(() => parseQueue(params.next, id), [params.next, id]);
   const { state, viewStatus, reactStatus, replyStatus, toggleMuteStatus, postStatus, toast } = useApp();
   const insets = useSafeAreaInsets();
-  const s = state.statuses.find((x) => x.id === id);
+  const found = state.statuses.find((x) => x.id === id);
+  // an update past its 24 hours is hidden here even before the feed is refreshed (the server would
+  // refuse the view / reply anyway)
+  const [openedAt] = useState(() => nowMs());
+  const s = found?.items ? { ...found, items: liveStatusItems(found.items, Math.max(openedAt, nowMs())) } : found;
+  const expired = !!found?.items && !s?.items?.length;
   // live: start at the first update I haven't seen yet
   const [seg, setSeg] = useState(() => Math.max(0, s?.items?.findIndex((i) => !i.viewed) ?? 0));
+  /** press-and-hold (or a drag in progress) pauses and hides the chrome, like WhatsApp */
+  const [holding, setHolding] = useState(false);
+  const [dragY] = useState(() => new Animated.Value(0));
   const [reply, setReply] = useState('');
   const [soundOff, setSoundOff] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -50,14 +66,44 @@ export default function StatusViewer() {
   const [burst, setBurst] = useState<{ key: number; emoji: string } | null>(null);
   /** ⇄ Share (only when the owner allowed sharing) */
   const [shareOpen, setShareOpen] = useState(false);
+  const [report, setReport] = useState<ReportTarget | null>(null);
   const [sharing, setSharing] = useState<null | 'forward' | 'repost'>(null);
 
   const item = s?.items?.[seg];
   /** what views / reactions / replies refer to: the current update (live) or the person's row (demo) */
   const key = item?.id ?? s?.id;
-  useEffect(() => { if (key) viewStatus(key); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const itemLive = !item || isStatusLive(item.at, nowMs());
+  useEffect(() => { if (key && itemLive) viewStatus(key); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!s) {
+  /** the next contact in the queue that still has something to show, else close */
+  const nextPerson = () => {
+    const target = queue.find((q) => state.statuses.some((x) => x.id === q && (!x.items || liveStatusItems(x.items, nowMs())?.length)));
+    if (!target) return nav.back();
+    const rest = queue.slice(queue.indexOf(target) + 1).join(',');
+    router.replace({ pathname: '/status/[id]', params: rest ? { id: target, next: rest } : { id: target } });
+  };
+  // the gesture handlers (made once) read the latest state / navigation
+  const typingNow = useLatest(typing);
+  const actionsNow = useLatest<Record<'close' | 'next' | 'prev', () => void>>({ close: () => nav.back(), next: nextPerson, prev: () => setSeg((x) => Math.max(0, x - 1)) });
+  // swipe down closes, swipe left plays the next contact, swipe right goes back one update. Taps on the
+  // buttons and the left / right zones keep working: we only take over once the finger clearly travels.
+  const pan = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_e, g) => !typingNow() && ((g.dy > 14 && g.dy > Math.abs(g.dx) * 1.2) || (Math.abs(g.dx) > 24 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5)),
+    onPanResponderGrant: () => setHolding(true),
+    onPanResponderMove: (_e, g) => { if (g.dy > 0 && g.dy > Math.abs(g.dx)) dragY.setValue(g.dy); },
+    onPanResponderRelease: (_e, g) => {
+      setHolding(false);
+      const a = swipeAction(g.dx, g.dy);
+      Animated.spring(dragY, { toValue: 0, useNativeDriver: true, speed: 24, bounciness: 0 }).start();
+      if (a) actionsNow()[a]();
+    },
+    onPanResponderTerminate: () => {
+      setHolding(false);
+      Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start();
+    },
+  }), [typingNow, actionsNow, dragY]);
+
+  if (!s || expired) {
     return (
       <Screen>
         <Header title="Status" />
@@ -72,7 +118,7 @@ export default function StatusViewer() {
   const myReaction = state.statusReactions[statusKey];
   const liked = myReaction === HEART;
   const muted = state.mutedStatus.includes(s.personId);
-  const next = () => (seg < segments - 1 ? setSeg(seg + 1) : router.back());
+  const next = () => (seg < segments - 1 ? setSeg(seg + 1) : nextPerson());
   const scene = item ? (item.kind === 'text' ? 'text' : 'media') : s.scene;
   const caption = item ? (item.kind === 'text' ? item.text : item.caption) ?? '' : s.caption;
   const time = item ? statusTime(item.at, nowMs()) : s.time;
@@ -88,7 +134,7 @@ export default function StatusViewer() {
       toast(`${emoji} sent to ${firstName(s.personId)}`);
     }
   };
-  const held = typing || trayOpen || shareOpen || !!sharing;
+  const held = typing || trayOpen || shareOpen || !!sharing || !!report || holding;
   const shareable = !!item && (canForward(item) || canRepost(item));
   const doShare = async (how: 'forward' | 'repost') => {
     if (!item || sharing) return;
@@ -106,7 +152,13 @@ export default function StatusViewer() {
       setShareOpen(false);
     }
   };
+  /** Google Play UGC policy / IT Rules: anything someone else posts can be reported where it's shown */
+  const openReport = () => setReport({
+    type: 'user', userId: s.personId, name: firstName(s.personId), statusId: statusKey,
+    messages: [{ id: statusKey, chatId: '', senderId: s.personId, kind: item?.kind ?? 'text', text: caption, createdAt: item?.at ?? nowMs() }],
+  });
   const sendReply = () => {
+    if (!itemLive) return toast('This status is no longer available');
     if (replyStatus(statusKey, reply)) {
       toast(`Reply sent to ${firstName(s.personId)}`);
       setReply('');
@@ -114,7 +166,7 @@ export default function StatusViewer() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#000' }}>
+    <Animated.View {...pan.panHandlers} style={{ flex: 1, backgroundColor: '#000', transform: [{ translateY: dragY }], opacity: dragY.interpolate({ inputRange: [0, 400], outputRange: [1, 0.6], extrapolate: 'clamp' }) }}>
       {item?.kind === 'video' && item.mediaUrl ? (
         <StatusVideo uri={item.mediaUrl} paused={held} muted={soundOff} label={caption ? `Video: ${caption}` : 'Video status'} overlayUrl={item.overlayUrl} />
       ) : item?.kind === 'voice' && item.mediaUrl ? (
@@ -134,14 +186,15 @@ export default function StatusViewer() {
 
       {/* tap zones */}
       <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
-        <Pressable style={{ flex: 1 }} onPress={prev} accessibilityLabel="Previous update" />
-        <Pressable style={{ flex: 2 }} onPress={next} accessibilityLabel="Next update" />
+        {/* tap = previous / next; press and hold = pause */}
+        <Pressable style={{ flex: 1 }} onPress={prev} onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={220} accessibilityLabel="Previous update" accessibilityHint="Press and hold to pause" />
+        <Pressable style={{ flex: 2 }} onPress={next} onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={220} accessibilityLabel="Next update" accessibilityHint="Press and hold to pause. Swipe down to close" />
       </View>
 
-      <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 10 }}>
+      <View pointerEvents={holding ? 'none' : 'box-none'} style={{ paddingTop: insets.top + 8, paddingHorizontal: 10, opacity: holding ? 0 : 1 }}>
         <StoryProgress key={statusKey} count={segments} index={seg} duration={timedFor(item)} paused={held} onDone={next} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 }}>
-          <IconButton icon={ArrowLeft} label="Back" color="#fff" onPress={() => router.back()} box={36} />
+          <IconButton icon={ArrowLeft} label="Back" color="#fff" onPress={() => nav.back()} />
           <Avatar id={s.personId} size={38} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -153,7 +206,8 @@ export default function StatusViewer() {
           {shareable ? <IconButton icon={Repeat2} label="Share this status" color="#fff" onPress={() => setShareOpen(true)} /> : null}
           <IconButton icon={muted ? Bell : BellOff} label={muted ? `Unmute ${p.name}` : `Mute ${p.name}`} color="#fff" onPress={() => toggleMuteStatus(s.personId)} />
           <IconButton icon={soundOff ? VolumeX : Volume2} label={soundOff ? 'Unmute sound' : 'Mute sound'} color="#fff" onPress={() => setSoundOff((m) => !m)} />
-          <IconButton icon={X} label="Close" color="#fff" onPress={() => router.back()} />
+          <IconButton icon={Flag} label="Report this status" color="#fff" onPress={openReport} />
+          <IconButton icon={X} label="Close" color="#fff" onPress={() => nav.back()} />
         </View>
       </View>
 
@@ -190,6 +244,7 @@ export default function StatusViewer() {
       )}
 
       {burst ? <FloatingEmoji key={burst.key} emoji={burst.emoji} onDone={() => setBurst(null)} /> : null}
+      <ReportSheet target={report} onClose={() => setReport(null)} />
       <BottomSheet visible={shareOpen} onClose={() => (sharing ? undefined : setShareOpen(false))} title="Share status">
         <AppText color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingBottom: 8, fontSize: 14 }}>{`${firstName(s.personId)} allowed sharing this status.`}</AppText>
         {item && canForward(item) ? (
@@ -288,6 +343,6 @@ export default function StatusViewer() {
           )}
         </View>
       </KeyboardAvoidingView>
-    </View>
+    </Animated.View>
   );
 }

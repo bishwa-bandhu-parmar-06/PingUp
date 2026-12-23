@@ -1,7 +1,5 @@
-/**
- * Small motion primitives. Everything animates transform/opacity on the native driver,
- * so it stays at 60 fps even while JS is busy (mid-range Android included).
- */
+/** Small motion primitives. Everything animates transform/opacity on the native driver, so it stays at 60 fps even
+ *  while JS is busy (mid-range Android included). */
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Pressable, View, useAnimatedValue, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -72,6 +70,7 @@ export function TypingDots({ color, size = 5 }: { color: string; size?: number }
   const d2 = useAnimatedValue(0);
   useEffect(() => {
     const dots = [d0, d1, d2];
+    if (reduceMotion) return; // reduce motion: three still dots
     const loop = Animated.loop(
       Animated.stagger(140, dots.map((d) =>
         Animated.sequence([
@@ -105,6 +104,7 @@ export function FloatingEmoji({ emoji, onDone }: { emoji: string; onDone: () => 
   const done = useRef(onDone);
   useEffect(() => { done.current = onDone; });
   useEffect(() => {
+    if (reduceMotion) { done.current(); return; } // reduce motion: no floating emoji (the reaction itself still shows)
     Animated.timing(a, { toValue: 1, duration: 1100, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(() => done.current());
   }, [a]);
   return (

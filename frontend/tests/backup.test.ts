@@ -1,11 +1,5 @@
 /// <reference types="node" />
-/**
- * Chat backup & restore + the privacy guard between accounts on one phone:
- *  - same account signs in again → local history kept; after a reinstall its backup is restored
- *  - different account → never restored into it; removal now, or automatic deletion after 24 hours
- *  - an expired (24h+) backup of another account is purged on startup
- * Real SQLite (node:sqlite) for the message database; memory stand-ins for files, prefs and Keystore.
- */
+/** Chat backup & restore + the privacy guard between accounts on one phone. */
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
@@ -142,6 +136,19 @@ describe('same account signs in again', () => {
     assert.equal((await reinstalled.mgr.status(ALICE)).enabled, true);
     reinstalled.clock.t += 2 * 86_400_000;
     assert.equal(await reinstalled.mgr.autoBackupIfDue(ALICE), true);
+  });
+  it('restoring an older file with its own passphrase keeps the passphrase backup is on with', async () => {
+    const p = phone();
+    await seed(p, ALICE, [msg('c1')]);
+    await p.mgr.enable(ALICE, 'old passphrase');
+    const oldFile = p.fs.files.get(backupFileName(ALICE))!;
+    await p.mgr.enable(ALICE, PASS); // backup re-enabled later with a new passphrase
+    await p.mgr.restore(ALICE, { passphrase: 'old passphrase', bytes: oldFile });
+    // the next automatic backup is still sealed with the current passphrase, not the old file's
+    await p.mgr.backupNow(ALICE);
+    const reinstalled = phone(p.fs);
+    await assert.rejects(reinstalled.mgr.restore(ALICE, { passphrase: 'old passphrase' }), /wrong_passphrase/);
+    assert.equal(await reinstalled.mgr.restore(ALICE, { passphrase: PASS }), 1);
   });
   it('restoring twice never duplicates messages', async () => {
     const p = phone();

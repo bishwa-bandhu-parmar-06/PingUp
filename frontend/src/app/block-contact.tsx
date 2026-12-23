@@ -18,12 +18,10 @@ import { colors, fonts } from '@/theme';
 
 type Pick = { id: UserId; name: string; sub: string };
 
-const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' });
+const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? colors.pressed : 'transparent' });
 
-/**
- * Blocked accounts › user+ : pick ONE account to block (tap → confirm → back to the list). Shows my
- * phone contacts on PingUp first, then people I chat with; search also finds anyone on PingUp.
- */
+/** Blocked accounts › user+ : pick ONE account to block (tap → confirm → back to the list). Shows my phone contacts
+ *  on PingUp first, then people I chat with; search also finds anyone on PingUp. */
 export default function BlockContact() {
   const { state, toggleBlock } = useApp();
   const { book } = useContacts();

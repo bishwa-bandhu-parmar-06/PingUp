@@ -35,7 +35,9 @@ export default function Keypad() {
   const inBook = e164 ? book?.onPingUp.find((r) => r.number === e164) : undefined;
   const lookup = useNumberLookup(useMemo(() => numberLookupTarget(num, book), [num, book]));
   const userId = inBook?.user.id ?? (lookup?.state === 'found' ? lookup.userId : undefined);
-  const notOnPingUp = !userId && (lookup?.state === 'invite' || (!!e164 && !!book?.invite.some((r) => r.number === e164)));
+  /** my own number: PingUp can't call me */
+  const isSelf = lookup?.state === 'self';
+  const notOnPingUp = !userId && !isSelf && (lookup?.state === 'invite' || (!!e164 && !!book?.invite.some((r) => r.number === e164)));
 
   /** big while short, smaller as it grows (adjustsFontSizeToFit handles the rest) */
   const size = num.length > 16 ? 26 : num.length > 12 ? 30 : 36;
@@ -44,6 +46,7 @@ export default function Keypad() {
     setNum((n) => (n.length >= 20 ? n : n + k));
   };
   const call = (media: 'voice' | 'video') => {
+    if (isSelf) return toast('That’s your own number');
     if (!userId) return toast(e164 ? (notOnPingUp ? 'This number isn’t on PingUp' : 'Checking this number…') : 'Enter a full phone number with country code');
     if (state.blocked.includes(userId)) return toast('Unblock this contact to call');
     router.back();
@@ -78,6 +81,8 @@ export default function Keypad() {
                 <AppText variant="caption" color={colors.textSecondary}>On PingUp · {prettyE164(e164 ?? '')}</AppText>
               </View>
             </View>
+          ) : isSelf ? (
+            <AppText variant="caption" color={colors.textSecondary}>This is your number</AppText>
           ) : lookup?.state === 'searching' ? (
             <AppText variant="caption" color={colors.textSecondary}>Checking {prettyE164(lookup.number)}…</AppText>
           ) : notOnPingUp ? (

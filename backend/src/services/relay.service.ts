@@ -5,14 +5,7 @@ import { AppError, badRequest, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { deleteStoredObject } from './media.service.js';
 
-/**
- * Store-and-forward relay for end-to-end encrypted messages. The server is an untrusted courier:
- *  - it receives one opaque envelope per recipient (ciphertext it can't read) and forwards it at once
- *    over the socket when the recipient is online, otherwise it waits in `pending_messages`
- *  - the recipient's phone decrypts it, saves it in its local database, then ACKs → the row is deleted
- *  - anything never collected is deleted after RELAY_TTL_DAYS (30)
- * Nothing about a message's content is ever stored or logged here.
- */
+/** Store-and-forward relay for end-to-end encrypted messages. The server is an untrusted courier. */
 
 export type EnvelopeType = 'prekey' | 'msg' | 'group';
 export interface RelayEnvelope { to: string; type: EnvelopeType; body: string }
@@ -57,10 +50,8 @@ function opaquePairwise(x: unknown): boolean {
   return true;
 }
 
-/**
- * Structural check that an envelope is ciphertext + public key material only: every field is a known
- * header field or base64. A client that tried to send readable text here would be refused.
- */
+/** Structural check that an envelope is ciphertext + public key material only: every field is a known header field
+ *  or base64. A client that tried to send readable text here would be refused. */
 export function isOpaqueEnvelope(type: EnvelopeType, body: string): boolean {
   let x: unknown;
   try {
@@ -106,9 +97,8 @@ export async function relaySend(ctx: AppContext, me: string, input: RelaySendInp
   if (!input.control && chat.type === 'group' && chat.adminOnlyMessages && mine.role !== 'admin') {
     throw forbidden('admins_only', 'Only admins can send messages to this group');
   }
-  // envelopes for people who aren't (or are no longer) members are refused per recipient: the phone
-  // learns it and rotates its group key. Dropped (with repeats) before the shared ciphertext is copied
-  // into each envelope, so a request can't grow far beyond the group's real size in memory.
+  // envelopes for people who aren't (or are no longer) members are refused per recipient: the phone learns it and
+  // rotates its group key.
   const rejected = [...new Set(input.envelopes.filter((e) => !active.has(e.to)).map((e) => e.to))];
   const seen = new Set<string>();
   const forMembers = input.envelopes.filter((e) => active.has(e.to) && !seen.has(e.to) && seen.add(e.to));
@@ -175,10 +165,8 @@ export async function relaySend(ctx: AppContext, me: string, input: RelaySendInp
   return { accepted: inserted.length, duplicates: unique.length - inserted.length, rejected, at: now.toISOString() };
 }
 
-/**
- * Push to recipients with no live connection who haven't muted the chat. Only who + which chat: the
- * phone shows "Rahul: New message" (it can't be more — the server never sees the content).
- */
+/** Push to recipients with no live connection who haven't muted the chat. Only who + which chat: the phone shows
+ *  "Rahul: New message" (it can't be more — the server never sees the content). */
 async function pushOffline(ctx: AppContext, me: string, chat: typeof chats.$inferSelect, recipients: string[], kind: 'message' | 'reaction') {
   if (!ctx.push.enabled) return;
   try {
@@ -216,10 +204,8 @@ export async function fetchPending(ctx: AppContext, me: string, opts: { afterSeq
   return { messages: rows.slice(0, limit).map((r) => ({ ...toDTO(r), seq: Number(r.seq) })), hasMore: rows.length > limit };
 }
 
-/**
- * "Decrypted and saved on my phone": delete those rows now. Only the recipient can ACK, and ACKing
- * twice (or an unknown id) is a harmless no-op.
- */
+/** "Decrypted and saved on my phone": delete those rows now. Only the recipient can ACK, and ACKing twice (or an
+ *  unknown id) is a harmless no-op. */
 export async function ackPending(ctx: AppContext, me: string, ids: string[]): Promise<{ deleted: number }> {
   if (!ids.length) return { deleted: 0 };
   const gone = await ctx.db

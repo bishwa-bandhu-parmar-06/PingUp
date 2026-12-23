@@ -1,9 +1,8 @@
 /// <reference types="node" />
-/**
- * Play Store / DPDP / IT Rules compliance: legal documents bundled in the app, report evidence, the
- * consent payload and the Keystore entries account deletion must wipe. Pure TS — no React Native.
- */
+/** Play Store / DPDP / IT Rules compliance: legal documents bundled in the app, report evidence, the consent
+ *  payload and the Keystore entries account deletion must wipe. Pure TS — no React Native. */
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 import type { Message } from '@/data/types';
@@ -104,5 +103,41 @@ describe('account deletion wipes every Keystore entry', () => {
     const expected = new Set(E2EE_SECURE_ENTRIES.map((k) => e2eeSecureKey(owner, k)));
     for (const k of written) assert.ok(expected.has(k), `${k} would survive account deletion`);
     assert.ok(written.size > 0);
+  });
+});
+
+/** Play Console answers (Data safety, permissions declaration) depend on these: change them together. */
+describe('Google Play permissions and honest UI', () => {
+  const app = (JSON.parse(readFileSync('app.json', 'utf8')) as { expo: { android: { permissions: string[]; blockedPermissions: string[] } } }).expo.android;
+  const P = (n: string) => `android.permission.${n}`;
+
+  it('high-risk permissions PingUp doesn’t need are blocked, never requested', () => {
+    for (const n of ['SYSTEM_ALERT_WINDOW', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_MEDIA_VISUAL_USER_SELECTED', 'WRITE_CONTACTS', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK']) {
+      assert.ok(app.blockedPermissions.includes(P(n)), `${n} is blocked`);
+      assert.ok(!app.permissions.includes(P(n)), `${n} isn't requested`);
+    }
+    for (const n of ['READ_SMS', 'READ_CALL_LOG', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'QUERY_ALL_PACKAGES', 'MANAGE_EXTERNAL_STORAGE']) assert.ok(!app.permissions.includes(P(n)), n);
+  });
+
+  it('no screen offers a feature that doesn’t exist', () => {
+    const files = (readdirSync('src', { recursive: true }) as string[]).filter((f) => f.endsWith('.tsx'));
+    for (const f of files) {
+      const ui = readFileSync(`src/${f}`, 'utf8').replace(/^\s*(\/\/|\*|\/\*).*$/gm, ''); // comments may mention it
+      assert.doesNotMatch(ui, /coming soon|not available yet/i, f);
+    }
+    for (const gone of ['proxy', 'live-location', 'app-language']) assert.ok(!files.some((f) => f.replace(/\\/g, '/') === `app/${gone}.tsx`), gone);
+  });
+
+  it('a store build without an https server is refused (it would ship as the offline demo)', async () => {
+    const { releaseProblem } = (await import('../plugins/withReleaseGuard.js')).default as unknown as { releaseProblem(e: Record<string, string>): string | null };
+    const prod = { EAS_BUILD_PROFILE: 'production' };
+    assert.match(releaseProblem(prod)!, /not set/);
+    assert.match(releaseProblem({ ...prod, EXPO_PUBLIC_API_URL: 'http://192.168.1.2:4000' })!, /https/);
+    assert.equal(releaseProblem({ ...prod, EXPO_PUBLIC_API_URL: 'https://api.example.com' }), null);
+    assert.equal(releaseProblem({ EAS_BUILD_PROFILE: 'preview' }), null);
+  });
+
+  it('other people’s status updates can be reported', () => {
+    assert.match(readFileSync('src/app/status/[id].tsx', 'utf8'), /label="Report this status"/);
   });
 });

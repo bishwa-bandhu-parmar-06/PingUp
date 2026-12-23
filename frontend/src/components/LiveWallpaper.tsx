@@ -1,8 +1,5 @@
-/**
- * Live wallpapers: slow, gentle motion drawn on the phone (no video files) — aurora glows, rising
- * bubbles, twinkling stars, rolling waves. Transform / opacity only, on the native driver, so it costs
- * almost nothing while you chat. Still when `still` (thumbnails) or the phone's Reduce motion is on.
- */
+/** Live wallpapers: slow, gentle motion drawn on the phone (no video files) — aurora glows, rising bubbles,
+ *  twinkling stars, rolling waves. */
 import React, { useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, StyleSheet, View, useAnimatedValue } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';

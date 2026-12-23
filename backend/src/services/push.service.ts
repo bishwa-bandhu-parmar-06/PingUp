@@ -5,14 +5,8 @@ import type { DB } from '../db/index.js';
 import { sessions } from '../db/schema.js';
 import { logger } from '../utils/logger.js';
 
-/**
- * What the phone gets. Always a *data-only* FCM message (no "notification" block): the app's own
- * background task builds the notification from it, with the user's tones / vibration / light / priority
- * — even when PingUp is closed. Never message content: chats are end-to-end encrypted, the server only
- * knows who sent something to which chat.
- *
- * `title` / `body` travel as `h` / `b` (a `title` key would make expo-notifications show it raw).
- */
+/** What the phone gets. Never message content: chats are end-to-end encrypted, the server only knows who sent
+ *  something to which chat. */
 export interface PushPayload {
   title: string;
   body: string;

@@ -9,20 +9,7 @@ import { exitGroup } from './group.service.js';
 import { deleteOwnedObject, ENC_MIME, keyFromMediaUrl } from './media.service.js';
 import { statusFiles } from './status.service.js';
 
-/**
- * Account deletion (Google Play User Data policy + DPDP Act right to erasure).
- *
- * What is erased: profile (name, username, email, mobile + its hash, photo, About history), password
- * hash, Google link, every device session and push token, public encryption keys and one-time pre-keys,
- * queued ciphertext to or from the account, call history, status updates, block lists, reactions,
- * receipts, stars, poll votes and consent records — all by `ON DELETE CASCADE` from `users` — plus the
- * user's uploaded files in cloud storage (avatar, status media, undelivered encrypted chat blobs).
- *
- * What is not ours to erase: copies of messages already delivered to other people's phones (E2EE: we
- * never had them). Groups the user was in keep working; if they were the last admin, the longest-standing
- * member becomes admin. Abuse reports they filed or that name them are kept (links nulled) for the
- * grievance / legal-hold period.
- */
+/** Account deletion (Google Play User Data policy + DPDP Act right to erasure). */
 
 export interface DeleteProof { password?: string; code?: string }
 
@@ -34,10 +21,8 @@ export async function requestDeletionCode(ctx: AppContext, userId: string): Prom
   return requestOtpForUser(ctx, u, 'delete');
 }
 
-/**
- * Re-authentication before an irreversible delete: the account password, or (for Google-only accounts,
- * or anyone who forgot it) a code emailed to the registered address.
- */
+/** Re-authentication before an irreversible delete: the account password, or (for Google-only accounts, or anyone
+ *  who forgot it) a code emailed to the registered address. */
 async function checkProof(ctx: AppContext, user: User, proof: DeleteProof) {
   if (proof.password) {
     const ok = user.passwordHash ? await verify(user.passwordHash, proof.password).catch(() => false) : false;

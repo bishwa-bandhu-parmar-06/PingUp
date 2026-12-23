@@ -41,7 +41,7 @@ export default function Signup() {
   const lock = useFlightLock();
   const [serverErr, setServerErr] = useState<Partial<Record<Field4 | 'form', string>>>({});
   // live username availability (debounced, server-checked when a backend is configured)
-  const [remote, setRemote] = useState<{ name: string; available: boolean } | null>(null);
+  const [remote, setRemote] = useState<{ name: string; available: boolean; unchecked?: boolean } | null>(null);
 
   const s = passwordStrength(pw);
   const uname = username.trim().toLowerCase();
@@ -60,7 +60,7 @@ export default function Signup() {
     const t = setTimeout(() => {
       auth.availability({ username: uname }).then(
         (r) => { if (!cancelled) setRemote({ name: uname, available: r.username !== false }); },
-        () => { if (!cancelled) setRemote({ name: uname, available: true }); }, // offline: let the server decide on submit
+        () => { if (!cancelled) setRemote({ name: uname, available: true, unchecked: true }); }, // offline: let the server decide on submit
       );
     }, 400);
     return () => { cancelled = true; clearTimeout(t); };
@@ -105,7 +105,7 @@ export default function Signup() {
   });
 
   const unameHint = uname.length > 0
-    ? serverErr.username ?? (!unameCheck.ok ? unameCheck.reason : checking ? 'Checking…' : available ? `@${uname} is available` : `@${uname} is taken`)
+    ? serverErr.username ?? (!unameCheck.ok ? unameCheck.reason : checking ? 'Checking…' : available ? (remote?.unchecked ? 'Couldn’t check if it’s free — we’ll check when you sign up' : `@${uname} is available`) : `@${uname} is taken`)
     : null;
 
   return (
@@ -122,9 +122,9 @@ export default function Signup() {
             />
             <Field
               label="Username" icon={AtSign} value={username} onChangeText={edit('username', (t) => setUsername(t.replace(/\s/g, '').toLowerCase()))} placeholder="e.g. aditya.v" autoCapitalize="none" autoCorrect={false} autoComplete="username-new" maxLength={LIMITS.username.max}
-              right={available && !serverErr.username ? <Check size={18} color={colors.success} strokeWidth={2.6} /> : null}
+              right={available && !remote?.unchecked && !serverErr.username ? <Check size={18} color={colors.success} strokeWidth={2.6} /> : null}
               hint={unameHint ? (
-                <AppText variant="caption" color={available && !serverErr.username ? colors.success : checking ? colors.textSecondary : colors.danger} style={{ marginTop: 6 }}>{unameHint}</AppText>
+                <AppText variant="caption" color={available && !remote?.unchecked && !serverErr.username ? colors.success : remote?.unchecked ? colors.textSecondary : checking ? colors.textSecondary : colors.danger} style={{ marginTop: 6 }}>{unameHint}</AppText>
               ) : null}
             />
             <Field

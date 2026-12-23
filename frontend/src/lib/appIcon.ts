@@ -6,11 +6,8 @@ import { APP_ICONS, DEFAULT_ICON, isAppIcon } from './appIconsCore';
 
 export * from './appIconsCore';
 
-/**
- * Settings › Appearance › App icon. The choice shows at once in PingUp; the home-screen icon changes
- * when you leave the app (switching while it is open can make some launchers close it).
- * Needs a build that includes modules/pingup-app-icon + plugins/withAppIcons.js.
- */
+/** Settings › Appearance › App icon. The choice shows at once in PingUp; the home-screen icon changes when you
+ *  leave the app (switching while it is open can make some launchers close it). */
 interface NativeAppIcon { getIcon(ids: string[]): string; setIcon(id: string, ids: string[]): boolean }
 const native = requireOptionalNativeModule<NativeAppIcon>('PingUpAppIcon');
 const IDS = APP_ICONS.map((i) => i.id);

@@ -14,13 +14,10 @@ import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
 const rowStyle = { paddingHorizontal: 24, paddingVertical: 16 } as const;
-const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? 'rgba(255,255,255,0.04)' : 'transparent' });
+const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? colors.pressed : 'transparent' });
 
-/**
- * Select contact › ⋮ › Contact settings (WhatsApp's "Contacts" page): Blocked accounts, and the
- * PingUp contacts switch. Unlike WhatsApp, PingUp never keeps your contacts on its servers — the switch
- * only decides whether this phone checks its address book (as anonymous hashes) to find friends.
- */
+/** Select contact › ⋮ › Contact settings (WhatsApp's "Contacts" page): Blocked accounts, and the PingUp contacts
+ *  switch. */
 export default function ContactSettings() {
   const { state, toast } = useApp();
   const contacts = useContacts();
@@ -38,8 +35,9 @@ export default function ContactSettings() {
         return toast('PingUp contacts turned off — the synced list was removed from this phone');
       }
       if (!state.live) return toast('Contacts need the PingUp server');
-      await setSyncEnabled(true);
+      // contacts access first: refused → the switch stays off instead of claiming a sync that can't run
       if (!(await access.request())) return;
+      await setSyncEnabled(true);
       if (!requireOnline()) return;
       const r = await refresh();
       toast(r.onPingUp.length ? `${r.onPingUp.length} of your contacts ${r.onPingUp.length === 1 ? 'is' : 'are'} on PingUp` : 'None of your contacts are on PingUp yet — invite them!');

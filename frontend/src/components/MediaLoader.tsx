@@ -12,11 +12,8 @@ export type LoaderState =
 
 const AnimatedSvg = Animated.createAnimatedComponent(Svg);
 
-/**
- * WhatsApp's media loader: a dark translucent circle on the photo. Active → a progress ring (a
- * spinning arc while progress is unknown) around ✕ to cancel. Failed → an ↑/↓ "Retry" pill.
- * Waiting → ↑/↓ pill (e.g. a received file not downloaded yet, with its size).
- */
+/** WhatsApp's media loader: a dark translucent circle on the photo. Active → a progress ring (a spinning arc while
+ *  progress is unknown) around ✕ to cancel. Failed → an ↑/↓ "Retry" pill. */
 export function MediaLoader({ state, size = 50 }: { state: LoaderState; size?: number }) {
   const spin = useAnimatedValue(0);
   const indeterminate = state.kind === 'active' && state.progress === undefined;

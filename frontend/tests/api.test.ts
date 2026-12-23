@@ -114,6 +114,26 @@ describe('api client: persistent sessions', () => {
     assert.equal(storage2.value, null);
   });
 
+  test('an offline logout queues its refresh token and revokes it once back online', async () => {
+    const queue = { list: [] as string[], get: async () => queue.list, set: async (t: string[]) => { queue.list = t; } };
+    const storage = memoryStorage({ refreshToken: 'lost-1', deviceId: 'dev-1', userId: 'u1' });
+    let online = false;
+    const f = fakeFetch(() => { if (!online) throw new TypeError('offline'); return json(204, undefined); });
+    const ended: [string, string | undefined][] = [];
+    const api = createApiClient({ baseUrl: 'http://api.test', storage, fetch: f, revokeQueue: queue, onSessionEnded: (r, u) => ended.push([r, u]) });
+    await api.logout();
+    assert.equal(storage.value, null, 'signed out locally anyway');
+    assert.deepEqual(queue.list, ['lost-1']);
+    assert.deepEqual(ended, [['logged_out', 'u1']], 'the ended session’s user id is reported');
+    await api.flushRevokes();
+    assert.deepEqual(queue.list, ['lost-1'], 'kept while still offline');
+    online = true;
+    await api.flushRevokes();
+    assert.deepEqual(queue.list, []);
+    assert.equal(f.calls.at(-1)?.path, '/auth/logout');
+    assert.equal(f.calls.at(-1)?.body.refreshToken, 'lost-1');
+  });
+
   test('field errors from the server are exposed for the form', async () => {
     const api = createApiClient({
       baseUrl: 'http://api.test', storage: memoryStorage(),

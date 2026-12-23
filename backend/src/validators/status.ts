@@ -54,14 +54,11 @@ export const statusReplySchema = z.object({
   text: requiredText(LIMITS.message, { multiline: true }),
   clientMessageId: z.string().regex(/^[A-Za-z0-9_-]{6,64}$/),
 });
-/**
- * Status privacy. `except` / `only` replace those lists (both are kept, whichever is chosen); the
- * older `userIds` replaces the list of the chosen audience.
- */
+/** Status privacy. `except` / `only` replace those lists (both are kept, whichever is chosen); the older `userIds`
+ *  replaces the list of the chosen audience. */
 export const audienceSchema = z.object({
   audience: z.enum(['contacts', 'except', 'only']),
   userIds: z.array(uuid).max(1000).optional(),
   except: z.array(uuid).max(1000).optional(),
   only: z.array(uuid).max(1000).optional(),
 });
-export const muteParam = z.object({ userId: uuid });

@@ -1,9 +1,5 @@
 /// <reference types="node" />
-/**
- * Next wave (unit): PingUp/ private storage (path guard, SQLite catalogue, media store with a real
- * temp-folder FileStore), media ACKs, log redaction + rotation, self chat + forwarding mappers,
- * call recording consent / screen-share state, Opus SDP tuning, adaptive quality, ICE env fallback.
- */
+/** Unit tests: private storage, media ACKs, log redaction, self chat, recording consent and call quality. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -141,7 +137,7 @@ describe('media store: SQLite catalogue + private files + ACK', () => {
     assert.deepEqual(acks, ['m-r1']);
   });
 
-  it('delete for everyone removes the local file and its row; usage + clear folder', async () => {
+  it('delete for everyone removes the local file and its row; usage follows', async () => {
     const { files, store, catalog } = await setup();
     await store.ensureReceived({ messageId: 'm1', chatId: 'c', url: 'https://cdn.example/m/photo.jpg', mimeType: 'image/jpeg' });
     await store.ensureReceived({ messageId: 'm2', chatId: 'c', url: 'https://cdn.example/m/doc.pdf', mimeType: 'application/pdf', fileName: 'Report.pdf' });
@@ -152,10 +148,9 @@ describe('media store: SQLite catalogue + private files + ACK', () => {
     assert.equal(store.localUri({ id: 'm1' }), undefined);
     assert.equal(files.list('Media/Received').length, 1);
     assert.equal((await catalog.listMedia()).length, 1);
-    assert.equal(await store.clearFolder('received'), 1);
     u = await store.usage();
-    assert.equal(u.total, 0);
-    assert.equal((await catalog.listMedia()).length, 0);
+    assert.equal(u.received.count, 1);
+    assert.equal(u.received.bytes, u.total);
   });
 
   it('call recordings live only in PingUp/Recordings with rename + delete', async () => {
@@ -353,10 +348,11 @@ describe('low-bandwidth calls', () => {
     assert.equal(videoProfile('good', { lowData: true }).enabled, false);
     assert.ok(audioBitrate('poor') >= 16_000);
   });
-  it('ICE fallback from env: valid STUN/TURN only, TURN needs credentials', () => {
+  it('ICE fallback from env: valid STUN only; TURN (and its password) never comes from the app bundle', () => {
     assert.deepEqual(iceFromEnv({}), [{ urls: DEFAULT_STUN }]);
     assert.deepEqual(iceFromEnv({ EXPO_PUBLIC_STUN_URL: 'stun:a.example:3478, http://bad' }), [{ urls: ['stun:a.example:3478'] }]);
-    assert.equal(iceFromEnv({ EXPO_PUBLIC_TURN_URL: 'turn:t.example:3478' }).length, 1);
-    assert.deepEqual(iceFromEnv({ EXPO_PUBLIC_TURN_URL: 'turns:t.example:5349', EXPO_PUBLIC_TURN_USERNAME: 'u', EXPO_PUBLIC_TURN_CREDENTIAL: 'p' })[1], { urls: ['turns:t.example:5349'], username: 'u', credential: 'p' });
+    assert.deepEqual(iceFromEnv({ EXPO_PUBLIC_TURN_URL: 'turns:t.example:5349', EXPO_PUBLIC_TURN_USERNAME: 'u', EXPO_PUBLIC_TURN_CREDENTIAL: 'p' }), [{ urls: DEFAULT_STUN }]);
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/lib/rtc/ice.ts'), 'utf8');
+    assert.equal(/EXPO_PUBLIC_TURN/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), false);
   });
 });

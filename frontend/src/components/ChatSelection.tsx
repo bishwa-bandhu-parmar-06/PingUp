@@ -3,10 +3,12 @@ import { BackHandler, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import {
-  Archive, ArchiveRestore, Bell, BellOff, CheckCheck, EllipsisVertical, Heart, HeartOff, Info, ListChecks, Lock, LogOut, MessageSquareDot, Pin, PinOff, Trash2, User, X,
+  Archive, ArchiveRestore, Bell, BellOff, CheckCheck, EllipsisVertical, Heart, HeartOff, Info, ListChecks, ListPlus, Lock, LogOut, MessageSquareDot, Pin, PinOff, Plus, Trash2, User, X,
   type LucideIcon,
 } from 'lucide-react-native';
 import type { Chat, ChatId } from '@/data/types';
+import { chatListStore } from '@/lib/chatListStore';
+import { addChatsToList, chatsToMuteOnAdd, MAX_LISTS } from '@/lib/chatLists';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { selectionState } from '@/store/reducer';
@@ -18,12 +20,7 @@ import { ConfirmDialog, PopupMenu, type MenuItem } from './Sheets';
 
 type Dialog = { kind: 'delete' } | { kind: 'exit'; chat: Chat } | null;
 
-/**
- * WhatsApp-style multi-select for a chat list (Chats tab and Archived screen).
- *  - long-press a row → selection mode (haptic tick), tap toggles, deselecting the last one exits
- *  - Android back / X exits; leaving the screen clears the selection
- *  - every action is a single batch call into the store, then selection mode ends
- */
+/** WhatsApp-style multi-select for a chat list (Chats tab and Archived screen). */
 export function useChatSelection({ visibleIds, archived = false }: { visibleIds: ChatId[]; archived?: boolean }) {
   const app = useApp();
   const [mode, setMode] = useState(false);
@@ -82,11 +79,12 @@ export function useChatSelection({ visibleIds, archived = false }: { visibleIds:
     st.allFavorite
       ? { label: 'Remove from favorites', icon: HeartOff, onPress: () => { app.favoriteChats(selected, false); done(); } }
       : { label: 'Add to favorites', icon: Heart, onPress: () => { app.favoriteChats(selected, true); done(); } },
+    { label: 'Add to list', icon: ListPlus, onPress: () => setListMenu(true) },
     { label: 'Select all', icon: ListChecks, onPress: () => setPicked(visibleIds) },
     ...(single
       ? [single.type === 'group'
           ? { label: 'Group info', icon: Info, onPress: () => { done(); nav.push({ pathname: '/group-info/[id]', params: { id: single.id } }); } }
-          : { label: 'View contact', icon: User, onPress: () => { done(); nav.push({ pathname: '/chat/[id]', params: { id: single.id } }); } }]
+          : { label: 'View contact', icon: User, onPress: () => { done(); nav.push({ pathname: '/contact-info/[id]', params: { id: single.id } }); } }]
       : []),
     // Chat lock (one chat at a time): asks for the phone's lock / secret code, then hides it in Locked chats
     ...(single && !single.isSelf
@@ -98,7 +96,34 @@ export function useChatSelection({ visibleIds, archived = false }: { visibleIds:
   ];
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [listMenu, setListMenu] = useState(false);
   const n = selected.length;
+
+  /** "Add to list": the custom lists, then New list (with these chats already picked) */
+  const addTo = (listId: string) => {
+    const l = chatListStore.find(listId);
+    if (!l) return;
+    const { list, added } = addChatsToList(l, selected);
+    if (!added.length) { app.toast(`${n === 1 ? 'This chat is' : 'These chats are'} already in “${l.name}”`); done(); return; }
+    // a muted list stays muted: chats added to it are muted as well
+    const mute = chatsToMuteOnAdd(l.chatIds.map((id) => app.state.chats.find((c) => c.id === id)).filter((c): c is Chat => !!c), list.chatIds);
+    if (mute.length) app.muteChats(mute, true);
+    chatListStore.save(list);
+    app.toast(added.length < selected.filter((id) => !l.chatIds.includes(id)).length ? `Added ${added.length} — “${l.name}” is full` : `Added to “${l.name}”`);
+    done();
+  };
+  const listItems: MenuItem[] = [
+    ...chatListStore.get().map((l) => ({ label: l.name, icon: ListPlus, onPress: () => addTo(l.id) })),
+    {
+      label: 'New list', icon: Plus,
+      onPress: () => {
+        if (chatListStore.full) { app.toast(`You can have up to ${MAX_LISTS} lists`); return; }
+        const ids = selected.join(',');
+        done();
+        nav.push({ pathname: '/new-list', params: { add: ids } });
+      },
+    },
+  ];
   const groupsToExit = st.activeGroups.length;
 
   const bar = mode ? (
@@ -124,6 +149,7 @@ export function useChatSelection({ visibleIds, archived = false }: { visibleIds:
   const overlays = (
     <>
       <PopupMenu visible={menuOpen} onClose={() => setMenuOpen(false)} items={menu} />
+      <PopupMenu visible={listMenu} onClose={() => setListMenu(false)} items={listItems} />
       <ConfirmDialog
         visible={dialog?.kind === 'delete'}
         title={n === 1 ? `Delete this chat?` : `Delete ${n} chats?`}

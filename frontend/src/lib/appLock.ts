@@ -4,11 +4,20 @@ import { createAppLockSession, type AppLockSnapshot, type AutoLockDelay } from '
 import { log } from '@/lib/storage/expo';
 import { clearPinVault, loadAppLockConfig, saveAutoLock, savePin, verifyPin, type VerifyResult } from '@/services/pinVault';
 
-/**
- * App lock runtime: one lock session for the whole app, started from the root layout.
- * The PIN pad itself is components/AppLockOverlay.tsx; settings are app/app-lock.tsx.
- */
+/** App lock runtime: one lock session for the whole app, started from the root layout. The PIN pad itself is
+ *  components/AppLockOverlay.tsx; settings are app/app-lock.tsx. */
 export const appLockSession = createAppLockSession();
+
+/** Opens a system screen (picker, camera, share sheet) without it counting as leaving the app, so "Immediately"
+ *  doesn't relock. */
+export async function withSystemUi<T>(open: () => Promise<T>): Promise<T> {
+  const done = appLockSession.expectSystemUi();
+  try {
+    return await open();
+  } finally {
+    setTimeout(done, 800); // the app's own resume is delivered just after the screen answers
+  }
+}
 
 let started = false;
 /** Root layout, once: read the keystore (cold start locks when enabled) and follow the app's lifecycle. */
@@ -16,13 +25,22 @@ export function startAppLock() {
   if (started) return;
   started = true;
   AppState.addEventListener('change', (s) => appLockSession.onAppState(s));
-  loadAppLockConfig()
-    .then((cfg) => appLockSession.coldStart(cfg))
-    .catch((e) => {
-      // keystore unreadable: don't trap the user behind a PIN that can't be checked
+  // the keystore can be briefly unavailable right after boot / an update: retry a few times before
+  // giving up, so a passing read error doesn't quietly switch the protection off
+  const load = async (tries = 3): Promise<void> => {
+    try {
+      appLockSession.coldStart(await loadAppLockConfig());
+    } catch (e) {
+      if (tries > 1) {
+        await new Promise((r) => setTimeout(r, 400));
+        return load(tries - 1);
+      }
+      // still unreadable: don't trap the user behind a PIN that can't be checked
       log.warn('app_lock_load_failed', { err: e });
       appLockSession.coldStart({ enabled: false, delay: '1m' });
-    });
+    }
+  };
+  void load();
 }
 
 export const appLock = {

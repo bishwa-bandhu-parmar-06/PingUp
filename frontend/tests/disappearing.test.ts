@@ -1,10 +1,5 @@
 /// <reference types="node" />
-/**
- * Disappearing messages: per-chat timer state + notice, expiry stamped only on messages sent while it's
- * on (exact for 24 h / 7 d / 90 d), carried in the encrypted payload, expired messages hidden at once
- * and purged from the phone's database with their media files, backups never including them.
- * Real SQLite (node:sqlite) and a real temp-folder file store.
- */
+/** Disappearing messages: timers, expiry stamps, purging with media, and staying out of backups. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import type { Chat, Message } from '@/data/types';
 import {
-  defaultToSeconds, isExpired, isTimerNotice, nextExpiry, secondsToDefault, stampExpiry, timerLabel, timerNotice, timerNoticeText, ttlOf, visibleMessages,
+  defaultToSeconds, isExpired, isTimerNotice, nextExpiry, secondsToDefault, stampExpiry, timerLabel, timerNoticeText, ttlOf, visibleMessages,
 } from '@/lib/disappearing';
 import { parsePayload } from '@/lib/e2ee/protocol';
 import { createCatalog, type SqlDb } from '@/lib/storage/catalog';
@@ -86,8 +81,8 @@ describe('timer rules', () => {
     assert.equal(timerLabel(undefined), 'Off');
     for (const v of ['off', '24h', '7d', '90d'] as const) assert.equal(secondsToDefault(defaultToSeconds(v)), v);
     assert.equal(secondsToDefault(123), 'off');
-    assert.equal(timerNotice('You', H24), 'You turned on disappearing messages. New messages will disappear from this chat after 24 hours.');
-    assert.equal(timerNotice('Rahul', 0), 'Rahul turned off disappearing messages.');
+    assert.equal(timerNoticeText(H24), 'turned on disappearing messages. New messages will disappear from this chat after 24 hours.');
+    assert.equal(timerNoticeText(0), 'turned off disappearing messages.');
     assert.ok(isTimerNotice(timerNoticeText(D7)));
     assert.ok(isTimerNotice('turned on disappearing messages (24 hours)'), 'older wording still recognised');
     assert.equal(isTimerNotice('added Priya'), false);

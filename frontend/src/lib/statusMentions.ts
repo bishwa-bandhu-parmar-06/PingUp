@@ -1,7 +1,5 @@
-/**
- * The status being composed: who's mentioned (@). Shared between the composer and its full-screen
- * "Mention people" picker, so the picker can open as its own page and hand the selection back.
- */
+/** The status being composed: who's mentioned (@). Shared between the composer and its full-screen "Mention people"
+ *  picker, so the picker can open as its own page and hand the selection back. */
 import { useSyncExternalStore } from 'react';
 import type { UserId } from '@/data/types';
 

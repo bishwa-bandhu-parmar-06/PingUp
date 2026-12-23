@@ -1,10 +1,4 @@
-/**
- * App wiring for end-to-end encryption on the phone:
- *  - CSPRNG: expo-crypto's getRandomValues (native secure random) for every key, IV and nonce
- *  - private keys: expo-secure-store (Android Keystore), "this device only" — never backed up or synced
- *  - sealed key store + message database: the app's local SQLite file
- *  - encrypted attachment blobs: written to the cache only while they upload
- */
+/** App wiring for end-to-end encryption on the phone. */
 import * as Crypto from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';

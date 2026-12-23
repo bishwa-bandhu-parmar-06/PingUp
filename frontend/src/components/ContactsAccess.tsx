@@ -7,11 +7,8 @@ import { BottomSheet } from '@/components/Sheets';
 import { useContacts } from '@/lib/useContacts';
 import { colors } from '@/theme';
 
-/**
- * Play Store / DPDP contacts flow, shared by Select contact and Contact settings: PingUp explains first,
- * asks Android only after the user agrees, and sends them to Settings when Android won't ask again.
- * `request()` resolves true once access is granted.
- */
+/** Contacts permission flow: PingUp explains first, asks Android only after the user agrees, then falls back to
+ *  Settings. */
 export function useContactsAccess(opts: { onDeclined?: () => void } = {}) {
   const contacts = useContacts();
   const [disclosure, setDisclosure] = useState<((ok: boolean) => void) | null>(null);
@@ -44,7 +41,7 @@ export function useContactsAccess(opts: { onDeclined?: () => void } = {}) {
             </AppText>
           </View>
           <AppText variant="caption" color={colors.textSecondary} style={{ lineHeight: 18 }}>
-            Numbers are turned into anonymous codes (SHA-256 hashes) on your phone before anything is sent. Names, emails and photos never leave your phone. You can turn off access anytime in your phone’s settings.
+            Phone numbers are turned into scrambled codes (SHA-256 hashes) on your phone, and only those are sent to our server to look for matches. Codes that don’t match anyone aren’t stored. Names, emails and photos never leave your phone. You can turn off access anytime in your phone’s settings.
           </AppText>
           <Button title="Continue" onPress={() => void answer(true)} />
           <Button title="Not now" variant="text" onPress={() => void answer(false)} />
@@ -62,5 +59,5 @@ export function useContactsAccess(opts: { onDeclined?: () => void } = {}) {
       </BottomSheet>
     </>
   );
-  return { request, sheets, showDisclosure: () => void request() };
+  return { request, sheets };
 }

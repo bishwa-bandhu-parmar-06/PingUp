@@ -32,18 +32,8 @@ class Bucket {
   }
 }
 
-/**
- * Socket.io: JWT handshake (`auth: { token }`), one `user:<id>` room for all of a user's devices and a
- * `session:<deviceId>` room for logout, presence, and every client → server event validated with zod and
- * answered through an ack `{ ok, data | error }`.
- *
- * Client → server: relay:send, message:ack, relay:media-downloaded (E2EE), message:send (legacy), message:delivered, message:read, typing, sync, heartbeat,
- *   call:invite, call:ringing, call:accept, call:decline, call:end, call:offer, call:answer, call:ice-candidate,
- *   call:add-people (1-to-1 → group call)
- * Server → client: relay:message, keys:changed, keys:low (E2EE), message:new, message:status, message:updated, message:deleted, message:reaction,
- *   message:hidden, message:starred, poll:updated, typing, presence, chat:*, chats:updated, status:*,
- *   call:* (incl. call:to-group), session:revoked
- */
+/** Socket.io server: JWT handshake, user and session rooms, presence, and zod-validated events answered with an
+ *  ack. */
 export function registerSockets(io: Server, ctx: AppContext, calls: CallManager, groupCalls?: GroupCallManager) {
   const m = ctx.config.rateLimitMultiplier;
 

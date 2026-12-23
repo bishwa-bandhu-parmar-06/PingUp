@@ -14,7 +14,8 @@ import { firstName, getPerson } from '@/data/people';
 import { useCallSession } from '@/lib/useCallSession';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
-import { colors, fonts } from '@/theme';
+import { fonts } from '@/theme';
+import { callColors } from '@/lib/callsTheme';
 
 const TILES = [
   { id: 'rohan', look: looks.rohan, muted: false },
@@ -25,6 +26,7 @@ const TILES = [
 
 /** Demo mode (no server): 2×2 grid, active-speaker outline, PiP self view. */
 export function DemoGroupCall() {
+  const colors = callColors();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { toast } = useApp();
   const group = getPerson(safeId(id) ?? 'goa');
@@ -41,15 +43,15 @@ export function DemoGroupCall() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
       <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 4 }}>
-        <IconButton icon={ChevronDown} label="Minimise" onPress={() => router.back()} />
+        <IconButton color={colors.text} icon={ChevronDown} label="Minimise" onPress={() => router.back()} />
         <View style={{ flex: 1 }}>
-          <AppText style={{ fontFamily: fonts.semibold, fontSize: 15.5 }} numberOfLines={1}>{group.name}</AppText>
+          <AppText color={colors.text} style={{ fontFamily: fonts.semibold, fontSize: 15.5 }} numberOfLines={1}>{group.name}</AppText>
           <View style={{ flexDirection: 'row' }}>
             <AppText variant="caption" color={colors.textSecondary}>{call.call ? 'Group call · ' : '5 participants · '}</AppText>
             <CallTimer since={call.startedAt} variant="caption" color={colors.textSecondary} />
           </View>
         </View>
-        <IconButton icon={UserPlus} label="Add participant" onPress={() => router.push('/create-group')} />
+        <IconButton color={colors.text} icon={UserPlus} label="Add participant" onPress={() => router.push({ pathname: '/new-call', params: { add: '1' } })} />
       </View>
 
       <View style={{ flex: 1, paddingHorizontal: 8, gap: 8 }}>

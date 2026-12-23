@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
 import { AlertTriangle, KeyRound, Lock, Mail, Trash2 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { FormError } from '@/components/AuthBits';
@@ -12,8 +11,9 @@ import { wipeLocalData } from '@/lib/accountWipe';
 import { useFlightLock } from '@/lib/flightLock';
 import { complianceApi } from '@/lib/legal';
 import { nav } from '@/lib/nav';
-import { api, ApiError, isApiConfigured, type ApiUser } from '@/services/api';
-import { disconnectSocket } from '@/services/socket';
+import { useCooldown } from '@/lib/useCooldown';
+import { api, ApiError, beginAccountDeletion, isApiConfigured, type ApiUser } from '@/services/api';
+import { connectSocket, disconnectSocket } from '@/services/socket';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
@@ -27,15 +27,13 @@ const DELETED = [
   'All chats, media, recordings and logs on this phone',
 ];
 
-/**
- * Settings › Account › Delete my account (Google Play account-deletion policy, DPDP right to erasure).
- * Re-authenticate (password, or a code emailed to the account), confirm, then the server deletes the
- * account and this phone wipes its local data and returns to Log in.
- */
+/** Settings › Account › Delete my account (Google Play account-deletion policy, DPDP right to erasure). */
 export default function DeleteAccount() {
   const { toast } = useApp();
   const [me, setMe] = useState<(ApiUser & { hasPassword?: boolean }) | null>(null);
-  const [mode, setMode] = useState<'password' | 'code'>('password');
+  // until /users/me answers we don't know whether there is a password: an emailed code works for
+  // every account (Google-only ones included), so it's the safe default if that request fails
+  const [mode, setMode] = useState<'password' | 'code'>(isApiConfigured ? 'code' : 'password');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
@@ -44,12 +42,13 @@ export default function DeleteAccount() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lock = useFlightLock();
+  const cooldown = useCooldown();
 
   useEffect(() => {
     if (!isApiConfigured) return;
     void api.request<ApiUser & { hasPassword?: boolean }>('/users/me').then((u) => {
       setMe(u);
-      if (!u.hasPassword) setMode('code');
+      setMode(u.hasPassword ? 'password' : 'code');
     }).catch(() => {});
   }, []);
 
@@ -57,12 +56,17 @@ export default function DeleteAccount() {
   const canDelete = understood && proofReady && !busy;
 
   const sendCode = () => lock.run(async () => {
+    if (cooldown.left > 0) return;
     setError(null);
     if (!isApiConfigured) { setCodeSent(true); return; }
     try {
       const r = await legal.requestDeletionCode();
       setCodeSent(true);
-      toast(`Code sent to ${me?.email ?? 'your email'} · valid ${r.expiresInMinutes} min`);
+      cooldown.start(r.resendAfterSeconds);
+      // sent:false — the server skipped it inside the resend cooldown; the last code still works
+      toast(r.sent === false
+        ? 'We sent a code a moment ago — check your email (and spam)'
+        : `Code sent to ${me?.email ?? 'your email'} · valid ${r.expiresInMinutes} min`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Couldn’t send the code — try again.');
     }
@@ -77,17 +81,28 @@ export default function DeleteAccount() {
     }
     setBusy(true);
     setError(null);
+    // The server's own force_logout (and 401s from other requests) would otherwise race the wipe
+    // below and route to Log in halfway through: drop the socket first and hold those back.
+    const endDeletion = beginAccountDeletion();
+    disconnectSocket();
+    let deleted = false;
     try {
       const myId = await api.currentUserId();
       await legal.deleteAccount(mode === 'password' ? { password } : { code: code.trim() });
+      deleted = true;
       setPassword('');
-      disconnectSocket();
       const { failed } = await wipeLocalData(myId);
       toast(failed.length ? 'Account deleted. Clear PingUp’s storage in Android settings to finish removing local files.' : 'Your PingUp account has been deleted');
-      // ends the session locally → the root layout routes to Log in
+      // ends the session locally → the root layout routes to Log in (with an "account deleted" note)
       await api.endSession('account_deleted');
-      router.replace('/login');
     } catch (e) {
+      if (deleted) {
+        // the account is gone even if the local wipe threw: never leave the user signed in to it
+        await api.endSession('account_deleted').catch(() => {});
+        return;
+      }
+      endDeletion();
+      connectSocket(); // still signed in: back online for messages
       if (e instanceof ApiError && e.isNetwork) setError(e.message);
       else if (e instanceof ApiError && e.status === 429) setError('Too many attempts — wait a few minutes and try again.');
       else setError(e instanceof ApiError ? e.message : 'Couldn’t delete your account — try again.');
@@ -129,7 +144,10 @@ export default function DeleteAccount() {
             <Field label="Password" icon={Lock} value={password} onChangeText={(t) => { setPassword(t); setError(null); }} password autoComplete="current-password" textContentType="password" autoCapitalize="none" autoCorrect={false} />
           ) : (
             <View style={{ gap: 12 }}>
-              <Button title={codeSent ? 'Send a new code' : `Email a code${me?.email ? ` to ${me.email}` : ''}`} icon={Mail} variant="secondary" onPress={sendCode} disabled={busy} />
+              <Button
+                title={codeSent ? (cooldown.left > 0 ? `Send a new code in ${cooldown.left}s` : 'Send a new code') : `Email a code${me?.email ? ` to ${me.email}` : ''}`}
+                icon={Mail} variant="secondary" onPress={sendCode} disabled={busy || cooldown.left > 0}
+              />
               {codeSent ? (
                 <Field label="6-digit code" icon={KeyRound} value={code} onChangeText={(t) => { setCode(t.replace(/\D/g, '').slice(0, 6)); setError(null); }} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" maxLength={6} />
               ) : null}

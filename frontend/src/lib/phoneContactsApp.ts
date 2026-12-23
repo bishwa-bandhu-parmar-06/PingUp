@@ -1,23 +1,25 @@
 import { Linking } from 'react-native';
+import { withSystemUi } from '@/lib/appLock';
 import { intentLauncher } from './openFile';
 
-/**
- * Hand-offs to Android's own Contacts app (WhatsApp does the same: PingUp never edits the address book).
- * Both resolve when the user comes back, so the caller can re-sync. false = no app could handle it.
- */
+/** Hand-offs to Android's own Contacts app (WhatsApp does the same: PingUp never edits the address book). Both
+ *  resolve when the user comes back, so the caller can re-sync. false = no app could handle it. */
 
-/** "New contact": Android's add-contact screen, number pre-filled when given. */
-export async function openNewContact(phone?: string): Promise<boolean> {
+/** "New contact": Android's add-contact screen, filled in. The person saves it there (and chooses the account), so
+ *  PingUp doesn't hold WRITE_CONTACTS. Resolves when they come back. */
+export async function openNewContact(c: { phone?: string; name?: string; notes?: string }): Promise<'saved' | 'cancelled' | 'unavailable'> {
   const l = intentLauncher();
-  if (!l) return false;
+  if (!l) return 'unavailable';
+  // ContactsContract.Intents.Insert keys; the last one makes the Contacts app return here after saving
+  const extra: Record<string, string | boolean> = { finishActivityOnSaveCompleted: true };
+  if (c.phone) extra.phone = c.phone;
+  if (c.name) extra.name = c.name;
+  if (c.notes) extra.notes = c.notes;
   try {
-    await l.startActivityAsync('android.intent.action.INSERT', {
-      type: 'vnd.android.cursor.dir/raw_contact',
-      ...(phone ? { extra: { phone } } : {}),
-    });
-    return true;
+    const r = await withSystemUi(() => l.startActivityAsync('android.intent.action.INSERT', { type: 'vnd.android.cursor.dir/raw_contact', extra }));
+    return r.resultCode === l.ResultCode.Success ? 'saved' : 'cancelled';
   } catch {
-    return false;
+    return 'unavailable';
   }
 }
 

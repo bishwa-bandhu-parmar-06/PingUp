@@ -22,11 +22,8 @@ const AUTO_LOCK_SUB: Record<AutoLockDelay, string> = {
 
 type Flow = 'enable' | 'disable' | 'change';
 
-/**
- * Settings › Privacy › App lock — a 4-digit PIN (on-screen keypad, no fingerprint / face unlock)
- * asked for when PingUp opens or comes back after the auto-lock time.
- * Separate from Chat lock (app/chat-unlock.tsx), which has its own secret code.
- */
+/** Settings › Privacy › App lock — a 4-digit PIN (on-screen keypad, no fingerprint / face unlock) asked for when
+ *  PingUp opens or comes back after the auto-lock time. */
 export default function AppLockSettings() {
   const { toast } = useApp();
   const { enabled, delay } = useAppLock();

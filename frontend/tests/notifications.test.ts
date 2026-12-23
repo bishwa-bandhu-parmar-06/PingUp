@@ -1,18 +1,12 @@
 /// <reference types="node" />
-/**
- * Settings › Notifications: WhatsApp's defaults, reading back stored settings, Android channels
- * (a changed tone / vibration / light / priority makes a new channel id; nothing else does), which
- * channel each push kind goes to (reactions can be turned off), what the native side receives,
- * notification previews (never a view-once photo), reminder text, and the bundled tones + native
- * module wiring (sounds in app.json, the Firebase service declared over expo-notifications').
- */
+/** Settings › Notifications: defaults, stored settings, Android channels and previews. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   BUNDLED_RINGTONES, BUNDLED_TONES, DEFAULT_NOTIFY_SETTINGS, LIGHT_OPTIONS, PUSH_KINDS, VIBRATE_OPTIONS, channelFor, channelSpecs, clearsOnOpen, hash,
-  isDefaultNotify, lightHex, messagePreview, nativeConfig, parseNotifySettings, rawToneUri, reminderText, vibrationPattern, type NotifySettings,
+  lightHex, messagePreview, nativeConfig, parseNotifySettings, rawToneUri, reminderText, resetNotify, vibrationPattern, type NotifySettings,
 } from '@/lib/notifySettingsCore';
 
 const ROOT = path.join(__dirname, '..');
@@ -40,7 +34,6 @@ describe('defaults (as WhatsApp)', () => {
     assert.equal(d.status.reactions, true);
     assert.equal(d.badge, 'open');
     assert.ok(clearsOnOpen(d));
-    assert.ok(isDefaultNotify(d));
   });
 
   it('dialog options are exactly what was asked for', () => {
@@ -62,7 +55,6 @@ describe('reading stored settings', () => {
       x.badge = 'viewed';
     });
     assert.deepEqual(parseNotifySettings(JSON.stringify(s)), s);
-    assert.ok(!isDefaultNotify(s));
     assert.deepEqual(parseNotifySettings(null), DEFAULT_NOTIFY_SETTINGS);
     assert.deepEqual(parseNotifySettings('{not json'), DEFAULT_NOTIFY_SETTINGS);
     const bad = parseNotifySettings(JSON.stringify({ messages: { vibrate: 'buzz', light: 'pink', tone: { uri: 'javascript:alert(1)' }, highPriority: 'yes' }, badge: 'x', reminders: 1 }));
@@ -85,6 +77,21 @@ describe('Android channels', () => {
     for (const c of specs) assert.match(c.id, /^(msg|grp|call|status|other)_[0-9a-z]+$/);
     assert.equal(hash('abc'), hash('abc'));
     assert.notEqual(hash('abc'), hash('abd'));
+  });
+
+  it('Reset gives every channel a never-used id (Android would un-delete an old one with the phone’s changes)', () => {
+    const base = ids(DEFAULT_NOTIFY_SETTINGS);
+    const changed = withS((s) => { s.messages.vibrate = 'long'; s.badge = 'viewed'; });
+    const r1 = resetNotify(changed);
+    assert.deepEqual({ ...r1, epoch: 0 }, { ...DEFAULT_NOTIFY_SETTINGS, epoch: 0 });
+    assert.equal(r1.badge, 'open');
+    assert.equal(r1.messages.vibrate, 'default');
+    for (const [k, id] of Object.entries(ids(r1))) assert.notEqual(id, base[k as keyof typeof base]);
+    const r2 = resetNotify(r1);
+    for (const [k, id] of Object.entries(ids(r2))) assert.notEqual(id, ids(r1)[k as keyof typeof base]);
+    // the generation is kept when settings are saved and read back
+    assert.deepEqual(ids(parseNotifySettings(JSON.stringify(r2))), ids(r2));
+    assert.equal(parseNotifySettings(JSON.stringify({ epoch: -1 })).epoch, 0);
   });
 
   it('tone / vibrate / light / priority change the channel id; reactions don’t', () => {

@@ -33,11 +33,7 @@ export function useFavourites(): string[] {
   return v;
 }
 
-/**
- * The favourites every screen shows (Calls tab row, Favourites page, Add picker): what's saved on this
- * phone; in the demo, before anything is saved, the sample favourites — so editing starts from what the
- * Calls tab already shows.
- */
+/** The favourites every screen shows; the demo starts from the sample favourites. */
 export function useCallFavourites(live: boolean): string[] {
   const saved = useFavourites();
   return live || saved.length ? saved : favouriteCallers;

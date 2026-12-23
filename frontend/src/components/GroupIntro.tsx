@@ -9,11 +9,7 @@ import { allowed } from '@/lib/groupDraft';
 import { nav } from '@/lib/nav';
 import { colors, fonts } from '@/theme';
 
-/**
- * The card at the top of a group chat (WhatsApp): icon with a camera badge, "You created this group",
- * "Group · N members", "Add description…", and "Name this group" / "Add members" buttons — each
- * shown only when this member is allowed to do it.
- */
+/** The card at the top of a group chat; each button shows only when this member is allowed to use it. */
 export function GroupIntro({ chat }: { chat: Chat }) {
   const iAmAdmin = !!chat.adminIds?.includes('me') && !chat.left;
   const canEdit = !chat.left && allowed(chat.adminOnlyEdit, iAmAdmin);

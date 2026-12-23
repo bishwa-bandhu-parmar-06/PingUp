@@ -32,10 +32,8 @@ export const MEDIA_RULES: Record<string, { ext: string; max: number; kind: 'imag
   'application/vnd.openxmlformats-officedocument.presentationml.presentation': { ext: 'pptx', max: 100 * MB, kind: 'document' },
   'text/plain': { ext: 'txt', max: 10 * MB, kind: 'document' },
   'application/zip': { ext: 'zip', max: 100 * MB, kind: 'document' },
-  /**
-   * end-to-end encrypted attachment: the storage only ever sees an opaque .enc blob. Phones encrypt at
-   * most 32 MB (MAX_ENCRYPTED_MEDIA_BYTES in the app); AES-GCM adds a 16-byte tag — 1 KB of slack.
-   */
+  /** end-to-end encrypted attachment: the storage only ever sees an opaque .enc blob. Phones encrypt at most 32 MB
+   *  (MAX_ENCRYPTED_MEDIA_BYTES in the app); AES-GCM adds a 16-byte tag — 1 KB of slack. */
   [ENC_MIME]: { ext: 'enc', max: 32 * MB + 1024, kind: 'document' },
 };
 const AVATAR_MAX = 5 * MB;
@@ -59,13 +57,7 @@ export interface UploadTicket {
 export const LOCAL_KEY = /^(message|status|avatar)\/[0-9a-f-]{36}\/\d{4}\/\d{2}\/[0-9a-f-]{36}\.[a-z0-9]{2,5}$/;
 const localSig = (secret: string, key: string, mime: string, size: number, exp: number) => hmacHex(secret, `${key}|${mime}|${size}|${exp}`);
 
-/**
- * A one-time upload ticket for a file the phone is about to send.
- *  - cloudinary: signed direct upload (25 credits/month free), public id fixed by the server.
- *  - local (development, no keys needed): a signed PUT to this server, stored under MEDIA_DIR and served
- *    from /media. `origin` is the address the phone used to reach the API, so the URL works in Expo Go.
- * With cloudinary the bytes go phone → storage directly and never pass through the Node server.
- */
+/** A one-time upload ticket for a file the phone is about to send. */
 export async function createUploadUrl(ctx: AppContext, me: string, input: { purpose: 'message' | 'status' | 'avatar'; mimeType: string; size: number }, origin = `http://localhost:${ctx.config.port}`): Promise<UploadTicket> {
   const rule = MEDIA_RULES[input.mimeType];
   if (!rule) throw badRequest('unsupported_type', 'This file type isn’t supported');
@@ -167,19 +159,15 @@ export function cloudinaryDestroyRequest(c: { cloudName: string; apiKey: string;
   };
 }
 
-/**
- * Delete one uploaded message file from storage (Cloudinary or the dev server's disk).
- * "Already gone" counts as success. Only message files — statuses and avatars have their own lifecycle.
- */
+/** Delete one uploaded message file from storage (Cloudinary or the dev server's disk). "Already gone" counts as
+ *  success. Only message files — statuses and avatars have their own lifecycle. */
 export async function deleteStoredObject(ctx: AppContext, key: string, mimeType: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   if (!key.startsWith('message/') || key.includes('..')) return false;
   return destroyObject(ctx, key, mimeType, fetchImpl);
 }
 
-/**
- * Account deletion: remove any file this user uploaded (chat blob, status, avatar). Only keys under the
- * user's own folder (`<purpose>/<ownerId>/…`) are accepted, so one account can never delete another's.
- */
+/** Account deletion: remove any file this user uploaded (chat blob, status, avatar). Only keys under the user's own
+ *  folder (`<purpose>/<ownerId>/…`) are accepted, so one account can never delete another's. */
 export async function deleteOwnedObject(ctx: AppContext, ownerId: string, key: string, mimeType: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   if (!LOCAL_KEY.test(key) || key.split('/')[1] !== ownerId) return false;
   return destroyObject(ctx, key, mimeType, fetchImpl);

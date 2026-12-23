@@ -10,10 +10,8 @@ import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
 
-/**
- * Settings › Privacy › Calls. Silence unknown callers: a call from someone who isn't in your phone's
- * contacts doesn't ring — it shows in Calls as a silenced call and as a quiet notification.
- */
+/** Settings › Privacy › Calls. Silence unknown callers: a call from someone who isn't in your phone's contacts
+ *  doesn't ring — it shows in Calls as a silenced call and as a quiet notification. */
 export default function PrivacyCalls() {
   const { state, setSetting } = useApp();
   const contacts = useSyncExternalStore(contactsStore.subscribe, contactsStore.get);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, PanResponder, Pressable, TextInput, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,12 +24,17 @@ import { photoMime, PICK_CHAT, setOutgoing, takePendingVideo, type OutgoingMedia
 import { log } from '@/lib/storage/expo';
 import { formatBytes } from '@/lib/storage/paths';
 import { dataSettings } from '@/lib/dataSettings';
+import { nextUploadQuality, type UploadQuality } from '@/lib/dataSettingsCore';
 import { LIMITS } from '@/lib/validation';
+import { nowMs } from '@/lib/time';
+import { LightStatusBar } from '@/components/Screen';
+import { MAX_STATUS_PHOTOS } from '@/lib/statusEditor';
 import { fileBytes, frameAt, getTrimmer, getVideoKit, inlineThumb, prepareVideo } from '@/lib/videoKit';
-import { capTrim, clipTime, estimateBytes, GIF_MAX_SEC, MAX_VIDEO_BYTES, moveHandle, sentBytes, timelineTimes, type Trim } from '@/lib/videoMath';
+import { capTrim, clipTime, estimateBytes, GIF_MAX_SEC, isTrimmed, MAX_VIDEO_BYTES, moveHandle, sentBytes, timelineTimes, type Trim } from '@/lib/videoMath';
 import { MAX_BATCH_PHOTOS, useApp } from '@/store/AppStore';
 import type { StatusMusicPick } from '@/store/live';
 import { colors, fonts } from '@/theme';
+import { withSystemUi } from '@/lib/appLock';
 
 const FRAMES = 9;
 const STRIP_H = 56;
@@ -54,15 +59,8 @@ function setup(p: VideoPlayer) {
 
 interface Extra { key: string; uri: string; video: boolean; width?: number; height?: number; durationSec?: number; mimeType?: string | null }
 
-/**
- * Send preview for a video: looping preview, trim timeline, mute, Video / GIF, HD, caption, view once.
- * The clip is cut and compressed on the phone, then sent through the same encrypted upload as photos.
- *
- * From the Chats tab camera (chatId = PICK_CHAT) → "Send to…" picks the chats afterwards.
- * target=status (a video status): ✕ (asks before discarding) · ♪ Music · ✂ Trim · Stickers · Aa · Draw;
- * stickers, text and drawing travel as a see-through layer drawn over the video; then caption, @,
- * Status (Contacts) / Close friends and send.
- */
+/** Send preview for a video: looping preview, trim timeline, mute, Video / GIF, HD, caption, view once. The clip is
+ *  cut and compressed on the phone, then sent through the same encrypted upload as photos. */
 export default function VideoPreview() {
   const { chatId, target } = useLocalSearchParams<{ chatId: string; target?: string }>();
   const [picked] = useState(() => (chatId ? takePendingVideo(chatId) : null));
@@ -75,6 +73,7 @@ export default function VideoPreview() {
 function Message({ text }: { text: string }) {
   return (
     <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32 }}>
+      <LightStatusBar />
       <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{text}</AppText>
       <Pressable onPress={nav.back} accessibilityRole="button"><AppText color={colors.accentText} style={{ fontFamily: fonts.semibold }}>Back</AppText></Pressable>
     </View>
@@ -109,8 +108,11 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
   const [pos, setPos] = useState(0);
   const [mute, setMute] = useState(false);
   const [gif, setGif] = useState(false);
-  // starts from Settings › Storage and data › Media upload quality (like the photo preview)
-  const [hd, setHd] = useState(() => !isStatus && dataSettings.get().uploadQuality === 'hd');
+  // starts from Settings › Storage and data › Media upload quality (like the photo preview); the button cycles
+  // Standard → HD → Original. Original sends the video as recorded; the photos added with + use the same choice.
+  const [quality, setQuality] = useState<UploadQuality>(() => (isStatus ? 'standard' : dataSettings.get().uploadQuality));
+  const hd = quality !== 'standard';
+  const photoQuality = quality;
   const [viewOnce, setViewOnce] = useState(false);
   const [caption, setCaption] = useState('');
   const [frames, setFrames] = useState<(string | null)[]>([]);
@@ -159,7 +161,7 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
   }, [picked.uri, total]);
 
   const len = Math.max(0, trim.end - trim.start);
-  const bytes = sentBytes(estimateBytes(rawBytes, total, trim), len, hd);
+  const bytes = sentBytes(estimateBytes(rawBytes, total, trim), len, quality);
 
   // drag the trim handles (seconds per pixel = total / usable width)
   const usable = Math.max(1, stripW - HANDLE_W * 2);
@@ -203,8 +205,31 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
   const areaH = winH - insets.top - insets.bottom;
   const box = fitContain(size.width ?? 9, size.height ?? 16, winW, areaH);
   const color = colorAt(colorT);
-  const patchEdit = useCallback((f: (e: PhotoEdit) => PhotoEdit) => setEdit(f), []);
-  const onOverlayChange = useCallback((id: string, p: Partial<Overlay>) => patchEdit((e) => ({ ...e, overlays: e.overlays.map((o) => (o.id === id ? { ...o, ...p } : o)) })), [patchEdit]);
+  /** undo history: the edit before each change (stickers, text and drawing alike) */
+  const [history, setHistory] = useState<PhotoEdit[]>([]);
+  /** a continuous gesture (dragging / pinching one sticker) is one undo step, not one per frame */
+  const lastPush = useRef<{ tag: string; at: number } | null>(null);
+  const editNow = useLatest(edit);
+  const patchEdit = useCallback((f: (e: PhotoEdit) => PhotoEdit, tag?: string) => {
+    const at = nowMs();
+    const merge = !!tag && lastPush.current?.tag === tag && at - lastPush.current.at < 1000;
+    lastPush.current = tag ? { tag, at } : null;
+    if (!merge) {
+      const prev = editNow();
+      setHistory((h) => [...h.slice(-30), prev]);
+    }
+    setEdit(f);
+  }, [editNow]);
+  const undo = () => {
+    const prev = history.at(-1);
+    if (!prev) return;
+    lastPush.current = null;
+    // the music chip follows the music pick, not the undo history
+    const isMusic = (o: Overlay) => o.type === 'card' && o.card === 'music';
+    setEdit((e) => ({ ...prev, overlays: [...prev.overlays.filter((o) => !isMusic(o)), ...e.overlays.filter(isMusic)] }));
+    setHistory((h) => h.slice(0, -1));
+  };
+  const onOverlayChange = useCallback((id: string, p: Partial<Overlay>) => patchEdit((e) => ({ ...e, overlays: e.overlays.map((o) => (o.id === id ? { ...o, ...p } : o)) }), `o:${id}`), [patchEdit]);
   const onOverlayDelete = useCallback((id: string) => patchEdit((e) => ({ ...e, overlays: e.overlays.filter((o) => o.id !== id) })), [patchEdit]);
   const onOverlayTap = useCallback((id: string) => {
     const o = edit.overlays.find((x) => x.id === id);
@@ -233,7 +258,7 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
   const setMusic = (m: StatusMusicPick | undefined) => {
     const label = m ? [m.title, m.artist].filter(Boolean).join(' · ') : '';
     setMusicState(m);
-    patchEdit((e) => {
+    setEdit((e) => {
       const others = e.overlays.filter((o) => !(o.type === 'card' && o.card === 'music'));
       const old = e.overlays.find((o) => o.type === 'card' && o.card === 'music');
       const chip: Overlay[] = m ? [{ ...(old ?? { id: editId('o'), x: 0.5, y: 0.2, scale: 1, rotate: 0, color: '#fff', style: 0 }), type: 'card', card: 'music', text: label }] : [];
@@ -262,10 +287,20 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
     if (busy) return;
     setBusy('Saving…');
     try {
-      const perm = await requestPermissionsAsync(true, ['video']);
+      const perm = await requestPermissionsAsync(true);
       if (!perm.granted) return toast('Allow access to save to your Gallery');
-      await Asset.create(picked.uri);
-      toast('Saved');
+      // save what's on screen: the trimmed part, without sound when muted (full quality, no re-encode)
+      const edited = isTrimmed(trim, total) || mute;
+      let uri = picked.uri;
+      if (edited) {
+        const out = await prepareVideo(picked.uri, { trim, total, mute, hd: true, quality: 'original', width: size.width, height: size.height }).catch((e: unknown) => {
+          log.warn('video_save_export_failed', { err: e });
+          return null;
+        });
+        if (out) uri = out;
+      }
+      await Asset.create(uri);
+      toast(edited && uri === picked.uri ? 'Saved without your edits' : 'Saved');
     } catch (e) {
       log.warn('video_save_failed', { err: e });
       toast('Couldn’t save to Gallery');
@@ -275,10 +310,14 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
   };
 
   const addMore = async () => {
-    const room = (isStatus ? 10 : MAX_BATCH_PHOTOS) - 1 - extras.length;
-    if (room <= 0) return toast(`You can send up to ${MAX_BATCH_PHOTOS} at once`);
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: room, quality: 1, exif: false }).catch(() => null);
+    const cap = isStatus ? MAX_STATUS_PHOTOS : MAX_BATCH_PHOTOS;
+    const room = cap - 1 - extras.length;
+    if (room <= 0) return toast(`You can ${isStatus ? 'add' : 'send'} up to ${cap} at once`);
+    const r = await withSystemUi(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: room, quality: 1, exif: false })).catch(() => null);
     if (!r || r.canceled) return;
+    if (isStatus && r.assets.slice(0, room).some((a) => a.type === 'video' && (a.duration ?? 0) / 1000 > MAX_STATUS_VIDEO_SEC + 0.5)) {
+      toast(`Videos longer than ${MAX_STATUS_VIDEO_SEC} seconds are cut to the first ${MAX_STATUS_VIDEO_SEC}`);
+    }
     setExtras((list) => [...list, ...r.assets.slice(0, room).map((a, i) => ({
       key: `${a.uri}-${list.length + i}`, uri: a.uri, video: a.type === 'video', width: a.width, height: a.height,
       durationSec: a.duration ? a.duration / 1000 : undefined, mimeType: a.mimeType,
@@ -289,12 +328,12 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
   const send = async () => {
     if (busy) return;
     if (total > 0 && len < 0.5) return toast('The video is too short');
-    setBusy(hd ? 'Preparing HD video…' : 'Preparing video…');
+    setBusy(quality === 'original' ? 'Preparing original video…' : hd ? 'Preparing HD video…' : 'Preparing video…');
     try {
-      const out = await prepareVideo(picked.uri, { trim, total, mute: mute || gif, hd, width: size.width, height: size.height });
+      const out = await prepareVideo(picked.uri, { trim, total, mute: mute || gif, hd, quality, width: size.width, height: size.height });
       if (!out) return toast('Sending videos needs the latest version of PingUp');
       const outBytes = fileBytes(out);
-      if (outBytes > MAX_VIDEO_BYTES) return toast(`Videos up to ${formatBytes(MAX_VIDEO_BYTES)} can be sent — trim it shorter${hd ? ' or turn off HD' : ''}`);
+      if (outBytes > MAX_VIDEO_BYTES) return toast(`Videos up to ${formatBytes(MAX_VIDEO_BYTES)} can be sent — trim it shorter${quality === 'original' ? ' or switch to HD' : hd ? ' or switch to Standard' : ''}`);
       const thumb = await inlineThumb(out);
       if (isPick) {
         // Chats tab camera: finish everything here, then "Send to…" picks the chats
@@ -304,12 +343,12 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
         }];
         for (const x of extras) {
           if (!x.video) {
-            list.push({ kind: 'image', uri: x.uri, width: x.width, height: x.height, mimeType: photoMime(x.mimeType ?? undefined), hd });
+            list.push({ kind: 'image', uri: x.uri, width: x.width, height: x.height, mimeType: photoMime(x.mimeType ?? undefined), hd, quality: photoQuality });
             continue;
           }
           setBusy('Preparing videos…');
           const dur = x.durationSec ?? 0;
-          const vOut = await prepareVideo(x.uri, { trim: { start: 0, end: dur }, total: dur, mute: false, hd, width: x.width, height: x.height });
+          const vOut = await prepareVideo(x.uri, { trim: { start: 0, end: dur }, total: dur, mute: false, hd, quality, width: x.width, height: x.height });
           if (!vOut || fileBytes(vOut) > MAX_VIDEO_BYTES) {
             toast(`A video was over ${formatBytes(MAX_VIDEO_BYTES)} and was left out`);
             continue;
@@ -326,11 +365,11 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
       });
       if (!ok) return;
       const photos = extras.filter((x) => !x.video);
-      if (photos.length) sendMediaBatch(chatId, photos.map((p) => ({ kind: 'image' as const, uri: p.uri, width: p.width, height: p.height, mimeType: photoMime(p.mimeType ?? undefined), hd })));
+      if (photos.length) sendMediaBatch(chatId, photos.map((p) => ({ kind: 'image' as const, uri: p.uri, width: p.width, height: p.height, mimeType: photoMime(p.mimeType ?? undefined), hd, quality: photoQuality })));
       for (const v of extras.filter((x) => x.video)) {
         setBusy('Preparing videos…');
         const dur = v.durationSec ?? 0;
-        const vOut = await prepareVideo(v.uri, { trim: { start: 0, end: dur }, total: dur, mute: false, hd, width: v.width, height: v.height });
+        const vOut = await prepareVideo(v.uri, { trim: { start: 0, end: dur }, total: dur, mute: false, hd, quality, width: v.width, height: v.height });
         if (!vOut || fileBytes(vOut) > MAX_VIDEO_BYTES) {
           toast(`A video was over ${formatBytes(MAX_VIDEO_BYTES)} and wasn’t sent`);
           continue;
@@ -396,13 +435,13 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
     }
   };
 
-  const notForVideo = () => toast('Stickers, text and drawing go on photos and video statuses — not on videos sent in chats yet');
   const left = total > 0 ? (trim.start / total) * usable : 0;
   const right = total > 0 ? (trim.end / total) * usable : usable;
   const head = total > 0 ? (Math.min(Math.max(pos, trim.start), trim.end) / total) * usable : 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
+      <LightStatusBar />
       {/* status: the hidden full-size sticker layer being saved as a PNG */}
       {layer ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0 }}>
@@ -443,9 +482,9 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
               <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color={colors.white}>Done</AppText>
             </Pressable>
             <View style={{ flex: 1 }} />
-            {edit.strokes.length ? (
+            {history.length ? (
               <View style={{ marginRight: 10 }}>
-                <EditorButton label="Undo" onPress={() => patchEdit((e) => ({ ...e, strokes: e.strokes.slice(0, -1) }))}><Undo2 size={21} color={colors.white} /></EditorButton>
+                <EditorButton label="Undo" onPress={undo}><Undo2 size={21} color={colors.white} /></EditorButton>
               </View>
             ) : null}
             <EditorButton label="Drawing" onPress={() => setTool('main')} active><Pencil size={20} color={colors.white} /></EditorButton>
@@ -470,6 +509,7 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
           <EditorButton label="Close" onPress={nav.back}><X size={22} color={colors.white} /></EditorButton>
           <View style={{ flex: 1 }} />
           <EditorButton label={music ? `Music: ${music.title}. Change` : 'Add music'} onPress={() => setMusicOpen(true)} active={!!music}><Music size={20} color={colors.white} /></EditorButton>
+          {history.length ? <EditorButton label="Undo" onPress={undo}><Undo2 size={20} color={colors.white} /></EditorButton> : null}
           <EditorButton label={tool === 'trim' ? 'Done trimming' : 'Trim video'} onPress={() => setTool((t) => (t === 'trim' ? 'main' : 'trim'))} active={tool === 'trim'}><Scissors size={20} color={colors.white} /></EditorButton>
           <EditorButton label="Add sticker" onPress={() => setStickers(true)}><Sticker size={20} color={colors.white} /></EditorButton>
           <EditorButton label="Add text" onPress={() => setText({})}><AppText style={{ fontFamily: fonts.semibold, fontSize: 19 }} color={colors.white}>Aa</AppText></EditorButton>
@@ -480,14 +520,20 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
         <EditorButton label="Close" onPress={nav.back}><X size={22} color={colors.white} /></EditorButton>
         <View style={{ flex: 1 }} />
         <EditorButton label="Save to Gallery" onPress={() => void save()}><Download size={20} color={colors.white} /></EditorButton>
-        <EditorButton label={hd ? 'HD quality on' : 'HD quality off'} onPress={() => { setHd((v) => !v); toast(hd ? 'Standard quality' : 'HD quality'); }} active={hd}>
+        <EditorButton
+          label={quality === 'original' ? 'Original quality. Change' : hd ? 'HD quality. Change' : 'Standard quality. Change'}
+          onPress={() => {
+            const next = nextUploadQuality(quality);
+            setQuality(next);
+            toast(next === 'original' ? 'Original quality — sent as recorded, location removed' : next === 'hd' ? 'HD quality' : 'Standard quality');
+          }}
+          active={hd}
+        >
           <View style={{ borderWidth: 1.6, borderColor: colors.white, borderRadius: 4, paddingHorizontal: 3, opacity: hd ? 1 : 0.65 }}>
-            <AppText style={{ fontFamily: fonts.headingBold, fontSize: 10.5, lineHeight: 14 }} color={colors.white}>HD</AppText>
+            <AppText style={{ fontFamily: fonts.headingBold, fontSize: 10.5, lineHeight: 14 }} color={colors.white}>{quality === 'original' ? 'ORIG' : 'HD'}</AppText>
           </View>
         </EditorButton>
-        <EditorButton label="Add sticker" onPress={notForVideo}><Sticker size={20} color={colors.white} /></EditorButton>
-        <EditorButton label="Add text" onPress={notForVideo}><AppText style={{ fontFamily: fonts.semibold, fontSize: 19 }} color={colors.white}>Aa</AppText></EditorButton>
-        <EditorButton label="Draw" onPress={notForVideo}><Pencil size={20} color={colors.white} /></EditorButton>
+        {/* (stickers, text and drawing can't be burned into a chat video on the phone yet → no buttons that only say so) */}
       </View>
       )}
 
@@ -598,7 +644,8 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
             </Pressable>
             <TextInput
               value={caption}
-              onChangeText={(t) => setCaption(t.slice(0, LIMITS.message.max))}
+              onChangeText={(t) => setCaption(t.slice(0, isStatus ? LIMITS.caption.max : LIMITS.message.max))}
+              maxLength={isStatus ? LIMITS.caption.max : LIMITS.message.max}
               placeholder="Add a caption…"
               placeholderTextColor="rgba(255,255,255,0.7)"
               multiline

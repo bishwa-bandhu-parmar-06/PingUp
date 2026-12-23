@@ -1,19 +1,4 @@
-/**
- * Encrypted chat backup file — zero-knowledge: the key comes from a passphrase only the user knows,
- * so neither PingUp nor whoever holds the file (Google's Android backup, a USB stick) can read it.
- *
- *   "PUBACKUP" (8 bytes) · u32 header length · header (JSON, plaintext) · AES-256-GCM ciphertext
- *
- *  - header: format version, owner tag, creation time, KDF parameters + salt, GCM iv. It is the GCM
- *    associated data, so changing any of it (e.g. the owner tag) makes decryption fail.
- *  - owner tag: a salted SHA-256 of the user id. Ownership can be checked BEFORE decrypting (a
- *    different account's backup is never opened), without writing the user id on the file in clear.
- *  - payload: chat history only (messages + unread counts + which chats are locked). E2EE identity keys, ratchet sessions and
- *    sender keys are deliberately NOT included: restoring a stale ratchet state could reuse message
- *    keys. After a reinstall the phone gets fresh keys and contacts see "security code changed".
- *
- * Pure (no React Native imports) — unit-tested in Node.
- */
+/** Encrypted chat backup file: the key comes from a passphrase only the user knows, so nobody else can read it. */
 import { scryptAsync } from '@noble/hashes/scrypt.js';
 import type { ChatId, Message } from '@/data/types';
 import { concat, fromB64, fromUtf8, randomBytes, toB64, toHex, u32, utf8, type Bytes } from '@/lib/e2ee/bytes';
@@ -96,11 +81,8 @@ export function readHeader(file: Bytes): { header: BackupHeader; headerBytes: By
   return { header, headerBytes, ciphertext: file.subarray(12 + len) };
 }
 
-/**
- * Decrypts a backup for `userId`. Refuses a backup of another account before touching the ciphertext
- * ('foreign_backup'), and checks the owner again inside the encrypted payload.
- * A wrong passphrase → 'wrong_passphrase'.
- */
+/** Decrypts a backup for `userId`. Refuses a backup of another account before touching the ciphertext
+ *  ('foreign_backup'), and checks the owner again inside the encrypted payload. */
 export function decodeBackup(file: Bytes, key: Bytes, userId: string): BackupPayload {
   const { header, headerBytes, ciphertext } = readHeader(file);
   if (header.owner !== ownerTag(userId)) throw new Error('foreign_backup');

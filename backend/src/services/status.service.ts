@@ -12,10 +12,8 @@ import { blockedBetween, contactIdsOf, ownersWithContact, publicProfiles } from 
 export const STATUS_TTL_MS = 24 * 3_600_000;
 const live = () => gt(statuses.expiresAt, new Date());
 
-/**
- * `viewer` decides what the mention list says: the owner sees who they mentioned; anyone else only
- * learns whether they were mentioned themselves (never who else was).
- */
+/** `viewer` decides what the mention list says: the owner sees who they mentioned; anyone else only learns whether
+ *  they were mentioned themselves (never who else was). */
 const toDto = (s: Status, viewer: string) => ({
   id: s.id,
   userId: s.userId,
@@ -53,12 +51,8 @@ async function isCloseFriend(ctx: AppContext, owner: string, viewer: string) {
   return !!r;
 }
 
-/**
- * May `viewer` see this one status? Statuses posted since migration 0019 carry `viewers`, the audience
- * worked out when it was posted: privacy changes afterwards don't affect it (as the app promises), only
- * a block does. Older rows: the owner's current setting; close-friends statuses: only my close friends
- * who are my contacts.
- */
+/** May `viewer` see this one status? Statuses posted since migration 0019 carry `viewers`, the audience worked out
+ *  when it was posted: privacy changes afterwards don't affect it (as the app promises), only a block does. */
 async function canSee(ctx: AppContext, viewer: string, s: Pick<Status, 'userId' | 'audience'> & { viewers?: string[] | null }): Promise<boolean> {
   if (viewer === s.userId) return true;
   if (s.viewers) return s.viewers.includes(viewer) && !(await blockedBetween(ctx.db, viewer, [s.userId])).has(s.userId);
@@ -123,10 +117,8 @@ export function statusFiles(s: Pick<Status, 'media' | 'music' | 'overlay'>): { k
   return out;
 }
 
-/**
- * Delete the stored files of statuses that are gone (deleted or expired). A file another status still
- * uses (a reshare pointing at the same upload) is kept. Only keys in the owner's own folder are touched.
- */
+/** Delete the stored files of statuses that are gone (deleted or expired). A file another status still uses (a
+ *  reshare pointing at the same upload) is kept. Only keys in the owner's own folder are touched. */
 export async function releaseStatusFiles(ctx: AppContext, gone: Status[]): Promise<number> {
   let deleted = 0;
   for (const st of gone) {
@@ -144,10 +136,8 @@ export async function releaseStatusFiles(ctx: AppContext, gone: Status[]): Promi
   return deleted;
 }
 
-/**
- * The Updates tab: my statuses (with view/like counts) + everyone whose statuses I may see, split into
- * recent / viewed / muted, newest first.
- */
+/** The Updates tab: my statuses (with view/like counts) + everyone whose statuses I may see, split into recent /
+ *  viewed / muted, newest first. */
 export async function feed(ctx: AppContext, me: string) {
   // the people who have me as a contact: it's the owner's choice who sees a status
   const contacts = [...(await ownersWithContact(ctx.db, me))];
@@ -200,11 +190,7 @@ export async function viewStatus(ctx: AppContext, me: string, statusId: string) 
   if (inserted.length) ctx.realtime.toUser(s.userId, 'status:viewed', { statusId, viewerId: me });
 }
 
-/**
- * Like (❤️) or react with any emoji; `null` removes it. Saved on the view row (so "Who viewed my status"
- * shows it), pushed to the owner in real time, and — like WhatsApp — delivered to their chat as a
- * reply quoting the status.
- */
+/** Like (❤️) or react with any emoji; `null` removes it. */
 export async function reactToStatus(ctx: AppContext, me: string, statusId: string, emoji: string | null) {
   const [s] = await ctx.db.select().from(statuses).where(and(eq(statuses.id, statusId), live())).limit(1);
   if (!s || !(await canSee(ctx, me, s))) throw notFound('Status');

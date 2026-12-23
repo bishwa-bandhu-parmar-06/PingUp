@@ -1,7 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, View } from 'react-native';
-import * as Sharing from 'expo-sharing';
-import { Directory, File, Paths } from 'expo-file-system';
 import { Archive, Eraser, FileOutput, Trash2 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
@@ -9,41 +7,23 @@ import { Card, Row } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { BottomSheet, ConfirmDialog } from '@/components/Sheets';
-import type { Chat, Message } from '@/data/types';
-import { getPerson } from '@/data/people';
+import type { Chat } from '@/data/types';
 import { useChatLock } from '@/lib/chatLock';
-import { exportFileName, formatChatExport, type ExportLine } from '@/lib/chatSettings';
-import { log } from '@/lib/storage/expo';
-import { nowMs } from '@/lib/time';
+import { useChatExport } from '@/lib/useChatExport';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
 
 type Confirm = null | 'archive' | 'clear' | 'delete';
 
-const toLine = (m: Message, myName: string, isGroup: boolean, title: string): ExportLine => ({
-  createdAt: m.createdAt,
-  sender: m.senderId === 'me' ? myName : isGroup ? getPerson(m.senderId)?.name ?? 'Unknown' : title,
-  kind: m.kind,
-  text: m.text,
-  caption: m.caption,
-  fileName: m.media?.fileName,
-  deleted: m.deleted,
-  poll: m.poll?.question,
-  system: m.kind === 'system' || !!m.notice,
-});
-
-/**
- * Settings › Chat settings › Chat history: export one chat as a text file, or archive / clear /
- * delete every chat. Each "all chats" action asks first. Locked chats are left out (they stay hidden
- * behind Chat lock and are only managed from inside).
- */
+/** Settings › Chat settings › Chat history: export one chat as a text file, or archive / clear / delete every chat.
+ *  Each "all chats" action asks first. */
 export default function ChatHistory() {
-  const { state, archiveChats, clearChats, deleteChats, chatHistory, toast } = useApp();
+  const { state, archiveChats, clearChats, deleteChats, toast } = useApp();
+  const { exportChat: doExport, exporting } = useChatExport();
   const lock = useChatLock();
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [keepStarred, setKeepStarred] = useState(true);
   const [picking, setPicking] = useState(false);
-  const [exporting, setExporting] = useState<string | null>(null);
 
   // the chats these actions touch: everything you can see in Chats + Archived (not locked or left-behind drafts)
   const chats = useMemo(() => state.chats.filter((c) => !lock.locked.has(c.id)), [state.chats, lock.locked]);
@@ -59,28 +39,8 @@ export default function ChatHistory() {
   };
 
   const exportChat = async (chat: Chat) => {
-    if (exporting) return;
-    setExporting(chat.id);
-    try {
-      const messages = await chatHistory(chat.id);
-      if (!messages.length) return toast('This chat has no messages to export');
-      const myName = state.profile.name || 'You';
-      const text = formatChatExport(chat.title, messages.map((m) => toLine(m, myName, chat.type === 'group', chat.title)), nowMs());
-      const dir = new Directory(Paths.cache, 'chat-exports');
-      if (!dir.exists) dir.create({ intermediates: true });
-      const file = new File(dir, exportFileName(chat.title));
-      if (file.exists) file.delete();
-      file.create();
-      file.write(text);
-      setPicking(false);
-      if (!(await Sharing.isAvailableAsync())) return toast('Sharing isn’t available on this phone');
-      await Sharing.shareAsync(file.uri, { mimeType: 'text/plain', dialogTitle: `Export chat with ${chat.title}` });
-    } catch (e) {
-      log.warn('chat_export_failed', { err: e });
-      toast('Couldn’t export this chat');
-    } finally {
-      setExporting(null);
-    }
+    // the picker closes once the file is in the share sheet (stays open on "no messages" etc.)
+    if (await doExport(chat)) setPicking(false);
   };
 
   const none = () => toast('You have no chats');

@@ -1,14 +1,4 @@
-/**
- * Disappearing messages — one place for the timer rules (pure, unit-tested).
- *
- * - Each chat has a timer (`Chat.disappearingSeconds`, 0 = off) that both sides keep in step.
- * - A message I send while it's on gets `expiresAt = createdAt + timer`. The duration travels inside
- *   the end-to-end encrypted payload (`ttl`), so the receiver computes the same expiry from the send time.
- * - Messages sent before the timer was turned on have no `expiresAt` and never expire.
- * - Once expired, a message is hidden at once and deleted from this phone (row and media file) —
- *   starred messages included: there's no "keep", and the timer means the message is gone.
- * - System notices (who changed the timer) never expire.
- */
+/** Disappearing messages — one place for the timer rules (pure, unit-tested). */
 import type { Message } from '@/data/types';
 
 export const TIMER_SECONDS = [86_400, 604_800, 7_776_000] as const;
@@ -42,6 +32,16 @@ export function ttlOf(m: Pick<Message, 'createdAt' | 'expiresAt'>): TimerSeconds
 }
 
 export const isExpired = (m: Pick<Message, 'expiresAt'>, now: number) => !!m.expiresAt && m.expiresAt <= now;
+/** The newest message a chat list shows (no system lines, nothing expired). Looks from the end, so a long chat costs
+ *  no more than a short one. */
+export function lastShown<T extends Pick<Message, 'expiresAt' | 'kind'>>(list: readonly T[] | undefined, now: number): T | undefined {
+  for (let i = (list?.length ?? 0) - 1; i >= 0; i--) {
+    const m = list![i];
+    if (m.kind !== 'system' && !isExpired(m, now)) return m;
+  }
+  return undefined;
+}
+
 /** what may be shown: expired messages never flash on screen, even before the cleanup runs */
 export const visibleMessages = <T extends Pick<Message, 'expiresAt'>>(list: T[], now: number) => (list.some((m) => isExpired(m, now)) ? list.filter((m) => !isExpired(m, now)) : list);
 
@@ -57,5 +57,3 @@ export const timerNoticeText = (seconds: number) =>
   seconds ? `turned on disappearing messages. New messages will disappear from this chat after ${timerLabel(seconds)}.` : 'turned off disappearing messages.';
 /** a system message about the timer (also the older "(24 hours)" wording) */
 export const isTimerNotice = (text?: string) => /^turned (on|off) disappearing messages/.test(text ?? '');
-/** The centred notice line: "You turned on disappearing messages. New messages will…" */
-export const timerNotice = (actor: string, seconds: number) => `${actor} ${timerNoticeText(seconds)}`;

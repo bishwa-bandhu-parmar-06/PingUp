@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  addUsage, allowsAutoDownload, autoDownloadAllowed, autoDownloadLabel, DEFAULT_DATA_SETTINGS, emptyUsage, mediaKindOf, mergeUsage,
+  addUsage, allowsAutoDownload, autoDownloadAllowed, autoDownloadLabel, classifyNetwork, DEFAULT_DATA_SETTINGS, emptyUsage, mediaKindOf, mergeUsage,
   parseDataSettings, parseUsage, setAutoDownloadGate, socketCategory, spaceByChat, usageTotal,
 } from '../src/lib/dataSettingsCore';
 import { audioBitrate, transportBytes, videoProfile } from '../src/lib/rtc/quality';
@@ -39,6 +39,20 @@ test('auto-download follows the network and media type', () => {
   assert.equal(autoDownloadLabel([]), 'No media');
   assert.equal(autoDownloadLabel(['photo', 'audio', 'video', 'document']), 'All media');
   assert.equal(autoDownloadLabel(['document', 'photo']), 'Photos, Documents');
+});
+
+test('network kind: Wi-Fi wins; mobile data on a roaming network uses the roaming rule', () => {
+  assert.equal(classifyNetwork('WIFI', false), 'wifi');
+  assert.equal(classifyNetwork('ETHERNET', true), 'wifi');
+  assert.equal(classifyNetwork('CELLULAR', false), 'mobile');
+  assert.equal(classifyNetwork('CELLULAR', true), 'roaming');
+  // no expo-network in the build: the phone's own roaming flag still counts
+  assert.equal(classifyNetwork(undefined, true), 'roaming');
+  assert.equal(classifyNetwork(undefined, false), 'mobile');
+  const s = parseDataSettings(JSON.stringify({ autoDownload: { mobile: ['photo', 'video'], wifi: ['photo', 'video'], roaming: ['photo'] } }));
+  assert.equal(allowsAutoDownload(s, classifyNetwork('CELLULAR', true), 'video/mp4'), false);
+  assert.equal(allowsAutoDownload(s, classifyNetwork('CELLULAR', true), 'image/jpeg'), true);
+  assert.equal(allowsAutoDownload(s, classifyNetwork('CELLULAR', false), 'video/mp4'), true);
 });
 
 test('the message stores ask the gate (default allows everything)', () => {

@@ -1,7 +1,5 @@
-/**
- * App theme palettes: a dark and a light base, recoloured by the chosen accent. Pure (no React Native),
- * so it is unit-tested. `colors` (theme/colors.ts) is filled from `resolvePalette()`.
- */
+/** App theme palettes: a dark and a light base, recoloured by the chosen accent. Pure (no React Native), so it is
+ *  unit-tested. `colors` (theme/colors.ts) is filled from `resolvePalette()`. */
 
 export type ThemeMode = 'dark' | 'light';
 export type ThemePref = 'dark' | 'light' | 'system';
@@ -14,6 +12,22 @@ export interface Palette {
   online: string; success: string; selection: string; danger: string; endCall: string;
   tickPending: string; tickSent: string; tickDelivered: string;
   white: string; black: string; scrim: string;
+  /** pressed-row / pressed-button highlight (a faint wash of the text colour: white in Dark, black in Light) */
+  pressed: string;
+  /** a stronger pressed wash for filled tiles and chips */
+  pressedStrong: string;
+  /** Android ripple colour (`android_ripple.color`) */
+  ripple: string;
+  /** the faint square behind a settings-row icon */
+  iconTile: string;
+  /** an unchecked checkbox / radio ring: ≥3:1 on surface and raised */
+  control: string;
+  /** unread badge of a muted chat (grey pill + its text) */
+  badgeMuted: string; badgeMutedText: string;
+  /** "inverted" unread badge (e.g. on the active Chats tab pill) */
+  badgeInverted: string; badgeInvertedText: string;
+  /** read ticks (Settings › Chats › Read receipts colour), each readable on this theme's sent bubble */
+  tickReadCyan: string; tickReadRose: string;
 }
 
 /* ---------------- colour maths ---------------- */
@@ -83,6 +97,9 @@ const DARK_BASE = {
   text: '#F2F2F5', textSecondary: '#9A9AA5', textTertiary: '#84848F',
   tickPending: '#9A9AA5', tickSent: '#A3A3AD', tickDelivered: '#E2E2E8',
   danger: '#F5536E', scrim: 'rgba(0,0,0,0.65)',
+  pressed: 'rgba(255,255,255,0.06)', pressedStrong: 'rgba(255,255,255,0.12)', ripple: 'rgba(255,255,255,0.12)',
+  iconTile: 'rgba(255,255,255,0.06)', control: '#6E6E7A',
+  badgeMuted: '#3A3A44', badgeMutedText: '#D4D4DA',
 };
 const LIGHT_BASE = {
   bg: '#F7F5F6', surface: '#FFFFFF', raised: '#FFFFFF', border: '#E6E1E3', borderStrong: '#CFC8CB',
@@ -90,6 +107,10 @@ const LIGHT_BASE = {
   text: '#16161A', textSecondary: '#5E5E69', textTertiary: '#6B6B76',
   tickPending: '#7A7A85', tickSent: '#6B6B76', tickDelivered: '#5E5E69',
   danger: '#C8102E', scrim: 'rgba(0,0,0,0.45)',
+  pressed: 'rgba(0,0,0,0.06)', pressedStrong: 'rgba(0,0,0,0.1)', ripple: 'rgba(0,0,0,0.1)',
+  iconTile: 'rgba(0,0,0,0.05)', control: '#85858F',
+  // a dark grey pill with white digits (the old #CFC8CB pill with #D4D4DA digits was ~1.1:1)
+  badgeMuted: '#6B6B76', badgeMutedText: '#FFFFFF',
 };
 const SHARED = {
   online: '#22C55E', success: '#34D399', selection: 'rgba(0,168,132,0.22)', endCall: '#E5484D',
@@ -101,24 +122,33 @@ export function resolvePalette(mode: ThemeMode, accentId: string): Palette {
   if (mode === 'dark') {
     // PingUp's original maroon tokens are kept exactly for the default accent
     const maroon = accentId === 'maroon';
+    const bubbleSent = maroon ? '#5C162B' : mix(a, '#000000', 0.42);
     return {
       ...DARK_BASE, ...SHARED,
       accent: a,
       accentHover: maroon ? '#A6264C' : mix(a, '#FFFFFF', 0.12),
       accentText: maroon ? '#E0577F' : readableOn(mix(a, '#FFFFFF', 0.25), DARK_BASE.bg, 5),
       accentTint: rgba(a, 0.28),
-      bubbleSent: maroon ? '#5C162B' : mix(a, '#000000', 0.42),
+      bubbleSent,
+      // the inverted badge is a light pill: accent digits on it (darkened if the accent is too light)
+      badgeInverted: DARK_BASE.text, badgeInvertedText: readableOn(a, DARK_BASE.text, 4.5),
+      tickReadCyan: readableOn('#38BDF8', bubbleSent, 3), tickReadRose: readableOn('#FB7185', bubbleSent, 3),
     };
   }
+  // a pale tint of the accent (dark text on it), like a light-mode messenger
+  const bubbleSent = mix(a, '#FFFFFF', 0.84);
   return {
     ...LIGHT_BASE, ...SHARED,
     accent: a,
     accentHover: mix(a, '#000000', 0.12),
     accentText: readableOn(a, LIGHT_BASE.bg, 4.8),
     accentTint: rgba(a, 0.14),
-    // a pale tint of the accent (dark text on it), like a light-mode messenger
-    bubbleSent: mix(a, '#FFFFFF', 0.84),
+    bubbleSent,
     tickSent: '#6B6B76',
+    // Light: a near-black pill with a light tint of the accent (accent on #16161A was ~2:1 for maroon)
+    badgeInverted: LIGHT_BASE.text, badgeInvertedText: readableOn(mix(a, '#FFFFFF', 0.55), LIGHT_BASE.text, 4.5),
+    // the Dark sky/rose were ~1.7:1 / 2.1:1 on the pale sent bubble: deeper shades of the same hues
+    tickReadCyan: readableOn('#0284C7', bubbleSent, 3), tickReadRose: readableOn('#E11D48', bubbleSent, 3),
   };
 }
 

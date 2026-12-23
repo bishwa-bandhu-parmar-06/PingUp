@@ -19,10 +19,8 @@ export function fitWithin(width: number, height: number, maxSide: number): { wid
 /** Animated GIFs are sent as they are (re-encoding would freeze them). */
 export const keepAsIs = (mimeType?: string) => mimeType === 'image/gif';
 
-/**
- * Album layout for consecutive photos: 1 → single, 2 → side by side, 3 → one big + two,
- * 4+ → 2×2 with "+N" on the last tile.
- */
+/** Album layout for consecutive photos: 1 → single, 2 → side by side, 3 → one big + two, 4+ → 2×2 with "+N" on the
+ *  last tile. */
 export function albumTiles(count: number): { shown: number; more: number } {
   // the 4th tile is still a photo of its own; "+N" on it counts the photos not shown (7 → +3)
   const shown = Math.min(count, 4);

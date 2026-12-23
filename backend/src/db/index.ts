@@ -21,10 +21,8 @@ export interface Database {
 
 export const MIGRATIONS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../drizzle');
 
-/**
- * Connect to Postgres when DATABASE_URL is set (Neon / Supabase / any Postgres; pooled), otherwise
- * start an embedded PGlite database — on disk for `npm run dev`, in memory when `memory` is true (tests).
- */
+/** Connects to Postgres when DATABASE_URL is set, otherwise starts an embedded PGlite (on disk for dev, in memory
+ *  for tests). */
 export async function createDatabase(config: Config, opts: { memory?: boolean } = {}): Promise<Database> {
   if (config.db.url && !opts.memory) {
     const { Pool } = await import('pg');

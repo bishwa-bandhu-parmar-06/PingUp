@@ -33,10 +33,8 @@ function CallIcon({ media, outgoing, missed }: { media: 'voice' | 'video'; outgo
   );
 }
 
-/**
- * A call in the chat (WhatsApp): icon, "Missed video call" / "Voice call", "Tap to call back" or the
- * duration, and the time. Tapping it calls back with the same kind of call.
- */
+/** A call in the chat (WhatsApp): icon, "Missed video call" / "Voice call", "Tap to call back" or the duration, and
+ *  the time. Tapping it calls back with the same kind of call. */
 export function CallBubble({ m, onCall, first }: { m: Message; onCall: (personId: string, media: 'voice' | 'video') => void; first: boolean }) {
   const c = m.call;
   const bubbles = useBubbles();

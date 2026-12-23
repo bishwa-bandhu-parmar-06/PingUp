@@ -1,16 +1,8 @@
-/**
- * After the server has deleted the account: erase everything PingUp keeps on this phone, so nothing of
- * the deleted account survives locally (Play account-deletion policy, DPDP right to erasure).
- *  - the SQLite database: message history, media catalogue, sealed E2EE keys and sessions, settings
- *  - Android Keystore entries: this account's identity key + vault key, the app-lock PIN
- *  - the private PingUp/ folder (sent / received media, call recordings, logs) and cached uploads
- *  - this account's encrypted chat backup + its backup key (other accounts' backups keep their own
- *    24-hour deletion schedule)
- * Each step is best-effort and independent: one failure never stops the others.
- */
+/** Erases everything PingUp keeps on this phone after the server has deleted the account (Play policy, DPDP). */
 import { Directory, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { E2EE_SECURE_ENTRIES, e2eeSecureKey } from '@/lib/e2ee/store';
+import { chatLockSecureKeys } from '@/lib/chatLockCore';
 import { getSqlDb, storageSupported } from '@/lib/storage/expo';
 import { ROOT_NAME } from '@/lib/storage/paths';
 import { appLockSession } from '@/lib/appLock';
@@ -52,6 +44,9 @@ export async function wipeLocalData(myId?: string): Promise<{ failed: string[] }
     });
   }
   if (myId) await step('keys', () => Promise.all(e2eeSecureKeys(myId).map((k) => SecureStore.deleteItemAsync(k, SECURE_OPTS))));
+  // the Chat-lock secret code is kept per account; 'local' is the one set while no account was loaded
+  await step('chatlock', () => Promise.all([...(myId ? [myId] : []), 'local'].flatMap((o) => Object.values(chatLockSecureKeys(o)))
+    .map((k) => SecureStore.deleteItemAsync(k, SECURE_OPTS))));
   await step('pin', async () => { await clearPinVault(); appLockSession.disabled(); });
   return { failed };
 }

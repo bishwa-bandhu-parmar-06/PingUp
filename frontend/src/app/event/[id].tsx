@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Share, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { Bell, CalendarDays, Copy, Link as LinkIcon, Pencil, Phone, Share2, ShieldCheck, Trash2, Video, type LucideIcon } from 'lucide-react-native';
+import { Bell, CalendarDays, Copy, Link as LinkIcon, Pencil, Phone, Share2, ShieldCheck, Trash2, Video, WifiOff, type LucideIcon } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Controls';
@@ -31,27 +31,57 @@ function Info({ icon: Icon, text, sub, onPress }: { icon: LucideIcon; text: stri
   );
 }
 
+/** events opened in this session: shown again offline (with a note) instead of a spinner */
+const seen = new Map<string, CallEvent>();
+
 /** A scheduled call: when, call type, link, guests and their answers; join / RSVP / edit / cancel. */
 export default function EventDetail() {
   const { id: raw } = useLocalSearchParams<{ id?: string }>();
   const id = safeId(raw) ?? '';
   const { state, callControls, toast } = useApp();
-  const [ev, setEv] = useState<CallEvent | null>(null);
+  const [ev, setEvState] = useState<CallEvent | null>(() => seen.get(id) ?? null);
+  const setEv = (e: CallEvent) => { seen.set(e.id, e); setEvState(e); };
   const [confirm, setConfirm] = useState(false);
+  const offline = state.live && !state.online;
+  // the call service (and so events) isn't available: signed out / demo, or not connected yet
+  const hasPort = !!callControls.group;
+  const unavailable = !state.live || !hasPort;
+  const [fresh, setFresh] = useState(false);
 
   useFocusEffect(useCallback(() => {
     const port = callControls.group;
-    if (!state.live || !port) return;
+    if (!state.live || !port || offline) return;
     let cancelled = false;
-    port.request<CallEvent>(`/calls/events/${id}`).then((e) => { if (!cancelled) setEv(e); }).catch(() => { toast('This event isn’t available'); router.back(); });
+    port.request<CallEvent>(`/calls/events/${id}`)
+      .then((e) => { if (!cancelled) { setEv(e); setFresh(true); } })
+      .catch(() => {
+        if (cancelled) return;
+        // a dropped connection isn't "this event is gone": keep what's on screen
+        if (!state.online) return;
+        seen.delete(id);
+        toast('This event isn’t available');
+        router.back();
+      });
     return () => { cancelled = true; };
-  }, [state.live, id])); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state.live, state.online, offline, hasPort, id])); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!ev) {
+    const msg = offline ? { title: 'You’re offline', sub: 'Connect to the internet to see this event. It loads by itself once you’re back online.' }
+      : !state.live ? { title: 'Events need an account', sub: 'Sign in to PingUp to see and join scheduled calls.' }
+        : unavailable ? { title: 'Connecting…', sub: 'PingUp is connecting to the call service.' }
+          : null;
     return (
       <Screen>
         <Header title="Event" />
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.accentText} /></View>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 }}>
+          {msg ? (
+            <>
+              {offline ? <WifiOff size={44} color={colors.textSecondary} /> : msg.title === 'Connecting…' ? <ActivityIndicator color={colors.accentText} /> : <CalendarDays size={44} color={colors.textSecondary} />}
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>{msg.title}</AppText>
+              <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{msg.sub}</AppText>
+            </>
+          ) : <ActivityIndicator color={colors.accentText} />}
+        </View>
       </Screen>
     );
   }
@@ -60,16 +90,19 @@ export default function EventDetail() {
   const ended = Date.parse(ev.endsAt) <= now;
   const url = callLinkUrl(ev.linkCode);
   const rsvp = async (going: boolean) => {
+    if (offline || !callControls.group) return toast('You’re offline — try again when you’re connected');
     try {
-      setEv(await callControls.group!.request<CallEvent>(`/calls/events/${ev.id}/rsvp`, { method: 'PUT', body: { going } }));
+      setEv(await callControls.group.request<CallEvent>(`/calls/events/${ev.id}/rsvp`, { method: 'PUT', body: { going } }));
     } catch {
       toast('Couldn’t send your answer');
     }
   };
   const cancel = async () => {
     setConfirm(false);
+    if (offline || !callControls.group) return toast('You’re offline — try again when you’re connected');
     try {
-      await callControls.group!.request(`/calls/events/${ev.id}`, { method: 'DELETE' });
+      await callControls.group.request(`/calls/events/${ev.id}`, { method: 'DELETE' });
+      seen.delete(ev.id);
       toast('Event cancelled — guests were told');
       router.back();
     } catch {
@@ -89,6 +122,11 @@ export default function EventDetail() {
         ) : undefined}
       />
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+        {offline || (!fresh && unavailable) ? (
+          <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', paddingTop: 8, paddingHorizontal: 20 }}>
+            {offline ? 'You’re offline — showing the last details loaded' : 'Showing the last details loaded'}
+          </AppText>
+        ) : null}
         <View style={{ alignItems: 'center', paddingTop: 12, paddingHorizontal: 20, gap: 10 }}>
           <EventCover cover={ev.cover} size={120} radius={20} />
           <AppText style={{ fontFamily: fonts.semibold, fontSize: 22, textAlign: 'center' }}>{ev.title}</AppText>

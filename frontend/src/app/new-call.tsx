@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { FlatList, LayoutAnimation, Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft, CalendarDays, Check, Grid3x3, Keyboard as KeyboardIcon, Link as LinkIcon, Phone, QrCode, UserPlus, Video, X,
@@ -48,13 +48,7 @@ function RoundCall({ icon: Icon, label, onPress }: { icon: LucideIcon; label: st
   );
 }
 
-/**
- * Calls → New call (WhatsApp): auto-focused search (name, number or @username) with a keypad ⇄
- * keyboard switch; New call link, Call a number, New contact (+ QR), Schedule call; Frequently
- * contacted and Contacts on PingUp with tick circles. Picked people show as chips under the search
- * with round video / voice buttons. Opens offline too — only starting the call needs the internet.
- * `?add=1` adds people to the call you're in.
- */
+/** Calls → New call: search or keypad, call links, scheduling, and contacts to pick from. */
 export default function NewCall() {
   const { add } = useLocalSearchParams<{ add?: string }>();
   const adding = add === '1';
@@ -139,6 +133,8 @@ export default function NewCall() {
     }
     if (lookup?.state === 'found') push(lookup.userId, prettyE164(lookup.number));
     else if (lookup?.state === 'searching') out.push({ kind: 'note', key: 'n-busy', text: `Checking ${prettyE164(lookup.number)}…` });
+    else if (lookup?.state === 'self') out.push({ kind: 'note', key: 'n-self', text: `${prettyE164(lookup.number)} is your own number` });
+    else if (lookup?.state === 'error') out.push({ kind: 'note', key: 'n-err', text: lookup.message });
     else if (lookup?.state === 'invite') out.push({ kind: 'note', key: 'n-inv', text: `${prettyE164(lookup.number)} isn’t on PingUp` });
     if (term && !out.some((r) => r.kind === 'person') && !lookup) out.push({ kind: 'note', key: 'n-none', text: `No results for “${term}”` });
     return out;
@@ -151,10 +147,10 @@ export default function NewCall() {
     // offline-first: the screen opened fine; only the call itself needs the internet — stay here if not
     if (!requireOnline()) return;
     if (adding) {
-      void groupCall.add(picked).then((ok) => { if (ok) router.back(); });
+      void groupCall.add(picked).then((ok) => { if (ok) nav.back(); });
       return;
     }
-    router.back();
+    nav.back();
     startGroupCall(picked, media);
   };
 
@@ -162,7 +158,7 @@ export default function NewCall() {
     <Screen>
       {/* search: ← · input · keypad ⇄ keyboard (× clears) */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginHorizontal: 12, marginTop: 8, paddingLeft: 4, paddingRight: 4, height: 54, borderRadius: radii.pill, backgroundColor: colors.raised }}>
-        <IconButton icon={ArrowLeft} label="Back" onPress={() => router.back()} />
+        <IconButton icon={ArrowLeft} label="Back" onPress={() => nav.back()} />
         <TextInput
           ref={input}
           value={q}

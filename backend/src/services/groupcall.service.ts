@@ -26,18 +26,13 @@ interface Room {
   answeredAt?: Date;
 }
 
-/**
- * "Decline" on a group call's notification, with PingUp closed: a token that can only decline that one
- * room, for that one person. Same scheme as 1-to-1 calls, on a "gcall:" id so neither works for the other.
- */
+/** "Decline" on a group call's notification, with PingUp closed: a token that can only decline that one room, for
+ *  that one person. Same scheme as 1-to-1 calls, on a "gcall:" id so neither works for the other. */
 export const groupDeclineToken = (secret: string, roomId: string, userId: string) => declineToken(secret, `gcall:${roomId}`, userId);
 export const verifyGroupDeclineToken = (secret: string, roomId: string, token: string) => verifyDeclineToken(secret, `gcall:${roomId}`, token);
 
-/**
- * Group calls (up to 4 people) and call links. The server only keeps who's in which room and relays
- * WebRTC offers / answers / ICE between two named participants — it never sees the media.
- * Rooms live in memory (one instance), the DB keeps the call log like 1-to-1 calls.
- */
+/** Group calls (up to 4 people) and call links. The server only keeps who's in which room and relays WebRTC offers
+ *  / answers / ICE between two named participants — it never sees the media. */
 export class GroupCallManager {
   private rooms = new Map<string, Room>();
   private byUser = new Map<string, string>();
@@ -118,10 +113,8 @@ export class GroupCallManager {
     return rung;
   }
 
-  /**
-   * "Add participant" on a live 1-to-1 call (CallManager.addPeople): the call becomes a room with the
-   * same id, both people already in it (not rung again), and the people added are rung.
-   */
+  /** "Add participant" on a live 1-to-1 call (CallManager.addPeople): the call becomes a room with the same id,
+   *  both people already in it (not rung again), and the people added are rung. */
   async adoptOneToOne(c: { callId: string; hostId: string; peerId: string; media: Media; answeredAt: Date }, invitees: string[]) {
     const r: Room = { id: c.callId, hostId: c.hostId, media: c.media, chatId: null, linkCode: null, approval: false, joined: new Set([c.hostId, c.peerId]), ringing: new Map(), knocking: new Set(), pushed: new Set(), answeredAt: c.answeredAt };
     this.rooms.set(r.id, r);
@@ -189,10 +182,8 @@ export class GroupCallManager {
     return { ok: true };
   }
 
-  /**
-   * "Decline" on the group call notification (verified token): stops ringing this person like Decline in
-   * the app, and tells their own app (if it runs in the background) that the ringing is over.
-   */
+  /** "Decline" on the group call notification (verified token): stops ringing this person like Decline in the app,
+   *  and tells their own app (if it runs in the background) that the ringing is over. */
   async declineFromPush(roomId: string, token: string) {
     const userId = verifyGroupDeclineToken(this.ctx.config.jwt.accessSecret, roomId, token);
     if (!userId) throw forbidden('invalid_token', 'This link can’t decline the call');
@@ -215,10 +206,8 @@ export class GroupCallManager {
       .catch((err) => logger.warn('group call missed push failed', { err: (err as Error).message }));
   }
 
-  /**
-   * The app (re)connected while a group call rings for this person (e.g. opened from the call
-   * notification): ring again so the incoming-call screen can open and Answer works.
-   */
+  /** The app (re)connected while a group call rings for this person (e.g. opened from the call notification): ring
+   *  again so the incoming-call screen can open and Answer works. */
   redeliver(userId: string) {
     const r = [...this.rooms.values()].find((x) => x.ringing.has(userId));
     if (!r) return;

@@ -1,7 +1,4 @@
-/**
- * Legal & compliance helpers: documents (generated from /legal by `node legal/build.mjs`), the API calls
- * for consent, account deletion and abuse reports, and the pure helpers that build a report's evidence.
- */
+/** Legal helpers: documents, the consent / deletion / report API calls, and a report's evidence. */
 import type { Message } from '@/data/types';
 import type { ApiClient, ApiUser } from '@/services/api/client';
 import { LEGAL_CONTACT, LEGAL_DOCS, LEGAL_MIN_AGE, LEGAL_VERSION } from './legalDocs.generated';
@@ -39,10 +36,8 @@ export const MAX_REPORT_EVIDENCE = 10;
 
 export interface ReportEvidence { messageId: string; senderId: string | null; sentAt: string; kind: string; text?: string; fileName?: string }
 
-/**
- * The messages the reporter chose to share, as their phone shows them. 'me' becomes the reporter's real
- * id; deleted messages and system rows are skipped; text is clipped to the server's limit.
- */
+/** The messages the reporter chose to share, as their phone shows them. 'me' becomes the reporter's real id;
+ *  deleted messages and system rows are skipped; text is clipped to the server's limit. */
 export function evidenceFrom(messages: Message[], myId: string | undefined, max = MAX_REPORT_EVIDENCE): ReportEvidence[] {
   return messages
     .filter((m) => !m.deleted && m.kind !== 'system')
@@ -85,7 +80,7 @@ export interface ConsentInfo { termsVersion: string | null; acceptedAt: string |
 export function complianceApi(api: ApiClient) {
   return {
     recordConsent: () => api.request<ApiUser & { consent: ConsentInfo }>('/users/me/consent', { body: { termsVersion: LEGAL_VERSION, ageConfirmed: true } }),
-    requestDeletionCode: () => api.request<{ ok: true; expiresInMinutes: number; resendAfterSeconds: number }>('/users/me/delete-code', { method: 'POST' }),
+    requestDeletionCode: () => api.request<{ ok: true; sent?: boolean; expiresInMinutes: number; resendAfterSeconds: number }>('/users/me/delete-code', { method: 'POST' }),
     deleteAccount: (proof: { password?: string; code?: string }) => api.request<{ deleted: true }>('/users/me', { method: 'DELETE', body: proof }),
     report: (input: ReportInput) => api.request<ReportReceipt>('/reports', { body: input }),
     myReports: async () => (await api.request<{ reports: MyReport[] }>('/reports/mine')).reports,

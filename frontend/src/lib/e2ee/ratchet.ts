@@ -1,13 +1,4 @@
-/**
- * The Double Ratchet (Signal specification: https://signal.org/docs/specifications/doubleratchet/).
- *
- *  - every message gets its own key (symmetric KDF chain) → forward secrecy
- *  - every reply turn mixes in a fresh X25519 exchange (DH ratchet) → break-in recovery
- *  - out-of-order messages: keys for skipped messages are cached (bounded) and used once
- *  - decryption works on a copy of the state, so a forged / corrupt message never damages the session
- *
- * State is plain JSON (base64 strings) so it can be sealed and stored on the phone.
- */
+/** The Double Ratchet (Signal specification: https://signal.org/docs/specifications/doubleratchet/). */
 import { concat, fromB64, toB64, u32, type Bytes } from './bytes';
 import { dh, dhKeyPair, kdf, mac, open, seal, type KeyPair } from './primitives';
 

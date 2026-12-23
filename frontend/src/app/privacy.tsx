@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import {
-  CheckCheck, ChevronRight, CircleDashed, Clock, Contact, EyeOff, Info, Lock, LockKeyhole, MapPin, Phone, Timer, User, Users, Wand2,
+  CheckCheck, ChevronRight, CircleDashed, Clock, Contact, EyeOff, Info, Lock, LockKeyhole, Phone, Timer, User, Users,
 } from 'lucide-react-native';
 import { Card, Row, SectionLabel, Toggle, ValueText } from '@/components/Controls';
 import { Header } from '@/components/Header';
@@ -29,15 +30,16 @@ export default function Privacy() {
   const lockedChats = useChatLock().locked.size;
   const appLockOn = useAppLock().enabled;
   const { state, setSetting, getStatusAudience } = useApp();
-  const { choices: p, cameraEffects } = usePrivacy();
+  const { choices: p } = usePrivacy();
   const [status, setStatus] = useState<StatusAudience | null>(null);
 
-  useEffect(() => {
-    void privacy.refresh();
+  useEffect(() => { void privacy.refresh(); }, []);
+  // on every visit: back from Status privacy the row must show the new choice / count
+  useFocusEffect(useCallback(() => {
     let live = true;
     void getStatusAudience().then((a) => { if (live) setStatus(a); });
     return () => { live = false; };
-  }, [getStatusAudience]);
+  }, [getStatusAudience]));
 
   const statusValue = status ? (status.audience === 'contacts' ? 'My contacts' : `${status[status.audience].length} ${status.audience === 'except' ? 'excluded' : 'selected'}`) : STATUS_LABEL.contacts;
 
@@ -68,7 +70,6 @@ export default function Privacy() {
 
         <Card style={{ marginTop: 16 }}>
           <Row icon={Users} title="Groups" right={value(levelSummary(p.groups, p.exceptions.groups.length))} onPress={() => nav.push({ pathname: '/privacy-option', params: { key: 'groups' } })} />
-          <Row icon={MapPin} title="Live location" subtitle="None" right={chevron} onPress={() => nav.push('/live-location')} />
           <Row icon={Phone} title="Calls" subtitle={state.settings.silenceUnknown ? 'Silence unknown callers' : 'Silence unknown callers is off'} right={chevron} onPress={() => nav.push('/privacy-calls')} />
           <Row icon={Contact} title="Contacts" subtitle={`Blocked contacts: ${state.blocked.length}`} right={chevron} onPress={() => nav.push('/contact-settings')} />
         </Card>
@@ -76,9 +77,6 @@ export default function Privacy() {
         <Card style={{ marginTop: 16 }}>
           <Row icon={LockKeyhole} title="App lock" right={value(appLockOn ? 'On' : 'Off')} onPress={() => nav.push('/app-lock')} />
           <Row icon={Lock} title="Chat lock" right={value(lockedChats ? `${lockedChats} chat${lockedChats === 1 ? '' : 's'}` : 'None')} onPress={() => nav.push({ pathname: '/chat-unlock', params: { then: 'settings' } })} />
-          <Row icon={Wand2} title="Allow camera effects" wrap
-            subtitle="Show the Effects button in the PingUp camera. Effects themselves are coming soon."
-            right={<Toggle value={cameraEffects} onChange={(v) => privacy.setCameraEffects(v)} label="Allow camera effects" />} />
         </Card>
         <BottomInset extra={24} />
       </ScrollView>

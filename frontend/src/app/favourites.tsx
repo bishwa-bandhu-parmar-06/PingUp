@@ -16,11 +16,7 @@ import { colors, fonts } from '@/theme';
 
 const AVATAR = 50;
 
-/**
- * Calls › Favourites (WhatsApp): "Add people or groups", then each favourite with one-tap voice / video
- * call. ✎ edits the list — remove someone or move them up / down (the order the Calls tab shows them
- * in). Kept on this phone.
- */
+/** Calls › Favourites: add people or groups, call them in one tap, edit and reorder the list. */
 export default function Favourites() {
   const { state, toast } = useApp();
   const favs = useCallFavourites(state.live);

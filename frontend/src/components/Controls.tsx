@@ -3,8 +3,8 @@ import { Animated, Pressable, TextInput, View, type GestureResponderEvent, type 
 import { Check, Eye, EyeOff, Search, X, type LucideIcon } from 'lucide-react-native';
 import { useFontScale } from '@/lib/fontScale';
 import { LIMITS } from '@/lib/validation';
-import { colors, fonts, radii } from '@/theme';
-import { AppText } from './AppText';
+import { colors, fonts, radii, rgba } from '@/theme';
+import { AppText, MAX_OS_FONT_SCALE } from './AppText';
 import { PressableScale } from './Motion';
 
 /* ---------------- Toggle ---------------- */
@@ -39,7 +39,7 @@ export function Checkbox({ value, onChange, round }: { value: boolean; onChange?
       <View
         style={{
           width: round ? 24 : 20, height: round ? 24 : 20, borderRadius: round ? 12 : 6, borderWidth: 2,
-          borderColor: value ? colors.accent : '#4A4A55', backgroundColor: value ? colors.accent : 'transparent',
+          borderColor: value ? colors.accent : colors.control, backgroundColor: value ? colors.accent : 'transparent',
           alignItems: 'center', justifyContent: 'center',
         }}
       >
@@ -52,8 +52,8 @@ export function Checkbox({ value, onChange, round }: { value: boolean; onChange?
 /* ---------------- Radio ---------------- */
 export function RadioRow({ label, sub, selected, onPress, icon }: { label: string; sub?: string; selected: boolean; onPress: () => void; icon?: React.ReactNode }) {
   return (
-    <Pressable onPress={onPress} accessibilityRole="radio" accessibilityState={{ selected }} style={({ pressed }) => [rowStyle, pressed && { backgroundColor: 'rgba(255,255,255,0.03)' }]}>
-      <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: selected ? colors.accentText : '#5A5A66', alignItems: 'center', justifyContent: 'center' }}>
+    <Pressable onPress={onPress} accessibilityRole="radio" accessibilityState={{ selected }} style={({ pressed }) => [rowStyle, pressed && { backgroundColor: colors.pressed }]}>
+      <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: selected ? colors.accentText : colors.control, alignItems: 'center', justifyContent: 'center' }}>
         {selected ? <View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: colors.accentText }} /> : null}
       </View>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -77,9 +77,9 @@ export function Chip({ label, active, onPress, onLongPress, icon, accessibilityL
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: !!active }}
       style={{
-        height: 34, paddingHorizontal: 14, borderRadius: radii.pill, justifyContent: 'center', borderWidth: 1,
+        minHeight: 34, paddingHorizontal: 14, borderRadius: radii.pill, justifyContent: 'center', borderWidth: 1,
         backgroundColor: active ? colors.accentTint : colors.surface,
-        borderColor: active ? 'rgba(224,87,127,0.45)' : colors.border,
+        borderColor: active ? rgba(colors.accentText, 0.45) : colors.border,
       }}
     >
       {icon ?? <AppText variant="label" color={active ? colors.text : colors.textSecondary}>{label}</AppText>}
@@ -91,7 +91,7 @@ export function Chip({ label, active, onPress, onLongPress, icon, accessibilityL
 export function SearchBar({ placeholder = 'Search', value, onChangeText, autoFocus, onClose }: { placeholder?: string; value?: string; onChangeText?: (t: string) => void; autoFocus?: boolean; onClose?: () => void }) {
   const k = useFontScale();
   return (
-    <View style={{ height: 46, borderRadius: radii.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, gap: 10 }}>
+    <View style={{ minHeight: 46, borderRadius: radii.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, gap: 10 }}>
       <Search size={18} color={colors.textSecondary} />
       <TextInput
         value={value}
@@ -103,6 +103,7 @@ export function SearchBar({ placeholder = 'Search', value, onChangeText, autoFoc
         autoCorrect={false}
         autoCapitalize="none"
         returnKeyType="search"
+        maxFontSizeMultiplier={MAX_OS_FONT_SCALE}
         maxLength={LIMITS.search.max}
         accessibilityLabel={placeholder}
         style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 15 * k, paddingVertical: 0 }}
@@ -122,10 +123,8 @@ export function SearchBar({ placeholder = 'Search', value, onChangeText, autoFoc
 }
 
 /** "No results" placeholder for filtered lists. */
-/**
- * "Nothing here" message. It fills the free space of its screen/list and sits in the middle of it
- * (the list or scroll view must let its content grow: contentContainerStyle={{ flexGrow: 1 }}).
- */
+/** "Nothing here" message. It fills the free space of its screen/list and sits in the middle of it (the list or
+ *  scroll view must let its content grow: contentContainerStyle={{ flexGrow: 1 }}). */
 export function EmptyState({ icon: Icon = Search, title, sub, style }: { icon?: LucideIcon; title: string; sub?: string; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40, paddingVertical: 48, gap: 10 }, style]}>
@@ -165,6 +164,7 @@ export function Field({ label, icon: Icon, password, right, hint, multiline, sty
       >
         {Icon ? <Icon size={18} color={colors.textSecondary} style={multiline ? { marginTop: 2 } : undefined} /> : null}
         <TextInput
+          maxFontSizeMultiplier={MAX_OS_FONT_SCALE}
           {...rest}
           ref={inputRef}
           multiline={multiline}
@@ -198,10 +198,10 @@ export function Button({ title, onPress, variant = 'primary', icon: Icon, style,
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
-      android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
+      android_ripple={{ color: primary ? 'rgba(255,255,255,0.18)' : colors.ripple }}
       style={({ pressed }) => [
         {
-          height: 52, borderRadius: radii.input, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, overflow: 'hidden',
+          minHeight: 52, paddingVertical: 8, borderRadius: radii.input, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, overflow: 'hidden',
           backgroundColor: primary ? (pressed ? colors.accentHover : colors.accent) : variant === 'text' ? 'transparent' : colors.surface,
           borderWidth: primary || variant === 'text' ? 0 : 1, borderColor: colors.border,
           opacity: disabled ? 0.45 : 1, transform: [{ scale: pressed ? 0.98 : 1 }],
@@ -218,10 +218,8 @@ export function Button({ title, onPress, variant = 'primary', icon: Icon, style,
 /* ---------------- FAB ---------------- */
 export function Fab({ icon: Icon, onPress, label, style, round, small }: { icon: LucideIcon; onPress?: () => void; label: string; style?: StyleProp<ViewStyle>; round?: boolean; small?: boolean }) {
   const sz = small ? 46 : 58;
-  // `style` (e.g. position: 'absolute', right/bottom) goes on a wrapper around the touchable, never on
-  // PressableScale's inner animated view: there it would move the button outside the Pressable's own
-  // (zero-size) bounds, and Android only delivers touches inside a view's bounds → a FAB you can see
-  // but not tap.
+  // `style` goes on the wrapper, never on PressableScale's inner view: Android only delivers touches inside a
+  // view's bounds.
   return (
     <View style={style} pointerEvents="box-none">
       <PressableScale
@@ -237,7 +235,8 @@ export function Fab({ icon: Icon, onPress, label, style, round, small }: { icon:
           shadowColor: colors.accent, shadowOpacity: small ? 0 : 0.6, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: small ? 2 : 8,
         }}
       >
-        <Icon size={small ? 19 : 24} color={colors.white} />
+        {/* the small FAB is a raised (white in Light) tile: its icon takes the text colour, not white */}
+        <Icon size={small ? 19 : 24} color={small ? colors.text : colors.white} />
       </PressableScale>
     </View>
   );
@@ -278,11 +277,11 @@ export interface RowProps {
   danger?: boolean;
   wrap?: boolean;
 }
-export function Row({ icon: Icon, iconColor = colors.text, iconBg = 'rgba(255,255,255,0.06)', leading, title, subtitle, right, onPress, danger, wrap }: RowProps) {
+export function Row({ icon: Icon, iconColor = colors.text, iconBg = colors.iconTile, leading, title, subtitle, right, onPress, danger, wrap }: RowProps) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} style={({ pressed }) => [rowStyle, pressed && { backgroundColor: 'rgba(255,255,255,0.04)' }]}>
+    <Pressable onPress={onPress} disabled={!onPress} style={({ pressed }) => [rowStyle, pressed && { backgroundColor: colors.pressed }]}>
       {leading ?? (Icon ? (
-        <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: danger ? 'rgba(244,63,94,0.12)' : iconBg, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: danger ? rgba(colors.danger, 0.12) : iconBg, alignItems: 'center', justifyContent: 'center' }}>
           <Icon size={20} color={danger ? colors.danger : iconColor} />
         </View>
       ) : null)}

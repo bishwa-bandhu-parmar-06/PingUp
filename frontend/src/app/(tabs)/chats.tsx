@@ -10,6 +10,7 @@ import { FooterNotice } from '@/components/FooterNotice';
 import { IconButton } from '@/components/IconButton';
 import { Wordmark } from '@/components/Logo';
 import { NetworkStatus } from '@/components/NetworkStatus';
+import { useProfilePeek } from '@/components/ProfilePeek';
 import { Screen } from '@/components/Screen';
 import { PopupMenu, type MenuItem } from '@/components/Sheets';
 import type { Chat } from '@/data/types';
@@ -20,12 +21,13 @@ import * as ImagePicker from 'expo-image-picker';
 import { photoMime, PICK_CHAT, setPendingPhotos } from '@/lib/pendingMedia';
 import { canUseVideo } from '@/lib/videoKit';
 import { useApp } from '@/store/AppStore';
-import { archivedSummary, filterChats, isUnread, type ChatFilter } from '@/store/reducer';
+import { archivedSummary, filterChats, isUnread, sortChats, type ChatFilter } from '@/store/reducer';
 import { chatListStore, useListPrefs } from '@/lib/chatListStore';
-import { filterOrder, listIdOf, PRESETS } from '@/lib/chatLists';
+import { filterOrder, listIdOf, orderFavorites, PRESETS } from '@/lib/chatLists';
 import { ListMenu, type ListMenuItem } from '@/components/ListMenu';
 import { ConfirmDialog } from '@/components/Sheets';
-import { colors, fonts, radii } from '@/theme';
+import { colors, fonts, radii, rgba } from '@/theme';
+import { withSystemUi } from '@/lib/appLock';
 
 type Filter = ChatFilter | `list:${string}`;
 const FILTERS: { key: Filter; label: string }[] = [
@@ -54,6 +56,7 @@ export default function Chats() {
   const filter: Filter = (listId && !activeList) || (picked !== 'all' && !listId && !order.includes(picked)) ? 'all' : picked;
   const [pillMenu, setPillMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const { openPeek, peek } = useProfilePeek();
   const [menuOpen, setMenuOpen] = useState(false);
   // locked chats are hidden everywhere here (list, archive, counts) — they live behind "Locked chats"
   const visibleChats = useMemo(() => withoutLocked(state.chats, locked), [state.chats, locked]);
@@ -63,10 +66,15 @@ export default function Chats() {
   const open = (c: Chat) => nav.push({ pathname: '/chat/[id]', params: { id: c.id } });
 
   const list = useMemo(() => {
-    if (!activeList) return filterChats(visibleChats, { filter: filter as ChatFilter });
-    const ids = new Set(activeList.chatIds);
-    return filterChats(visibleChats, { filter: 'all' }).filter((c) => ids.has(c.id));
-  }, [visibleChats, filter, activeList]);
+    if (activeList) {
+      // a list holds its chats wherever they are (archived ones too), in the order set in its Edit (drag ≡)
+      const ids = new Set(activeList.chatIds);
+      return orderFavorites(sortChats(visibleChats.filter((c) => ids.has(c.id))), activeList.chatIds);
+    }
+    const base = filterChats(visibleChats, { filter: filter as ChatFilter });
+    // Favorites › Edit's order
+    return filter === 'favorites' ? orderFavorites(base, prefs.favOrder) : base;
+  }, [visibleChats, filter, activeList, prefs.favOrder]);
   const lockedCount = state.chats.length - visibleChats.length;
   // a secret code can hide this row: typing the code in search opens Locked chats instead
   const showLockedRow = lockedRowVisible(lockedCount, { hasSecretCode: hasSecret, hideRow });
@@ -131,7 +139,7 @@ export default function Chats() {
     if (canUseVideo()) return nav.push('/camera');
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) return toast('Allow camera access to take a photo');
-    const r = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1, exif: false }).catch(() => null);
+    const r = await withSystemUi(() => ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1, exif: false })).catch(() => null);
     const a = r && !r.canceled ? r.assets[0] : undefined;
     if (!a) return;
     setPendingPhotos(PICK_CHAT, [{ uri: a.uri, width: a.width, height: a.height, mimeType: photoMime(a.mimeType) }]);
@@ -245,7 +253,7 @@ export default function Chats() {
                 accessibilityRole="button"
                 accessibilityLabel={`Locked chats, ${lockedCount}`}
                 accessibilityHint="Asks for your fingerprint, screen lock or secret code"
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12, opacity: sel.selecting ? 0.45 : 1, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12, opacity: sel.selecting ? 0.45 : 1, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}
               >
                 <View style={{ width: 52, alignItems: 'center' }}><Lock size={20} color={colors.accentText} /></View>
                 <AppText style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 15 }}>Locked chats ({lockedCount})</AppText>
@@ -258,7 +266,7 @@ export default function Chats() {
                 disabled={sel.selecting}
                 accessibilityRole="button"
                 accessibilityLabel={`Archived, ${archived.total} chats${archived.unread ? `, ${archived.unread} unread` : ''}`}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12, opacity: sel.selecting ? 0.45 : 1, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12, opacity: sel.selecting ? 0.45 : 1, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}
               >
                 <View style={{ width: 52, alignItems: 'center' }}><Archive size={20} color={colors.accentText} /></View>
                 <AppText style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 15 }}>Archived</AppText>
@@ -274,6 +282,7 @@ export default function Chats() {
               selected={sel.selected.includes(c.id)}
               onPress={() => sel.onPress(c.id, () => open(c))}
               onLongPress={() => sel.onLongPress(c.id)}
+              onPhotoPress={() => openPeek(c.id)}
             />
           );
         }}
@@ -299,6 +308,7 @@ export default function Chats() {
         }}
       />
       {sel.overlays}
+      {peek}
     </Screen>
   );
 }

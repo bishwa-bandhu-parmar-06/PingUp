@@ -1,12 +1,5 @@
-/**
- * Mirrors the store's messages into the phone's message database (end-to-end encrypted mode). The
- * reducer stays the single place where message logic lives; this only writes what changed:
- *  - any message whose stored form changed → upsert
- *  - explicit deletions only (delete for me, clear chat, delete chat) — a message merely missing from
- *    the in-memory window (not loaded yet, signed out) is never deleted
- *  - unread counts per chat
- * Pure apart from the db calls; unit-tested with node:sqlite.
- */
+/** Mirrors the store's messages into the phone's message database (end-to-end encrypted mode). The reducer stays
+ *  the single place where message logic lives; this only writes what changed. */
 import type { ChatId, Message } from '@/data/types';
 import type { MessageDb } from '@/lib/storage/messageDb';
 import { toStored } from '@/lib/storage/messageDb';
@@ -45,7 +38,10 @@ export function createPersister(db: Pick<MessageDb, 'upsert' | 'remove' | 'clear
       for (const [chatId, list] of Object.entries(next.messages)) {
         const before = prev.messages[chatId];
         if (before === list) continue;
+        const seen = new Set(before);
         for (const m of list) {
+          // the very same object as before: already compared (messages are never changed in place)
+          if (seen.has(m) && lastJson.has(key(m))) continue;
           const json = JSON.stringify(toStored(m));
           if (lastJson.get(key(m)) !== json) {
             lastJson.set(key(m), json);
@@ -77,4 +73,3 @@ export function createPersister(db: Pick<MessageDb, 'upsert' | 'remove' | 'clear
 
   return { apply, known, flush: () => chain };
 }
-export type Persister = ReturnType<typeof createPersister>;

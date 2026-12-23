@@ -4,15 +4,7 @@ import { chatMembers, chats, mediaDownloads, messages } from '../db/schema.js';
 import { logger } from '../utils/logger.js';
 import { deleteStoredObject } from './media.service.js';
 
-/**
- * Media lifecycle — PingUp keeps the cloud copy only as long as it's needed for delivery:
- *  1. Phones save every file in their private PingUp/ folder and ACK the download ("media:downloaded").
- *  2. Once every recipient of every message that uses a file has it, the cloud copy is deleted.
- *  3. Files nobody fetched are deleted after MEDIA_TTL_DAYS (counted from the newest message using it).
- *  4. "Delete for everyone" deletes the cloud copy at once (unless a forwarded copy still uses it).
- * "Message yourself" files can be kept as a cloud backup (MEDIA_KEEP_SELF_CHAT). Forwarded messages
- * share one stored file, so a file is only deleted when *all* messages using it qualify.
- */
+/** Media lifecycle — PingUp keeps the cloud copy only as long as it's needed for delivery. */
 
 const running = new WeakMap<AppContext, Set<string>>();
 
@@ -49,10 +41,8 @@ export function mediaDeletable(refs: MediaRef[], opts: { now: Date; ttlDays: num
   return null;
 }
 
-/**
- * Sweep: with `keys`, just those files (after a download ACK / delete for everyone); without, up to
- * `limit` files that are old enough to hit the TTL. Returns how many files were deleted.
- */
+/** Sweep: with `keys`, just those files (after a download ACK / delete for everyone); without, up to `limit` files
+ *  that are old enough to hit the TTL. Returns how many files were deleted. */
 export async function cleanupMedia(ctx: AppContext, opts: { keys?: { key: string; mimeType: string }[]; now?: Date; limit?: number } = {}): Promise<number> {
   const now = opts.now ?? new Date();
   const retention = ctx.config.mediaRetention;

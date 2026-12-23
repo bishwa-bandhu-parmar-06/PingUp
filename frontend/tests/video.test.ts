@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { capTrim, clipTime, estimateBytes, GIF_MAX_SEC, isTrimmed, MAX_VIDEO_BYTES, moveHandle, sentBytes, standardVideoSize, timelineTimes } from '../src/lib/videoMath';
+import { capTrim, clipTime, estimateBytes, fitsHd, GIF_MAX_SEC, isTrimmed, MAX_VIDEO_BYTES, moveHandle, sentBytes, sourceBitrate, standardVideoSize, timelineTimes } from '../src/lib/videoMath';
+import { nextUploadQuality, UPLOAD_QUALITIES } from '../src/lib/dataSettingsCore';
 
 describe('video trim timeline', () => {
   test('handles stay inside the clip and keep it at least a second long', () => {
@@ -65,5 +66,30 @@ describe('video messages over E2EE', () => {
     assert.equal(parsePayload(JSON.stringify({ ...base, media: { ...media, thumb: 'https://evil/x.jpg' } })), null);
     assert.equal(parsePayload(JSON.stringify({ ...base, media: { ...media, thumb: `data:image/jpeg;base64,${'A'.repeat(17_000)}` } })), null);
     assert.equal(parsePayload(JSON.stringify({ ...base, media: { ...media, gif: 'yes' } })), null);
+  });
+});
+
+describe('video upload quality (Standard / HD / Original)', () => {
+  test('original keeps the source size, HD caps at ~5 Mbps, standard at ~2 Mbps', () => {
+    assert.equal(sentBytes(40_000_000, 10, 'original'), 40_000_000);
+    assert.equal(sentBytes(40_000_000, 10, 'hd'), Math.round((10 * 5_128_000) / 8));
+    assert.equal(sentBytes(40_000_000, 10, 'standard'), Math.round((10 * 2_128_000) / 8));
+    // a small source is never inflated
+    assert.equal(sentBytes(1_000_000, 10, 'hd'), 1_000_000);
+  });
+  test('HD keeps a source that already fits (≤1920 px, ≤~5 Mbps)', () => {
+    assert.equal(sourceBitrate(5_000_000, 10), 4_000_000);
+    assert.equal(sourceBitrate(0, 10), 0);
+    assert.equal(fitsHd(1920, 1080, 4_000_000), true);
+    assert.equal(fitsHd(3840, 2160, 4_000_000), false);
+    assert.equal(fitsHd(1920, 1080, 16_000_000), false);
+    assert.equal(fitsHd(undefined, 1080, 4_000_000), false);
+    assert.deepEqual(standardVideoSize(3840, 2160, 1920), { width: 1920, height: -1 });
+  });
+  test('the quality button cycles Standard → HD → Original', () => {
+    assert.deepEqual(UPLOAD_QUALITIES.map((q) => q.value), ['standard', 'hd', 'original']);
+    assert.equal(nextUploadQuality('standard'), 'hd');
+    assert.equal(nextUploadQuality('hd'), 'original');
+    assert.equal(nextUploadQuality('original'), 'standard');
   });
 });

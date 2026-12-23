@@ -25,13 +25,12 @@ export interface ReportTarget {
   name: string;
   /** message report: the selected messages · user / group report: the chat's recent messages */
   messages?: Message[];
+  /** reporting a status update: its id. `messages` is then that update, always attached */
+  statusId?: string;
 }
 
-/**
- * Report a person, a message (or several) or a group — the in-app grievance channel (IT Rules 2021) and
- * Google Play's UGC requirement. Chats are end-to-end encrypted: we only receive the messages the
- * reporter chooses to attach, decrypted on this phone. Optionally blocks the person / leaves the group.
- */
+/** Report a person, a message (or several) or a group — the in-app grievance channel (IT Rules 2021) and Google
+ *  Play's UGC requirement. */
 export function ReportSheet({ target, onClose }: { target: ReportTarget | null; onClose: () => void }) {
   if (!target) return null;
   // a fresh form for every target (keyed, so no state carries over between reports)
@@ -52,8 +51,9 @@ function ReportForm({ target, onClose }: { target: ReportTarget; onClose: () => 
   const lock = useFlightLock();
 
   const isMessage = target.type === 'message';
-  const attached = isMessage ? target.messages ?? [] : includeRecent ? (target.messages ?? []).slice(-RECENT) : [];
-  const title = isMessage ? `Report ${attached.length === 1 ? 'message' : `${attached.length} messages`}` : target.type === 'group' ? `Report ${target.name}` : `Report ${target.name}`;
+  const isStatus = !!target.statusId;
+  const attached = isMessage || isStatus ? target.messages ?? [] : includeRecent ? (target.messages ?? []).slice(-RECENT) : [];
+  const title = isMessage ? `Report ${attached.length === 1 ? 'message' : `${attached.length} messages`}` : isStatus ? `Report ${target.name}’s status` : `Report ${target.name}`;
   const canBlock = target.type !== 'group' && !!target.userId && !app.state.blocked.includes(target.userId);
 
   const submit = () => lock.run(async () => {
@@ -68,7 +68,7 @@ function ReportForm({ target, onClose }: { target: ReportTarget; onClose: () => 
           targetType: target.type,
           targetUserId: isServerId(target.userId) ? target.userId : undefined,
           chatId: isServerId(target.chatId) ? target.chatId : undefined,
-          messageId: isMessage && attached.length === 1 ? String(attached[0].id).slice(0, 80) : undefined,
+          messageId: isStatus ? target.statusId!.slice(0, 80) : isMessage && attached.length === 1 ? String(attached[0].id).slice(0, 80) : undefined,
           reason,
           details: details.trim() || undefined,
           evidence: evidenceFrom(attached, myId),
@@ -78,7 +78,7 @@ function ReportForm({ target, onClose }: { target: ReportTarget; onClose: () => 
       // follow-ups go through the app store so this phone's state matches the server
       if (alsoBlock && canBlock && target.userId) app.toggleBlock(target.userId);
       if (alsoExit && target.type === 'group' && target.chatId) app.exitGroup(target.chatId);
-      app.toast(reference ? `Report ${reference} sent. We’ll review it within 24 hours.` : 'Report sent. Thanks for keeping PingUp safe.');
+      app.toast(reference ? `Report ${reference} sent. We’ll acknowledge it within 24 hours.` : 'Report sent. Thanks for keeping PingUp safe.');
       onClose();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Couldn’t send the report — try again.');
@@ -95,7 +95,9 @@ function ReportForm({ target, onClose }: { target: ReportTarget; onClose: () => 
           <AppText variant="caption" color={colors.textSecondary} style={{ flex: 1, lineHeight: 18 }}>
             {isMessage
               ? 'The selected messages are sent to PingUp from your phone so we can review them. Your chats stay end-to-end encrypted.'
-              : 'PingUp can’t read your chats. We only see what you send in this report. The person isn’t told who reported them.'}
+              : isStatus
+                ? 'This status update is sent to PingUp with your report. The person isn’t told who reported them.'
+                : 'PingUp can’t read your chats. We only see what you send in this report. The person isn’t told who reported them.'}
           </AppText>
         </View>
 
@@ -117,7 +119,7 @@ function ReportForm({ target, onClose }: { target: ReportTarget; onClose: () => 
           />
         </View>
 
-        {!isMessage && (target.messages?.length ?? 0) > 0 ? (
+        {!isMessage && !isStatus && (target.messages?.length ?? 0) > 0 ? (
           <OptionRow label={`Include the last ${Math.min(RECENT, target.messages!.length)} messages`} sub="Sent from your phone so we can see what happened" value={includeRecent} onChange={setIncludeRecent} />
         ) : null}
         {canBlock ? <OptionRow label={`Also block ${target.name}`} sub="They won’t be able to message or call you" value={alsoBlock} onChange={setAlsoBlock} /> : null}

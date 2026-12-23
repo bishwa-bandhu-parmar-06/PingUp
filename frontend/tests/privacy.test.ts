@@ -76,15 +76,14 @@ test('every Privacy row opens its page, and every page exists', () => {
   for (const [route, file] of [
     ["params: { key: 'lastSeen' }", 'privacy-option'], ["params: { key: 'avatar' }", 'privacy-option'], ["params: { key: 'about' }", 'privacy-option'],
     ["params: { key: 'groups' }", 'privacy-option'], ["'/status-privacy'", 'status-privacy'], ["'/disappearing'", 'disappearing'],
-    ["'/live-location'", 'live-location'], ["'/privacy-calls'", 'privacy-calls'], ["'/contact-settings'", 'contact-settings'],
+    ["'/privacy-calls'", 'privacy-calls'], ["'/contact-settings'", 'contact-settings'],
     ["'/app-lock'", 'app-lock'], ["then: 'settings'", 'chat-unlock'],
   ] as const) {
     assert.ok(src.includes(route), `Privacy links ${route}`);
     assert.ok(existsSync(`src/app/${file}.tsx`), `${file}.tsx exists`);
   }
   assert.doesNotMatch(src, /Two-step verification/, 'the fake row is gone');
-  assert.match(src, /title="Allow camera effects"/);
-  assert.match(readFileSync('src/app/camera.tsx', 'utf8'), /cameraEffects \? <RoundButton label="Effects"/, 'the switch hides the Effects button');
+  assert.doesNotMatch(src, /Live location|camera effects/i, 'no rows for features PingUp doesn’t have');
 });
 
 test('"My contacts except…" uses the shared contact picker and saves list + choice together', () => {

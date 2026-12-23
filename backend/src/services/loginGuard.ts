@@ -1,14 +1,5 @@
-/**
- * Per-account brute-force lockout for password login (on top of the per-IP HTTP limits, which a
- * botnet spreads out). Keyed by the *normalised identifier* (email / E.164 mobile / username), not by
- * user id, so an unknown identifier is throttled exactly like a real one — the lockout never tells an
- * attacker whether an account exists.
- *
- * Held in memory and mirrored to the `login_lockouts` table (see `persistLoginGuard`), so a restart
- * doesn't hand an attacker a fresh set of tries. Entries are keyed by a SHA-256 of the identifier, so
- * neither memory dumps nor the table hold the email / number itself. Several instances still each keep
- * their own copy between restarts — use a shared store (Redis) for that.
- */
+/** Per-account brute-force lockout for password login (on top of the per-IP HTTP limits, which a botnet spreads
+ *  out). */
 import { createHash } from 'node:crypto';
 import { and, eq, isNull, lt, or } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
@@ -105,10 +96,7 @@ export function loginGuardFor(config: { login: { maxFailures: number; lockoutMin
   return g;
 }
 
-/**
- * Mirrors a server's login guard to the `login_lockouts` table: loads what was saved before a restart,
- * then writes each change (best effort — a failed write only costs the lockout its restart-survival).
- */
+/** Mirrors the login guard to the `login_lockouts` table so lockouts survive a restart (best effort). */
 export async function persistLoginGuard(ctx: AppContext): Promise<void> {
   const guard = loginGuardFor(ctx.config);
   const rows = await ctx.db.select().from(loginLockouts);

@@ -1,12 +1,11 @@
-/**
- * Camera, video playback and video trimming come from native packages (expo-camera, expo-video,
- * react-native-video-trim). They are loaded only when this build has them, so an app installed before
- * they were added keeps working (the video features say "update the app" instead of crashing).
- */
+/** Camera, video playback and video trimming come from native packages (expo-camera, expo-video,
+ *  react-native-video-trim). */
 import { NativeModules, TurboModuleRegistry } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
-import { File } from 'expo-file-system';
-import { isTrimmed, standardVideoSize, type Trim } from './videoMath';
+import { File, Paths } from 'expo-file-system';
+import { MAX_ENCRYPTED_MEDIA_BYTES } from './e2ee/media';
+import { scrubMp4Location } from './mediaMeta';
+import { fitsHd, HD_VIDEO_BPS, isTrimmed, sourceBitrate, standardVideoSize, type Trim, type VideoQuality } from './videoMath';
 
 type CameraKit = typeof import('expo-camera');
 type VideoKit = typeof import('expo-video');
@@ -70,10 +69,8 @@ export async function frameAt(uri: string, sec: number, maxWidth = 160): Promise
   }
 }
 
-/**
- * The tiny preview that travels inside the encrypted message (so the receiver sees the video's first
- * frame before downloading it). Kept under ~14 KB; null if it can't be made.
- */
+/** The tiny preview that travels inside the encrypted message (so the receiver sees the video's first frame before
+ *  downloading it). Kept under ~14 KB; null if it can't be made. */
 export async function inlineThumb(uri: string): Promise<{ dataUri: string; fileUri: string } | null> {
   const f = await frameAt(uri, 0.1, 96);
   if (!f) return null;
@@ -86,25 +83,43 @@ export async function inlineThumb(uri: string): Promise<{ dataUri: string; fileU
   }
 }
 
-/**
- * The file that is actually sent: cut to `trim`, without sound when muted, re-encoded to ~2 Mbps and
- * ≤1280 px unless HD. Returns null when this build can't edit videos.
- */
-export async function prepareVideo(uri: string, o: { trim: Trim; total: number; mute: boolean; hd: boolean; width?: number; height?: number }): Promise<string | null> {
+/** The file that is actually sent: trimmed, muted if asked, then re-encoded for standard or HD, or kept as recorded
+ *  for original. */
+export async function prepareVideo(uri: string, o: { trim: Trim; total: number; mute: boolean; hd: boolean; quality?: VideoQuality; width?: number; height?: number }): Promise<string | null> {
   const t = getTrimmer();
   if (!t) return null;
+  const q: VideoQuality = o.quality ?? (o.hd ? 'original' : 'standard');
   let src = uri;
   const cut = isTrimmed(o.trim, o.total);
-  if (cut || (o.hd && o.mute)) {
+  const reencode = q === 'standard' || (q === 'hd' && !fitsHd(o.width, o.height, sourceBitrate(fileBytes(uri), o.total)));
+  if (cut || (!reencode && o.mute)) {
     const r = await t.trim(src, { startTime: Math.round(o.trim.start * 1000), endTime: Math.round(o.trim.end * 1000), removeAudio: o.mute, outputExt: 'mp4' });
     if (!r?.success || !r.outputPath) throw new Error('trim_failed');
     src = asFileUri(r.outputPath);
   }
-  if (!o.hd) {
-    const size = standardVideoSize(o.width, o.height);
-    const r = await t.compress(src, { quality: 'medium', bitrate: -1, frameRate: -1, outputExt: 'mp4', removeAudio: o.mute && !cut, ...size });
+  if (reencode) {
+    const hd = q === 'hd';
+    const size = standardVideoSize(o.width, o.height, hd ? 1920 : 1280);
+    const r = await t.compress(src, { quality: hd ? 'high' : 'medium', bitrate: hd ? HD_VIDEO_BPS : -1, frameRate: -1, outputExt: 'mp4', removeAudio: o.mute && !cut, ...size });
     if (!r?.outputPath) throw new Error('compress_failed');
     src = asFileUri(r.outputPath);
   }
-  return src;
+  return withoutLocation(src);
+}
+
+/** The phone's camera stores where a video was recorded (MP4 '©xyz'): that box is cleared before the video leaves
+ *  the phone. The picked file itself is never changed — a cleaned copy is written instead. */
+async function withoutLocation(uri: string): Promise<string> {
+  try {
+    const f = new File(uri);
+    if (!f.exists || (f.size ?? 0) > MAX_ENCRYPTED_MEDIA_BYTES) return uri; // too big to send anyway
+    const bytes = await f.bytes();
+    if (!scrubMp4Location(bytes)) return uri;
+    const out = new File(Paths.cache, `vid-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.mp4`);
+    out.create();
+    await out.write(bytes);
+    return out.uri;
+  } catch {
+    return uri;
+  }
 }

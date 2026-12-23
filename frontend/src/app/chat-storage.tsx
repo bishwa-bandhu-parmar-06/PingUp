@@ -3,7 +3,7 @@ import { FlatList, Image, Pressable, View, useWindowDimensions } from 'react-nat
 import { useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, Check, ImageOff, ListFilter, Pin, Play, Star, StarOff, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, Check, FileText, ImageOff, ListFilter, Mic, Pin, Play, Star, StarOff, Trash2 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { Checkbox, EmptyState } from '@/components/Controls';
@@ -16,6 +16,7 @@ import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
 import { chatMediaOf, fmtBytes } from '@/lib/chatMedia';
 import { nav } from '@/lib/nav';
+import { openWithDefaultApp } from '@/lib/openFile';
 import { pinnedMessages } from '@/lib/pinnedMessage';
 import { getMediaStore } from '@/lib/storage/expo';
 import { safeId } from '@/lib/validation';
@@ -39,16 +40,29 @@ function Tile({ m, size, bytes, picked, selecting, onPress, onLongPress }: {
   m: Message; size: number; bytes: number; picked: boolean; selecting: boolean; onPress: (uri?: string) => void; onLongPress: () => void;
 }) {
   const { uri } = useLocalMedia(m);
-  const src = uri ?? m.media?.thumb;
+  const visual = m.kind === 'image' || m.kind === 'video';
+  const src = visual ? uri ?? m.media?.thumb : undefined;
+  const label = m.kind === 'video' ? 'Video' : m.kind === 'image' ? 'Photo' : m.kind === 'voice' ? 'Voice message' : `Document ${m.media?.fileName ?? ''}`.trim();
+  const FileIcon = m.kind === 'voice' ? Mic : FileText;
   return (
     <Pressable onPress={() => onPress(uri)} onLongPress={onLongPress} delayLongPress={280}
       accessibilityRole={selecting ? 'checkbox' : 'imagebutton'} accessibilityState={selecting ? { checked: picked } : undefined}
-      accessibilityLabel={`${m.kind === 'video' ? 'Video' : 'Photo'}, ${fmtBytes(bytes)}`} accessibilityHint={selecting ? undefined : 'Opens it. Long-press to select.'}
+      accessibilityLabel={`${label}, ${fmtBytes(bytes)}`} accessibilityHint={selecting ? undefined : 'Opens it. Long-press to select.'}
       style={{ width: size, height: size, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' }}>
-      {src ? <Image source={{ uri: src }} style={{ width: size, height: size }} resizeMode="cover" /> : <ImageOff size={20} color={colors.textTertiary} />}
-      <AppText style={{ position: 'absolute', top: 6, right: 8, fontSize: 15, fontFamily: fonts.semibold, textShadowColor: 'rgba(0,0,0,0.8)', textShadowRadius: 4 }} color={colors.white}>{fmtBytes(bytes)}</AppText>
+      {src ? <Image source={{ uri: src }} style={{ width: size, height: size }} resizeMode="cover" />
+        : visual ? <ImageOff size={20} color={colors.textTertiary} />
+        : (
+          // documents and voice notes count towards the chat's storage too (Free up storage): show them
+          <View style={{ alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingTop: 18 }}>
+            <FileIcon size={26} color={colors.textSecondary} />
+            <AppText variant="caption" color={colors.textSecondary} numberOfLines={2} style={{ textAlign: 'center' }}>
+              {m.kind === 'voice' ? 'Voice message' : m.media?.fileName ?? 'Document'}
+            </AppText>
+          </View>
+        )}
+      <AppText style={{ position: 'absolute', top: 6, right: 8, fontSize: 15, fontFamily: fonts.semibold, textShadowColor: visual ? 'rgba(0,0,0,0.8)' : 'transparent', textShadowRadius: 4 }} color={visual ? colors.white : colors.text}>{fmtBytes(bytes)}</AppText>
       {m.kind === 'video' ? <View style={{ position: 'absolute', left: 6, bottom: 6 }}><Play size={14} color={colors.white} fill={colors.white} /></View> : null}
-      {m.starred ? <View style={{ position: 'absolute', left: 6, top: 6 }}><Star size={14} color={colors.white} fill={colors.white} /></View> : null}
+      {m.starred ? <View style={{ position: 'absolute', left: 6, top: 6 }}><Star size={14} color={visual ? colors.white : colors.textSecondary} fill={visual ? colors.white : colors.textSecondary} /></View> : null}
       {picked ? (
         <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 3, borderColor: colors.accentText, alignItems: 'center', justifyContent: 'center' }}>
           <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
@@ -60,11 +74,8 @@ function Tile({ m, size, bytes, picked, selecting, onPress, onLongPress }: {
   );
 }
 
-/**
- * Manage storage (your own "Message yourself" chat › Contact info): every photo and video you saved
- * there with its size — largest first by default (≡ sorts Newest / Oldest). Tap to view; long-press to
- * select, then ★ star, 📌 pin (one) or 🗑 delete. Select all picks everything.
- */
+/** Manage storage (a chat's Contact info, or Free up storage): every photo, video, document and voice note in the
+ *  chat with its size — largest first by default (≡ sorts Newest / Oldest). */
 export default function ChatStorage() {
   const id = safeId(useLocalSearchParams<{ chatId: string }>().chatId) ?? '';
   const app = useApp();
@@ -78,7 +89,10 @@ export default function ChatStorage() {
   const messages = state.messages[id];
 
   const items = useMemo(() => {
-    const visual = chatMediaOf(messages ?? []).visual.map((m) => ({ m, bytes: sizeOf(m) }));
+    // photos, videos, documents and voice notes — everything Free up storage counts for this chat
+    const media = chatMediaOf(messages ?? []);
+    const voice = (messages ?? []).filter((m) => m.kind === 'voice' && !m.deleted && !!m.media && !m.media.expired);
+    const visual = [...media.visual, ...media.docs, ...voice].map((m) => ({ m, bytes: sizeOf(m) }));
     if (sort === 'largest') return visual.sort((a, b) => b.bytes - a.bytes || b.m.createdAt - a.m.createdAt);
     return visual.sort((a, b) => (sort === 'newest' ? b.m.createdAt - a.m.createdAt : a.m.createdAt - b.m.createdAt));
   }, [messages, sort]);
@@ -134,9 +148,9 @@ export default function ChatStorage() {
           </>
         ) : (
           <>
-            <Avatar id="me" size={44} />
+            <Avatar id={chat.isSelf ? 'me' : chat.avatarId} size={44} />
             <View style={{ flex: 1, minWidth: 0 }}>
-              <AppText style={{ fontFamily: fonts.semibold, fontSize: 18 }} numberOfLines={1}>@{me.username}</AppText>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 18 }} numberOfLines={1}>{chat.isSelf ? `@${me.username}` : chat.title}</AppText>
               <AppText variant="caption" color={colors.textSecondary}>{fmtBytes(total)}</AppText>
             </View>
             <IconButton icon={ListFilter} label={`Sort: ${SORT_LABEL[sort]}`} onPress={() => setSortOpen(true)} />
@@ -168,11 +182,20 @@ export default function ChatStorage() {
             size={tileSize}
             picked={pickedSet.has(item.m.id)}
             selecting={selecting}
-            onPress={(uri) => (selecting ? toggle(item.m.id) : nav.push({ pathname: '/media-viewer', params: { chatId: chat.id, id: item.m.id, uri: uri ?? '', mime: item.m.media?.mimeType ?? 'image/jpeg' } }))}
+            onPress={(uri) => {
+              if (selecting) return toggle(item.m.id);
+              const mime = item.m.media?.mimeType ?? 'image/jpeg';
+              if (item.m.kind === 'image' || item.m.kind === 'video') {
+                return nav.push({ pathname: '/media-viewer', params: { chatId: chat.id, id: item.m.id, uri: uri ?? '', mime } });
+              }
+              // documents / voice notes: the phone's own app opens them (only a downloaded copy can be opened)
+              if (!uri) return toast('Open the chat to download it first');
+              void openWithDefaultApp(uri, mime).then((r) => { if (r !== 'opened') toast(r === 'no_app' ? 'No app on this phone can open this file' : 'Couldn’t open the file'); });
+            }}
             onLongPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {}); toggle(item.m.id); }}
           />
         )}
-        ListEmptyComponent={<EmptyState icon={ImageOff} title="Nothing stored here" sub="Photos and videos you save in your own chat show up here, largest first." />}
+        ListEmptyComponent={<EmptyState icon={ImageOff} title="Nothing stored here" sub={chat.isSelf ? 'Photos, videos, documents and voice notes you save in your own chat show up here, largest first.' : 'Photos, videos, documents and voice notes in this chat show up here, largest first.'} />}
       />
 
       <BottomSheet visible={sortOpen} onClose={() => setSortOpen(false)} title="Sort by">
@@ -183,7 +206,7 @@ export default function ChatStorage() {
       <ConfirmDialog
         visible={confirm}
         title={`Delete ${chosen.length} item${chosen.length === 1 ? '' : 's'}?`}
-        message={`${fmtBytes(chosenBytes)} will be removed from this chat on this phone.`}
+        message={`The ${chosen.length === 1 ? 'message' : 'messages'} and ${fmtBytes(chosenBytes)} of files will be deleted from this chat on this phone. To keep the messages and only free the space, use the bin next to the chat in Free up storage.`}
         confirmLabel="Delete"
         onCancel={() => setConfirm(false)}
         onConfirm={remove}

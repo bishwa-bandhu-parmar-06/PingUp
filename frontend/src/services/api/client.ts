@@ -1,15 +1,4 @@
-/**
- * PingUp API client — framework-free so it can be unit-tested in Node.
- *
- * Session model (matches the backend):
- * - access token: short-lived JWT, kept in memory only
- * - refresh token: long-lived, rotated on every use, kept in the OS keystore (expo-secure-store)
- *
- * "Never auto-logout": when the access token expires we refresh silently and retry the request.
- * The session is only dropped when the server says the refresh token itself is dead (the user logged
- * out on this device, reset their password, or the token was stolen and reused). Network errors,
- * timeouts and 5xx never log anyone out.
- */
+/** PingUp API client — framework-free so it can be unit-tested in Node. */
 
 export interface TokenStorage {
   get(): Promise<StoredSession | null>;
@@ -78,8 +67,12 @@ export interface ApiClientOptions {
   storage: TokenStorage;
   fetch?: typeof fetch;
   timeoutMs?: number;
-  /** called once when the server ends the session (not on network failures) */
-  onSessionEnded?: (reason: string) => void;
+  /** called once when the server ends the session (not on network failures). `userId` is the account the session
+   *  belonged to (read before the stored session is cleared), e.g. to wipe its local data. */
+  onSessionEnded?: (reason: string, userId?: string) => void;
+  /** Refresh tokens whose server-side revoke couldn't be sent (logout while offline). They're retried on the next
+   *  login and by flushRevokes(), so a token from a lost/sold phone doesn't stay valid. */
+  revokeQueue?: { get(): Promise<string[]>; set(tokens: string[]): Promise<void> };
   device?: { name?: string; platform?: 'ios' | 'android' | 'web' | 'other' };
 }
 
@@ -98,13 +91,11 @@ export function createApiClient(opts: ApiClientOptions) {
   let accessToken: string | null = null;
   let accessExp = 0;
   let refreshing: Promise<string> | null = null;
-  const listeners = new Set<(token: string | null) => void>();
 
   const setAccess = (token: string | null, expiresIn = 0) => {
     accessToken = token;
     // refresh a minute early so requests don't race the expiry
     accessExp = token ? Date.now() + Math.max(0, expiresIn - 60) * 1000 : 0;
-    listeners.forEach((l) => l(token));
   };
 
   async function raw<T>(path: string, o: RequestOptions, token: string | null): Promise<T> {
@@ -145,8 +136,9 @@ export function createApiClient(opts: ApiClientOptions) {
   function endSession(reason: string): Promise<void> {
     ending ??= (async () => {
       setAccess(null);
+      const userId = (await opts.storage.get().catch(() => null))?.userId;
       await opts.storage.clear();
-      opts.onSessionEnded?.(reason);
+      opts.onSessionEnded?.(reason, userId);
     })().finally(() => { ending = null; });
     return ending;
   }
@@ -196,7 +188,30 @@ export function createApiClient(opts: ApiClientOptions) {
   async function adopt(r: AuthPayload) {
     await opts.storage.set({ refreshToken: r.refreshToken, deviceId: r.deviceId, userId: r.user.id });
     setAccess(r.accessToken, r.expiresIn);
+    void flushRevokes(); // we're evidently online: revoke tokens from an earlier offline logout
     return r;
+  }
+
+  let flushing: Promise<void> | null = null;
+  /** Retry the server-side revoke of tokens from offline logouts. Kept only while the network fails. */
+  function flushRevokes(): Promise<void> {
+    const q = opts.revokeQueue;
+    if (!q) return Promise.resolve();
+    flushing ??= (async () => {
+      const pending = await q.get().catch(() => [] as string[]);
+      if (!pending.length) return;
+      const keep: string[] = [];
+      for (const refreshToken of pending) {
+        try {
+          await raw('/auth/logout', { body: { refreshToken } }, null);
+        } catch (err) {
+          // a 4xx means the token is already dead (expired / revoked): nothing left to do
+          if (err instanceof ApiError && (err.isNetwork || err.status >= 500)) keep.push(refreshToken);
+        }
+      }
+      await q.set(keep).catch(() => {});
+    })().finally(() => { flushing = null; });
+    return flushing;
   }
 
   return {
@@ -208,21 +223,22 @@ export function createApiClient(opts: ApiClientOptions) {
     hasSession: async () => !!(await opts.storage.get()),
     /** server id of the signed-in user (stored with the session) */
     currentUserId: async () => (await opts.storage.get())?.userId,
-    onAccessToken: (fn: (token: string | null) => void) => {
-      listeners.add(fn);
-      return () => void listeners.delete(fn);
-    },
     /** Logout this device: the server revokes its refresh token. Local state is cleared even offline. */
     async logout() {
       const stored = await opts.storage.get();
       try {
         if (stored) await raw('/auth/logout', { body: { refreshToken: stored.refreshToken } }, null);
-      } catch {
-        /* offline: still sign out locally */
+      } catch (err) {
+        // offline (or the server is down): still sign out locally, and revoke the token later
+        if (stored && opts.revokeQueue && err instanceof ApiError && (err.isNetwork || err.status >= 500)) {
+          const q = opts.revokeQueue;
+          await q.get().then((list) => q.set([...list.filter((t) => t !== stored.refreshToken), stored.refreshToken].slice(-10))).catch(() => {});
+        }
       }
       await endSession('logged_out');
     },
     endSession,
+    flushRevokes,
     isDeadSessionCode: (code: string) => DEAD_SESSION.has(code),
   };
 }

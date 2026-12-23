@@ -7,10 +7,8 @@ const LIVE_API_URL = 'https://pingup-l3dl.onrender.com';
 const LOCAL_API_URL = 'http://localhost:4000';
 const configuredApiUrl = clean(process.env.NEXT_PUBLIC_API_URL);
 
-/**
- * The PingUp API (backend/), inlined at build time. NEXT_PUBLIC_API_URL overrides the defaults, except that
- * `next dev` never uses the live API and a production build never uses a local http:// one.
- */
+/** The PingUp API (backend/), inlined at build time. NEXT_PUBLIC_API_URL overrides the defaults, except that `next
+ *  dev` never uses the live API and a production build never uses a local http:// one. */
 export const API_URL =
   process.env.NODE_ENV === 'production'
     ? /^https:\/\//i.test(configuredApiUrl) ? configuredApiUrl : LIVE_API_URL

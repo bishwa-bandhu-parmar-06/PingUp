@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clampRect, colorAt, cropPoint, dragCorner, exportSize, fitContain, rectToPixels, rotatePointCw, smoothPath } from '../src/lib/editorMath';
+import { colorAt, cropPoint, dragCorner, exportSize, fitContain, rectToPixels, rotatePointCw, smoothPath } from '../src/lib/editorMath';
 
 describe('photo editor geometry', () => {
   test('colour bar: ends and midpoints', () => {
@@ -27,7 +27,6 @@ describe('photo editor geometry', () => {
     assert.deepEqual(cropPoint(0.25, 0.75, { x: 0.25, y: 0.25, w: 0.5, h: 0.5 }), [0, 1]);
   });
   test('crop box stays inside the photo', () => {
-    assert.deepEqual(clampRect({ x: 0.9, y: -1, w: 0.5, h: 2 }), { x: 0.5, y: 0, w: 0.5, h: 1 });
     const r = dragCorner({ x: 0, y: 0, w: 1, h: 1 }, 'tl', 0.2, 0.3);
     assert.deepEqual(r, { x: 0.2, y: 0.3, w: 0.8, h: 0.7 });
     const tiny = dragCorner({ x: 0, y: 0, w: 1, h: 1 }, 'br', -5, -5);

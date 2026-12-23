@@ -16,18 +16,12 @@ import { useChatLock } from '@/lib/chatLock';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { filterChats, sortChats } from '@/store/reducer';
-import { colors, fonts } from '@/theme';
+import { colors, fonts, rgba } from '@/theme';
 
 const PREVIEW = 3;
 
-/**
- * A list's page (Lists › tap a list, or long-press its pill › Manage): the chats it includes, See all,
- * and Mute notifications for every chat in it. Top right: 🗑 deletes, ✏ edits.
- *  - your own lists: ✏ edits the name and chats, 🗑 deletes the list
- *  - Favorites: ✏ picks the favourite chats (it can't be deleted)
- *  - Unread / Groups: filled in automatically, so no ✏; 🗑 takes them off the Chats tab (Lists ›
- *    Available presets › Add brings them back)
- */
+/** A list's page (Lists › tap a list, or long-press its pill › Manage): the chats it includes, See all, and Mute
+ *  notifications for every chat in it. Top right: 🗑 deletes, ✏ edits. */
 export default function ListPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const prefs = useListPrefs();
@@ -88,7 +82,7 @@ export default function ListPage() {
           </AppText>
         ) : (
           <Pressable onPress={() => edit('chats')} accessibilityRole="button"
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
             <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
               <Plus size={24} color={colors.white} />
             </View>
@@ -100,7 +94,7 @@ export default function ListPage() {
         ) : null}
         {shown.map((c) => (
           <Pressable key={c.id} onPress={() => nav.push({ pathname: '/chat/[id]', params: { id: c.id } })} accessibilityRole="button"
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
             <Avatar id={c.avatarId} size={48} />
             <AppText style={{ flex: 1, fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>{c.isSelf ? `${c.title} (You)` : c.title}</AppText>
           </Pressable>

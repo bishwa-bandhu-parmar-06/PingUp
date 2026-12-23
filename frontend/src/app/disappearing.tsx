@@ -14,12 +14,7 @@ import { colors } from '@/theme';
 const CHAT_TEXT = 'New messages sent in this chat will disappear after the selected duration. This setting does not affect messages sent before turning it on.';
 const DEFAULT_TEXT = 'Start new chats with disappearing messages set to your timer. Existing chats aren’t affected.';
 
-/**
- * Disappearing messages.
- *  - `/disappearing?chatId=…` (Contact info / Group info / chat menu): this chat's timer, kept in step on
- *    both sides; changing it posts "You turned on disappearing messages…" in the chat.
- *  - `/disappearing` (Settings › Privacy): the default timer for chats I start from now on.
- */
+/** Disappearing messages. */
 export default function Disappearing() {
   const { chatId } = useLocalSearchParams<{ chatId?: string }>();
   const { state, setDisappearing, setChatTimer, toast } = useApp();

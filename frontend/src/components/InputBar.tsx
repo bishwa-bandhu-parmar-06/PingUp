@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
-import { Image, Keyboard, Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
-import { Ban, Camera, Keyboard as KeyboardIcon, Mic, Paperclip, Pencil, Play, Reply, SendHorizontal, Smile, X } from 'lucide-react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { BackHandler, Keyboard, Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
+import { Ban, Camera, Keyboard as KeyboardIcon, Mic, Paperclip, Pencil, Reply, SendHorizontal, Smile, X } from 'lucide-react-native';
 import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
 import { nowMs } from '@/lib/time';
@@ -9,13 +9,9 @@ import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 import { IconButton } from './IconButton';
 import { PopOnChange, PressableScale } from './Motion';
-import { EMOJI } from '@/lib/emoji';
+import { EMOJI, EMOJI_GROUPS } from '@/lib/emoji';
 import { stickerSuggestionsFor, useChatSettings } from '@/lib/chatSettings';
 import { useFontScale } from '@/lib/fontScale';
-import { recentMedia, type RecentAsset } from '@/lib/gallery';
-
-/** recent photos the user closed or already sent: not offered again (this session) */
-const dismissedRecent = new Set<string>();
 
 export { EMOJI };
 
@@ -36,31 +32,40 @@ export interface InputBarProps {
   onUnblock?: () => void;
   /** sticker suggestions: send this emoji now, as a big "sticker" */
   onQuickSend?: (text: string) => void;
-  /** recent media suggestions: open the preview for a photo / video taken a moment ago */
-  onPickRecent?: (a: RecentAsset) => void;
+  /** Hold-to-record (WhatsApp): hold the mic to record, release to send, slide left to cancel, slide up to lock
+   *  (keeps recording hands-free). A plain tap still starts / sends (onMic). */
+  onMicHoldStart?: () => void;
+  onMicHoldEnd?: (action: 'send' | 'cancel' | 'lock') => void;
+  /** while the mic is held: the finger's slide so far (for the "slide to cancel" hint) */
+  onMicHoldMove?: (dx: number, dy: number) => void;
 }
 
-/**
- * Emoji · text · attach · camera, with the round mic button morphing into Send once there's text.
- * Settings › Chats: Enter is send (the return key sends), sticker suggestions (typing one emoji offers
- * big versions to send), recent media suggestions (a photo you just took is offered above the box).
- */
-export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMic, attachOpen, replyTo, editing, onCancelContext, bottomInset, blockedName, onUnblock, onQuickSend, onPickRecent }: InputBarProps) {
+/** how far (px) to slide the held mic left to cancel / up to lock */
+export const MIC_CANCEL_PX = 90;
+export const MIC_LOCK_PX = 80;
+/** released at (dx, dy) from where the mic was pressed → what happens to the held recording */
+export const micHoldAction = (dx: number, dy: number): 'send' | 'cancel' | 'lock' =>
+  dx <= -MIC_CANCEL_PX ? 'cancel' : dy <= -MIC_LOCK_PX ? 'lock' : 'send';
+
+/** Emoji · text · attach · camera, with the round mic button morphing into Send once there's text. Settings ›
+ *  Chats: Enter is send (the return key sends), sticker suggestions (typing one emoji offers big versions to send). */
+export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMic, attachOpen, replyTo, editing, onCancelContext, bottomInset, blockedName, onUnblock, onQuickSend, onMicHoldStart, onMicHoldEnd, onMicHoldMove }: InputBarProps) {
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [emojiGroup, setEmojiGroup] = useState(EMOJI_GROUPS[0].key);
+  // hardware Back closes the emoji panel first (like WhatsApp), instead of leaving the chat
+  useEffect(() => {
+    if (!emojiOpen) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setEmojiOpen(false); return true; });
+    return () => sub.remove();
+  }, [emojiOpen]);
+  /** the cursor / selection in the box: emoji go in there, not at the end */
+  const cursor = useRef<{ start: number; end: number } | null>(null);
   const settings = useChatSettings();
   const k = useFontScale();
-  const [recent, setRecent] = useState<RecentAsset[]>([]);
   const stickers = settings.stickerSuggestions && !editing && onQuickSend ? stickerSuggestionsFor(value) : [];
-  const showRecent = settings.recentMediaSuggestions && !!onPickRecent && !value && !editing && recent.length > 0;
-  const lookForRecent = () => {
-    if (!settings.recentMediaSuggestions || !onPickRecent) return;
-    void recentMedia(dismissedRecent).then(setRecent);
-  };
-  const closeRecent = () => {
-    for (const a of recent) dismissedRecent.add(a.id);
-    setRecent([]);
-  };
   const input = useRef<TextInputInstance>(null);
+  /** hold-to-record: where the finger went down, and whether this press became a hold */
+  const hold = useRef<{ x: number; y: number; on: boolean }>({ x: 0, y: 0, on: false });
   const hasText = value.trim().length > 0;
   const ctx = editing ?? replyTo;
   const remaining = LIMITS.message.max - value.length;
@@ -97,8 +102,15 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
     }
   };
   const insertEmoji = (e: string) => {
-    if (value.length + e.length <= LIMITS.message.max) onChangeText(value + e);
+    const at = cursor.current ?? { start: value.length, end: value.length };
+    const start = Math.min(at.start, value.length);
+    const end = Math.min(Math.max(at.end, start), value.length);
+    const next = value.slice(0, start) + e + value.slice(end);
+    if (next.length > LIMITS.message.max) return;
+    cursor.current = { start: start + e.length, end: start + e.length };
+    onChangeText(next);
   };
+  const emojiList = EMOJI_GROUPS.find((g) => g.key === emojiGroup)?.list ?? EMOJI;
 
   return (
     <View style={{ paddingHorizontal: 8, paddingTop: 8, paddingBottom: (emojiOpen ? 0 : bottomInset) + 8, backgroundColor: colors.bg }}>
@@ -126,22 +138,6 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
           ))}
         </ScrollView>
       ) : null}
-      {showRecent ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 4, marginBottom: 6 }}>
-          <AppText variant="caption" color={colors.textSecondary}>Recent</AppText>
-          <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }} style={{ flex: 1 }}>
-            {recent.map((a) => (
-              <Pressable key={a.id} onPress={() => { dismissedRecent.add(a.id); setRecent((r) => r.filter((x) => x.id !== a.id)); onPickRecent?.(a); }}
-                accessibilityRole="button" accessibilityLabel={a.video ? 'Send this recent video' : 'Send this recent photo'}
-                style={{ width: 56, height: 56, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.raised }}>
-                <Image source={{ uri: a.uri }} style={{ width: 56, height: 56 }} resizeMode="cover" />
-                {a.video ? <View style={{ position: 'absolute', right: 4, bottom: 4 }}><Play size={14} color={colors.white} fill={colors.white} /></View> : null}
-              </Pressable>
-            ))}
-          </ScrollView>
-          <IconButton icon={X} label="Hide recent media" size={16} box={30} color={colors.textSecondary} onPress={closeRecent} />
-        </View>
-      ) : null}
       {remaining < 200 ? (
         <AppText variant="caption" color={remaining < 50 ? colors.danger : colors.textSecondary} style={{ textAlign: 'right', marginRight: 70, marginBottom: 4 }}>
           {remaining} characters left
@@ -154,7 +150,8 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
             ref={input}
             value={value}
             onChangeText={onChangeText}
-            onFocus={() => { setEmojiOpen(false); lookForRecent(); }}
+            onSelectionChange={(e) => { cursor.current = e.nativeEvent.selection; }}
+            onFocus={() => { setEmojiOpen(false); }}
             placeholder="Message"
             placeholderTextColor={colors.textSecondary}
             selectionColor={colors.accentText}
@@ -172,9 +169,21 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
         </View>
         <PressableScale
           onPress={hasText ? guardedSend : onMic}
+          onPressIn={(e) => { hold.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, on: false }; }}
+          onLongPress={hasText || !onMicHoldStart ? undefined : () => { hold.current.on = true; onMicHoldStart(); }}
+          delayLongPress={300}
+          // the press must survive the slide (left to cancel / up to lock) until the finger lifts
+          pressRetentionOffset={{ top: 400, left: 400, right: 400, bottom: 400 }}
+          onTouchMove={(e) => { if (hold.current.on) onMicHoldMove?.(e.nativeEvent.pageX - hold.current.x, e.nativeEvent.pageY - hold.current.y); }}
+          onPressOut={(e) => {
+            if (!hold.current.on) return;
+            hold.current.on = false;
+            onMicHoldEnd?.(micHoldAction(e.nativeEvent.pageX - hold.current.x, e.nativeEvent.pageY - hold.current.y));
+          }}
           scaleTo={0.88}
           accessibilityRole="button"
           accessibilityLabel={hasText ? (editing ? 'Save edit' : 'Send message') : 'Record voice message'}
+          accessibilityHint={hasText ? undefined : 'Tap to start and tap again to send, or hold to record and release to send'}
           style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}
         >
           <PopOnChange trigger={hasText} peak={1.2}>
@@ -183,12 +192,23 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
         </PressableScale>
       </View>
       {emojiOpen ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', paddingTop: 10, paddingBottom: bottomInset + 6 }}>
-          {EMOJI.map((e) => (
-            <Pressable key={e} onPress={() => insertEmoji(e)} accessibilityLabel={`Insert ${e}`} style={({ pressed }) => ({ width: '14.28%', height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: pressed ? 'rgba(255,255,255,0.08)' : 'transparent' })}>
-              <AppText style={{ fontSize: 26, lineHeight: 32 }}>{e}</AppText>
-            </Pressable>
-          ))}
+        <View style={{ paddingTop: 8, paddingBottom: bottomInset + 6 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ paddingHorizontal: 4 }}
+            style={{ flexGrow: 0, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+            {EMOJI_GROUPS.map((g) => (
+              <Pressable key={g.key} onPress={() => setEmojiGroup(g.key)} accessibilityRole="tab" accessibilityLabel={g.label} accessibilityState={{ selected: g.key === emojiGroup }}
+                style={{ paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: 2, borderBottomColor: g.key === emojiGroup ? colors.accentText : 'transparent' }}>
+                <AppText style={{ fontSize: 20, lineHeight: 26, opacity: g.key === emojiGroup ? 1 : 0.55 }}>{g.icon}</AppText>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <ScrollView style={{ height: 240 }} keyboardShouldPersistTaps="always" nestedScrollEnabled contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', paddingTop: 4 }}>
+            {emojiList.map((e) => (
+              <Pressable key={e} onPress={() => insertEmoji(e)} accessibilityLabel={`Insert ${e}`} style={({ pressed }) => ({ width: '12.5%', height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
+                <AppText style={{ fontSize: 26, lineHeight: 32 }}>{e}</AppText>
+              </Pressable>
+            ))}
+          </ScrollView>
         </View>
       ) : null}
     </View>

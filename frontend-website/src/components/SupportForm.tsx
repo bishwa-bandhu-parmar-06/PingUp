@@ -17,11 +17,7 @@ interface Props {
   grievanceEmail: string | null;
 }
 
-/**
- * Support / grievance form. The PingUp API has no public contact endpoint yet, so the message is handed to
- * the visitor's email app, pre-filled and addressed to the right inbox (grievances and data requests go to
- * the Grievance Officer). Nothing is stored or sent by this site.
- */
+/** Support / grievance form. */
 export function SupportForm({ supportEmail, grievanceEmail }: Props) {
   const [topic, setTopic] = useState<TopicId>('help');
   const [opened, setOpened] = useState(false);

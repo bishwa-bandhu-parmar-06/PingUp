@@ -8,50 +8,50 @@ import { Avatar } from '@/components/Avatar';
 import { Checkbox, SearchBar } from '@/components/Controls';
 import type { Chat } from '@/data/types';
 import { chatListStore } from '@/lib/chatListStore';
+import { useChatLock } from '@/lib/chatLock';
 import { chatsToMuteOnAdd, cleanListName, LIST_NAME_MAX, listNameProblem, MAX_LISTS, orderFavorites } from '@/lib/chatLists';
 import { useDragReorder } from '@/components/useDragReorder';
+import { useDiscardGuard } from '@/components/UiDiscardGuard';
 import { IconButton } from '@/components/IconButton';
 import { closeSheet } from '@/lib/closeSheet';
 import { nowMs } from '@/lib/time';
 import { useApp } from '@/store/AppStore';
 import { sortChats } from '@/store/reducer';
-import { colors, fonts, radii } from '@/theme';
+import { colors, fonts, radii, rgba } from '@/theme';
 
 /** an included chat's row in Edit (fixed height: the drag handle swaps rows by it) */
 const ROW = 68;
 
 const EMOJIS = ['💼', '👨‍👩‍👧', '❤️', '🎓', '🏠', '⭐', '🎉', '⚽', '🎮', '✈️', '🛒', '💰', '📚', '🍕', '🎵', '🙏'];
 
-/**
- * WhatsApp Lists, as a bottom sheet:
- *  - New list: name it, then "Add people or groups" picks the chats, then Create.
- *  - Edit (`?id=<list>` or `?id=favorites`): ✕ Edit ✓ — the name, the included chats (drag ≡ to
- *    reorder, 🗑 removes) and "Add people or groups". `&step=chats` opens straight on the chat picker.
- *  - Chats added to a list whose chats are all muted are muted too (the list counts as muted).
- * Custom lists are kept on this phone; Favorites edits each chat's favorite flag.
- */
+/** WhatsApp Lists, as a bottom sheet. */
 export default function NewList() {
-  const { id, step: startStep } = useLocalSearchParams<{ id?: string; step?: string }>();
+  const { id, step: startStep, add } = useLocalSearchParams<{ id?: string; step?: string; add?: string }>();
   const favorites = id === 'favorites';
   const editing = id && !favorites ? chatListStore.find(id) : undefined;
   const isEdit = favorites || !!editing;
   const insets = useSafeAreaInsets();
   const { state, toast, favoriteChats, muteChats } = useApp();
+  const { locked } = useChatLock();
   // where the edit started (Favorites: the chats starred as favorite right now, in their saved order)
   const [startIds] = useState<string[]>(() => (favorites ? orderFavorites(sortChats(state.chats.filter((c) => c.favorite)), chatListStore.prefs().favOrder).map((c) => c.id) : editing?.chatIds ?? []));
   const [step, setStep] = useState<'main' | 'chats'>(startStep === 'chats' ? 'chats' : 'main');
   const [name, setName] = useState(favorites ? 'Favorites' : editing?.name ?? '');
   const [emojiOpen, setEmojiOpen] = useState(false);
-  const [picked, setPicked] = useState<string[]>(startIds);
+  // `add` (New list from the chat selection's "Add to list"): those chats start picked
+  const [picked, setPicked] = useState<string[]>(() => (isEdit || !add ? startIds : [...new Set(add.split(',').filter((cid) => state.chats.some((c) => c.id === cid)))]));
   const [q, setQ] = useState('');
+  // what the sheet opened with: leaving with a different name or chat set asks "Discard changes?"
+  const [initial] = useState(() => ({ name, picked }));
+  const guard = useDiscardGuard(name !== initial.name || picked.join('|') !== initial.picked.join('|'));
 
   const problem = favorites ? '' : listNameProblem(name, chatListStore.get(), editing?.id);
   const chatById = (cid: string) => state.chats.find((c) => c.id === cid);
   const included = picked.map(chatById).filter((c): c is Chat => !!c);
   const chats = useMemo(() => {
     const term = q.trim().toLowerCase();
-    return sortChats(state.chats.filter((c) => !c.archived || picked.includes(c.id))).filter((c) => !term || c.title.toLowerCase().includes(term));
-  }, [state.chats, q, picked]);
+    return sortChats(state.chats.filter((c) => (!c.archived && !locked.has(c.id)) || picked.includes(c.id))).filter((c) => !term || c.title.toLowerCase().includes(term));
+  }, [state.chats, locked, q, picked]);
 
   const toggle = (cid: string) => setPicked((p) => (p.includes(cid) ? p.filter((x) => x !== cid) : [...p, cid]));
   // drag ≡ reorders the included chats (only those still around; gone ones are dropped on save anyway)
@@ -76,12 +76,12 @@ export default function NewList() {
       if (drop.length) favoriteChats(drop, false);
       chatListStore.setFavOrder(ids);
       toast(ids.join('|') !== startIds.join('|') ? 'Favorites updated' : 'No changes');
-      return closeSheet();
+      return guard.leave(closeSheet);
     }
     const list = { id: editing?.id ?? `l${nowMs().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: cleanListName(name), chatIds: ids };
     chatListStore.save(list);
     toast(editing ? 'List updated' : `“${list.name}” added to your Chats filters`);
-    closeSheet();
+    guard.leave(closeSheet);
   }
 
   // the picker is a step of New list; for Edit it returns to the sheet (or saves when opened straight on it)
@@ -139,7 +139,7 @@ export default function NewList() {
                   {emojiOpen ? (
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
                       {EMOJIS.map((e) => (
-                        <Pressable key={e} onPress={() => setName((n) => `${n.trimEnd()}${n.trim() ? ' ' : ''}${e}`.slice(0, LIST_NAME_MAX + 4))} accessibilityRole="button" accessibilityLabel={`Add ${e}`}
+                        <Pressable key={e} onPress={() => setName((n) => Array.from(`${n.trimEnd()}${n.trim() ? ' ' : ''}${e}`).slice(0, LIST_NAME_MAX + 4).join(''))} accessibilityRole="button" accessibilityLabel={`Add ${e}`}
                           style={({ pressed }) => ({ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.raised : 'transparent' })}>
                           <AppText style={{ fontSize: 22 }}>{e}</AppText>
                         </Pressable>
@@ -158,7 +158,7 @@ export default function NewList() {
                 <View style={{ marginTop: favorites ? 0 : 12 }}>
                   <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingVertical: 8, fontSize: 14 }}>Included</AppText>
                   <Pressable onPress={() => setStep('chats')} accessibilityRole="button"
-                    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+                    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
                     <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
                       <Plus size={24} color={colors.white} />
                     </View>
@@ -216,7 +216,7 @@ export default function NewList() {
                 const on = picked.includes(c.id);
                 return (
                   <Pressable onPress={() => toggle(c.id)} accessibilityRole="checkbox" accessibilityState={{ checked: on }}
-                    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 9, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+                    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 9, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
                     <Avatar id={c.avatarId} size={46} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <AppText style={{ fontFamily: fonts.semibold, fontSize: 15 }} numberOfLines={1}>{c.isSelf ? `${c.title} (You)` : c.title}</AppText>
@@ -238,6 +238,7 @@ export default function NewList() {
           </View>
         )}
       </View>
+      {guard.dialog}
     </View>
   );
 }

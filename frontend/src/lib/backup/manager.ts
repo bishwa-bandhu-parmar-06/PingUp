@@ -1,17 +1,4 @@
-/**
- * Chat backup & restore, and the privacy guard between accounts on one phone.
- *
- *  same account signs in again   → local history is kept (logout never wipes it); if this phone has
- *                                  no history but a backup of this account exists, it's restored —
- *                                  silently when the backup key is still in the Keystore, otherwise
- *                                  after the user types the backup passphrase (reinstall)
- *  a different account signs in  → a backup of another account is NEVER opened or merged. The user is
- *                                  asked to remove it now; otherwise it's deleted 24 hours later
- *                                  (`pendingBackupDeletionAt`), checked on every launch and sign-in
- *
- * Pure: files, prefs, the Keystore and the message database come in as deps (expo in the app,
- * memory / node:sqlite in tests).
- */
+/** Chat backup & restore, and the privacy guard between accounts on one phone. */
 import type { ChatId, Message } from '@/data/types';
 import { fromB64, toB64 } from '@/lib/e2ee/bytes';
 import type { SecureStoreLike } from '@/lib/e2ee/store';
@@ -168,11 +155,8 @@ export function createBackupManager(deps: BackupDeps) {
   }
 
   /* ---------------- restore ---------------- */
-  /**
-   * Restore this account's history from a backup (its own file on this phone, or bytes the user
-   * picked). A backup of a different account is refused before it's decrypted.
-   * With a passphrase, the derived key is kept so automatic backups continue afterwards.
-   */
+  /** Restore this account's history from a backup (its own file on this phone, or bytes the user picked). A backup
+   *  of a different account is refused before it's decrypted. */
   async function restore(owner: string, opts: { passphrase?: string; bytes?: Uint8Array } = {}): Promise<number> {
     const file = opts.bytes ?? (await fs.read(backupFileName(owner)).catch(() => null));
     if (!file) throw new Error('no_backup');
@@ -188,7 +172,9 @@ export function createBackupManager(deps: BackupDeps) {
     }
     const payload = decodeBackup(file, key, owner);
     const added = await data.importOwner(owner, payload);
-    if (opts.passphrase !== undefined) await saveKey(owner, key, header.kdf);
+    // no key on this phone (reinstall): keep this one so automatic backups continue. Backup already
+    // on with its own passphrase (an older file was restored): that passphrase stays the one in use
+    if (opts.passphrase !== undefined && !(await loadKey(owner))) await saveKey(owner, key, header.kdf);
     // my own backup is mine again: cancel any deletion another account scheduled for it
     const p = await pending();
     if (p[backupFileName(owner)] !== undefined) {
@@ -260,14 +246,7 @@ export function createBackupManager(deps: BackupDeps) {
   }
 
   /* ---------------- sign-in ---------------- */
-  /**
-   * Run right after an account signs in on this phone:
-   *  1. purge other accounts' backups whose 24 hours are up
-   *  2. list other accounts' backups (never restored) — the caller asks the user; any not yet
-   *     scheduled are scheduled now, so "ignore the dialog" still ends in deletion
-   *  3. this account: history on the phone → kept as is; none, but a backup → restored (or asks
-   *     for the passphrase when the key isn't in this phone's Keystore any more)
-   */
+  /** Run right after an account signs in on this phone. */
   async function onSignedIn(owner: string): Promise<SignInCheck> {
     await purgeExpired();
     const others = await foreignBackups(owner);

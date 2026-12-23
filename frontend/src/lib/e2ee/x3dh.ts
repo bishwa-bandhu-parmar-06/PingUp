@@ -1,10 +1,5 @@
-/**
- * X3DH ("Extended Triple Diffie-Hellman") key agreement, following the Signal specification:
- * https://signal.org/docs/specifications/x3dh/
- *
- *   DH1 = DH(IK_A, SPK_B)  DH2 = DH(EK_A, IK_B)  DH3 = DH(EK_A, SPK_B)  [DH4 = DH(EK_A, OPK_B)]
- *   SK  = HKDF(0xFF*32 ‖ DH1 ‖ DH2 ‖ DH3 [‖ DH4])          AD = IK_A ‖ IK_B
- */
+/** X3DH ("Extended Triple Diffie-Hellman") key agreement, following the Signal specification:
+ *  https://signal.org/docs/specifications/x3dh/ */
 import { concat, fromB64, randomBytes, toB64, type Bytes } from './bytes';
 import { dh, dhKeyPair, identityDhPriv, identityDhPub, kdf, sign, signingKeyPair, verify, type KeyPair } from './primitives';
 

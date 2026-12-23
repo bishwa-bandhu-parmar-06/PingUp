@@ -176,10 +176,8 @@ let screenHeight = 800;
 export const setEditorScreenHeight = (h: number) => { screenHeight = h; };
 const trashTop = () => screenHeight - TRASH_ZONE;
 
-/**
- * The photo with everything on it, sized `box` (points). Used twice: on screen (interactive) and as
- * the hidden full-size copy that is flattened into the file that gets sent / saved.
- */
+/** The photo with everything on it, sized `box` (points). Used twice: on screen (interactive) and as the hidden
+ *  full-size copy that is flattened into the file that gets sent / saved. */
 export function EditCanvas({
   uri, box, edit, pixelUri, mode = 'none', brush = 'medium', color = '#FF3B30',
   onStroke, onOverlayChange, onOverlayTap, onOverlayDrag, onOverlayDelete, onTap, onImageLoad,

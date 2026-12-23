@@ -1,30 +1,37 @@
 import React, { useEffect, useState } from 'react';
 import { AppState, Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
-import { Bell, Camera, Check, Contact, Images, Mic, Settings as SettingsIcon, ShieldCheck, type LucideIcon } from 'lucide-react-native';
+import { Bell, Camera, Check, Contact, Mic, Settings as SettingsIcon, ShieldCheck, type LucideIcon } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Controls';
 import { BottomInset, Screen } from '@/components/Screen';
 import {
   checkPermission, markPermissionsOnboardingDone, openAppSettings, requestPermission, type PermKey, type PermState,
 } from '@/lib/appPermissions';
+import { appLockSession } from '@/lib/appLock';
 import { useContacts } from '@/lib/useContacts';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
+/** Android's permission prompt pauses PingUp: App lock doesn't count that as leaving */
+async function ask(key: PermKey, askContacts: () => Promise<string>): Promise<PermState> {
+  const done = appLockSession.expectSystemUi();
+  try {
+    return await requestPermission(key, askContacts);
+  } finally {
+    setTimeout(done, 800); // the prompt's own resume is delivered just after it answers
+  }
+}
+
 const ITEMS: { key: PermKey; icon: LucideIcon; title: string; why: string }[] = [
-  { key: 'contacts', icon: Contact, title: 'Contacts', why: 'Find friends on PingUp, show the names you saved, and save new contacts you add here. Numbers are hashed on your phone; your address book is never stored on our servers.' },
+  { key: 'contacts', icon: Contact, title: 'Contacts', why: 'PingUp reads your contacts to find friends already on PingUp and to show the names you saved. Phone numbers are hashed on your phone, then sent to our server to look for matches; unmatched numbers and your address book aren’t stored.' },
   { key: 'notifications', icon: Bell, title: 'Notifications', why: 'Know when messages and calls come in.' },
   { key: 'camera', icon: Camera, title: 'Camera', why: 'Take photos and videos, make video calls and scan QR codes.' },
   { key: 'microphone', icon: Mic, title: 'Microphone', why: 'Record voice messages and talk on voice and video calls.' },
-  { key: 'media', icon: Images, title: 'Photos and videos', why: 'Share photos and videos from your gallery and save the ones you receive.' },
 ];
 
-/**
- * One-time onboarding step (after sign-in / profile setup): every permission in one place, each with a
- * one-line reason. "Allow & Continue" asks Android one at a time; "Not now" skips — nothing is
- * required, and each feature still asks (or offers Settings) when it's first used.
- */
+/** One-time onboarding step (after sign-in / profile setup): every permission in one place, each with a one-line
+ *  reason. */
 export default function Permissions() {
   const { state } = useApp();
   const contacts = useContacts();
@@ -54,7 +61,7 @@ export default function Permissions() {
     const next = { ...status };
     for (const i of ITEMS) {
       if (next[i.key] !== 'ask') continue; // granted, or blocked (Settings only)
-      next[i.key] = await requestPermission(i.key, contacts.ask);
+      next[i.key] = await ask(i.key, contacts.ask);
       setStatus({ ...next });
     }
     // contacts just allowed: find friends in the background (offline → it runs later)
@@ -67,7 +74,7 @@ export default function Permissions() {
     const s = status[key];
     if (s === 'granted') return;
     if (s === 'blocked') return openAppSettings();
-    const r = await requestPermission(key, contacts.ask);
+    const r = await ask(key, contacts.ask);
     setStatus((p) => ({ ...p, [key]: r }));
   };
 
@@ -81,7 +88,7 @@ export default function Permissions() {
         </View>
         <AppText style={{ fontFamily: fonts.semibold, fontSize: 24, marginTop: 18 }}>Set up PingUp</AppText>
         <AppText color={colors.textSecondary} style={{ marginTop: 6, lineHeight: 21 }}>
-          Allow these so chats, calls and media work smoothly. You can change any of them later in your phone’s settings.
+          Allow these so chats and calls work smoothly. All of them are optional, and you can change any of them later in your phone’s settings.
         </AppText>
 
         <View style={{ marginTop: 20, gap: 4 }}>

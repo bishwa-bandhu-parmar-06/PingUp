@@ -1,7 +1,5 @@
-/**
- * Custom chat lists (WhatsApp "Lists"): a name plus the chats in it. Each list becomes a filter pill
- * on the Chats tab. Pure rules here (unit-tested); the saved copy lives in `chatListStore`.
- */
+/** Custom chat lists (WhatsApp "Lists"): a name plus the chats in it. Each list becomes a filter pill on the Chats
+ *  tab. Pure rules here (unit-tested); the saved copy lives in `chatListStore`. */
 import { sanitizeText } from './validation';
 
 export interface ChatList { id: string; name: string; chatIds: string[] }
@@ -16,10 +14,15 @@ export function cleanListName(raw: string): string {
   return sanitizeText(raw, LIST_NAME_MAX).replace(/\s+/g, ' ').trim();
 }
 
+/** The name's length as it would be saved (code points, spaces collapsed), before the cut to LIST_NAME_MAX. */
+export const listNameLength = (raw: string) => Array.from(sanitizeText(raw, 10_000).replace(/\s+/g, ' ').trim()).length;
+
 /** Why a name can't be used ('' = fine). */
 export function listNameProblem(raw: string, lists: ChatList[], editingId?: string): string {
   const name = cleanListName(raw);
   if (!name) return 'Give the list a name';
+  // never cut a name silently on save: say it's too long while it's being typed
+  if (listNameLength(raw) > LIST_NAME_MAX) return `List names can be up to ${LIST_NAME_MAX} characters`;
   const lower = name.toLocaleLowerCase();
   if (RESERVED.includes(lower)) return `“${name}” is already a filter`;
   if (lists.some((l) => l.id !== editingId && l.name.toLocaleLowerCase() === lower)) return 'You already have a list with this name';
@@ -76,10 +79,7 @@ export const PRESETS: { key: PresetKey; label: string }[] = [
 export const REMOVABLE: PresetKey[] = ['unread', 'groups'];
 export const isPreset = (k: string): k is PresetKey => PRESETS.some((p) => p.key === k);
 
-/**
- * Everything saved about lists: the lists, the order of the pills after All, removed presets, and the
- * order of the chats in Favorites (set in Favorites › Edit; a custom list keeps its order in chatIds).
- */
+/** Everything saved about lists: the lists, pill order, removed presets and the Favorites order. */
 export interface ListPrefs { lists: ChatList[]; order: string[]; hidden: PresetKey[]; favOrder?: string[] }
 export const EMPTY_PREFS: ListPrefs = { lists: [], order: [], hidden: [] };
 
@@ -104,10 +104,8 @@ export function parsePrefs(raw: string | null | undefined): ListPrefs {
 export const serializePrefs = (p: ListPrefs) =>
   JSON.stringify({ v: 2, lists: JSON.parse(serializeLists(p.lists)), order: p.order, hidden: p.hidden, ...(p.favOrder?.length ? { favOrder: p.favOrder } : {}) });
 
-/**
- * Favorites in the order set in Favorites › Edit; favourites not placed yet (starred elsewhere) follow
- * in the order they came in (`chats` is already sorted, newest first).
- */
+/** Favorites in the order set in Favorites › Edit; favourites not placed yet (starred elsewhere) follow in the
+ *  order they came in (`chats` is already sorted, newest first). */
 export function orderFavorites<T extends { id: string }>(chats: T[], favOrder: string[] = []): T[] {
   const at = new Map(favOrder.map((id, i) => [id, i]));
   const placed = chats.filter((c) => at.has(c.id)).sort((a, b) => at.get(a.id)! - at.get(b.id)!);
@@ -126,6 +124,14 @@ export function listMuteState(chats: { muted?: boolean }[]): { on: boolean; mute
   return { on: n > 0 && muted === n, muted, label };
 }
 
+/** "Add to list" from a chat selection: appends the chats not in it yet (up to MAX_LIST_CHATS). */
+export function addChatsToList(list: ChatList, ids: string[]): { list: ChatList; added: string[] } {
+  const have = new Set(list.chatIds);
+  const room = Math.max(0, MAX_LIST_CHATS - list.chatIds.length);
+  const added = [...new Set(ids)].filter((id) => !have.has(id)).slice(0, room);
+  return { list: { ...list, chatIds: [...list.chatIds, ...added] }, added };
+}
+
 /** Chats added by an edit that should be muted: when every chat already in the list was muted, the list counts as muted. */
 export function chatsToMuteOnAdd(before: { id: string; muted?: boolean }[], afterIds: string[]): string[] {
   if (!before.length || !before.every((c) => c.muted)) return [];
@@ -133,10 +139,8 @@ export function chatsToMuteOnAdd(before: { id: string; muted?: boolean }[], afte
   return afterIds.filter((id) => !had.has(id));
 }
 
-/**
- * The pills after "All", in the user's order: saved order first (dropping removed presets and
- * deleted lists), then anything new (presets in their default order, lists in creation order).
- */
+/** The pills after "All", in the user's order: saved order first (dropping removed presets and deleted lists), then
+ *  anything new (presets in their default order, lists in creation order). */
 export function filterOrder(p: ListPrefs): string[] {
   const all: string[] = [...PRESETS.map((x) => x.key).filter((k) => !p.hidden.includes(k)), ...p.lists.map((l) => listFilter(l.id))];
   const valid = new Set(all);
@@ -155,11 +159,8 @@ export function moveItem<T>(arr: T[], from: number, to: number): T[] {
   return out;
 }
 
-/**
- * One step of dragging a row by ≡ (rows `rowHeight` tall): past half a row it swaps with its neighbour.
- * `dy` is the finger's total movement since the drag began, `shift` how far earlier swaps already moved
- * it. Returns the order, the new shift, and the offset to draw the row at.
- */
+/** One step of dragging a row by ≡ (rows `rowHeight` tall): past half a row it swaps with its neighbour. `dy` is
+ *  the finger's total movement since the drag began, `shift` how far earlier swaps already moved it. */
 export function dragStep(keys: string[], key: string, dy: number, shift: number, rowHeight: number): { keys: string[]; shift: number; offset: number } {
   const i = keys.indexOf(key);
   const offset = dy - shift;

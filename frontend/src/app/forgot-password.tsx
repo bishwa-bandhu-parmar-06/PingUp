@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { BackHandler, KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { AtSign, KeyRound, Lock } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
@@ -19,10 +19,8 @@ import { colors } from '@/theme';
 const LABELS = ['Too short', 'Weak', 'Okay', 'Good', 'Strong'];
 type Step = 'identify' | 'code' | 'password';
 
-/**
- * Forgot password: identifier → 6-digit code by email → new password.
- * Resetting signs out every other device and signs this one in.
- */
+/** Forgot password: identifier → 6-digit code by email → new password. Resetting signs out every other device and
+ *  signs this one in. */
 export default function ForgotPassword() {
   const params = useLocalSearchParams<{ identifier?: string }>();
   const { toast, setProfile } = useApp();
@@ -119,7 +117,21 @@ export default function ForgotPassword() {
     }
   });
 
-  const back = step === 'identify' ? true : () => { setStep(step === 'password' ? 'code' : 'identify'); setError(null); };
+  // The code was consumed when it was verified (it became the reset token), so going back from
+  // "Choose a new password" restarts at the identifier step instead of offering a dead code.
+  const restart = useCallback(() => {
+    setResetToken('');
+    setCode('');
+    setStep('identify');
+    setError(null);
+  }, []);
+  const back = step === 'identify' ? true : restart;
+  // Android back walks the steps the same way as ← (then leaves the screen)
+  useEffect(() => {
+    if (step === 'identify') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { restart(); return true; });
+    return () => sub.remove();
+  }, [step, restart]);
 
   return (
     <Screen>

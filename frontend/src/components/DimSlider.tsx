@@ -1,7 +1,5 @@
-/**
- * A small horizontal slider in plain JS (PanResponder), so it needs no native module or rebuild.
- * Value runs 0 … max; reports continuously while dragging. Accessible as an adjustable control.
- */
+/** A small horizontal slider in plain JS (PanResponder), so it needs no native module or rebuild. Value runs 0 …
+ *  max; reports continuously while dragging. Accessible as an adjustable control. */
 import React, { useMemo, useState } from 'react';
 import { PanResponder, View } from 'react-native';
 import { useLatest } from './editor/EditCanvas';

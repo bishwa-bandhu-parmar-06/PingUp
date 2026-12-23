@@ -9,6 +9,8 @@ import { Logo } from '@/components/Logo';
 import { BottomInset, Screen } from '@/components/Screen';
 import { useFlightLock } from '@/lib/flightLock';
 import { nav } from '@/lib/nav';
+import { useOnboardingBack } from '@/lib/onboardingBack';
+import { privacy } from '@/lib/privacySettings';
 import { PhoneField } from '@/components/PhoneField';
 import { indianMobileE164, prettyE164 } from '@/lib/phone';
 import { LIMITS, validateUsername } from '@/lib/validation';
@@ -41,10 +43,8 @@ function GoogleIdentity({ me }: { me: ApiUser | null }) {
   );
 }
 
-/**
- * Shown once after a first Google sign-in: add a mobile number (so friends who have it saved can find
- * you — no SMS code) and optionally pick a different @username.
- */
+/** Shown once after a first Google sign-in: add a mobile number (so friends who have it saved can find you — no SMS
+ *  code) and optionally pick a different @username. */
 export default function CompleteProfile() {
   const { toast, setNeedsMobileSetup } = useApp();
   const [mobile, setMobile] = useState('');
@@ -52,6 +52,7 @@ export default function CompleteProfile() {
   const [busy, setBusy] = useState(false);
   /** blocks a second tap before React re-renders (see lib/flightLock) */
   const lock = useFlightLock();
+  useOnboardingBack(); // a gate screen: back leaves the app rather than flickering back here
   const [error, setError] = useState<{ field?: 'mobile' | 'username'; text: string } | null>(null);
   const [me, setMe] = useState<ApiUser | null>(null);
   useEffect(() => {
@@ -85,6 +86,8 @@ export default function CompleteProfile() {
     disconnectSocket();
     if (isApiConfigured) void auth.logout();
     setNeedsMobileSetup(false);
+    // don't carry this account's cached privacy choices over to the next sign-in
+    privacy.reset();
     router.replace('/login');
   };
 

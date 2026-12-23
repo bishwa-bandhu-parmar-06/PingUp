@@ -23,13 +23,7 @@ interface Person { id: UserId; name: string }
 
 const SETTINGS: ListKey[] = ['lastSeen', 'avatar', 'about', 'groups'];
 
-/**
- * The "My contacts except…" contact picker.
- *  - Status privacy (`?kind=except|only`): Hide status from… / Share status with…; ✓ saves the list and
- *    makes it your status audience. Both lists are kept, so switching never loses one.
- *  - Settings › Privacy (`?setting=lastSeen|avatar|about|groups`): who's excluded from that setting;
- *    ✓ saves the list and switches the setting to "My contacts except…".
- */
+/** The "My contacts except…" contact picker. */
 export default function StatusAudiencePick() {
   const params = useLocalSearchParams<{ kind?: string; setting?: string }>();
   const setting = SETTINGS.includes(params.setting as ListKey) ? (params.setting as ListKey) : null;

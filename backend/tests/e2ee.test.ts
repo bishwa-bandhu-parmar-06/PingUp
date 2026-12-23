@@ -1,11 +1,4 @@
-/**
- * End-to-end encryption, server side: the server is an untrusted relay.
- *  - X3DH pre-key bundles: upload, atomic one-time-key pop (concurrent fetches never share a key),
- *    replenishment signals, identity-key change (reinstall) → contacts told, old keys dropped
- *  - store-and-forward relay: only opaque envelopes accepted (readable text refused), delivered live or
- *    queued, rows hold ciphertext only and are deleted on ACK (duplicate ACKs are harmless), 30-day TTL
- *  - encrypted attachments: only .enc blobs for chat files; the blob is deleted once everyone has it
- */
+/** End-to-end encryption, server side: the server is an untrusted relay. */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';

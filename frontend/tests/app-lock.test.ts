@@ -1,15 +1,13 @@
 /// <reference types="node" />
-/**
- * App lock (4-digit PIN, no biometrics): PIN hashing, auto-lock timing, the lock session and the
- * failed-attempt cooldown. Pure TS — run with `npm test`.
- */
+/** App lock (4-digit PIN, no biometrics): PIN hashing, auto-lock timing, the lock session and the failed-attempt
+ *  cooldown. Pure TS — run with `npm test`. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import {
-  AUTO_LOCK_MS, DEFAULT_AUTO_LOCK, callMayShowOverLock, createAppLockSession, hashAppLockPin, isAppLockPin, makePinRecord,
+  AUTO_LOCK_MS, DEFAULT_AUTO_LOCK, SYSTEM_UI_GRACE_MS, callMayShowOverLock, createAppLockSession, hashAppLockPin, isAppLockPin, makePinRecord,
   parseAutoLock, parsePinRecord, pinMatches, shouldLockOnResume,
 } from '@/lib/appLockCore';
 import {
@@ -142,6 +140,32 @@ describe('App lock · lock session', () => {
     assert.equal(s.get().locked, false);
   });
 
+  it('a system screen PingUp opened (permission prompt, phone lock) gets a grace even with Immediately', () => {
+    const c = clock();
+    const s = createAppLockSession(c.now);
+    s.coldStart({ enabled: true, delay: 'immediate' });
+    s.unlock();
+    const done = s.expectSystemUi();
+    s.onAppState('background');
+    c.advance(8_000);
+    done();
+    s.onAppState('active');
+    assert.equal(s.get().locked, false, 'answering the prompt is not leaving PingUp');
+    // left PingUp from that screen and came back much later: locks
+    const done2 = s.expectSystemUi();
+    s.onAppState('background');
+    done2();
+    c.advance(SYSTEM_UI_GRACE_MS);
+    s.onAppState('active');
+    assert.equal(s.get().locked, true);
+    // the grace belongs to that trip only: the next plain trip locks at once again
+    s.unlock();
+    s.onAppState('background');
+    c.advance(1);
+    s.onAppState('active');
+    assert.equal(s.get().locked, true);
+  });
+
   it('times the first background, ignores "inactive", and stays locked until unlocked', () => {
     const c = clock();
     const s = createAppLockSession(c.now);
@@ -245,5 +269,33 @@ describe('App lock · separation', () => {
     for (const p of ['lib/backup/manager.ts', 'lib/backup/format.ts', 'lib/backup/device.ts']) {
       assert.ok(!src(p).includes('applock') && !src(p).includes('pinVault'), `${p} must not export the App lock PIN`);
     }
+  });
+});
+
+describe('App lock · cooldown vs. the phone clock', () => {
+  it('setting the clock back never stretches a cooldown past its own length', async () => {
+    const { normalizeLockout } = await import('@/lib/pinLockout');
+    let s = initialLockout;
+    for (let i = 0; i < FREE_ATTEMPTS; i++) s = registerFailure(s, 1_000_000);
+    assert.equal(s.lockedAt, 1_000_000);
+    const back = normalizeLockout(s, 1_000_000 - 5 * 3_600_000); // clock moved 5 h back
+    assert.equal(back.lockedUntil - (1_000_000 - 5 * 3_600_000), BASE_COOLDOWN_MS);
+    // a stored deadline beyond the 1 h cap (no lockedAt, tampered) is capped
+    const capped = normalizeLockout({ failures: 9, lockedUntil: 50 * 3_600_000 }, 0);
+    assert.ok(capped.lockedUntil <= 3_600_000);
+  });
+  it('setting the clock forward doesn’t end a cooldown while the app runs', async () => {
+    const { createCooldownGuard } = await import('@/lib/pinLockout');
+    let mono = 0;
+    const guard = createCooldownGuard(() => mono);
+    let s = initialLockout;
+    for (let i = 0; i < FREE_ATTEMPTS; i++) s = registerFailure(s, 1_000_000);
+    s = guard.apply(s, 1_000_000);
+    mono += 1000; // 1 s really passed, but the clock jumped a day ahead
+    const later = guard.apply(s, 1_000_000 + 86_400_000);
+    assert.ok(isLocked(later, 1_000_000 + 86_400_000));
+    assert.equal(remainingMs(later, 1_000_000 + 86_400_000), BASE_COOLDOWN_MS - 1000);
+    guard.clear();
+    assert.ok(!isLocked(guard.apply(s, 1_000_000 + 86_400_000), 1_000_000 + 86_400_000));
   });
 });

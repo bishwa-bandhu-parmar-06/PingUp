@@ -1,7 +1,5 @@
-/**
- * Who is online right now. In-memory for a single instance; implement the same interface on Redis
- * (e.g. a hash of userId → socket count with TTL heartbeats) when running more than one instance.
- */
+/** Who is online right now. In-memory for a single instance; implement the same interface on Redis (e.g. a hash of
+ *  userId → socket count with TTL heartbeats) when running more than one instance. */
 export interface PresenceStore {
   /** returns the user's connection count after adding */
   add(userId: string, socketId: string): number;

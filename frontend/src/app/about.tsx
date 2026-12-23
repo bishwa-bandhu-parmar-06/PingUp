@@ -19,11 +19,8 @@ const MAX = LIMITS.about.max;
 /** this phone's copy of my About history, so the list shows at once (and offline) */
 const cacheKey = () => aboutCacheKey(getPerson('me').username);
 
-/**
- * About — like WhatsApp: "Currently set to" with a pencil, then "Select About": everything I've used
- * before (kept on the server, survives reinstalls) and the usual presets. Tap to use one; long-press a
- * past one to delete it; ⋮ › Clear history.
- */
+/** About — like WhatsApp: "Currently set to" with a pencil, then "Select About": everything I've used before (kept
+ *  on the server, survives reinstalls) and the usual presets. */
 export default function About() {
   const { state, setAbout, aboutHistory, deleteAbout, clearAbouts, toast } = useApp();
   const current = state.profile.about;
@@ -110,7 +107,7 @@ export default function About() {
           <View>
             <SectionLabel>Currently set to</SectionLabel>
             <Pressable onPress={() => { setDraft(current); setEditing(true); }} accessibilityRole="button" accessibilityLabel={`Current About: ${current || 'not set'}. Edit`}
-              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
               <AppText style={{ flex: 1, fontSize: 16 }}>{current || 'Add an About'}</AppText>
               <Pencil size={18} color={colors.accentText} />
             </Pressable>
@@ -125,7 +122,7 @@ export default function About() {
             accessibilityRole="button"
             accessibilityState={{ selected: item.current }}
             accessibilityHint={item.historyId ? 'Long-press to delete' : undefined}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? colors.pressed : 'transparent' })}
           >
             {item.historyId ? <History size={16} color={colors.textSecondary} /> : <View style={{ width: 16 }} />}
             <AppText style={{ flex: 1, fontSize: 15.5, fontFamily: item.current ? fonts.semibold : fonts.regular }}>{item.text}</AppText>

@@ -1,8 +1,6 @@
 /// <reference types="node" />
-/**
- * Live mode: API DTO mappers and the reducer actions driven by server events (pure, no network).
- * The end-to-end version against a real backend is tests/e2e/live.e2e.ts (npm run test:e2e).
- */
+/** Live mode: API DTO mappers and the reducer actions driven by server events (pure, no network). The end-to-end
+ *  version against a real backend is tests/e2e/live.e2e.ts (npm run test:e2e). */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { getPerson, registerPeople, clearLivePeople, gradientFor } from '@/data/people';

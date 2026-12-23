@@ -1,13 +1,5 @@
 /// <reference types="node" />
-/**
- * Chat lock (WhatsApp-style) + the removal of "Restricted chats":
- *  - a locked chat leaves the Chats list, the archive and search; the "Locked chats (n)" row shows instead
- *  - lock flags live in SQLite per account, survive an old-schema upgrade, and travel in the encrypted backup
- *  - notifications for a locked chat never show who wrote or what
- *  - the unlock session relocks when you leave or background the app
- *  - the secret code is only a salted hash
- *  - nothing of "Restricted chats" is left in the app
- */
+/** Chat lock (WhatsApp-style) + the removal of "Restricted chats". */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -208,6 +200,18 @@ describe('unlock session: auto-relock', () => {
     s.onAppState('background'); t += BACKGROUND_GRACE_MS; s.onAppState('active');
     assert.equal(s.isUnlocked(), false);
   });
+  it('a check that only locked / unlocked a chat doesn’t leave locked chats open', () => {
+    const s = createLockSession();
+    s.markUnlocked(); // "Lock chat" from the Chats list or a contact's page: nothing locked shows
+    s.relockIfIdle();
+    assert.equal(s.isUnlocked(), false, 'another locked chat must ask again');
+    s.markUnlocked(); // locked from inside the chat: that chat screen holds the session
+    const chatScreen = s.hold();
+    s.relockIfIdle();
+    assert.equal(s.isUnlocked(), true, 'the open chat stays open');
+    chatScreen();
+    assert.equal(s.isUnlocked(), false);
+  });
 });
 
 describe('secret code', () => {
@@ -246,5 +250,24 @@ describe('"Restricted chats" is gone', () => {
     assert.ok(!/mode: 'chat'/.test(src));
     assert.ok(!/chatPrefs\.(isLocked|isUnlocked|markUnlocked|setLocked)/.test(src));
     assert.ok(!/useChatPrefs\(\)\.locked|prefs\.locked/.test(src));
+  });
+});
+
+describe('secret code from search: its own hourly budget', () => {
+  it('allows SEARCH_CHECKS_PER_HOUR checks an hour, then nothing until the oldest expires', async () => {
+    const { takeSearchCheck, parseSearchChecks, SEARCH_CHECKS_PER_HOUR } = await import('../src/lib/chatLockCore');
+    let log: number[] = [];
+    const t0 = 1_000_000_000;
+    for (let i = 0; i < SEARCH_CHECKS_PER_HOUR; i++) {
+      const r = takeSearchCheck(log, t0 + i);
+      assert.equal(r.allowed, true);
+      log = r.next;
+    }
+    assert.equal(takeSearchCheck(log, t0 + 100).allowed, false);
+    assert.equal(takeSearchCheck(log, t0 + 3_600_001).allowed, true, 'the oldest check aged out');
+    // persisted form survives a restart; junk never means unlimited
+    assert.deepEqual(parseSearchChecks(JSON.stringify(log)), log);
+    assert.equal(takeSearchCheck(parseSearchChecks('{broken'), Date.now()).allowed, false);
+    assert.deepEqual(parseSearchChecks(null), []);
   });
 });

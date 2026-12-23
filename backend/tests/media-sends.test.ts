@@ -1,8 +1,6 @@
 /// <reference types="node" />
-/**
- * Media storage providers (local dev / Cloudinary / R2 validation), delete-before-send cancellation,
- * history pagination and config aliases.
- */
+/** Media storage providers (local dev / Cloudinary / R2 validation), delete-before-send cancellation, history
+ *  pagination and config aliases. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';

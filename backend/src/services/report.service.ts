@@ -8,13 +8,7 @@ import { logger } from '../utils/logger.js';
 import { exitGroup } from './group.service.js';
 import { block } from './user.service.js';
 
-/**
- * Abuse reports — the in-app half of the IT Rules 2021 grievance mechanism and Google Play's UGC policy.
- *
- * End-to-end encryption stays intact: the server never sees chat content on its own. A message report
- * carries only the messages the reporter chose to attach, decrypted on their own phone (the same model
- * as forwarding). Nothing else about the chat is read.
- */
+/** Abuse reports — the in-app half of the IT Rules 2021 grievance mechanism and Google Play's UGC policy. */
 
 export type ReportReason = (typeof reports.$inferInsert)['reason'];
 export interface ReportInput {

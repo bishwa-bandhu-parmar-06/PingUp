@@ -142,3 +142,19 @@ describe('list pages: edit order, remove, add, mute', async () => {
     assert.deepEqual(chatsToMuteOnAdd([{ id: 'a', muted: true }], ['a']), []);
   });
 });
+
+describe('chat lists · name length & Add to list', () => {
+  test('a name over 30 characters is flagged, not cut silently', () => {
+    assert.match(listNameProblem('x'.repeat(31), []), /up to 30 characters/);
+    assert.equal(listNameProblem('x'.repeat(30), []), '');
+    assert.equal(listNameProblem(`  ${'x'.repeat(30)}  `, []), '');
+  });
+  test('Add to list appends only new chats, up to the cap', async () => {
+    const { addChatsToList, MAX_LIST_CHATS } = await import('../src/lib/chatLists');
+    const r = addChatsToList(work, ['c2', 'c3', 'c3']);
+    assert.deepEqual(r.list.chatIds, ['c1', 'c2', 'c3']);
+    assert.deepEqual(r.added, ['c3']);
+    const full = { ...work, chatIds: Array.from({ length: MAX_LIST_CHATS }, (_, i) => `x${i}`) };
+    assert.equal(addChatsToList(full, ['new']).added.length, 0);
+  });
+});

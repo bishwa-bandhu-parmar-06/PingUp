@@ -1,8 +1,5 @@
-/**
- * Calls shown inside a chat (WhatsApp's call bubbles): this chat's call history, turned into rows that
- * sit between the messages in time order. Nothing here is stored as a message — it is derived from the
- * call log the server keeps.
- */
+/** Calls shown inside a chat (WhatsApp's call bubbles): this chat's call history, turned into rows that sit between
+ *  the messages in time order. */
 import type { CallLog, Chat, Message } from '@/data/types';
 
 export interface CallEvent {

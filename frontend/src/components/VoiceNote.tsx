@@ -85,10 +85,7 @@ export function PendingVoiceNote({ durationSec, loader, ...shared }: VoiceShared
   return <VoiceNoteView {...shared} loader={loader ?? { kind: 'active', direction: shared.senderId === 'me' ? 'up' : 'down' }} playing={false} pos={0} durationSec={durationSec} speed={1} />;
 }
 
-/**
- * WhatsApp's voice-note bubble: ▶/❚❚ · waveform (played part in the accent colour, drag the dot to
- * seek) with the time below · the sender's photo with a mic badge (the speed button while playing).
- */
+/** Voice-note bubble: play / pause, a waveform to seek on, the time, and the sender's photo or speed button. */
 function VoiceNoteView({ id, senderId, bubbleColor, meta, onLongPress, loader, playing, pos, durationSec, speed, onToggle, onSpeed, onSeek }: VoiceShared & {
   loader?: LoaderState | null; playing: boolean; pos: number; durationSec: number; speed: Speed;
   onToggle?: () => void; onSpeed?: () => void; onSeek?: (fraction: number) => void;

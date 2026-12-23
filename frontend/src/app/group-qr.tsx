@@ -16,10 +16,8 @@ import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
-/**
- * Group QR code: people scan it in PingUp (Chats › QR › Scan code) to join — or ask to join when
- * the group requires admin approval. Admins can reset it, which stops the old code from working.
- */
+/** Group QR code: people scan it in PingUp (Chats › QR › Scan code) to join — or ask to join when the group
+ *  requires admin approval. Admins can reset it, which stops the old code from working. */
 export default function GroupQr() {
   const id = safeId(useLocalSearchParams<{ id?: string }>().id ?? '') ?? '';
   const { state, toast, groupAction } = useApp();

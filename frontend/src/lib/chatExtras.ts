@@ -1,8 +1,4 @@
-/**
- * Small per-chat extras kept on this phone:
- *  - "Show in chat": the photo viewer asks the chat screen to scroll to (and flash) a message.
- * Observable so the chat screen updates at once. (Chat wallpapers live in `wallpaperStore`.)
- */
+/** Small per-chat extras kept on this phone. */
 
 type Listener = () => void;
 function observable() {
@@ -37,3 +33,46 @@ export const chatFocus = {
   },
   peek: (chatId: string) => (focus && focus.chatId === chatId ? focus.messageId : null),
 };
+
+/* ---------------- Composer drafts ---------------- */
+const drafts = new Map<string, string>();
+export const chatDrafts = {
+  get: (chatId: string) => drafts.get(chatId) ?? '',
+  set(chatId: string, text: string) {
+    if (text) drafts.set(chatId, text);
+    else drafts.delete(chatId);
+  },
+  clear: () => drafts.clear(),
+};
+
+/* ---------------- Unread divider · in-chat search (pure — unit tested) ---------------- */
+type Msgish = { id: string; senderId: string; kind: string; text?: string; caption?: string; deleted?: boolean; media?: { fileName?: string } };
+
+/** "N unread messages": the oldest of the last `unread` messages someone else sent (the divider goes above it).
+ *  Null when nothing was unread. */
+export function firstUnreadId(messages: readonly Msgish[], unread: number): string | null {
+  if (!(unread > 0)) return null;
+  let left = unread;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.senderId === 'me' || m.kind === 'system' || m.kind === 'call') continue;
+    left -= 1;
+    if (left === 0) return m.id;
+  }
+  // fewer loaded than unread: the divider sits above the oldest loaded one from them
+  return messages.find((m) => m.senderId !== 'me' && m.kind !== 'system' && m.kind !== 'call')?.id ?? null;
+}
+
+/** within this many px of the end, the list counts as "at the bottom" (new messages scroll into view) */
+export const AT_BOTTOM_PX = 160;
+export const isNearBottom = (offsetY: number, viewH: number, contentH: number) => contentH - (offsetY + viewH) <= AT_BOTTOM_PX;
+
+/** Search in chat: the loaded messages whose text / caption / file name contains `q` (oldest first). */
+export function searchChat(messages: readonly Msgish[], q: string): string[] {
+  const needle = q.trim().toLocaleLowerCase();
+  if (!needle) return [];
+  return messages
+    .filter((m) => !m.deleted && m.kind !== 'system' && m.kind !== 'call')
+    .filter((m) => [m.text, m.caption, m.media?.fileName].some((t) => t?.toLocaleLowerCase().includes(needle)))
+    .map((m) => m.id);
+}

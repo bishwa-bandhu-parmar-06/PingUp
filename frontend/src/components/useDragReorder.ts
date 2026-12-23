@@ -3,12 +3,8 @@ import { PanResponder, type PanResponderInstance } from 'react-native';
 import { useLatest } from '@/components/editor/EditCanvas';
 import { dragStep } from '@/lib/chatLists';
 
-/**
- * Drag ≡ to reorder rows of a fixed height (Edit list, Reorder lists): past half a row the dragged
- * item swaps with its neighbour and carries on from there. `keys` is the current order; `onChange`
- * gets the new order on every swap. Spread `handlers(key)` on the ≡ handle; `drag` says which row is
- * moving and by how much (translateY), so the list can lift it and stop scrolling meanwhile.
- */
+/** Drag ≡ to reorder rows of a fixed height (Edit list, Reorder lists): past half a row the dragged item swaps with
+ *  its neighbour and carries on from there. */
 export function useDragReorder(keys: string[], onChange: (next: string[]) => void, rowHeight: number) {
   const [drag, setDrag] = useState<{ key: string; offset: number } | null>(null);
   const latest = useLatest({ keys, onChange });

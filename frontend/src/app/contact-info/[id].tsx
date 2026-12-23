@@ -4,7 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft, Ban, Bell, BellOff, ChevronRight, CircleMinus, EllipsisVertical, Flag, Heart, HeartOff, Image as ImageIcon, Lock, MessageSquareLock,
-  Phone, Play, Search, Timer, Video, FolderOpen, type LucideIcon,
+  Phone, Play, Search, Star, Timer, Video, FolderOpen, Palette, Users, type LucideIcon,
 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
@@ -16,6 +16,8 @@ import { useLocalMedia } from '@/components/MediaBits';
 import { ReportSheet, type ReportTarget } from '@/components/ReportSheet';
 import { BottomInset, Screen } from '@/components/Screen';
 import { ConfirmDialog, PopupMenu } from '@/components/Sheets';
+import { MuteChatDialog } from '@/components/MuteChatDialog';
+import { mutedLabel } from '@/lib/muteUntil';
 import { firstName, getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
 import { startCall } from '@/lib/calls';
@@ -65,11 +67,7 @@ function InfoRow({ icon: Icon, title, sub, right, danger, onPress }: { icon: Luc
   );
 }
 
-/**
- * Contact info (tap the name in a chat): big photo that shrinks into the top bar as you scroll, name,
- * calls, About, Media, links and docs, then this chat's settings — storage, media visibility,
- * disappearing messages, chat lock, favourites, clear chat — and block / report.
- */
+/** Contact info: photo, name, calls, About, media, this chat's settings, and block / report. */
 export default function ContactInfo() {
   const id = safeId(useLocalSearchParams<{ id: string }>().id) ?? '';
   const app = useApp();
@@ -81,6 +79,7 @@ export default function ContactInfo() {
   const [sheet, setSheet] = useState<null | 'media'>(null);
   const lockState = useChatLock();
   const [confirm, setConfirm] = useState<null | 'clear' | 'block'>(null);
+  const [muteAsk, setMuteAsk] = useState(false);
   const [keepStarred, setKeepStarred] = useState(true);
   const [report, setReport] = useState<ReportTarget | null>(null);
   const chat = state.chats.find((c) => c.id === id);
@@ -102,6 +101,14 @@ export default function ContactInfo() {
   const locked = lockState.locked.has(chat.id);
   const call = (m: 'voice' | 'video') => (blocked ? toast(`Unblock ${firstName(personId)} to call`) : startCall(personId, m));
   const openPhoto = () => nav.push({ pathname: '/profile-photo', params: { id: personId } });
+  // block / unblock is a server change: offline it would only look done on this phone
+  const block = () => {
+    setConfirm(null);
+    if (!state.online) return toast('You’re offline. Try again when you’re connected');
+    app.toggleBlock(personId);
+    toast(blocked ? `${firstName(personId)} unblocked` : `${firstName(personId)} blocked`);
+  };
+  const groupsInCommon = isSelf ? [] : state.chats.filter((c) => c.type === 'group' && !c.left && c.memberIds.includes(personId) && !lockState.locked.has(c.id));
 
   // big photo → small one in the top bar
   const fade = scrollY.interpolate({ inputRange: [0, BIG * 0.7], outputRange: [1, 0], extrapolate: 'clamp' });
@@ -145,7 +152,8 @@ export default function ContactInfo() {
             {([
               ['Audio', Phone, () => call('voice')],
               ['Video', Video, () => call('video')],
-              ['Search', Search, () => nav.push('/search')],
+              // search inside this chat (the chat opens with its search bar)
+              ['Search', Search, () => nav.push({ pathname: '/chat/[id]', params: { id: chat.id, search: '1' } })],
             ] as const).map(([label, Icon, onPress]) => (
               <Pressable key={label} onPress={onPress} accessibilityRole="button"
                 style={({ pressed }) => ({ flex: 1, alignItems: 'center', gap: 6, paddingVertical: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.raised : colors.surface })}>
@@ -176,23 +184,39 @@ export default function ContactInfo() {
           </Animated.ScrollView>
         ) : null}
 
-        <View style={{ height: 1, backgroundColor: colors.border, marginTop: 20, marginBottom: 6 }} />
+        <InfoRow icon={Star} title="Starred messages" onPress={() => nav.push({ pathname: '/starred', params: { chatId: chat.id } })} />
+        <View style={{ height: 1, backgroundColor: colors.border, marginTop: 8, marginBottom: 6 }} />
         {/* Manage storage is for your own chat; other chats use Media, links and docs above */}
         {isSelf ? <InfoRow icon={FolderOpen} title="Manage storage" sub={fmtBytes(media.bytes)} onPress={() => nav.push({ pathname: '/chat-storage', params: { chatId: chat.id } })} /> : null}
         <InfoRow icon={ImageIcon} title="Media visibility" sub={mediaLabel} onPress={() => setSheet('media')} />
         <InfoRow icon={Timer} title="Disappearing messages" sub={timerLabel(chat.disappearingSeconds)} onPress={() => nav.push({ pathname: '/disappearing', params: { chatId: chat.id } })} />
         <InfoRow icon={MessageSquareLock} title="Chat lock" sub="Lock and hide this chat on this device. Use your phone’s lock (fingerprint / PIN) or your secret code to open it." onPress={() => toggleLock(!locked)}
           right={<Toggle value={locked} onChange={toggleLock} label="Chat lock" />} />
-        {!isSelf ? <InfoRow icon={chat.muted ? Bell : BellOff} title={chat.muted ? 'Unmute notifications' : 'Mute notifications'} onPress={() => app.toggleMuteChat(chat.id)} /> : null}
+        {!isSelf ? (
+          <InfoRow icon={chat.muted ? Bell : BellOff} title={chat.muted ? 'Unmute notifications' : 'Mute notifications'} sub={mutedLabel(chat, nowMs()) ?? undefined}
+            onPress={() => (chat.muted ? app.muteChats([chat.id], false) : setMuteAsk(true))} />
+        ) : null}
+        <InfoRow icon={Palette} title="Chat wallpaper" sub="Just for this chat" onPress={() => nav.push({ pathname: '/wallpaper', params: { chatId: chat.id } })} />
         {chat.e2ee && !isSelf ? <InfoRow icon={Lock} title="Encryption" sub="Messages are end-to-end encrypted. Tap to verify." onPress={() => nav.push({ pathname: '/security/[id]', params: { id: personId } })} /> : null}
 
+        {groupsInCommon.length ? (
+          <>
+            <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 6 }} />
+            <AppText color={colors.textSecondary} style={{ fontSize: 14, paddingHorizontal: 24, paddingTop: 10, paddingBottom: 4 }}>
+              {groupsInCommon.length === 1 ? '1 group in common' : `${groupsInCommon.length} groups in common`}
+            </AppText>
+            {groupsInCommon.slice(0, 20).map((g) => (
+              <InfoRow key={g.id} icon={Users} title={g.title} sub={`${g.memberIds.length} members`} onPress={() => nav.push({ pathname: '/chat/[id]', params: { id: g.id } })} />
+            ))}
+          </>
+        ) : null}
         <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 6 }} />
         <InfoRow icon={chat.favorite ? HeartOff : Heart} title={chat.favorite ? 'Remove from Favourites' : 'Add to Favourites'}
           onPress={() => { app.favoriteChats([chat.id], !chat.favorite); toast(chat.favorite ? 'Removed from Favourites' : 'Added to Favourites'); }} />
         <InfoRow icon={CircleMinus} title="Clear chat" danger onPress={() => setConfirm('clear')} />
         {!isSelf ? (
           <>
-            <InfoRow icon={Ban} title={blocked ? `Unblock ${firstName(personId)}` : `Block ${firstName(personId)}`} danger onPress={() => (blocked ? app.toggleBlock(personId) : setConfirm('block'))} />
+            <InfoRow icon={Ban} title={blocked ? `Unblock ${firstName(personId)}` : `Block ${firstName(personId)}`} danger onPress={() => (blocked ? block() : setConfirm('block'))} />
             <InfoRow icon={Flag} title={`Report ${firstName(personId)}`} danger onPress={() => setReport({ type: 'user', chatId: chat.id, userId: personId, name: firstName(personId), messages })} />
           </>
         ) : null}
@@ -207,6 +231,7 @@ export default function ContactInfo() {
 
       <MediaVisibilitySheet chatId={chat.id} visible={sheet === 'media'} onClose={() => setSheet(null)} />
 
+      <MuteChatDialog visible={muteAsk} onPick={(until) => { setMuteAsk(false); app.muteChat(chat.id, until); }} onCancel={() => setMuteAsk(false)} />
       <ConfirmDialog
         visible={confirm === 'clear'}
         title="Clear this chat?"
@@ -219,10 +244,10 @@ export default function ContactInfo() {
       <ConfirmDialog
         visible={confirm === 'block'}
         title={`Block ${firstName(personId)}?`}
-        message="Blocked contacts can’t call you or send you messages."
+        message="Blocked contacts can’t call you or send you messages. They won’t be told you blocked them."
         confirmLabel="Block"
         onCancel={() => setConfirm(null)}
-        onConfirm={() => { app.toggleBlock(personId); setConfirm(null); }}
+        onConfirm={block}
       />
       <ReportSheet target={report} onClose={() => setReport(null)} />
     </Screen>

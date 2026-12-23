@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { AtSign, Check, Mic, Palette, X, type LucideIcon } from 'lucide-react-native';
@@ -19,6 +19,7 @@ import { STATUS_BACKGROUNDS, STATUS_FONTS, statusFontStyle, type StatusFont } fr
 import { STATUS_EDITOR } from '@/lib/statusEditor';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { useStatusBarStyle } from '@/components/Screen';
 
 const MAX_TEXT = 700;
 const MAX_CAPTION = 1024;
@@ -44,17 +45,9 @@ function RoundButton({ icon: Icon, text, label, onPress, size = 52 }: { icon?: L
   );
 }
 
-/**
- * Updates › ✎ — WhatsApp's status composer, four modes along the bottom:
- *  - Photo: the in-app camera (× flash · gallery · shutter · flip) → the photo editor (music, crop,
- *    stickers, text, drawing, caption, @, audience, send).
- *  - Video: the camera → a preview with a caption.
- *  - Text (default): type on a colour; the palette and Aa open rows of colours / typefaces (Done closes).
- *  - Voice: hold the mic to record (slide left to cancel), let go → play / delete.
- * With something to post: share with your Contacts or only Close friends, @ mention people (each gets
- * a message in your chat), send. Leaving with an unposted status asks before throwing it away.
- */
+/** Updates › ✎ — WhatsApp's status composer, four modes along the bottom. */
 export default function NewStatus() {
+  useStatusBarStyle('light'); // always dark: light status-bar icons while focused
   const insets = useSafeAreaInsets();
   const { postStatus, toast } = useApp();
   const share = useStatusShare();
@@ -108,8 +101,6 @@ export default function NewStatus() {
       editPhotos([{ uri: params.uri, mimeType: params.mime && /^image\/(jpeg|png|webp|heic)$/.test(params.mime) ? params.mime : 'image/jpeg' }]);
     } else {
       void (async () => {
-        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!perm.granted) return toast('Allow photo access to post from your gallery');
         const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.85, exif: false }).catch(() => null);
         const a = r && !r.canceled ? r.assets[0] : undefined;
         if (!a) return;
@@ -138,7 +129,7 @@ export default function NewStatus() {
   usePreventRemove(hasDraft, ({ repeat }) => setLeave(() => repeat));
   // after posting: leave once the guard above has been lifted
   useEffect(() => {
-    if (posted) router.back();
+    if (posted) nav.back();
   }, [posted]);
 
   async function post() {
@@ -194,7 +185,7 @@ export default function NewStatus() {
             video={mode === 'video'}
             onPhoto={(p) => editPhotos([p])}
             onVideo={editVideo}
-            onClose={() => router.back()}
+            onClose={() => nav.back()}
             onRecording={setCamRecording}
           />
         </View>
@@ -218,7 +209,7 @@ export default function NewStatus() {
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color="#111">Done</AppText>
           </Pressable>
         ) : (
-          <RoundButton icon={X} label="Close" onPress={() => router.back()} />
+          <RoundButton icon={X} label="Close" onPress={() => nav.back()} />
         )}
         <View style={{ flex: 1 }} />
         {mode === 'text' ? (

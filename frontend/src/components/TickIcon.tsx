@@ -2,12 +2,12 @@ import React from 'react';
 import { Check, CheckCheck, Clock } from 'lucide-react-native';
 import type { MessageStatus } from '@/data/types';
 import { useBubbleInk } from '@/lib/bubbleTheme';
-import { useApp } from '@/store/AppStore';
+import { useBubbleApp } from '@/store/AppStore';
 import { colors, readTickColors } from '@/theme';
 
 /** Message status: clock (offline queue) → ✓ sent → ✓✓ delivered → ✓✓ read (cyan/rose). */
 export function TickIcon({ status, size = 16 }: { status?: MessageStatus; size?: number }) {
-  const { state } = useApp();
+  const { readTick } = useBubbleApp();
   // inside a themed bubble: grey ticks in that bubble's own secondary colour
   const ink = useBubbleInk();
   switch (status) {
@@ -18,7 +18,7 @@ export function TickIcon({ status, size = 16 }: { status?: MessageStatus; size?:
     case 'delivered':
       return <CheckCheck size={size} color={ink?.secondary ?? colors.tickDelivered} strokeWidth={2.4} />;
     case 'read':
-      return <CheckCheck size={size} color={readTickColors[state.readTick]} strokeWidth={2.4} />;
+      return <CheckCheck size={size} color={readTickColors[readTick]} strokeWidth={2.4} />;
     default:
       return null;
   }

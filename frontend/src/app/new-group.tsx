@@ -18,10 +18,8 @@ import { LIMITS } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
-/**
- * WhatsApp "New group" step 2: group icon (camera / gallery), "Group name (optional)" with a
- * character counter, Disappearing messages, Group permissions, the picked members, ✓ to create.
- */
+/** WhatsApp "New group" step 2: group icon (camera / gallery), "Group name (optional)" with a character counter,
+ *  Disappearing messages, Group permissions, the picked members, ✓ to create. */
 export default function NewGroup() {
   const { createGroup, toast } = useApp();
   const d = useGroupDraft();

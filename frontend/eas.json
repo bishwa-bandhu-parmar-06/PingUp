@@ -17,14 +17,22 @@
     },
     "preview": {
       "distribution": "internal",
+      "environment": "production",
       "android": {
-        "buildType": "apk"
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://pingup-l3dl.onrender.com"
       }
     },
     "production": {
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://pingup-l3dl.onrender.com"
       }
     }
   },

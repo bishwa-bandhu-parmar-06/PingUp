@@ -1,26 +1,29 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Eye, Heart, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, Eye, Forward, Heart, Trash2 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { Chip } from '@/components/Controls';
 import { IconButton } from '@/components/IconButton';
 import { EnterView, PopOnChange } from '@/components/Motion';
+import { ConfirmDialog } from '@/components/Sheets';
 import { StoryProgress } from '@/components/StoryProgress';
 import { getPerson } from '@/data/people';
 import { myStatus } from '@/data/statuses';
 import { nav } from '@/lib/nav';
+import { forwardStatus } from '@/lib/statusReshare';
 import { nowMs } from '@/lib/time';
 import { statusTime } from '@/services/api/mappers';
 import { StatusMusicLoop, StatusVideo, StatusVoice } from '@/components/status/StatusPlayback';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts, radii } from '@/theme';
+import { useStatusBarStyle } from '@/components/Screen';
 
 /** 15 · My status + who viewed it and who reacted with which emoji. */
 export default function MyStatus() {
+  useStatusBarStyle('light'); // always dark: light status-bar icons while focused
   const insets = useSafeAreaInsets();
   const { state, toast, seenStatusReactions, openChatWith, loadViewers, deleteStatus } = useApp();
   const [seg, setSeg] = useState(0);
@@ -29,8 +32,32 @@ export default function MyStatus() {
   const segments = liveItems ? liveItems.length : myStatus.segments;
   // live: who viewed / reacted to the update on screen
   useEffect(() => { if (item) loadViewers(item.id); }, [item?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (liveItems && !liveItems.length) router.back(); }, [liveItems]);
+  useEffect(() => { if (liveItems && !liveItems.length) nav.back(); }, [liveItems]);
   const [sheetOpen, setSheetOpen] = useState(true);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [forwarding, setForwarding] = useState(false);
+  const next = () => (seg < segments - 1 ? setSeg(seg + 1) : nav.back());
+  const prev = () => setSeg(Math.max(0, seg - 1));
+  const removeCurrent = () => {
+    setConfirmDelete(false);
+    if (item) {
+      deleteStatus(item.id);
+      setSeg(0);
+    }
+    toast('Status deleted');
+    if (!item || segments <= 1) nav.back();
+  };
+  /** my own photo / video → Send to… (copied to the phone first) */
+  const forwardable = !!item?.mediaUrl && (item.kind === 'image' || item.kind === 'video');
+  const forward = async () => {
+    if (!item || forwarding) return;
+    setForwarding(true);
+    try {
+      if (!(await forwardStatus({ ...item, viewed: true }))) toast('Couldn’t get this status — check your connection');
+    } finally {
+      setForwarding(false);
+    }
+  };
   const [onlyReactions, setOnlyReactions] = useState(false);
   // remember how many were "new" when we opened, to highlight them, then clear the badge
   const [newCount] = useState(state.unseenReactions);
@@ -44,16 +71,26 @@ export default function MyStatus() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <LinearGradient colors={['#A6264C', '#5C162B', '#1F0A12']} start={{ x: 0.2, y: 0 }} end={{ x: 0.8, y: 1 }} style={StyleSheet.absoluteFill} />
-      <Pressable style={StyleSheet.absoluteFill} onPress={() => setSheetOpen((o) => !o)} accessibilityLabel={sheetOpen ? 'Hide viewers' : 'Show viewers'} />
+      {/* viewers open: a tap anywhere hides them. Hidden: tap left / right steps through my updates
+          (like someone else's status); the 👁 pill at the bottom brings the viewers back. */}
+      {sheetOpen ? (
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setSheetOpen(false)} accessibilityLabel="Hide viewers" />
+      ) : (
+        <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
+          <Pressable style={{ flex: 1 }} onPress={prev} accessibilityLabel="Previous update" />
+          <Pressable style={{ flex: 2 }} onPress={next} accessibilityLabel="Next update" />
+        </View>
+      )}
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 10 }}>
-        <StoryProgress key={item?.id} count={Math.max(1, segments)} index={seg} duration={item && (item.kind === 'video' || item.kind === 'voice') ? Math.max(3000, Math.round((item.durationSec ?? 15) * 1000) + 400) : item?.music ? Math.round(item.music.durationSec * 1000) : undefined} paused={sheetOpen} onDone={() => (seg < segments - 1 ? setSeg(seg + 1) : router.back())} />
+        <StoryProgress key={item?.id} count={Math.max(1, segments)} index={seg} duration={item && (item.kind === 'video' || item.kind === 'voice') ? Math.max(3000, Math.round((item.durationSec ?? 15) * 1000) + 400) : item?.music ? Math.round(item.music.durationSec * 1000) : undefined} paused={sheetOpen || confirmDelete} onDone={next} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 }}>
-          <IconButton icon={ArrowLeft} label="Back" color="#fff" box={36} onPress={() => router.back()} />
+          <IconButton icon={ArrowLeft} label="Back" color="#fff" onPress={() => nav.back()} />
           <Avatar id="me" size={38} />
           <View style={{ flex: 1 }}>
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 15 }} color="#fff">My status</AppText>
             <AppText variant="caption" color="rgba(255,255,255,0.7)">{item ? statusTime(item.at, nowMs()) : myStatus.time}</AppText>
           </View>
+          {forwardable ? <IconButton icon={Forward} label="Forward" color="#fff" onPress={() => void forward()} /> : null}
         </View>
       </View>
       {item?.music ? <StatusMusicLoop key={item.id} music={item.music} paused={sheetOpen} /> : null}
@@ -89,14 +126,7 @@ export default function MyStatus() {
                 ))}
               </View>
             </View>
-            <IconButton icon={Trash2} label="Delete status" size={18} color={colors.textSecondary} onPress={() => {
-              if (item) {
-                deleteStatus(item.id);
-                setSeg(0);
-              }
-              toast('Status deleted');
-              if (!item || segments <= 1) router.back();
-            }} />
+            <IconButton icon={Trash2} label="Delete status" size={18} color={colors.textSecondary} onPress={() => setConfirmDelete(true)} />
           </View>
           <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 4 }}>
             <Chip label={`Viewed by ${item ? item.viewCount : state.myViewCount}`} active={!onlyReactions} onPress={() => setOnlyReactions(false)} />
@@ -129,7 +159,15 @@ export default function MyStatus() {
             {!list.length ? <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', padding: 24 }}>{onlyReactions ? 'No reactions yet' : 'No views yet'}</AppText> : null}
           </ScrollView>
         </EnterView>
-      ) : null}
+      ) : (
+        <Pressable onPress={() => setSheetOpen(true)} accessibilityRole="button" accessibilityLabel={`Show viewers, ${item ? item.viewCount : state.myViewCount} views`}
+          style={{ position: 'absolute', alignSelf: 'center', bottom: insets.bottom + 18, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)' }}>
+          <Eye size={18} color="#fff" />
+          <AppText style={{ fontFamily: fonts.semibold, fontSize: 15 }} color="#fff">{item ? item.viewCount : state.myViewCount}</AppText>
+        </Pressable>
+      )}
+      <ConfirmDialog visible={confirmDelete} title="Delete this status update?" message="It will also be deleted for everyone who received it."
+        confirmLabel="Delete" onConfirm={removeCurrent} onCancel={() => setConfirmDelete(false)} />
     </View>
   );
 }

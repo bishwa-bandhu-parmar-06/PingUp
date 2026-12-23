@@ -3,10 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { auth, connect, expectNo, pair, send, signup, startTestServer, waitFor, type TestServer, type TestUser } from './helpers.js';
 
-/**
- * Settings › Privacy (WhatsApp rules): last seen & online, profile photo, About and "who can add me to
- * groups" — each with Everyone / My contacts / My contacts except… / Nobody — enforced by the server.
- */
+/** Settings › Privacy rules (last seen, photo, About, groups), enforced by the server. */
 let s: TestServer;
 before(async () => { s = await startTestServer(); });
 after(async () => { await s.close(); });

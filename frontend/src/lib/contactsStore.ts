@@ -1,9 +1,4 @@
-/**
- * The synced address book, shared by every screen (New chat, Chats search, chat titles).
- * Like WhatsApp: the last result is kept on the phone (SQLite) so the screen opens instantly and
- * offline; a refresh re-reads the phonebook, hashes the numbers and asks the server who's on PingUp.
- * Pure (no React Native imports): the phone-specific parts come in as `ContactsDeps`.
- */
+/** The synced address book, shared by every screen (New chat, Chats search, chat titles). */
 import { registerPeople, setSavedNames } from '@/data/people';
 import { matchContacts, type BookEntry, type MatchedUser, type SyncResult } from './contactSync';
 
@@ -131,8 +126,6 @@ export function createContactsStore() {
     },
   };
 }
-
-export type ContactsStore = ReturnType<typeof createContactsStore>;
 
 /** The app's one store. */
 export const contactsStore = createContactsStore();

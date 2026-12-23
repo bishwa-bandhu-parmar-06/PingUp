@@ -2,19 +2,8 @@ import { io, type Socket } from 'socket.io-client';
 import type { ApiClient } from '../api/client';
 import { payloadBytes, recordUsage, socketCategory } from '@/lib/dataSettingsCore';
 
-/**
- * Real-time connection to the PingUp API (Socket.io over WebSocket) — framework-free, so the
- * live sync can be tested end to end in Node (tests/e2e). The app uses the instance in ./index.ts.
- *
- * - Authenticates with the current access token at every (re)connect; if it expired the API client
- *   refreshes it silently first, so a long-backgrounded app reconnects without logging out.
- * - Reconnects forever with backoff (the server keeps state for 2 min, so short drops replay missed events).
- * - `session:revoked` (logout on this device / password reset) ends the session.
- * - `force_logout` (single-device login: the account signed in on another phone) ends it with the
- *   reason `signed_in_elsewhere`, so the Login screen can say why.
- *
- * Events: see backend/README.md → "Socket events".
- */
+/** Real-time connection to the PingUp API (Socket.io over WebSocket) — framework-free, so the live sync can be
+ *  tested end to end in Node (tests/e2e). The app uses the instance in ./index.ts. */
 export type Ack<T = unknown> = { ok: true; data: T } | { ok: false; error: { code: string; message: string } };
 
 export function createSocketManager(url: string, api: Pick<ApiClient, 'getAccessToken' | 'refresh' | 'endSession'>) {
@@ -61,8 +50,11 @@ export function createSocketManager(url: string, api: Pick<ApiClient, 'getAccess
       s.disconnect();
       void api.endSession(reason);
     };
-    s.on('force_logout', (p: { reason?: string } | undefined) => end(p?.reason === 'signed_in_elsewhere' ? 'signed_in_elsewhere' : 'session_revoked'));
-    s.on('session:revoked', (p: { reason?: string } | undefined) => end(p?.reason === 'signed_in_elsewhere' ? 'signed_in_elsewhere' : 'session_revoked'));
+    // pass through the reasons Login explains (deleted on the web, password changed elsewhere)
+    const endReason = (p: { reason?: string } | undefined) =>
+      p?.reason === 'signed_in_elsewhere' || p?.reason === 'account_deleted' || p?.reason === 'password_changed' ? p.reason : 'session_revoked';
+    s.on('force_logout', (p: { reason?: string } | undefined) => end(endReason(p)));
+    s.on('session:revoked', (p: { reason?: string } | undefined) => end(endReason(p)));
     socket = s;
     created.forEach((fn) => fn(s));
     s.connect();

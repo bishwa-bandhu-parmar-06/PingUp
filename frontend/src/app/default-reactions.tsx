@@ -10,10 +10,8 @@ import { colors, fonts } from '@/theme';
 
 const CHOICES = [...new Set([...ALL_REACTIONS, ...EMOJI_GROUPS.flatMap((g) => g.list)])];
 
-/**
- * Settings › Chat settings › Default reactions: the 6 emoji shown when you long-press a message or
- * photo. Tap a slot, then tap an emoji below to put it there (one already in use swaps places).
- */
+/** Settings › Chat settings › Default reactions: the 6 emoji shown when you long-press a message or photo. Tap a
+ *  slot, then tap an emoji below to put it there (one already in use swaps places). */
 export default function DefaultReactions() {
   const { toast } = useApp();
   const { reactions } = useChatSettings();
@@ -50,7 +48,7 @@ export default function DefaultReactions() {
           const used = reactions.includes(e);
           return (
             <Pressable key={e} onPress={() => pick(e)} accessibilityRole="button" accessibilityLabel={`Use ${e}`}
-              style={({ pressed }) => ({ width: '12.5%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: pressed ? colors.raised : used ? 'rgba(255,255,255,0.05)' : 'transparent' })}>
+              style={({ pressed }) => ({ width: '12.5%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: pressed ? colors.raised : used ? colors.pressed : 'transparent' })}>
               <AppText style={{ fontSize: 26, lineHeight: 32, opacity: used ? 0.45 : 1 }}>{e}</AppText>
             </Pressable>
           );

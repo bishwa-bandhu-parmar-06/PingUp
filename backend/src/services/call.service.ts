@@ -29,15 +29,10 @@ export interface GroupAdopter {
   adoptOneToOne(c: { callId: string; hostId: string; peerId: string; media: Media; answeredAt: Date }, invitees: string[]): Promise<{ room: Record<string, unknown>; rung: string[] }>;
 }
 
-/**
- * 1-to-1 call signalling (WebRTC offer/answer/ICE are relayed, never inspected) + the call log.
- * Live call state is in memory (single instance); the DB keeps the history. For multiple instances,
- * move `live`/`byUser` to Redis and keep using `ctx.realtime` (which the Redis adapter fans out).
- */
-/**
- * "Decline" on the call notification works with the phone locked and PingUp closed: the push carries a
- * token that can only decline that one call, for that one person (no sign-in needed, nothing else).
- */
+/** 1-to-1 call signalling (WebRTC offer/answer/ICE are relayed, never inspected) + the call log. Live call state is
+ *  in memory (single instance); the DB keeps the history. */
+/** "Decline" works with the phone locked: the push carries a token that can only decline this one call for this one
+ *  person. */
 export function declineToken(secret: string, callId: string, userId: string) {
   const mac = createHmac('sha256', `${secret}:call-decline`).update(`${callId}:${userId}`).digest('base64url');
   return `${Buffer.from(userId).toString('base64url')}.${mac}`;
@@ -195,10 +190,8 @@ export class CallManager {
     return { declined: true };
   }
 
-  /**
-   * The callee's app (re)connected while their phone was ringing from a push: give it the call again so
-   * the incoming-call screen can open and Answer works.
-   */
+  /** The callee's app (re)connected while their phone was ringing from a push: give it the call again so the
+   *  incoming-call screen can open and Answer works. */
   redeliver(userId: string) {
     const call = [...this.live.values()].find((c) => c.calleeId === userId && c.state === 'ringing');
     if (!call) return;
@@ -234,10 +227,8 @@ export class CallManager {
     return { call, peer };
   }
 
-  /**
-   * Screen share (video calls): the media switch is a WebRTC track swap on the phone; the server only
-   * tells the other side "X is sharing their screen" / "stopped". One sharer at a time.
-   */
+  /** Screen share (video calls): the media switch is a WebRTC track swap on the phone; the server only tells the
+   *  other side "X is sharing their screen" / "stopped". One sharer at a time. */
   screenShare(me: string, callId: string, active: boolean) {
     const { call, peer } = this.ongoing(me, callId);
     if (active) {
@@ -252,12 +243,8 @@ export class CallManager {
     return { sharing: call.sharing ?? null };
   }
 
-  /**
-   * Call recording — consent first, never hidden (Play policy / DPDP Act 2023): the other participant
-   * is told the moment it starts and can decline, which stops it on the recorder's phone. Auto-record
-   * is not retried in a call where the other person already said no. The audio itself never touches
-   * the server — it's saved in the recorder's private PingUp/Recordings folder.
-   */
+  /** Call recording — consent first, never hidden (Play policy / DPDP Act 2023): the other participant is told the
+   *  moment it starts and can decline, which stops it on the recorder's phone. */
   recordingStart(me: string, callId: string, mode: RecordingMode) {
     const { call, peer } = this.ongoing(me, callId);
     if (call.recording) {
@@ -292,11 +279,7 @@ export class CallManager {
     return { recording: false };
   }
 
-  /**
-   * Low-data mode / camera off: lets the other side show "video paused". Video turned on in a voice
-   * call is the voice → video switch (the phones renegotiate the media themselves): from then on it's
-   * a video call (screen share allowed, the call log says video).
-   */
+  /** Low-data mode / camera off: lets the other side show "video paused". */
   async mediaState(me: string, callId: string, state: { video: boolean; lowData: boolean }) {
     const { call, peer } = this.ongoing(me, callId);
     if (state.video && call.media === 'voice') {
@@ -309,11 +292,8 @@ export class CallManager {
     return { ok: true, media: call.media };
   }
 
-  /**
-   * "Add participant": the live 1-to-1 call becomes a group call (mesh room, same call id, so the call
-   * log shows one call with everyone). Both people move into the room without ringing again; the people
-   * added are rung. Nobody blocked by — or blocking — either person can be added.
-   */
+  /** "Add participant": the live 1-to-1 call becomes a group call (mesh room, same call id, so the call log shows
+   *  one call with everyone). Both people move into the room without ringing again; the people added are rung. */
   async addPeople(me: string, callId: string, userIds: string[], group: GroupAdopter) {
     const { call, peer } = this.ongoing(me, callId);
     const wanted = [...new Set(userIds)].filter((id) => id !== me && id !== peer);
@@ -342,12 +322,8 @@ export class CallManager {
     this.ctx.realtime.toUser(peer, event, { callId, from: me, ...data });
   }
 
-  /**
-   * Last socket of a user went away. Ringing: the caller hanging up ends it (callee going offline keeps
-   * ringing → push). Answered: a network switch (Wi-Fi ↔ mobile data) drops the socket for a moment, so
-   * the call gets CALL_RECONNECT_GRACE_SECONDS to come back (media may still flow; the phones restart
-   * ICE over the new network) before it's ended as "connection lost".
-   */
+  /** Last socket of a user went away. Ringing: the caller hanging up ends it (callee going offline keeps ringing →
+   *  push). */
   async onUserOffline(userId: string) {
     const callId = this.byUser.get(userId);
     const call = callId ? this.live.get(callId) : undefined;

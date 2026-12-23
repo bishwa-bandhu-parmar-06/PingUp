@@ -1,10 +1,6 @@
 import { useState } from 'react';
 
-/**
- * One action at a time, decided synchronously. A `busy` *state* flag can't stop a double tap: both taps
- * run before React re-renders, so both see `busy === false` and both hit the server (two sessions, two
- * OTP emails, a used reset token). This lock flips in the same tick.
- */
+/** One action at a time, decided synchronously. */
 export interface FlightLock {
   /** Runs `fn` unless another action is still running; a call made meanwhile is dropped (resolves undefined). */
   run<T>(fn: () => Promise<T>): Promise<T | undefined>;

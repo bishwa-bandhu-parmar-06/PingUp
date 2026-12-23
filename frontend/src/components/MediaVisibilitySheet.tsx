@@ -18,10 +18,8 @@ export function useMediaVisibilityLabel(chatId: string): string {
   return v === 'default' ? `Default (${mediaVisibility ? 'Yes' : 'No'})` : MEDIA_LABEL[v];
 }
 
-/**
- * Contact info / Group info › Media visibility: save new photos and videos from THIS chat to the
- * gallery — Default follows Settings › Chats. Choosing a "yes" asks for gallery access if needed.
- */
+/** Contact info / Group info › Media visibility: save new photos and videos from THIS chat to the gallery — Default
+ *  follows Settings › Chats. Choosing a "yes" asks for gallery access if needed. */
 export function MediaVisibilitySheet({ chatId, visible, onClose }: { chatId: string; visible: boolean; onClose: () => void }) {
   const prefs = useChatPrefs();
   const { mediaVisibility } = useChatSettings();
@@ -31,7 +29,7 @@ export function MediaVisibilitySheet({ chatId, visible, onClose }: { chatId: str
     chatPrefs.setMedia(chatId, v);
     onClose();
     const saves = v === 'on' || (v === 'default' && mediaVisibility);
-    if (saves && !(await galleryAccess(true, true))) toast('Allow photo access so PingUp can save media to your gallery');
+    if (saves && !(await galleryAccess(true))) toast('Allow storage access so PingUp can save media to your gallery');
   };
   return (
     <BottomSheet visible={visible} onClose={onClose} title="Media visibility">

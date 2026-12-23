@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, TextInput, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import { Lock } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { FormError, ResendRow } from '@/components/AuthBits';
-import { Button } from '@/components/Controls';
+import { Button, Field } from '@/components/Controls';
 import { useEmojiInput } from '@/components/EmojiInput';
 import { Header } from '@/components/Header';
 import { PhoneField } from '@/components/PhoneField';
@@ -22,7 +23,7 @@ const COPY: Record<FieldId, { title: string; label: string; help: string; max: n
   name: { title: 'Name', label: 'Your name', help: 'People will see this name if you interact with them and they don’t have you saved as a contact.', max: LIMITS.displayName.max },
   username: { title: 'Username', label: 'Username', help: 'People can find you and start a chat with your @username without your phone number. 3–24 letters, numbers, dots and underscores.', max: 24 },
   mobile: { title: 'Phone', label: 'Phone number', help: 'Indian (+91) mobile numbers only for now. Friends who have your number saved can find you on PingUp.', max: 10 },
-  email: { title: 'Email', label: 'Email address', help: 'Used to log in and to send you sign-in codes. We’ll email a 6-digit code to the new address to confirm it’s yours.', max: LIMITS.email.max },
+  email: { title: 'Email', label: 'Email address', help: 'Used to log in and to send you sign-in codes. We’ll check it’s you, then email a 6-digit code to the new address to confirm it’s yours.', max: LIMITS.email.max },
 };
 const errText = (e: unknown, fallback: string) =>
   e instanceof ApiError ? (e.status === 429 ? 'Too many attempts — wait a few minutes and try again.' : e.isNetwork ? 'Can’t reach PingUp — check your connection.' : e.message) : fallback;
@@ -68,6 +69,20 @@ export default function EditField() {
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const cooldown = useCooldown();
+  // email, before that: proof it's really me — the password, or a code sent to the current address
+  const [hasPassword, setHasPassword] = useState<boolean | null>(null);
+  const [forgot, setForgot] = useState(false);
+  const [password, setPassword] = useState('');
+  const [proving, setProving] = useState(false);
+  const proofCooldown = useCooldown();
+  useEffect(() => {
+    if (field !== 'email' || !isApiConfigured) return;
+    let live = true;
+    // offline: ask for the password (the usual case); the server checks either way
+    auth.methods().then((r) => { if (live) setHasPassword(r.hasPassword); }, () => { if (live) setHasPassword(true); });
+    return () => { live = false; };
+  }, [field]);
+  const usePassword = hasPassword !== false && !forgot;
 
   const change = (t: string) => { setTouched(true); setValue(t); setError(null); };
   const { ref: emojiRef, inputProps: emojiProps, button: emojiButton, panel: emojiPanel } = useEmojiInput(touched ? value : initial, change, { max: c.max });
@@ -117,7 +132,9 @@ export default function EditField() {
     if (check || unchanged) return unchanged ? nav.back() : undefined;
     if (field === 'name') {
       setProfile(shown, state.profile.about);
-      toast('Name updated');
+      // offline the change is queued (and rolled back to the server's name if it's refused later):
+      // don't claim it's done yet
+      toast(state.live && !state.online ? 'Saved on this phone — it will sync when you’re back online' : 'Name updated');
       return nav.back();
     }
     if (!isApiConfigured) return toast('Changing this needs a connection to PingUp');
@@ -133,17 +150,34 @@ export default function EditField() {
       toast('Phone number updated');
       nav.back();
     }, 'Couldn’t change your phone number.');
-    return void sendCode(email);
+    if (usePassword) return password ? void sendCode(email, { currentPassword: password }) : setError('Enter your current password');
+    return void sendProofCode();
   };
 
-  const sendCode = (to: string) => run(async () => {
+  const sendProofCode = () => run(async () => {
+    // a code sent a moment ago still works: go straight to entering it
+    if (proofCooldown.left <= 0) proofCooldown.start((await auth.requestEmailProofCode()).resendAfterSeconds);
+    setCode('');
+    setProving(true);
+  }, 'Couldn’t send the code.');
+
+  const sendCode = (to: string, proof: { currentPassword: string } | { currentCode: string }) => run(async () => {
     if (cooldown.left > 0 && sentTo === to) return;
-    const r = await auth.requestEmailChange(to);
+    const r = await auth.requestEmailChange(to, proof);
+    setProving(false);
     setSentTo(to);
     setCode('');
     cooldown.start(r.resendAfterSeconds);
     toast(r.sent ? `Code sent to ${to}` : 'A code was sent a moment ago — check your inbox');
   }, 'Couldn’t send the code.');
+
+  const resend = () => {
+    if (!sentTo) return;
+    if (usePassword) return void sendCode(sentTo, { currentPassword: password });
+    // the code from the current address works once: confirm it's me again
+    setSentTo(null);
+    void sendProofCode();
+  };
 
   const verify = () => sentTo && isOtpCode(code) && void run(async () => {
     const r = await auth.confirmEmailChange(sentTo, code);
@@ -151,6 +185,31 @@ export default function EditField() {
     toast('Email changed and verified');
     nav.back();
   }, 'Couldn’t verify the code.');
+
+  if (field === 'email' && proving) {
+    const confirm = () => { if (isOtpCode(code)) void sendCode(email, { currentCode: code }); };
+    return (
+      <Screen>
+        <Header title="Confirm it’s you" back={() => { setProving(false); setCode(''); setError(null); }} />
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+          <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 24, flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+            <AppText style={{ fontSize: 15, lineHeight: 22 }} color={colors.textSecondary}>
+              Enter the 6-digit code we emailed to your current address, <AppText style={{ fontFamily: fonts.semibold }}>{acc?.email}</AppText>. Next we’ll send a code to the new one.
+            </AppText>
+            <View style={{ marginTop: 28 }}>
+              <OutlinedInput label="6-digit code" value={code} onChangeText={(t) => { setCode(t.replace(/\D/g, '')); setError(null); }} max={6}
+                keyboardType="number-pad" autoFocus textContentType="oneTimeCode" autoComplete="one-time-code" onSubmitEditing={confirm} />
+            </View>
+            <FormError text={error} />
+            <ResendRow secondsLeft={proofCooldown.left} busy={busy} onResend={() => void sendProofCode()} />
+            <View style={{ flex: 1 }} />
+            <Button title={busy ? 'Checking…' : 'Continue'} onPress={confirm} disabled={!isOtpCode(code) || busy} style={{ marginTop: 24 }} />
+            <BottomInset extra={12} />
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Screen>
+    );
+  }
 
   if (field === 'email' && sentTo) {
     return (
@@ -166,7 +225,7 @@ export default function EditField() {
                 keyboardType="number-pad" autoFocus textContentType="oneTimeCode" autoComplete="one-time-code" onSubmitEditing={() => void verify()} />
             </View>
             <FormError text={error} />
-            <ResendRow secondsLeft={cooldown.left} busy={busy} onResend={() => void sendCode(sentTo)} />
+            <ResendRow secondsLeft={cooldown.left} busy={busy} onResend={resend} />
             <View style={{ flex: 1 }} />
             <Button title={busy ? "Verifying…" : "Verify"} onPress={() => void verify()} disabled={!isOtpCode(code) || busy} style={{ marginTop: 24 }} />
             <BottomInset extra={12} />
@@ -204,6 +263,15 @@ export default function EditField() {
           {field === 'username' && !check && available?.name === uname && available.ok && !unchanged ? (
             <AppText variant="caption" color={colors.success} style={{ marginTop: 6 }}>@{uname} is available</AppText>
           ) : null}
+          {field === 'email' && !unchanged && !check ? (usePassword ? (
+            <View style={{ marginTop: 16 }}>
+              <Field label="Current password" icon={Lock} value={password} onChangeText={(t) => { setPassword(t); setError(null); }} password
+                autoComplete="current-password" autoCapitalize="none" autoCorrect={false} maxLength={LIMITS.password.max} returnKeyType="done" onSubmitEditing={save} />
+              <Button title="Forgot it? Use an email code" variant="text" onPress={() => { setForgot(true); setError(null); }} />
+            </View>
+          ) : (
+            <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 10 }}>To confirm it’s you, we’ll first email a code to your current address, {acc?.email}.</AppText>
+          )) : null}
           <FormError text={error} />
           <AppText style={{ fontSize: 15, lineHeight: 22, marginTop: 14 }} color={colors.textSecondary}>{c.help}</AppText>
           {field === 'email' && acc?.email && !acc.emailVerified && unchanged ? (

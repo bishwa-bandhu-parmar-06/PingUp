@@ -1,8 +1,5 @@
-/**
- * The user's chat lists, pill order and removed presets, saved in this phone's local prefs
- * (`chatLists`) — lists never leave the phone. Observable: the Chats tab, the list pages and the
- * reorder screen update together.
- */
+/** The user's chat lists, pill order and removed presets, saved in this phone's local prefs (`chatLists`) — lists
+ *  never leave the phone. Observable: the Chats tab, the list pages and the reorder screen update together. */
 import { useSyncExternalStore } from 'react';
 import { getCatalog } from '@/lib/storage/expo';
 import { EMPTY_PREFS, listFilter, MAX_LISTS, parsePrefs, removeFilter, restorePreset, serializePrefs, upsertList, type ChatList, type ListPrefs, type PresetKey } from './chatLists';

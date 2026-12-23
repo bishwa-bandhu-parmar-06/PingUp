@@ -17,7 +17,7 @@ const ICON: Record<UsageCategory, LucideIcon> = { calls: Phone, media: ImageIcon
 function UsageRow({ icon: Icon, title, cell, note }: { icon: LucideIcon; title: string; cell: UsageCell; note?: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 14 }}>
-      <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.06)', alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: colors.iconTile, alignItems: 'center', justifyContent: 'center' }}>
         <Icon size={18} color={colors.text} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>

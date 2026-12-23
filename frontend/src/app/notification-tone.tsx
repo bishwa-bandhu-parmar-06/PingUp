@@ -20,10 +20,8 @@ const TITLES: Record<Cat, string> = { messages: 'Message tone', groups: 'Group t
 const PKG = Constants.expoConfig?.android?.package ?? 'app.pingup.mobile';
 const MAX_SONG_BYTES = 15 * 1024 * 1024;
 
-/**
- * Settings › Notifications › Notification tone / Ringtone: PingUp's own tones, the phone's sounds
- * (system picker), or your own music / song. Tapping a tone plays it and selects it.
- */
+/** Settings › Notifications › Notification tone / Ringtone: PingUp's own tones, the phone's sounds (system picker),
+ *  or your own music / song. Tapping a tone plays it and selects it. */
 export default function NotificationToneScreen() {
   const params = useLocalSearchParams<{ cat?: string }>();
   const cat: Cat = params.cat === 'groups' || params.cat === 'calls' || params.cat === 'status' ? params.cat : 'messages';
@@ -73,7 +71,9 @@ export default function NotificationToneScreen() {
   };
 
   const bundled = ringtone ? BUNDLED_RINGTONES : BUNDLED_TONES;
-  const custom = current.uri.startsWith('content://') ? current : null;
+  const phoneSound = /^content:\/\/(settings|media\/internal)/.test(current.uri);
+  // your own music (imported into the phone's media); the phone's built-in sounds show under "Phone sounds"
+  const custom = current.uri.startsWith('content://') && !phoneSound ? current : null;
 
   return (
     <Screen>
@@ -99,8 +99,8 @@ export default function NotificationToneScreen() {
 
         <SectionLabel>More sounds</SectionLabel>
         <Card>
-          <ToneRow icon={<Smartphone size={18} color={colors.textSecondary} />} title="Phone sounds" sub={ringtone ? 'Pick from your phone’s ringtones' : 'Pick from your phone’s notification sounds'}
-            selected={!!current.uri.match(/^content:\/\/(settings|media\/internal)/)} onPress={() => void phoneSounds()} action />
+          <ToneRow icon={<Smartphone size={18} color={colors.textSecondary} />} title="Phone sounds" sub={phoneSound ? current.title : ringtone ? 'Pick from your phone’s ringtones' : 'Pick from your phone’s notification sounds'}
+            selected={phoneSound} onPress={() => void phoneSounds()} action />
           <ToneRow icon={busy ? <ActivityIndicator size="small" color={colors.accentText} /> : <FolderOpen size={18} color={colors.textSecondary} />}
             title="Your music" sub="Use a song or audio file from your phone" selected={false} onPress={() => { if (!busy) void mySong(); }} action />
         </Card>
@@ -118,7 +118,7 @@ export default function NotificationToneScreen() {
 function ToneRow({ icon, title, sub, selected, onPress, action }: { icon?: React.ReactNode; title: string; sub?: string; selected: boolean; onPress: () => void; action?: boolean }) {
   return (
     <Pressable onPress={onPress} accessibilityRole={action ? 'button' : 'radio'} accessibilityState={action ? undefined : { checked: selected }} accessibilityLabel={title}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 13, backgroundColor: pressed ? 'rgba(255,255,255,0.04)' : 'transparent' })}>
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 13, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
       {action ? null : (
         <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: selected ? colors.accentText : colors.textSecondary, alignItems: 'center', justifyContent: 'center' }}>
           {selected ? <View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: colors.accentText }} /> : null}

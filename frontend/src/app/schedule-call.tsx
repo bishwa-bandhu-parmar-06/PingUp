@@ -44,11 +44,8 @@ function Line({ icon: Icon, children, onPress, right }: { icon: LucideIcon; chil
   );
 }
 
-/**
- * Calls → Schedule call (WhatsApp "Create event"): cover picture, name, description, start / end,
- * call type, require approval, reminder, hosted by; then invite people (up to 3) and create.
- * `?id=` edits an event you host.
- */
+/** Calls → Schedule call (WhatsApp "Create event"): cover picture, name, description, start / end, call type,
+ *  require approval, reminder, hosted by; then invite people (up to 3) and create. `?id=` edits an event you host. */
 export default function ScheduleCall() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { state, callControls, toast } = useApp();
@@ -80,7 +77,8 @@ export default function ScheduleCall() {
       void seenOnce('schedule-call-intro').then((seen) => { if (!seen) setIntro(true); });
       return;
     }
-    void port?.request<CallEvent>(`/calls/events/${id}`).then((ev) => {
+    if (!port) { toast('Scheduling needs the PingUp server'); router.back(); return; }
+    void port.request<CallEvent>(`/calls/events/${id}`).then((ev) => {
       setTitle(ev.title); setDesc(ev.description ?? ''); setCover(ev.cover); setStart(new Date(ev.startsAt)); setEnd(new Date(ev.endsAt));
       setMedia(ev.media); setApproval(ev.requireApproval); setReminder(ev.reminderMinutes); setGuests(ev.guests.map((g) => g.user.id));
       setLoading(false);
@@ -109,8 +107,8 @@ export default function ScheduleCall() {
 
   const pickPhoto = async (from: 'camera' | 'gallery') => {
     setSheet(null);
-    const perm = from === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return toast(from === 'camera' ? 'Allow camera access to take a cover photo' : 'Allow photo access to choose a cover');
+    const perm = from === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : null; // the gallery is Android's own photo picker
+    if (perm && !perm.granted) return toast('Allow camera access to take a cover photo');
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.9 };
     const r = from === 'camera' ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
     const a = r.canceled ? null : r.assets[0];

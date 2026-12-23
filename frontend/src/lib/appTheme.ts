@@ -6,12 +6,7 @@ import {
   type AppThemeSetting, type ThemeMode,
 } from '@/theme';
 
-/**
- * Settings › Appearance › App theme: Dark / Light / System default + an accent colour.
- * Read synchronously at start-up (so the very first frame is already in the right theme) and applied
- * by refilling `colors`; every open screen then redraws (see `ThemeRefresh` in the layouts) while the
- * navigation history stays as it is. "System default" follows the phone's dark/light switch live.
- */
+/** Settings › Appearance › App theme: Dark / Light / System default + an accent colour. */
 const KEY = 'pingup.appTheme.v1';
 
 function readSaved(): AppThemeSetting {
@@ -64,10 +59,8 @@ export function useAppTheme(): Snapshot {
   return useSyncExternalStore(appTheme.subscribe, appTheme.get);
 }
 
-/**
- * Wraps each screen (navigator `screenLayout`): when the theme changes the screen's content is
- * re-created with the new colours, while the navigator (and its back history) is untouched.
- */
+/** Wraps each screen (navigator `screenLayout`): when the theme changes the screen's content is re-created with the
+ *  new colours, while the navigator (and its back history) is untouched. */
 export function ThemeRefresh({ children }: { children: React.ReactNode }) {
   const { version: v } = useAppTheme();
   return React.createElement(React.Fragment, { key: v }, children);

@@ -1,10 +1,5 @@
 /// <reference types="node" />
-/**
- * Auth & session upgrade (app side): identifier normalisation for the Password tab, the
- * "signed in on another device" notice, single-device session end (refresh answers
- * signed_in_elsewhere → one onSessionEnded with that reason), the Google link flow's API calls,
- * and the Sign-in methods endpoints.
- */
+/** App-side sessions: identifier normalisation, single-device session end, Google linking and Sign-in methods. */
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { authApi } from '../src/services/api/auth';
@@ -64,6 +59,8 @@ describe('single-device session end', () => {
     assert.equal(sessionEndedNotice('signed_in_elsewhere'), SIGNED_IN_ELSEWHERE_MESSAGE);
     assert.equal(SIGNED_IN_ELSEWHERE_MESSAGE, 'You were logged out because your account was signed in on another device.');
     assert.ok(sessionEndedNotice('session_revoked'));
+    assert.match(sessionEndedNotice('account_deleted') ?? '', /deleted/);
+    assert.match(sessionEndedNotice('refresh_expired') ?? '', /expired/);
     assert.equal(sessionEndedNotice('logged_out'), null);
     assert.equal(sessionEndedNotice(undefined), null);
   });

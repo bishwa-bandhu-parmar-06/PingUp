@@ -1,8 +1,5 @@
-/**
- * Chat bubble themes: a matched pair — the colour of messages you send and of messages you receive —
- * with readable text on each, in a dark and a light variant. Pure (unit-tested); the saved choice and
- * hook live in `bubbleTheme.ts`. "Default" follows the app theme's accent.
- */
+/** Chat bubble themes: a matched pair — the colour of messages you send and of messages you receive — with readable
+ *  text on each, in a dark and a light variant. */
 import { contrast, inkOn, rgba, type Palette, type ThemeMode } from '@/theme/palettes';
 
 export interface BubblePair { sent: string; sentText: string; recv: string; recvText: string }

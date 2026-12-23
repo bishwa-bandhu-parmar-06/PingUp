@@ -1,7 +1,5 @@
-/**
- * Pure state + reducer for PingUp (no React, no React Native imports).
- * Kept separate from AppStore.tsx so it can be unit-tested with node:test (see tests/).
- */
+/** Pure state + reducer for PingUp (no React, no React Native imports). Kept separate from AppStore.tsx so it can
+ *  be unit-tested with node:test (see tests/). */
 import { callLogs as seedCallLogs } from '@/data/calls';
 import { seedChats } from '@/data/chats';
 import { fallbackThread, seedMessages } from '@/data/messages';
@@ -14,18 +12,17 @@ import { labelDays } from '@/services/api/mappers';
 import { nowMs } from '@/lib/time';
 import type { ReadTickColor } from '@/theme/colors';
 import { stampExpiry, visibleMessages } from '@/lib/disappearing';
+import { expireMutes } from '@/lib/muteUntil';
+import { applyMyVote } from '@/lib/polls';
 
 export type SettingKey =
   | 'readReceipts' | 'hideTyping' | 'silenceUnknown'
   | 'adminOnlyMessages' | 'adminOnlyEdit' | 'approveMembers';
 // Settings › Chats (Enter is send, media visibility, font size, reactions…) live in lib/chatSettings
 export type DisappearingTimer = '24h' | '7d' | '90d' | 'off';
-export type ThemePref = 'dark' | 'system' | 'light';
 
-/**
- * Call settings. Recording mode: "manual" = a Record button during calls (default);
- * "auto" = start recording when a call connects — the other person is always told and can decline.
- */
+/** Call settings. Recording mode: "manual" = a Record button during calls (default); "auto" = start recording when
+ *  a call connects — the other person is always told and can decline. */
 export interface CallPrefs { lowData: boolean; recordingMode: 'manual' | 'auto' }
 export const DEFAULT_CALL_PREFS: CallPrefs = { lowData: false, recordingMode: 'manual' };
 
@@ -40,7 +37,6 @@ export interface AppState {
   messages: Record<ChatId, Message[]>;
   online: boolean;
   readTick: ReadTickColor;
-  theme: ThemePref;
   disappearing: DisappearingTimer;
   settings: Record<SettingKey, boolean>;
   privacy: Record<PrivacyKey, PrivacyLevel>;
@@ -90,7 +86,6 @@ export function initialState(opts: { live?: boolean } = {}): AppState {
     messages,
     online: false, // demo: start offline so the queued (clock) message is visible — tap "Reconnect" in a chat
     readTick: 'cyan',
-    theme: 'dark',
     disappearing: 'off', // Off by default; the account's saved choice replaces it at sign-in
     settings: {
       readReceipts: true, hideTyping: false, silenceUnknown: false,
@@ -135,11 +130,9 @@ export type Action =
   | { type: 'MARK_READ'; chatId: ChatId }
   | { type: 'MARK_ALL_READ' }
   | { type: 'ADD_CHAT'; chat: Chat; messages: Message[] }
-  | { type: 'TOGGLE_MUTE_CHAT'; chatId: ChatId }
   | { type: 'TOGGLE_BLOCK'; personId: UserId }
   | { type: 'SET_ONLINE'; online: boolean }
   | { type: 'SET_READ_TICK'; value: ReadTickColor }
-  | { type: 'SET_THEME'; value: ThemePref }
   | { type: 'SET_DISAPPEARING'; value: DisappearingTimer }
   | { type: 'SET_SETTING'; key: SettingKey; value: boolean }
   | { type: 'SET_PRIVACY'; key: PrivacyKey; value: PrivacyLevel }
@@ -167,7 +160,10 @@ export type Action =
   // chat-list management (all take a list of ids so multi-select is one atomic update)
   | { type: 'ARCHIVE_CHATS'; ids: ChatId[]; archived: boolean }
   | { type: 'PIN_CHATS'; ids: ChatId[]; pinned: boolean }
-  | { type: 'MUTE_CHATS'; ids: ChatId[]; muted: boolean }
+  /** `until`: when the mute ends (epoch ms), null / omitted = Always */
+  | { type: 'MUTE_CHATS'; ids: ChatId[]; muted: boolean; until?: number | null }
+  /** timed mutes that have run out end on this phone too */
+  | { type: 'EXPIRE_MUTES'; now: number }
   | { type: 'MARK_CHATS'; ids: ChatId[]; read: boolean }
   | { type: 'FAVORITE_CHATS'; ids: ChatId[]; favorite: boolean }
   | { type: 'DELETE_CHATS'; ids: ChatId[] }
@@ -205,7 +201,7 @@ export type Action =
   | { type: 'REMOVE_MY_STATUS'; id: string };
 
 /** The per-chat list flags that selection actions change (what an Undo needs to restore). */
-export type ChatFlags = Pick<Chat, 'id' | 'archived' | 'pinned' | 'muted' | 'unread' | 'markedUnread' | 'favorite'>;
+export type ChatFlags = Pick<Chat, 'id' | 'archived' | 'pinned' | 'muted' | 'mutedUntil' | 'unread' | 'markedUnread' | 'favorite'>;
 export const MAX_PINNED = 3;
 
 const mapMsg = (s: AppState, chatId: ChatId, id: MessageId, fn: (m: Message) => Message | null): AppState => {
@@ -218,10 +214,8 @@ const mapMsg = (s: AppState, chatId: ChatId, id: MessageId, fn: (m: Message) => 
 /** Status only ever moves forward (a late/duplicate ack can't turn "read" back into "sent"). */
 const STATUS_RANK: Record<MessageStatus, number> = { pending: 0, sent: 1, delivered: 2, read: 3 };
 
-/**
- * Message info: when one of my messages moves to sent / delivered / read, remember when (a step that
- * was skipped — e.g. straight to read — gets the same time).
- */
+/** Message info: when one of my messages moves to sent / delivered / read, remember when (a step that was skipped —
+ *  e.g. straight to read — gets the same time). */
 export function stampStatus<T extends Message | null>(prev: Message, next: T, at = nowMs()): T {
   if (!next || next.senderId !== 'me' || !next.status || next.status === prev.status || next.status === 'pending') return next;
   const t = { ...next.statusAt };
@@ -304,18 +298,7 @@ export function reducer(s: AppState, a: Action): AppState {
           : null,
       );
     case 'VOTE':
-      return mapMsg(s, a.chatId, a.id, (m) => {
-        if (!m.poll || !m.poll.options.some((o) => o.id === a.optionId)) return m;
-        const prev = m.poll.myVote;
-        const options = m.poll.options.map((o) => {
-          let votes = o.votes;
-          let voters = o.voters;
-          if (o.id === prev) { votes = Math.max(0, votes - 1); voters = voters.filter((v) => v !== 'me'); }
-          if (o.id === a.optionId && prev !== a.optionId) { votes += 1; voters = ['me', ...voters]; }
-          return { ...o, votes, voters };
-        });
-        return { ...m, poll: { ...m.poll, options, myVote: prev === a.optionId ? undefined : a.optionId } };
-      });
+      return mapMsg(s, a.chatId, a.id, (m) => (m.poll ? { ...m, poll: applyMyVote(m.poll, a.optionId) } : m));
     case 'MARK_READ':
       return { ...s, chats: s.chats.map((c) => (c.id === a.chatId && (c.unread || c.markedUnread) ? { ...c, unread: 0, markedUnread: false } : c)) };
     case 'MARK_ALL_READ':
@@ -323,16 +306,12 @@ export function reducer(s: AppState, a: Action): AppState {
     case 'ADD_CHAT':
       if (s.chats.some((c) => c.id === a.chat.id)) return s;
       return { ...s, chats: [a.chat, ...s.chats], messages: { ...s.messages, [a.chat.id]: a.messages } };
-    case 'TOGGLE_MUTE_CHAT':
-      return { ...s, chats: s.chats.map((c) => (c.id === a.chatId ? { ...c, muted: !c.muted } : c)) };
     case 'TOGGLE_BLOCK':
       return { ...s, blocked: toggleIn(s.blocked, a.personId) };
     case 'SET_ONLINE':
       return s.online === a.online ? s : { ...s, online: a.online };
     case 'SET_READ_TICK':
       return { ...s, readTick: a.value };
-    case 'SET_THEME':
-      return { ...s, theme: a.value };
     case 'SET_DISAPPEARING':
       return { ...s, disappearing: a.value };
     case 'SET_SETTING':
@@ -394,7 +373,11 @@ export function reducer(s: AppState, a: Action): AppState {
       if (a.pinned && !canPin(s.chats, a.ids)) return s; // over the pin limit — the UI explains
       return mapChats(s, a.ids, (c) => (c.archived ? c : { ...c, pinned: a.pinned }));
     case 'MUTE_CHATS':
-      return mapChats(s, a.ids, (c) => ({ ...c, muted: a.muted }));
+      return mapChats(s, a.ids, (c) => ({ ...c, muted: a.muted, mutedUntil: a.muted ? a.until ?? null : undefined }));
+    case 'EXPIRE_MUTES': {
+      const chats = expireMutes(s.chats, a.now);
+      return chats === s.chats ? s : { ...s, chats };
+    }
     case 'MARK_CHATS':
       return mapChats(s, a.ids, (c) => (a.read ? { ...c, unread: 0, markedUnread: false } : c.unread ? c : { ...c, markedUnread: true }));
     case 'FAVORITE_CHATS':
@@ -631,14 +614,11 @@ export const pendingMessages = (s: AppState): Message[] =>
 export const starredMessages = (s: AppState): { chat: Chat; message: Message }[] =>
   s.chats.flatMap((chat) => (s.messages[chat.id] ?? []).filter((m) => m.starred && !m.deleted).map((message) => ({ chat, message })));
 
-export const isStatusMuted = (s: AppState, personId: UserId) => s.mutedStatus.includes(personId);
-export const isBlocked = (s: AppState, personId: UserId) => s.blocked.includes(personId);
-
 /** Snapshot of the list flags for these chats — dispatch RESTORE_CHAT_FLAGS with it to undo. */
 export const chatFlagsSnapshot = (s: AppState, ids: ChatId[]): ChatFlags[] =>
   s.chats
     .filter((c) => ids.includes(c.id))
-    .map(({ id, archived, pinned, muted, unread, markedUnread, favorite }) => ({ id, archived, pinned, muted, unread, markedUnread, favorite }));
+    .map(({ id, archived, pinned, muted, mutedUntil, unread, markedUnread, favorite }) => ({ id, archived, pinned, muted, mutedUntil, unread, markedUnread, favorite }));
 
 /** Would pinning these chats stay within the pin limit? (already-pinned ones don't count twice) */
 export function canPin(chats: Chat[], ids: ChatId[]): boolean {

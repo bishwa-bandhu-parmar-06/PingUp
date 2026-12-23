@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, KeyboardAvoidingView, Pressable, View } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, KeyboardAvoidingView, Pressable, TextInput, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { setViewingChat } from '@/lib/notifier';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import {
-  Archive, ArchiveRestore, ArrowLeft, Ban, Copy, Flag, Pin, Reply, StarOff, Bell, BellOff, EllipsisVertical, Eraser, Forward, Info, LogOut, MessageCircleOff, Palette, Phone, Star, Timer, Trash2, Users, Video, Wifi, WifiOff, X,
+  Archive, ArchiveRestore, ArrowLeft, Ban, ChevronDown, ChevronUp, Copy, Flag, Pin, Reply, Search, Share2, StarOff, Bell, BellOff, EllipsisVertical, Eraser, Forward, Info, LogOut, MessageCircleOff, Palette, Phone, Send, Square, Star, Timer, Trash2, UserX, Users, Video, Wifi, WifiOff, X,
 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
@@ -20,9 +20,11 @@ import { GroupIntro } from '@/components/GroupIntro';
 import { EmojiPickerSheet, ReactionBar } from '@/components/ReactionBar';
 import { ReportSheet, type ReportTarget } from '@/components/ReportSheet';
 import { Screen } from '@/components/Screen';
-import { AttachSheet, ChoiceDialog, ConfirmDialog, MessageActionSheet, PopupMenu, type MenuItem, type MessageAction } from '@/components/Sheets';
-import { firstName, getPerson } from '@/data/people';
-import type { Message, MessageStatus } from '@/data/types';
+import { AttachSheet, ChoiceDialog, ConfirmDialog, PopupMenu, type MenuItem } from '@/components/Sheets';
+import { LiveVoiceNote } from '@/components/VoiceNote';
+import { MuteChatDialog } from '@/components/MuteChatDialog';
+import { firstName, getPerson, savedNameOf } from '@/data/people';
+import type { Message } from '@/data/types';
 import { startCall } from '@/lib/calls';
 import { callRowsFor, mergeByTime } from '@/lib/callEvents';
 import { CallBubble } from '@/components/CallBubble';
@@ -31,9 +33,10 @@ import { nav } from '@/lib/nav';
 import { useKeyboardVisible } from '@/lib/useKeyboardVisible';
 import { useMediaComposer } from '@/lib/useMediaComposer';
 import { groupAlbums, type Row as AlbumRow } from '@/lib/mediaLayout';
-import { copyText, isSelectable, MAX_FORWARD, selectedInOrder, selectionActions, toggleSelection } from '@/lib/selection';
-import { pinnedMessages } from '@/lib/pinnedMessage';
-import { chatFocus } from '@/lib/chatExtras';
+import { copyText, EDIT_WINDOW_MS, isSelectable, MAX_FORWARD, selectedInOrder, selectionActions, toggleSelection } from '@/lib/selection';
+import { PIN_DURATIONS, pinnedMessages, type PinDuration } from '@/lib/pinnedMessage';
+import { chatDrafts, chatFocus, firstUnreadId, isNearBottom, searchChat } from '@/lib/chatExtras';
+import { useChatExport } from '@/lib/useChatExport';
 import { useChatWallpaper } from '@/lib/useChatWallpaper';
 import { wallpaperStore } from '@/lib/wallpaperStore';
 import { ChatWallpaper } from '@/components/Wallpaper';
@@ -44,22 +47,11 @@ import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 import { timerLabel } from '@/lib/disappearing';
-import { setPendingPhotos, setPendingVideo } from '@/lib/pendingMedia';
-import type { RecentAsset } from '@/lib/gallery';
 
-const STATUS_TEXT: Record<MessageStatus, string> = {
-  pending: '🕓 Waiting for network — queued on this phone',
-  sent: '✓ Sent to server',
-  delivered: '✓✓ Delivered',
-  read: '✓✓ Read',
-};
-
-/**
- * 07 · 1-to-1 chat   08 · Attachment sheet   09 · Long-press actions   10 · Group chat
- * Send flow: clock (queued) → ✓ sent → ✓✓ delivered → ✓✓ read. Starts offline: tap "Reconnect".
- */
+/** 07 · 1-to-1 chat 08 · Attachment sheet 09 · Long-press actions 10 · Group chat Send flow: clock (queued) → ✓
+ *  sent → ✓✓ delivered → ✓✓ read. Starts offline: tap "Reconnect". */
 export default function ChatScreen() {
-  const params = useLocalSearchParams<{ id: string }>();
+  const params = useLocalSearchParams<{ id: string; search?: string }>();
   const id = safeId(params.id);
   const app = useApp();
   const { state } = app;
@@ -81,8 +73,37 @@ export default function ChatScreen() {
   const scrolledTo = useRef<string | undefined>(undefined);
   // ids present when the screen opened → only newer bubbles get the entry animation
   const [openedWith] = useState(() => new Set(messages.map((m) => m.id)));
+  // "N unread messages" divider: where the unread part started when the chat was opened (fixed until you leave)
+  const [unreadAtOpen] = useState(() => (id ? state.chats.find((c) => c.id === id)?.unread ?? 0 : 0));
+  const [dividerId] = useState(() => firstUnreadId(messages, unreadAtOpen));
+  /** is the list scrolled to (near) the newest message? Only then do new messages pull it down */
+  const atBottom = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  /** messages from others that arrived while scrolled up (the ↓ button's badge) */
+  const [newBelow, setNewBelow] = useState(0);
+  const scrollToNewest = () => {
+    listRef.current?.scrollToEnd({ animated: true });
+    atBottom.current = true;
+    setNewBelow(0);
+    setShowJump(false);
+  };
+  /** Search in chat (⋮ › Search): the query, its hits (oldest first) and the one shown */
+  // Contact / group info › Search opens the chat with its search bar
+  const [searchQ, setSearchQ] = useState<string | null>(() => (params.search === '1' ? '' : null));
+  const [hit, setHit] = useState(0);
+  /** pin: which message is waiting for its duration (24 h / 7 d / 30 d) */
+  const [pinFor, setPinFor] = useState<Message | null>(null);
+  const [blockAsk, setBlockAsk] = useState(false);
+  /** ⋮ › Mute notifications: 8 hours / 1 week / Always */
+  const [muteAsk, setMuteAsk] = useState(false);
+  /** "not in your contacts" safety card dismissed for this visit */
+  const [strangerOk, setStrangerOk] = useState(false);
+  /** hold-to-record: the finger's slide (for the hint) while the mic is held */
+  const [holding, setHolding] = useState<{ dx: number; dy: number } | null>(null);
+  const { exportChat, exporting } = useChatExport();
 
-  const [text, setText] = useState('');
+  // the unsent text is kept per chat (survives leaving the chat and a theme change re-creating the screen)
+  const [text, setText] = useState(() => (id ? chatDrafts.get(id) : ''));
   const [attachOpen, setAttachOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Chat lock: a locked chat opened any other way (a link, a notification…) asks first; while it's
@@ -94,7 +115,6 @@ export default function ChatScreen() {
   }, [id, isLockedChat, lockState.unlocked]);
   // (when it locks again while open, the effect above sends the user to the check)
   useLockHold(isLockedChat && lockState.unlocked, () => {});
-  const [selected, setSelected] = useState<Message | null>(null);
   /** Report person / group / selected messages (ReportSheet) */
   const [report, setReport] = useState<ReportTarget | null>(null);
   /** multi-select (null = off) — WhatsApp: long-press starts it, taps add / remove, none left ends it */
@@ -177,6 +197,10 @@ export default function ChatScreen() {
     const t = setInterval(() => setTypingPhase((p) => !p), 3500);
     return () => clearInterval(t);
   }, [state.live]);
+  useEffect(() => {
+    // an edit in progress isn't a draft (its text is the old message's)
+    if (id && !editing) chatDrafts.set(id, text);
+  }, [id, text, editing]);
   const onChangeText = (v: string) => {
     setText(v);
     if (id && v && !editing) app.typing(id);
@@ -191,7 +215,16 @@ export default function ChatScreen() {
   const send = () => {
     if (!chat) return;
     if (editing) {
-      app.editMessage(chat.id, editing.id, text);
+      // the 15-minute edit window is checked again on save (the edit bar may have been open a while);
+      // other phones reject a late edit as well
+      if (nowMs() - editing.createdAt >= EDIT_WINDOW_MS) {
+        app.toast('This message can no longer be edited');
+        setEditing(null);
+        setText('');
+        return;
+      }
+      // unchanged text: just close the edit bar (no "Edited" label, nothing sent)
+      if (text.trim() !== (editing.text ?? '').trim()) app.editMessage(chat.id, editing.id, text);
       setEditing(null);
       setText('');
       return;
@@ -202,7 +235,7 @@ export default function ChatScreen() {
     if (app.sendMessage(chat.id, text, quote)) {
       setReplyTo(null);
       setText('');
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
+      setTimeout(scrollToNewest, 80);
     }
   };
 
@@ -215,21 +248,9 @@ export default function ChatScreen() {
     if (app.sendMessage(chat.id, emoji, quote)) {
       setReplyTo(null);
       setText('');
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
+      setTimeout(scrollToNewest, 80);
     }
   };
-  /** recent media suggestion tapped: the usual preview (caption, HD, send) */
-  const pickRecent = (a: RecentAsset) => {
-    if (!chat) return;
-    if (a.video) {
-      setPendingVideo(chat.id, { uri: a.uri, durationSec: a.durationSec, width: a.width, height: a.height });
-      nav.push({ pathname: '/video-preview', params: { chatId: chat.id } });
-    } else {
-      setPendingPhotos(chat.id, [{ uri: a.uri, width: a.width, height: a.height }]);
-      nav.push({ pathname: '/media-preview', params: { chatId: chat.id } });
-    }
-  };
-
   if (!chat) {
     return (
       <Screen>
@@ -238,6 +259,8 @@ export default function ChatScreen() {
       </Screen>
     );
   }
+  // a locked chat opened without unlocking: render nothing while the effect above redirects to the check
+  if (isLockedChat && !lockState.unlocked) return <Screen>{null}</Screen>;
 
   const other = getPerson(chat.avatarId);
   const pending = messages.filter((m) => m.senderId === 'me' && m.status === 'pending').length;
@@ -258,25 +281,6 @@ export default function ChatScreen() {
     : chat.typing && (live || typingPhase)
       ? <TypingText variant="caption" />
       : lastSeen ? <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{lastSeen}</AppText> : null;
-
-  const onAction = async (a: MessageAction, m: Message) => {
-    setSelected(null);
-    switch (a) {
-      case 'reply': setEditing(null); setReplyTo(m); break;
-      case 'edit': setReplyTo(null); setEditing(m); setText(m.text ?? ''); break;
-      case 'copy':
-        await Clipboard.setStringAsync(m.text ?? m.caption ?? '');
-        app.toast('Message copied');
-        break;
-      case 'star': app.toggleStar(chat.id, m.id); app.toast(m.starred ? 'Removed from starred' : 'Added to starred ⭐'); break;
-      case 'forward': nav.push({ pathname: '/forward', params: { from: chat.id, ids: m.id } }); break;
-      case 'select': setPicked([m.id]); break;
-      case 'pin': app.toast('Message pinned 📌'); break;
-      case 'info': app.toast(STATUS_TEXT[m.status ?? 'sent']); break;
-      case 'deleteMe': app.deleteMessage(chat.id, m.id, false); app.toast('Deleted for you'); break;
-      case 'deleteAll': app.deleteMessage(chat.id, m.id, true); app.toast('Deleted for everyone'); break;
-    }
-  };
 
   const onLongPress = (m: Message, album?: Message[], at?: BubbleAnchor) => {
     if (!isSelectable(m)) return;
@@ -328,11 +332,40 @@ export default function ChatScreen() {
   };
   const selPin = () => {
     const m = pickedMsgs[0];
-    const unpin = pinnedId === m.id;
-    pinnedMessages.set(chat.id, unpin ? null : m.id);
-    app.toast(unpin ? 'Message unpinned' : 'Message pinned 📌');
     endSelection();
+    if (pinnedId === m.id) {
+      pinnedMessages.set(chat.id, null);
+      app.toast('Message unpinned');
+    } else setPinFor(m); // → "Choose how long your pin lasts"
   };
+  const pinWithDuration = (d: PinDuration) => {
+    if (!pinFor) return;
+    pinnedMessages.set(chat.id, pinFor.id, d);
+    setPinFor(null);
+    // pins aren't part of the encrypted protocol yet: say plainly that only this phone shows it
+    app.toast(`Pinned on this phone for ${PIN_DURATIONS.find((x) => x.value === d)?.label ?? '7 days'} 📌`);
+  };
+  /** block / unblock needs the server: offline it would only look blocked on this phone */
+  const doBlock = () => {
+    setBlockAsk(false);
+    if (!partnerId) return;
+    if (!state.online) return app.toast('You’re offline. Try again when you’re connected');
+    app.toggleBlock(partnerId);
+    app.toast(blocked ? `${firstName(partnerId)} unblocked` : `${firstName(partnerId)} blocked`);
+  };
+  /* ---------------- search in chat ---------------- */
+  const hits = searchQ ? searchChat(messages, searchQ) : [];
+  /** `n` counts back from the newest match (0 = newest), wrapping around */
+  const showHit = (n: number) => {
+    if (!hits.length) return;
+    const k = ((n % hits.length) + hits.length) % hits.length;
+    setHit(k);
+    jumpTo(hits[hits.length - 1 - k]);
+  };
+  const endSearch = () => { setSearchQ(null); setHit(0); };
+  // a stranger's first messages: "not in your contacts" card with Block / Report (WhatsApp's safety tools)
+  const stranger = !strangerOk && live && !!partnerId && !blocked && !savedNameOf(partnerId)
+    && messages.some((m) => m.senderId === partnerId) && !messages.some((m) => m.senderId === 'me' && m.kind !== 'system');
   const selEdit = () => { const m = pickedMsgs[0]; endSelection(); setReplyTo(null); setEditing(m); setText(m.text ?? ''); };
   const selMenu: MenuItem[] = [
     ...(sel.info ? [{ label: 'Info', onPress: selInfo }] : []),
@@ -357,16 +390,20 @@ export default function ChatScreen() {
     ...([isGroup
       ? { label: 'Group info', icon: Users, onPress: () => nav.push({ pathname: '/group-info/[id]', params: { id: chat.id } }) }
       : { label: 'View contact', icon: Info, onPress: () => nav.push({ pathname: '/contact-info/[id]', params: { id: chat.id } }) }]),
-    { label: chat.muted ? 'Unmute notifications' : 'Mute notifications', icon: chat.muted ? Bell : BellOff, onPress: () => app.toggleMuteChat(chat.id) },
-    { label: 'Starred messages', icon: Star, onPress: () => nav.push('/starred') },
+    { label: chat.muted ? 'Unmute notifications' : 'Mute notifications', icon: chat.muted ? Bell : BellOff, onPress: () => (chat.muted ? app.muteChats([chat.id], false) : setMuteAsk(true)) },
+    { label: 'Search', icon: Search, onPress: () => { setSearchQ(''); setHit(0); } },
+    // this chat's starred messages (the list filters by chatId)
+    { label: 'Starred messages', icon: Star, onPress: () => nav.push({ pathname: '/starred', params: { chatId: chat.id } }) },
     { label: 'Disappearing messages', icon: Timer, onPress: () => nav.push({ pathname: '/disappearing', params: { chatId: chat.id } }) },
     { label: 'Wallpaper', icon: Palette, onPress: () => nav.push({ pathname: '/wallpaper', params: { chatId: chat.id } }) },
     ...(wall.override ? [{ label: 'Reset wallpaper', icon: Eraser, onPress: () => { void wallpaperStore.setChat(chat.id, null); app.toast('This chat now uses your default wallpaper'); } }] : []),
     { label: 'Media, links and docs', icon: Info, onPress: () => nav.push({ pathname: '/chat-media', params: { chatId: chat.id } }) },
     ...(live ? [] : [{ label: state.online ? 'Simulate offline' : 'Go online', icon: state.online ? WifiOff : Wifi, onPress: () => app.setOnline(!state.online) }]),
     { label: chat.archived ? 'Unarchive chat' : 'Archive chat', icon: chat.archived ? ArchiveRestore : Archive, onPress: () => app.archiveChats([chat.id], !chat.archived) },
+    { label: exporting ? 'Exporting…' : 'Export chat', icon: Share2, onPress: () => void exportChat(chat) },
     { label: 'Clear chat', icon: Eraser, onPress: () => setConfirm('clear') },
-    ...(partnerId ? [{ label: blocked ? `Unblock ${firstName(partnerId)}` : `Block ${firstName(partnerId)}`, icon: Ban, danger: !blocked, onPress: () => app.toggleBlock(partnerId) }] : []),
+    // blocking asks first (WhatsApp); unblocking is immediate
+    ...(partnerId ? [{ label: blocked ? `Unblock ${firstName(partnerId)}` : `Block ${firstName(partnerId)}`, icon: Ban, danger: !blocked, onPress: () => (blocked ? doBlock() : setBlockAsk(true)) }] : []),
     ...(isSelf ? [] : [{
       label: isGroup ? 'Report group' : `Report ${firstName(partnerId!)}`,
       icon: Flag,
@@ -401,6 +438,30 @@ export default function ChatScreen() {
             <IconButton icon={Trash2} label="Delete" onPress={() => setDeleteOpen(true)} />
             {sel.forward ? <IconButton icon={Forward} label="Forward" onPress={selForward} /> : null}
             {sel.count === 1 && selMenu.length ? <IconButton icon={EllipsisVertical} label="More options" onPress={() => setSelMenuOpen(true)} /> : null}
+          </View>
+        ) : searchQ !== null ? (
+          <View style={{ height: 62, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 }}>
+            <IconButton icon={ArrowLeft} label="Close search" onPress={endSearch} />
+            <TextInput
+              autoFocus
+              value={searchQ}
+              onChangeText={(q) => { setSearchQ(q); setHit(0); }}
+              onSubmitEditing={() => showHit(hit)}
+              placeholder="Search…"
+              placeholderTextColor={colors.textSecondary}
+              selectionColor={colors.accentText}
+              returnKeyType="search"
+              accessibilityLabel="Search in this chat"
+              style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 16, paddingHorizontal: 6 }}
+            />
+            {searchQ.trim() ? (
+              <AppText variant="caption" color={colors.textSecondary} accessibilityLiveRegion="polite">
+                {hits.length ? `${hit + 1} of ${hits.length}` : 'No results'}
+              </AppText>
+            ) : null}
+            {/* hits run newest → oldest from the bottom, like WhatsApp: ↑ goes further back */}
+            <IconButton icon={ChevronUp} label="Older match" onPress={() => showHit(hit + 1)} />
+            <IconButton icon={ChevronDown} label="Newer match" onPress={() => showHit(hit - 1)} />
           </View>
         ) : (
         <View style={{ height: 62, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 }}>
@@ -458,14 +519,36 @@ export default function ChatScreen() {
             keyExtractor={(r) => r.key}
             contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 12, flexGrow: 1 }}
             onContentSizeChange={() => {
-              const newest = messages.at(-1)?.id;
+              const newestMsg = messages.at(-1);
+              const newest = newestMsg?.id;
               if (newest === scrolledTo.current) return;
               const first = scrolledTo.current === undefined;
               scrolledTo.current = newest;
-              listRef.current?.scrollToEnd({ animated: !first });
+              if (first) {
+                // opened with unread messages: start at the "N unread messages" divider, not the very end
+                const at = dividerId ? rows.findIndex((r) => r.message.id === dividerId || r.album?.some((x) => x.id === dividerId)) : -1;
+                if (at > 0) setTimeout(() => listRef.current?.scrollToIndex({ index: at, viewPosition: 0.15, animated: false }), 0);
+                else listRef.current?.scrollToEnd({ animated: false });
+                return;
+              }
+              // reading older messages: a new one doesn't yank the list down — the ↓ button counts it instead
+              if (atBottom.current || newestMsg?.senderId === 'me') {
+                listRef.current?.scrollToEnd({ animated: true });
+                return;
+              }
+              if (newestMsg && newestMsg.kind !== 'system') setNewBelow((n) => n + 1);
             }}
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-            onScroll={(e) => { if (e.nativeEvent.contentOffset.y < 120 && history?.hasMore) app.loadOlder(chat.id); }}
+            onScroll={(e) => {
+              const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+              if (contentOffset.y < 120 && history?.hasMore) app.loadOlder(chat.id);
+              const near = isNearBottom(contentOffset.y, layoutMeasurement.height, contentSize.height);
+              atBottom.current = near;
+              // the ↓ button shows a screen or so above the end
+              const far = contentSize.height - (contentOffset.y + layoutMeasurement.height) > layoutMeasurement.height * 0.6;
+              if (far !== showJump) setShowJump(far);
+              if (near && newBelow) setNewBelow(0);
+            }}
             scrollEventThrottle={120}
             onScrollBeginDrag={() => setAnchor(null)}
             onScrollToIndexFailed={(info) => {
@@ -473,7 +556,7 @@ export default function ChatScreen() {
               setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.4, animated: true }), 250);
             }}
             keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive"
+            keyboardDismissMode="on-drag"
             ListHeaderComponent={
               <View style={{ paddingTop: 4 }}>
                 {history?.loading ? (
@@ -504,9 +587,17 @@ export default function ChatScreen() {
                   </View>
                 );
               }
+              const unreadHere = !!dividerId && (item.id === dividerId || !!row.album?.some((x) => x.id === dividerId));
               return (
                 <View>
                   {item.dayLabel ? <DayDivider label={item.dayLabel} /> : null}
+                  {unreadHere ? (
+                    <View style={{ alignItems: 'center', marginVertical: 8, marginHorizontal: -12, paddingVertical: 5, backgroundColor: colors.surface }} accessibilityRole="text">
+                      <AppText variant="caption" color={colors.accentText} style={{ fontFamily: fonts.semibold }}>
+                        {unreadAtOpen === 1 ? '1 unread message' : `${unreadAtOpen} unread messages`}
+                      </AppText>
+                    </View>
+                  ) : null}
                   <MessageBubble
                     message={item}
                     album={row.album}
@@ -522,6 +613,7 @@ export default function ChatScreen() {
                     onQuickForward={(m, album) => forwardIds(idsOf(m, album))}
                     highlight={flash && (item.id === flash.id || row.album?.some((x) => x.id === flash.id)) ? flash.n : 0}
                     onReact={(m, e) => app.react(m.chatId, m.id, e)}
+                    onSwipeReply={chat.left || blocked || (isGroup && chat.adminOnlyMessages && !chat.adminIds?.includes('me')) ? undefined : (m) => { setEditing(null); setReplyTo(m); }}
                     onQuotePress={(qid) => { if (!jumpTo(qid)) app.toast('That message isn’t loaded here'); }}
                     onOpenMedia={(m, uri) => nav.push({ pathname: '/media-viewer', params: { uri, mime: m.media?.mimeType ?? 'image/jpeg', title: m.senderId === 'me' ? 'You' : firstName(m.senderId), chatId: m.chatId, id: m.id } })}
                   />
@@ -529,7 +621,44 @@ export default function ChatScreen() {
               );
             }}
           />
+          {showJump || newBelow ? (
+            <Pressable
+              onPress={scrollToNewest}
+              accessibilityRole="button"
+              accessibilityLabel={newBelow ? `${newBelow} new ${newBelow === 1 ? 'message' : 'messages'}. Scroll to the newest` : 'Scroll to the newest message'}
+              style={({ pressed }) => ({ position: 'absolute', right: 12, bottom: 12, width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.raised : colors.surface, borderWidth: 1, borderColor: colors.border, elevation: 4 })}
+            >
+              <ChevronDown size={22} color={colors.textSecondary} />
+              {newBelow ? (
+                <View style={{ position: 'absolute', top: -6, right: -4, minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent }}>
+                  <AppText style={{ fontFamily: fonts.semibold, fontSize: 11 }} color={colors.white}>{newBelow > 99 ? '99+' : String(newBelow)}</AppText>
+                </View>
+              ) : null}
+            </Pressable>
+          ) : null}
         </View>
+
+        {stranger ? (
+          <View style={{ marginHorizontal: 12, marginTop: 6, padding: 12, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <UserX size={16} color={colors.textSecondary} />
+              <AppText variant="caption" color={colors.textSecondary} style={{ flex: 1 }}>
+                {firstName(partnerId!)} isn’t in your contacts. Only reply if you know them — PingUp will never ask for your code or password.
+              </AppText>
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 18 }}>
+              <Pressable onPress={() => setBlockAsk(true)} accessibilityRole="button" hitSlop={8}>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={colors.danger}>Block</AppText>
+              </Pressable>
+              <Pressable onPress={() => setReport({ type: 'user', chatId: chat.id, userId: partnerId, name: firstName(partnerId!), messages })} accessibilityRole="button" hitSlop={8}>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={colors.danger}>Report</AppText>
+              </Pressable>
+              <Pressable onPress={() => setStrangerOk(true)} accessibilityRole="button" hitSlop={8}>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={colors.accentText}>OK</AppText>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
 
         {/* Offline queue banner */}
         {!state.online ? (
@@ -559,11 +688,29 @@ export default function ChatScreen() {
         {composer.recording ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border }} accessibilityLiveRegion="polite">
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.danger }} />
-            <AppText style={{ flex: 1, fontFamily: fonts.medium }}>
-              Recording {Math.floor(composer.recordingSec / 60)}:{String(composer.recordingSec % 60).padStart(2, '0')} · tap the mic to send
+            <AppText style={{ flex: 1, fontFamily: fonts.medium }} numberOfLines={1}>
+              {Math.floor(composer.recordingSec / 60)}:{String(composer.recordingSec % 60).padStart(2, '0')}
+              {holding
+                ? (holding.dx <= -60 ? '  · release to cancel' : holding.dy <= -50 ? '  · release to lock' : '  ‹ slide to cancel · ↑ lock')
+                : '  · tap the mic to send'}
             </AppText>
-            <Pressable onPress={() => void composer.cancelRecording()} accessibilityRole="button" hitSlop={8}>
-              <AppText style={{ fontFamily: fonts.semibold }} color={colors.danger}>Cancel</AppText>
+            {holding ? null : (
+              <>
+                <IconButton icon={Trash2} label="Delete recording" color={colors.danger} onPress={() => void composer.cancelRecording()} />
+                <IconButton icon={Square} label="Stop and listen" color={colors.textSecondary} onPress={() => void composer.stopForReview()} />
+              </>
+            )}
+          </View>
+        ) : composer.draft ? (
+          // stopped to listen first: play it back, then send or delete
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 8, paddingBottom: (kbVisible ? 0 : insets.bottom) + 8, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border }}>
+            <IconButton icon={Trash2} label="Delete voice message" color={colors.danger} onPress={composer.discardDraft} />
+            <View style={{ flex: 1 }}>
+              <LiveVoiceNote id={`draft-${composer.draft.uri}`} senderId="me" bubbleColor={colors.surface} uri={composer.draft.uri} durationSec={composer.draft.ms / 1000} />
+            </View>
+            <Pressable onPress={composer.sendDraft} accessibilityRole="button" accessibilityLabel="Send voice message"
+              style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}>
+              <Send size={20} color={colors.white} />
             </Pressable>
           </View>
         ) : null}
@@ -583,7 +730,7 @@ export default function ChatScreen() {
               Only <AppText variant="caption" color={colors.accentText} style={{ fontFamily: fonts.semibold }} onPress={() => nav.push({ pathname: '/group-info/[id]', params: { id: chat.id } })}>admins</AppText> can send messages
             </AppText>
           </View>
-        ) : (
+        ) : composer.draft ? null : (
         <InputBar
           value={text}
           onChangeText={onChangeText}
@@ -597,9 +744,16 @@ export default function ChatScreen() {
           onCancelContext={() => { setReplyTo(null); if (editing) { setEditing(null); setText(''); } }}
           bottomInset={kbVisible ? 0 : insets.bottom}
           blockedName={blocked ? firstName(chat.avatarId) : undefined}
-          onUnblock={() => partnerId && app.toggleBlock(partnerId)}
+          onUnblock={doBlock}
           onQuickSend={quickSend}
-          onPickRecent={pickRecent}
+          onMicHoldStart={() => { setHolding({ dx: 0, dy: 0 }); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); void composer.startRecording(); }}
+          onMicHoldMove={(dx, dy) => setHolding({ dx, dy })}
+          onMicHoldEnd={(action) => {
+            setHolding(null);
+            if (action === 'cancel') void composer.cancelRecording();
+            else if (action === 'send') void composer.stopAndSend();
+            // 'lock': keeps recording; the bar's 🗑 / ■ and the mic (send) take over
+          }}
         />
         )}
       </KeyboardAvoidingView>
@@ -659,21 +813,29 @@ export default function ChatScreen() {
       <AttachSheet
         visible={attachOpen}
         onClose={() => setAttachOpen(false)}
-        onPick={(k, label) => {
+        onPick={(k) => {
           setAttachOpen(false);
           if (k === 'gallery' || k === 'camera') void composer.pickImage(k);
           else if (k === 'document') void composer.pickDocument();
-          else app.toast(`${label} sharing is coming soon`);
+          else if (k === 'poll') nav.push({ pathname: '/create-poll', params: { chatId: chat.id } });
         }}
       />
-      <MessageActionSheet
-        message={selected}
-        isGroup={isGroup}
-        onClose={() => setSelected(null)}
-        onAction={onAction}
-        onReact={(emoji, m) => { app.react(chat.id, m.id, emoji); setSelected(null); }}
+      <MuteChatDialog visible={muteAsk} onPick={(until) => { setMuteAsk(false); app.muteChat(chat.id, until); }} onCancel={() => setMuteAsk(false)} />
+      <ChoiceDialog
+        visible={!!pinFor}
+        title="Choose how long your pin lasts"
+        message="You can unpin at any time. Pins show on this phone only."
+        choices={PIN_DURATIONS.map((d) => ({ label: d.label, onPress: () => pinWithDuration(d.value) }))}
+        onCancel={() => setPinFor(null)}
       />
-
+      <ConfirmDialog
+        visible={blockAsk}
+        title={partnerId ? `Block ${firstName(partnerId)}?` : 'Block?'}
+        message="Blocked contacts can’t call you or send you messages. They won’t be told you blocked them."
+        confirmLabel="Block"
+        onCancel={() => setBlockAsk(false)}
+        onConfirm={doBlock}
+      />
       <ReportSheet target={report} onClose={() => setReport(null)} />
     </View>
   );

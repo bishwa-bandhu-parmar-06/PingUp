@@ -6,10 +6,8 @@ import { DEFAULT_BUBBLE, isBubbleTheme, resolveBubbles, type ResolvedBubbles } f
 
 export * from './bubbleThemeCore';
 
-/**
- * Settings › Appearance › Default chat theme › Chat bubble: the saved pair (read synchronously, so a
- * chat never flashes the old colours) and the hook every bubble uses.
- */
+/** Settings › Appearance › Default chat theme › Chat bubble: the saved pair (read synchronously, so a chat never
+ *  flashes the old colours) and the hook every bubble uses. */
 const KEY = 'pingup.bubbleTheme.v1';
 let current: string = (() => {
   try {
@@ -48,10 +46,8 @@ export function useBubbles(previewId?: string): ResolvedBubbles {
   return resolveBubbles(previewId ?? id, mode, colors);
 }
 
-/**
- * Text colours inside one bubble: AppText (and the ticks) read this, so everything drawn in a sent or
- * received bubble — text, captions, polls, files, quotes — stays readable on its colour.
- */
+/** Text colours inside one bubble: AppText (and the ticks) read this, so everything drawn in a sent or received
+ *  bubble — text, captions, polls, files, quotes — stays readable on its colour. */
 export interface BubbleInkValue { text: string; secondary: string; accent: string }
 export const BubbleInk = createContext<BubbleInkValue | null>(null);
 export const useBubbleInk = () => useContext(BubbleInk);

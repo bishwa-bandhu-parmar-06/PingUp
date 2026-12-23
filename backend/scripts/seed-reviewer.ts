@@ -1,7 +1,5 @@
-/**
- * `npm run db:seed-reviewer`: create or restore the Google Play review account in DATABASE_URL.
- * Reads REVIEW_TEST_EMAIL and REVIEW_TEST_PASSWORD; never prints them. Doesn't run migrations.
- */
+/** `npm run db:seed-reviewer`: create or restore the Google Play review account in DATABASE_URL. Reads
+ *  REVIEW_TEST_EMAIL and REVIEW_TEST_PASSWORD; never prints them. Doesn't run migrations. */
 import '../src/config/load-env.js'; // must stay first
 import { loadConfig } from '../src/config/env.js';
 import { createDatabase } from '../src/db/index.js';

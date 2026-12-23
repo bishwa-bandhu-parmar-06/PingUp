@@ -2,20 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import type { ActiveCall } from '@/data/types';
 import { isGroupId } from '@/lib/calls';
+import { groupCall } from '@/lib/groupCall';
 import { nowMs } from '@/lib/time';
 import { useApp } from '@/store/AppStore';
 
 const leave = () => (router.canGoBack() ? router.back() : router.replace('/calls'));
 
-/**
- * The screen's call, as the app's active call (minimising shows the "Tap to return" banner and the
- * timer keeps counting), and `end()`.
- *
- * Live (PingUp server): opening the screen places the 1-to-1 call (invite → ringing → connected over
- * Socket.io; group calls aren't available yet and close with a toast). The screen closes itself when the
- * other side declines, doesn't answer (server ring timeout), or hangs up. Audio / video media needs a
- * development build with react-native-webrtc — Expo Go runs the signalling, state and history only.
- */
+/** The screen's call, as the app's active call (minimising shows the "Tap to return" banner and the timer keeps
+ *  counting), and `end()`. */
 export function useCallSession(personId: string, media: ActiveCall['media'], seedSeconds = 0) {
   const { state, setCall, toast, placeCall, endCall } = useApp();
   const existing = state.activeCall && state.activeCall.personId === personId ? state.activeCall : null;
@@ -35,13 +29,20 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
     void placeCall(personId, m, group ? { chatId: personId } : undefined).then((ok) => { if (!ok) leave(); });
   }, [personId, media]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // live: the call ended on the other side (declined / no answer / hung up / dropped) → close the screen
+  // live: the call ended on the other side (declined / no answer / hung up / dropped) → close the screen;
+  // it became a group call (Add participant, mine or theirs) → the group call screen takes over
   const live = state.live;
   const active = !!existing;
+  const lastCallId = useRef<string | undefined>(undefined);
+  const existingId = existing?.callId;
+  useEffect(() => { if (existingId) lastCallId.current = existingId; }, [existingId]);
   useEffect(() => {
     if (!live) return;
     if (active) hadCall.current = true;
-    else if (hadCall.current) leave();
+    else if (hadCall.current) {
+      if (lastCallId.current && groupCall.getState().room?.roomId === lastCallId.current) router.replace('/call/group');
+      else leave();
+    }
   }, [live, active]);
 
   const end = () => {

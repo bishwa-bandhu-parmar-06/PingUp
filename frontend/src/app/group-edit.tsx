@@ -8,6 +8,7 @@ import { BottomInset, Screen } from '@/components/Screen';
 import { nav } from '@/lib/nav';
 import { LIMITS, safeId, sanitizeGroupName, sanitizeText } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
+import { useDiscardGuard } from '@/components/UiDiscardGuard';
 import { colors, fonts } from '@/theme';
 
 const FIELDS = {
@@ -31,6 +32,8 @@ export default function GroupEdit() {
   const left = f.max - [...text].length;
   const clean = field === 'name' ? sanitizeGroupName(text) : sanitizeText(text, f.max, { multiline: f.multiline });
   const canSave = !saving && clean !== initial.trim() && (field !== 'name' || !!clean);
+  // typed but not saved: leaving asks first
+  const guard = useDiscardGuard(!saving && text !== initial);
 
   const save = async () => {
     if (!canSave || !chat) return;
@@ -39,7 +42,7 @@ export default function GroupEdit() {
     setSaving(false);
     if (ok === null) return;
     if (field === 'tag') toast(clean ? 'Member tag saved' : 'Member tag removed');
-    nav.back();
+    guard.leave(() => nav.back());
   };
 
   return (
@@ -84,6 +87,7 @@ export default function GroupEdit() {
         </View>
         <BottomInset />
       </KeyboardAvoidingView>
+      {guard.dialog}
     </Screen>
   );
 }

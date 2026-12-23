@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import type { Q } from '../db/index.js';
 import { chatMembers, chats, messages, starredMessages, users, type Chat, type ChatMember } from '../db/schema.js';
@@ -36,10 +36,8 @@ export async function activeMemberIds(db: Q, chatId: string): Promise<string[]> 
 const directKey = (a: string, b: string) => (a < b ? `${a}:${b}` : `${b}:${a}`);
 
 /** Open (or create) the 1-to-1 chat with someone. A pair can only ever have one direct chat. */
-/**
- * "Message yourself" — notes, links, files to keep. A direct chat whose only member is me, so every
- * existing feature (media, voice notes, stars, search, sync to my other devices) works unchanged.
- */
+/** "Message yourself" — notes, links, files to keep. A direct chat whose only member is me, so every existing
+ *  feature (media, voice notes, stars, search, sync to my other devices) works unchanged. */
 export async function getOrCreateSelf(ctx: AppContext, me: string): Promise<string> {
   const key = `self:${me}`;
   const [existing] = await ctx.db.select({ id: chats.id }).from(chats).where(eq(chats.directKey, key)).limit(1);
@@ -129,10 +127,8 @@ export interface ChatDTO {
   adminOnlyEdit: boolean;
 }
 
-/**
- * My chat list (or a subset): per-user flags, unread count and the last visible message, in WhatsApp
- * order — pinned first, then most recent activity. Chats I deleted stay hidden until a newer message.
- */
+/** My chat list (or a subset): per-user flags, unread count and the last visible message, in WhatsApp order —
+ *  pinned first, then most recent activity. Chats I deleted stay hidden until a newer message. */
 export async function listChats(ctx: AppContext, me: string, only?: string[]): Promise<ChatDTO[]> {
   if (only && !only.length) return [];
   const visible = (alias: string) => sql.raw(`
@@ -216,10 +212,8 @@ export async function getChat(ctx: AppContext, me: string, chatId: string) {
 
 export type ChatAction = 'pin' | 'unpin' | 'mute' | 'unmute' | 'archive' | 'unarchive' | 'read' | 'unread' | 'favorite' | 'unfavorite';
 
-/**
- * Multi-select actions on the chat list (one atomic update for all selected chats).
- * `muteSeconds` omitted = mute "always". Pinning more than 3 chats → 409 pin_limit.
- */
+/** Multi-select actions on the chat list (one atomic update for all selected chats). `muteSeconds` omitted = mute
+ *  "always". Pinning more than 3 chats → 409 pin_limit. */
 export async function applyChatAction(ctx: AppContext, me: string, chatIds: string[], action: ChatAction, muteSeconds?: number) {
   const mine = await ctx.db
     .select({ chatId: chatMembers.chatId, pinnedAt: chatMembers.pinnedAt, archived: chatMembers.archived })
@@ -305,13 +299,3 @@ export async function setDisappearing(ctx: AppContext, me: string, chatId: strin
   ctx.realtime.toUsers(await activeMemberIds(ctx.db, chatId), 'chat:settings', { chatId, disappearingSeconds: seconds });
   return { disappearingSeconds: seconds };
 }
-
-/** Archived chats that should pop back out when a message arrives (recipients with keep-archived off). */
-export async function unarchiveOnActivity(db: Q, chatId: string) {
-  await db
-    .update(chatMembers)
-    .set({ archived: false })
-    .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.archived, true), sql`${chatMembers.userId} in (select id from users where keep_archived = false)`));
-}
-
-export const chatOrder = { asc, desc };

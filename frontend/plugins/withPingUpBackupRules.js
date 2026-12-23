@@ -1,29 +1,9 @@
-/**
- * Android Auto Backup / device-to-device transfer rules for PingUp.
- *
- * Only the encrypted chat backup folder (files/PingUpBackup/, see src/lib/backup) leaves the phone —
- * it is encrypted with the user's passphrase before it's written, so Google only ever stores
- * ciphertext, and after a reinstall + sign-in the app finds it and offers a restore.
- *
- * Never backed up or transferred:
- *  - the plaintext SQLite database: files/SQLite/pingup.db (+ -wal, -shm, -journal) — chat history,
- *    sealed E2EE keys and sessions, media catalogue, prefs
- *  - expo-secure-store's SharedPreferences ("SecureStore") — its values are wrapped by Android
- *    Keystore keys that never leave the phone, so a restored copy could not be read anyway
- *  - everything else (media folder PingUp/, caches, other prefs): with <include> present, Android
- *    backs up ONLY what is included; the explicit <exclude>s document intent and guard against a
- *    future broad <include>
- *
- * Replaces expo-secure-store's own rules (app.json sets its `configureAndroidBackup: false`).
- * Android ≤ 11 reads `android:fullBackupContent`; Android 12+ reads `android:dataExtractionRules`.
- */
+/** Android Auto Backup / device-to-device transfer rules for PingUp. */
 const fs = require('fs');
 const path = require('path');
 const { AndroidConfig, withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
 
 const BACKUP_DIR = 'PingUpBackup/';
-const DB_DIR = 'SQLite/';
-const DB_FILES = ['pingup.db', 'pingup.db-wal', 'pingup.db-shm', 'pingup.db-journal'];
 const FULL_BACKUP_NAME = 'pingup_backup_rules';
 const EXTRACTION_NAME = 'pingup_data_extraction_rules';
 
@@ -31,15 +11,8 @@ const EXTRACTION_NAME = 'pingup_data_extraction_rules';
 function ruleLines(indent) {
   const pad = ' '.repeat(indent);
   return [
-    `${pad}<!-- the passphrase-encrypted chat backup: the only thing that leaves the phone -->`,
+    `${pad}<!-- the passphrase-encrypted chat backup: the only thing that leaves the phone; all else stays out -->`,
     `${pad}<include domain="file" path="${BACKUP_DIR}"/>`,
-    `${pad}<!-- plaintext SQLite database (expo-sqlite keeps it in files/SQLite/) and its WAL / SHM / journal -->`,
-    `${pad}<exclude domain="file" path="${DB_DIR}"/>`,
-    ...DB_FILES.map((f) => `${pad}<exclude domain="file" path="${DB_DIR}${f}"/>`),
-    ...DB_FILES.map((f) => `${pad}<exclude domain="database" path="${f}"/>`),
-    `${pad}<!-- expo-secure-store (Keystore-wrapped E2EE identity / vault keys, backup key, PIN) -->`,
-    `${pad}<exclude domain="sharedpref" path="SecureStore"/>`,
-    `${pad}<exclude domain="sharedpref" path="SecureStore.xml"/>`,
   ];
 }
 

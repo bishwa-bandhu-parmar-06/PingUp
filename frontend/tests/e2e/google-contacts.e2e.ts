@@ -1,9 +1,5 @@
 /// <reference types="node" />
-/**
- * End to end: "Continue with Google" (server-side ID-token check, stubbed verifier) → one-time
- * Complete Profile → hashed contact sync from a phone book → open the 1-to-1 chat — the app's real
- * API client, auth helpers and contact matcher against a real backend.
- */
+/** End to end: Google sign-in → Complete Profile → hashed contact sync → open the 1-to-1 chat. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';

@@ -18,7 +18,7 @@ import { colors, fonts } from '@/theme';
 
 /** Status › Close friends: tick who sees the statuses you post to "Close friends". ✓ saves. */
 export default function CloseFriends() {
-  const { getCloseFriends, setCloseFriends, toast } = useApp();
+  const { state, getCloseFriends, setCloseFriends, toast } = useApp();
   const { book } = useContacts();
   const [q, setQ] = useState('');
   const { ids: people } = usePeople('');
@@ -35,7 +35,8 @@ export default function CloseFriends() {
 
   const rows = useMemo(() => {
     const query = makeQuery(q);
-    const seen = new Set<string>();
+    // blocked people never see my statuses, so they aren't offered here either
+    const seen = new Set<string>(state.blocked);
     const out: { id: UserId; name: string }[] = [];
     for (const r of book?.onPingUp ?? []) {
       if (seen.has(r.user.id) || (query && !matchOnPingUp(r, query))) continue;
@@ -53,7 +54,7 @@ export default function CloseFriends() {
     // close friends first, then A–Z
     const on = new Set(initial);
     return out.sort((a, b) => Number(on.has(b.id)) - Number(on.has(a.id)) || a.name.localeCompare(b.name));
-  }, [book, people, q, initial]);
+  }, [book, people, q, initial, state.blocked]);
 
   const toggle = (id: UserId) => setPicked((p) => (p ? (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]) : p));
   const save = async () => {

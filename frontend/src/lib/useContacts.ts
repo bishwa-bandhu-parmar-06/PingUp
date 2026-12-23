@@ -21,10 +21,8 @@ export async function checkContactsPermission(): Promise<ContactsPermission> {
   return p;
 }
 
-/**
- * After sign-in: show the cached contacts at once, then — if the user already allowed contacts and
- * the copy is old — refresh quietly in the background (like WhatsApp).
- */
+/** After sign-in: show the cached contacts at once, then — if the user already allowed contacts and the copy is old
+ *  — refresh quietly in the background (like WhatsApp). */
 /** Contact settings › PingUp contacts, saved on this phone ('0' = off; on by default). */
 const SYNC_PREF = 'contactSync';
 async function loadSyncPref(): Promise<boolean> {

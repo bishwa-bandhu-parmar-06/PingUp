@@ -1,8 +1,5 @@
-/**
- * Phone numbers from the address book → E.164 (+919876543210), the exact string the server hashes
- * (sha256 hex) for contact discovery. Must agree with the backend's libphonenumber normalisation for
- * Indian mobiles; anything we can't place confidently is skipped (it simply won't match).
- */
+/** Phone numbers from the address book → E.164 (+919876543210), the exact string the server hashes (sha256 hex) for
+ *  contact discovery. */
 export const DEFAULT_CALLING_CODE = '91';
 
 export function normalizeE164(raw: string, callingCode = DEFAULT_CALLING_CODE): string | undefined {

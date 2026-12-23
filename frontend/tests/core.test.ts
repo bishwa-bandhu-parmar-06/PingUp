@@ -1,8 +1,5 @@
 /// <reference types="node" />
-/**
- * Core state-logic regression tests (pure TS — no React Native needed).
- * Run with:  npm test
- */
+/** Core state-logic regression tests (pure TS — no React Native needed). Run with: npm test */
 import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
 import type { Message } from '@/data/types';
@@ -12,7 +9,7 @@ import {
 } from '@/lib/pinLockout';
 import { createRateLimiter } from '@/lib/rateLimit';
 import {
-  LIMITS, isValidPin, passwordStrength, safeId, sanitizeMessage, sanitizeText, validateEmail, validatePassword, validateUsername,
+  LIMITS, passwordStrength, safeId, sanitizeMessage, sanitizeText, validateEmail, validatePassword, validateUsername,
 } from '@/lib/validation';
 import { cancelChatDeliveries, cancelDeliveries, flightKey } from '@/lib/deliveries';
 import { mockTransport } from '@/services/transport';
@@ -191,11 +188,8 @@ describe('status likes, reactions and mutes', () => {
     assert.equal(s.unseenReactions, 0);
   });
 
-  it('chat mute and contact block toggle', () => {
+  it('contact block toggles', () => {
     let s = initialState();
-    const before = s.chats.find((c) => c.id === 'rohan')!.muted;
-    s = reducer(s, { type: 'TOGGLE_MUTE_CHAT', chatId: 'rohan' });
-    assert.equal(s.chats.find((c) => c.id === 'rohan')!.muted, !before);
     s = reducer(s, { type: 'TOGGLE_BLOCK', personId: 'rohan' });
     assert.ok(s.blocked.includes('rohan'));
     s = reducer(s, { type: 'TOGGLE_BLOCK', personId: 'rohan' });
@@ -229,11 +223,6 @@ describe('PIN lockout', () => {
     assert.ok(parseLockout('{not json').lockedUntil > Date.now());
     const neg = parseLockout(JSON.stringify({ failures: -5, lockedUntil: 'soon' }));
     assert.deepEqual(neg, { failures: 0, lockedUntil: 0 });
-  });
-
-  it('PIN format', () => {
-    assert.ok(isValidPin('1234'));
-    for (const bad of ['123', '12345', '12a4', ' 1234', '١٢٣٤']) assert.equal(isValidPin(bad), false, bad);
   });
 });
 

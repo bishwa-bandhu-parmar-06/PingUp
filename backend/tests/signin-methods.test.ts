@@ -1,9 +1,5 @@
 /// <reference types="node" />
-/**
- * Auth & session upgrade (Dec 2026): login by any identifier, email-OTP limits, Google anti-takeover,
- * single-device sessions (force_logout + old refresh token refused), email verification after signup,
- * and Settings › Account › Sign-in methods.
- */
+/** Sign-in methods, email-OTP limits, Google anti-takeover, single-device sessions and email verification. */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { eq } from 'drizzle-orm';

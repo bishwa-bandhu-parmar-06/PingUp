@@ -1,10 +1,4 @@
-/**
- * Where the private keys live — only ever on this phone:
- *  - the identity key pair and a random 256-bit "vault key" sit in expo-secure-store (Android Keystore)
- *  - everything else (signed / one-time pre-keys, ratchet sessions, sender keys, trusted identities)
- *    is sealed with AES-256-GCM under the vault key and kept in the local SQLite database
- * Nothing here is ever sent to the server or written to the diagnostics log.
- */
+/** Where the private keys live — only ever on this phone. */
 import type { SqlDb } from '@/lib/storage/catalog';
 import { fromB64, fromUtf8, randomBytes, toB64, utf8 } from './bytes';
 import { open, seal } from './primitives';
@@ -45,10 +39,8 @@ export const e2eeSecureKey = (owner: string, k: string) => `pingup.e2ee.${owner.
 /** Every Keystore entry createDeviceKV can write for an account (the rest is sealed in SQLite). */
 export const E2EE_SECURE_ENTRIES = ['identity', 'vault'] as const;
 
-/**
- * The device store for one account. `owner` = my user id (two accounts on one phone never share keys).
- * Values are sealed with the vault key; the row key is the associated data, so rows can't be swapped.
- */
+/** The device store for one account. `owner` = my user id (two accounts on one phone never share keys). Values are
+ *  sealed with the vault key; the row key is the associated data, so rows can't be swapped. */
 export function createDeviceKV(deps: { secure: SecureStoreLike; db: SqlDb; owner: string }): SecretKV {
   const { secure, db, owner } = deps;
   const secureKey = (k: string) => e2eeSecureKey(owner, k);

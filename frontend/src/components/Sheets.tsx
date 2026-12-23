@@ -1,54 +1,34 @@
-import React, { useEffect, useState } from 'react';
-import { Animated, Easing, Keyboard, Modal, Pressable, ScrollView, StyleSheet, View, useAnimatedValue } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Modal, PanResponder, Pressable, ScrollView, StyleSheet, View, useAnimatedValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import {
-  Camera, Check, Copy, FileText, Forward, Image as ImageIcon, Info, ListChecks, Pencil, Pin, Plus, Reply, Star, Trash2, X, type LucideIcon,
-} from 'lucide-react-native';
-import type { Message } from '@/data/types';
-import { colors, fonts, radii } from '@/theme';
+import { BarChart3, Camera, Check, FileText, Image as ImageIcon, type LucideIcon } from 'lucide-react-native';
+import { colors, fonts, radii, rgba } from '@/theme';
 import { AppText } from './AppText';
-import { nowMs } from '@/lib/time';
-import { MessageBubble } from './MessageBubble';
-import { PressableScale } from './Motion';
-import { MORE_REACTIONS, QUICK_REACTIONS } from '@/lib/emoji';
-import { useChatSettings } from '@/lib/chatSettings';
+import { motionOff, PressableScale } from './Motion';
+import { useKeyboardHeight } from '@/lib/useKeyboardVisible';
+import { useSticky } from '@/lib/useSticky';
 
-/** Keeps the last non-null value so closing sheets/menus can animate out with their content. */
-function useSticky<T>(value: T | null): T | null {
-  const [kept, setKept] = useState(value);
-  if (value !== null && value !== kept) setKept(value);
-  return value ?? kept;
-}
+/** Height of the on-screen keyboard. A sheet lives in its own (edge-to-edge) Modal window, which Android does not
+ *  resize for the keyboard — so the sheet lifts itself by this much. */
+export { useKeyboardHeight };
 
 /** Mount/unmount with an exit animation. Returns [mounted, progress 0→1]. */
-/**
- * Height of the on-screen keyboard. A sheet lives in its own (edge-to-edge) Modal window, which
- * Android does not resize for the keyboard — so the sheet lifts itself by this much.
- */
-export function useKeyboardHeight() {
-  const [h, setH] = useState(0);
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', (e) => setH(e.endCoordinates.height));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setH(0));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
-  return h;
-}
-
 function usePresence(visible: boolean, { inMs = 0, outMs = 200 }: { inMs?: number; outMs?: number } = {}) {
   const [mounted, setMounted] = useState(visible);
   if (visible && !mounted) setMounted(true);
   const p = useAnimatedValue(0);
   useEffect(() => {
+    // reduce motion: sheets and dialogs appear / disappear at once, without sliding or scaling
+    const off = motionOff();
     if (visible) {
       p.setValue(0);
-      (inMs
-        ? Animated.timing(p, { toValue: 1, duration: inMs, easing: Easing.out(Easing.cubic), useNativeDriver: true })
+      (inMs || off
+        ? Animated.timing(p, { toValue: 1, duration: off ? 0 : inMs, easing: Easing.out(Easing.cubic), useNativeDriver: true })
         : Animated.spring(p, { toValue: 1, useNativeDriver: true, speed: 16, bounciness: 4 })
       ).start();
     } else {
-      Animated.timing(p, { toValue: 0, duration: outMs, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
+      Animated.timing(p, { toValue: 0, duration: off ? 0 : outMs, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
         if (finished) setMounted(false);
       });
     }
@@ -63,6 +43,23 @@ export function BottomSheet({ visible, onClose, children, above, title }: { visi
   const insets = useSafeAreaInsets();
   const [mounted, p] = usePresence(visible);
   const kb = useKeyboardHeight();
+  // swipe down on the handle / title to dismiss (the list below keeps its own scrolling)
+  const drag = useAnimatedValue(0);
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; });
+  useEffect(() => { if (visible) drag.setValue(0); }, [visible, drag]);
+  // a swipe that passes the threshold bumps this; the effect then calls the latest onClose
+  const [dismissed, setDismissed] = useState(0);
+  useEffect(() => { if (dismissed) closeRef.current(); }, [dismissed]);
+  const [pan] = useState(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderMove: (_, g) => drag.setValue(Math.max(0, g.dy)),
+    onPanResponderRelease: (_, g) => {
+      if (g.dy > 90 || g.vy > 0.9) setDismissed((n) => n + 1);
+      else Animated.spring(drag, { toValue: 0, useNativeDriver: true, speed: 20, bounciness: 4 }).start();
+    },
+    onPanResponderTerminate: () => Animated.spring(drag, { toValue: 0, useNativeDriver: true }).start(),
+  }));
   if (!mounted) return null;
   return (
     <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
@@ -80,11 +77,13 @@ export function BottomSheet({ visible, onClose, children, above, title }: { visi
           style={{
             backgroundColor: colors.surface, borderTopLeftRadius: radii.sheet, borderTopRightRadius: radii.sheet, borderTopWidth: 1, borderColor: colors.border,
             paddingBottom: (kb ? 0 : insets.bottom) + 12, maxHeight: kb ? '92%' : '85%',
-            transform: [{ translateY: p.interpolate({ inputRange: [0, 1], outputRange: [520, 0], extrapolateLeft: 'clamp' }) }],
+            transform: [{ translateY: Animated.add(p.interpolate({ inputRange: [0, 1], outputRange: [520, 0], extrapolateLeft: 'clamp' }), drag) }],
           }}
         >
-          <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: colors.borderStrong, alignSelf: 'center', marginTop: 10, marginBottom: title ? 6 : 12 }} />
-          {title ? <AppText variant="title" style={{ paddingHorizontal: 20, paddingBottom: 10 }}>{title}</AppText> : null}
+          <View {...pan.panHandlers} accessibilityHint="Swipe down to close">
+            <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: colors.borderStrong, alignSelf: 'center', marginTop: 10, marginBottom: title ? 6 : 12 }} />
+            {title ? <AppText variant="title" style={{ paddingHorizontal: 20, paddingBottom: 10 }}>{title}</AppText> : null}
+          </View>
           {children}
         </Animated.View>
       </View>
@@ -108,9 +107,9 @@ export function OptionSheet<T extends string>({ visible, title, options, value, 
             onPress={() => { onSelect(o.value); onClose(); }}
             accessibilityRole="radio"
             accessibilityState={{ checked: on }}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? 'rgba(255,255,255,0.04)' : 'transparent' })}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? colors.pressed : 'transparent' })}
           >
-            <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: on ? colors.accentText : colors.borderStrong, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: on ? colors.accentText : colors.control, alignItems: 'center', justifyContent: 'center' }}>
               {on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accentText }} /> : null}
             </View>
             <View style={{ flex: 1 }}>
@@ -152,7 +151,7 @@ export function PopupMenu({ visible, onClose, items, top }: { visible: boolean; 
               key={it.label}
               onPress={() => { onClose(); setTimeout(it.onPress, 130); }}
               accessibilityRole="menuitem"
-              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: pressed ? 'rgba(255,255,255,0.06)' : 'transparent' })}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: pressed ? colors.pressed : 'transparent' })}
             >
               {Icon ? <Icon size={19} color={it.danger ? colors.danger : colors.textSecondary} /> : null}
               <AppText style={{ flex: 1, fontSize: 15 }} color={it.danger ? colors.danger : colors.text} numberOfLines={1}>{it.label}</AppText>
@@ -172,7 +171,8 @@ const ATTACH: { key: string; label: string; icon: LucideIcon; c: string }[] = [
   { key: 'document', label: 'Document', icon: FileText, c: '#7C3AED' },
   { key: 'camera', label: 'Camera', icon: Camera, c: '#E11D48' },
   { key: 'gallery', label: 'Gallery', icon: ImageIcon, c: '#2563EB' },
-  // (Location, Contact and Poll aren't built yet: no tiles that only say "coming soon")
+  { key: 'poll', label: 'Poll', icon: BarChart3, c: '#D97706' },
+  // (Location and Contact aren't built yet: no tiles that only say "coming soon")
 ];
 
 export function AttachSheet({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (key: string, label: string) => void }) {
@@ -198,127 +198,16 @@ export function AttachSheet({ visible, onClose, onPick }: { visible: boolean; on
 }
 
 /* ------------------------------------------------------------------ */
-/* Long-press message action sheet                                      */
-/* ------------------------------------------------------------------ */
-export type MessageAction = 'reply' | 'forward' | 'copy' | 'star' | 'edit' | 'pin' | 'info' | 'select' | 'deleteMe' | 'deleteAll';
-export { MORE_REACTIONS, QUICK_REACTIONS };
-
-export function MessageActionSheet({ message, isGroup, onClose, onAction, onReact }: {
-  message: Message | null; isGroup?: boolean; onClose: () => void; onAction: (a: MessageAction, m: Message) => void; onReact: (emoji: string, m: Message) => void;
-}) {
-  const m = useSticky(message);
-  const [more, setMore] = useState(false);
-  // Settings › Chats › Default reactions (the rest stay under +)
-  const { reactions } = useChatSettings();
-  const [lastId, setLastId] = useState<string | undefined>(undefined);
-  if (message && message.id !== lastId) { setLastId(message.id); setMore(false); }
-
-  const mine = m?.senderId === 'me';
-  const canEdit = !!m && mine && m.kind === 'text' && !m.deleted && nowMs() - m.createdAt < 15 * 60_000;
-  const canCopy = !!m && !m.deleted && !!(m.text || m.caption);
-  const myReaction = m?.reactions?.find((r) => r.mine)?.emoji;
-  const quick: { a: MessageAction; label: string; icon: LucideIcon; hide?: boolean }[] = [
-    { a: 'reply', label: 'Reply', icon: Reply, hide: m?.deleted },
-    { a: 'forward', label: 'Forward', icon: Forward, hide: m?.deleted },
-    { a: 'copy', label: 'Copy', icon: Copy, hide: !canCopy },
-    { a: 'star', label: m?.starred ? 'Unstar' : 'Star', icon: Star, hide: m?.deleted },
-  ];
-  const list: { a: MessageAction; label: string; sub?: string; icon: LucideIcon; danger?: boolean; hide?: boolean }[] = [
-    { a: 'edit', label: 'Edit', sub: 'Available for 15 min after sending', icon: Pencil, hide: !canEdit },
-    { a: 'pin', label: 'Pin message', icon: Pin, hide: m?.deleted },
-    { a: 'select', label: 'Select', sub: 'Pick several to forward, star or delete', icon: ListChecks },
-    { a: 'info', label: 'Message info', icon: Info, hide: !mine || m?.deleted },
-    { a: 'deleteMe', label: 'Delete for me', icon: Trash2 },
-    { a: 'deleteAll', label: 'Delete for everyone', icon: Trash2, danger: true, hide: !mine || m?.deleted },
-  ];
-
-  const emojiBtn = (e: string) => (
-    <Pressable
-      key={e}
-      onPress={() => m && onReact(e, m)}
-      style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: e === myReaction ? 'rgba(224,87,127,0.25)' : pressed ? 'rgba(255,255,255,0.1)' : 'transparent' })}
-      accessibilityLabel={e === myReaction ? `Remove reaction ${e}` : `React ${e}`}
-    >
-      <AppText style={{ fontSize: 24, lineHeight: 30 }}>{e}</AppText>
-    </Pressable>
-  );
-
-  return (
-    <BottomSheet
-      visible={!!message}
-      onClose={onClose}
-      above={
-        m && !m.deleted ? (
-          <View style={{ paddingHorizontal: 12, paddingBottom: 14, gap: 10, alignItems: mine ? 'flex-end' : 'flex-start' }} pointerEvents="box-none">
-            <View style={{ maxWidth: '100%', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: more ? 22 : 999, paddingHorizontal: 8, paddingVertical: 6 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-                {reactions.map(emojiBtn)}
-                <Pressable
-                  onPress={() => setMore((v) => !v)}
-                  accessibilityLabel={more ? 'Fewer reactions' : 'More reactions'}
-                  style={({ pressed }) => ({ width: 36, height: 36, borderRadius: 18, backgroundColor: pressed || more ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' })}
-                >
-                  {more ? <X size={17} color={colors.text} /> : <Plus size={18} color={colors.textSecondary} />}
-                </Pressable>
-              </View>
-              {more ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 4, maxWidth: 6 * 42 + 40 }} contentContainerStyle={{ gap: 2 }}>
-                  {[...QUICK_REACTIONS, ...MORE_REACTIONS].filter((e) => !reactions.includes(e)).map(emojiBtn)}
-                </ScrollView>
-              ) : null}
-            </View>
-            <View style={{ width: '100%' }} pointerEvents="none">
-              <MessageBubble message={{ ...m, reactions: [] }} isGroup={isGroup} preview />
-            </View>
-          </View>
-        ) : null
-      }
-    >
-      {m ? (
-        <>
-          {quick.some((q) => !q.hide) ? (
-            <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 12 }}>
-              {quick.filter((q) => !q.hide).map((q) => {
-                const Icon = q.icon;
-                return (
-                  <Pressable key={q.a} onPress={() => onAction(q.a, m)} style={({ pressed }) => ({ flex: 1, alignItems: 'center', gap: 6, paddingVertical: 12, borderRadius: 16, backgroundColor: pressed ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.05)' })}>
-                    <Icon size={20} color={colors.text} fill={q.a === 'star' && m.starred ? colors.text : 'none'} />
-                    <AppText style={{ fontFamily: fonts.medium, fontSize: 12 }}>{q.label}</AppText>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
-          <View style={{ borderTopWidth: 1, borderTopColor: colors.border }}>
-            {list.filter((l) => !l.hide).map((l) => {
-              const Icon = l.icon;
-              return (
-                <Pressable key={l.a} onPress={() => onAction(l.a, m)} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 12, backgroundColor: pressed ? 'rgba(255,255,255,0.04)' : 'transparent' })}>
-                  <Icon size={20} color={l.danger ? colors.danger : colors.textSecondary} />
-                  <View>
-                    <AppText style={{ fontFamily: l.danger ? fonts.medium : fonts.regular, fontSize: 15 }} color={l.danger ? colors.danger : colors.text}>{l.label}</AppText>
-                    {l.sub ? <AppText variant="caption" color={colors.textSecondary} style={{ fontSize: 12 }}>{l.sub}</AppText> : null}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-        </>
-      ) : null}
-    </BottomSheet>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 /* Confirm dialog (WhatsApp-style centred alert) — scale + fade in      */
 /* ------------------------------------------------------------------ */
 export interface ConfirmOption { label: string; value: boolean; onChange: (v: boolean) => void }
 
-export function ConfirmDialog({ visible, title, message, confirmLabel, destructive = true, option, onConfirm, onCancel }: {
+export function ConfirmDialog({ visible, title, message, confirmLabel, cancelLabel = 'Cancel', destructive = true, option, onConfirm, onCancel }: {
   visible: boolean;
   title: string;
   message?: string;
   confirmLabel: string;
+  cancelLabel?: string;
   destructive?: boolean;
   /** optional checkbox row, e.g. "Keep starred messages" */
   option?: ConfirmOption;
@@ -338,13 +227,16 @@ export function ConfirmDialog({ visible, title, message, confirmLabel, destructi
           accessibilityViewIsModal
           accessibilityRole="alert"
           style={{
-            width: '100%', maxWidth: 360, backgroundColor: colors.raised, borderRadius: 22, borderWidth: 1, borderColor: colors.border,
+            width: '100%', maxWidth: 360, maxHeight: '85%', backgroundColor: colors.raised, borderRadius: 22, borderWidth: 1, borderColor: colors.border,
             paddingTop: 22, paddingHorizontal: 22, paddingBottom: 10,
             opacity: p, transform: [{ scale: p.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }) }],
           }}
         >
-          <AppText variant="title" style={{ fontSize: 17.5 }}>{sticky.title}</AppText>
-          {sticky.message ? <AppText color={colors.textSecondary} style={{ marginTop: 8, fontSize: 14.5, lineHeight: 21 }}>{sticky.message}</AppText> : null}
+          {/* scrolls when the phone's font size makes a long message taller than the screen; buttons stay pinned */}
+          <ScrollView bounces={false} style={{ flexGrow: 0, flexShrink: 1 }}>
+            <AppText variant="title" style={{ fontSize: 17.5 }}>{sticky.title}</AppText>
+            {sticky.message ? <AppText color={colors.textSecondary} style={{ marginTop: 8, fontSize: 14.5, lineHeight: 21 }}>{sticky.message}</AppText> : null}
+          </ScrollView>
           {sticky.option ? (
             <Pressable
               onPress={() => sticky.option!.onChange(!option?.value)}
@@ -352,17 +244,17 @@ export function ConfirmDialog({ visible, title, message, confirmLabel, destructi
               accessibilityState={{ checked: !!option?.value }}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 16 }}
             >
-              <View style={{ width: 20, height: 20, borderRadius: 6, borderWidth: 2, borderColor: option?.value ? colors.accent : '#5A5A66', backgroundColor: option?.value ? colors.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: 20, height: 20, borderRadius: 6, borderWidth: 2, borderColor: option?.value ? colors.accent : colors.control, backgroundColor: option?.value ? colors.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
                 {option?.value ? <Check size={12} color={colors.white} strokeWidth={3.5} /> : null}
               </View>
               <AppText style={{ fontSize: 14.5 }}>{sticky.option.label}</AppText>
             </Pressable>
           ) : null}
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, marginTop: 18 }}>
-            <Pressable onPress={onCancel} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? 'rgba(255,255,255,0.06)' : 'transparent' })}>
-              <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.accentText}>Cancel</AppText>
+            <Pressable onPress={onCancel} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.accentText}>{cancelLabel}</AppText>
             </Pressable>
-            <Pressable onPress={onConfirm} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? (destructive ? 'rgba(244,63,94,0.14)' : 'rgba(224,87,127,0.16)') : 'transparent' })}>
+            <Pressable onPress={onConfirm} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? (destructive ? rgba(colors.danger, 0.14) : rgba(colors.accentText, 0.16)) : 'transparent' })}>
               <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={destructive ? colors.danger : colors.accentText}>{sticky.confirmLabel}</AppText>
             </Pressable>
           </View>
@@ -395,17 +287,20 @@ export function ChoiceDialog({ visible, title, message, choices, onCancel }: {
           accessibilityViewIsModal
           accessibilityRole="alert"
           style={{
-            width: '100%', maxWidth: 360, backgroundColor: colors.raised, borderRadius: 22, borderWidth: 1, borderColor: colors.border,
+            width: '100%', maxWidth: 360, maxHeight: '85%', backgroundColor: colors.raised, borderRadius: 22, borderWidth: 1, borderColor: colors.border,
             paddingTop: 22, paddingHorizontal: 22, paddingBottom: 10,
             opacity: p, transform: [{ scale: p.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }) }],
           }}
         >
-          <AppText variant="title" style={{ fontSize: 17.5 }}>{sticky.title}</AppText>
-          {sticky.message ? <AppText color={colors.textSecondary} style={{ marginTop: 8, fontSize: 14.5, lineHeight: 21 }}>{sticky.message}</AppText> : null}
+          {/* scrolls when the phone's font size makes a long message taller than the screen; buttons stay pinned */}
+          <ScrollView bounces={false} style={{ flexGrow: 0, flexShrink: 1 }}>
+            <AppText variant="title" style={{ fontSize: 17.5 }}>{sticky.title}</AppText>
+            {sticky.message ? <AppText color={colors.textSecondary} style={{ marginTop: 8, fontSize: 14.5, lineHeight: 21 }}>{sticky.message}</AppText> : null}
+          </ScrollView>
           <View style={{ alignItems: 'flex-end', marginTop: 14 }}>
             {[...sticky.choices, { label: 'Cancel', onPress: onCancel }].map((c: DialogChoice) => (
               <Pressable key={c.label} onPress={c.onPress} accessibilityRole="button"
-                style={({ pressed }) => ({ paddingHorizontal: 14, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? 'rgba(255,255,255,0.06)' : 'transparent' })}>
+                style={({ pressed }) => ({ paddingHorizontal: 14, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
                 <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={c.danger ? colors.danger : colors.accentText}>{c.label}</AppText>
               </Pressable>
             ))}
@@ -418,10 +313,8 @@ export function ChoiceDialog({ visible, title, message, choices, onCancel }: {
 
 export interface RadioDialogOption<T extends string> { key: T; label: string; swatch?: string | null }
 
-/**
- * WhatsApp-style single-choice dialog: radio list + Cancel / OK. The choice applies only on OK
- * (Cancel / back / tapping outside keep the old value).
- */
+/** WhatsApp-style single-choice dialog: radio list + Cancel / OK. The choice applies only on OK (Cancel / back /
+ *  tapping outside keep the old value). */
 export function RadioDialog<T extends string>({ visible, title, options, value, onOk, onCancel }: {
   visible: boolean;
   title: string;
@@ -458,7 +351,7 @@ export function RadioDialog<T extends string>({ visible, title, options, value, 
               const on = picked === o.key;
               return (
                 <Pressable key={o.key} onPress={() => setPicked(o.key)} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={o.label}
-                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 22, paddingVertical: 13, backgroundColor: pressed ? 'rgba(255,255,255,0.05)' : 'transparent' })}>
+                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 22, paddingVertical: 13, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
                   <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: on ? colors.accentText : colors.textSecondary, alignItems: 'center', justifyContent: 'center' }}>
                     {on ? <View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: colors.accentText }} /> : null}
                   </View>
@@ -469,10 +362,10 @@ export function RadioDialog<T extends string>({ visible, title, options, value, 
             })}
           </ScrollView>
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, marginTop: 8, paddingHorizontal: 12 }}>
-            <Pressable onPress={cancel} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? 'rgba(255,255,255,0.06)' : 'transparent' })}>
+            <Pressable onPress={cancel} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
               <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.accentText}>Cancel</AppText>
             </Pressable>
-            <Pressable onPress={() => { setChoice(null); onOk(picked); }} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? 'rgba(224,87,127,0.16)' : 'transparent' })}>
+            <Pressable onPress={() => { setChoice(null); onOk(picked); }} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? rgba(colors.accentText, 0.16) : 'transparent' })}>
               <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.accentText}>OK</AppText>
             </Pressable>
           </View>

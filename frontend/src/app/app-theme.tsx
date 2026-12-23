@@ -11,11 +11,8 @@ import { appTheme, useAppTheme } from '@/lib/appTheme';
 import { useApp } from '@/store/AppStore';
 import { ACCENTS, DEFAULT_APP_THEME, colors, fonts, radii, resolvePalette, type ThemePref } from '@/theme';
 
-/**
- * Settings › Appearance › App theme: Dark, Light or System default, and the accent colour used for
- * buttons, highlights and your chat bubbles (when they're on Default). Applies at once everywhere.
- * ⋮ › Reset app theme brings back PingUp dark + maroon.
- */
+/** Settings › Appearance › App theme: Dark, Light or System default, and the accent colour used for buttons,
+ *  highlights and your chat bubbles (when they're on Default). */
 export default function AppThemeScreen() {
   const { toast } = useApp();
   const { setting, mode } = useAppTheme();

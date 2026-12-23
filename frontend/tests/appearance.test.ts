@@ -1,10 +1,5 @@
 /// <reference types="node" />
-/**
- * Settings › Appearance: app theme palettes (dark / light / system, 12 accents, readable text),
- * chat bubble theme pairs (sent ≠ received, readable text on both, in both modes), the wallpaper
- * library (solid / gradient / live / photo choices, saving and reading back, labels, gradient angles,
- * photo URLs), and the app icons (list matches the generated Android images).
- */
+/** Settings › Appearance: palettes, bubble themes, wallpapers and app icons. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -170,5 +165,28 @@ describe('app icons', () => {
         assert.ok(fs.existsSync(f) && fs.statSync(f).size > 1000, f);
       }
     }
+  });
+});
+
+describe('theme-aware state tokens (UI fixes)', () => {
+  it('read ticks, badges and unchecked controls stay readable in both themes and every accent', () => {
+    for (const m of ['dark', 'light'] as const) {
+      for (const a of ACCENTS) {
+        const p = resolvePalette(m, a.id);
+        assert.ok(contrast(p.tickReadCyan, p.bubbleSent) >= 3, `${a.id} ${m} cyan tick ${contrast(p.tickReadCyan, p.bubbleSent).toFixed(2)}`);
+        assert.ok(contrast(p.tickReadRose, p.bubbleSent) >= 3, `${a.id} ${m} rose tick ${contrast(p.tickReadRose, p.bubbleSent).toFixed(2)}`);
+        assert.ok(contrast(p.badgeInvertedText, p.badgeInverted) >= 4.5, `${a.id} ${m} inverted badge`);
+        assert.ok(contrast(p.badgeMutedText, p.badgeMuted) >= 4.5, `${m} muted badge`);
+      }
+      const p = resolvePalette(m, 'maroon');
+      assert.ok(contrast(p.control, p.surface) >= 3 && contrast(p.control, p.raised) >= 3, `${m} control ring`);
+      // the small FAB draws colors.text on colors.raised
+      assert.ok(contrast(p.text, p.raised) >= 4.5, `${m} small FAB icon`);
+    }
+  });
+  it('dark keeps the original read-tick shades', () => {
+    const d = resolvePalette('dark', 'maroon');
+    assert.equal(d.tickReadCyan, '#38BDF8');
+    assert.equal(d.tickReadRose, '#FB7185');
   });
 });

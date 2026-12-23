@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, Share, StyleSheet, View } from 'react-native';
+import { AppState, Pressable, Share, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,13 +18,17 @@ import { firstName, getPerson } from '@/data/people';
 import { callInviteText } from '@/lib/callLinks';
 import { groupCallName } from '@/lib/callsUi';
 import { groupCall, MAX_CALL_PEOPLE, useGroupCall, type GroupRoom } from '@/lib/groupCall';
+import { nativeNotify } from '@/lib/nativeNotify';
 import { nav } from '@/lib/nav';
+import { consumePendingAnswer, onCallCleared, onIncomingCall } from '@/lib/notifier';
 import { useApp } from '@/store/AppStore';
-import { colors, fonts } from '@/theme';
+import { fonts } from '@/theme';
+import { CallStatusBar, callColors } from '@/lib/callsTheme';
 
 const leave = () => (router.canGoBack() ? router.back() : router.replace('/calls'));
 
 function RoundBtn({ icon: Icon, label, on, danger, onPress, size = 56 }: { icon: LucideIcon; label: string; on?: boolean; danger?: boolean; onPress: () => void; size?: number }) {
+  const colors = callColors();
   return (
     <Pressable
       onPress={onPress}
@@ -40,6 +44,7 @@ function RoundBtn({ icon: Icon, label, on, danger, onPress, size = 56 }: { icon:
 
 /** Someone's tile: their video, or their photo while the camera is off / voice call / still ringing. */
 function Tile({ id, room, self }: { id: string; room: GroupRoom; self?: boolean }) {
+  const colors = callColors();
   const ringing = room.ringing.includes(id);
   const pm = self ? { muted: room.muted, video: room.video } : room.peerMedia[id];
   const videoOn = room.media === 'video' && (pm?.video ?? true);
@@ -62,16 +67,31 @@ function Tile({ id, room, self }: { id: string; room: GroupRoom; self?: boolean 
 
 /** Ringing: "PingUp group video call" with everyone who's in it, Decline / Accept. */
 function Incoming() {
+  const colors = callColors();
   const { incoming } = useGroupCall();
   const insets = useSafeAreaInsets();
+  const roomId = incoming?.roomId;
+  // ring like a 1-to-1 call: the ringtone in the open app, the full-screen call notification in the
+  // background ("Answer" there opens PingUp and answers here); stops when this screen goes
   useEffect(() => {
-    const t = setInterval(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {}), 1600);
-    return () => clearInterval(t);
-  }, []);
+    if (!incoming) return;
+    // Decline on that notification declines on the server too (the room's decline token), like in here
+    onIncomingCall({
+      callId: incoming.roomId, chatId: incoming.chatId ?? '', media: incoming.media, callerId: incoming.from,
+      name: groupCallName(incoming.participants), caller: getPerson(incoming.from).name, group: true, token: incoming.dt,
+    });
+    const buzz = nativeNotify.available ? undefined : setInterval(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {}), 1600);
+    const answerIfAsked = () => { if (consumePendingAnswer(incoming.roomId)) void groupCall.accept().then((ok) => { if (!ok) leave(); }); };
+    answerIfAsked();
+    // PingUp was in the background: the notification's Answer brings it back
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') setTimeout(answerIfAsked, 0); });
+    return () => { clearInterval(buzz); sub.remove(); onCallCleared(incoming.roomId); };
+  }, [roomId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!incoming) return null;
   const others = incoming.participants;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top + 24, paddingBottom: insets.bottom + 32, alignItems: 'center' }}>
+      <CallStatusBar />
       <LinearGradient colors={['rgba(139,30,63,0.55)', 'rgba(139,30,63,0)']} start={{ x: 0.5, y: 0 }} end={{ x: 0.5, y: 0.6 }} style={StyleSheet.absoluteFill} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Lock size={13} color={colors.textSecondary} />
@@ -87,7 +107,7 @@ function Incoming() {
           ))}
         </View>
       </View>
-      <AppText variant="h1" style={{ fontSize: 24, marginTop: 32, paddingHorizontal: 24, textAlign: 'center' }} numberOfLines={2}>{groupCallName(others)}</AppText>
+      <AppText color={colors.text} variant="h1" style={{ fontSize: 24, marginTop: 32, paddingHorizontal: 24, textAlign: 'center' }} numberOfLines={2}>{groupCallName(others)}</AppText>
       <AppText color={colors.textSecondary} style={{ marginTop: 8 }}>{getPerson(incoming.from).name} is calling…</AppText>
       <View style={{ flex: 1 }} />
       <View style={{ flexDirection: 'row', justifyContent: 'space-around', alignSelf: 'stretch', paddingHorizontal: 32 }}>
@@ -112,7 +132,8 @@ function Incoming() {
 
 /** Live group call (mesh, up to 4 people) — also call-link calls. */
 export default function GroupCall() {
-  const { state } = useApp();
+  const colors = callColors();
+  const { state, toast } = useApp();
   const { room, incoming } = useGroupCall();
   const insets = useSafeAreaInsets();
   const [hadRoom, setHadRoom] = useState(false);
@@ -130,11 +151,12 @@ export default function GroupCall() {
   if (room.waiting) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top + 80, paddingBottom: insets.bottom + 32, alignItems: 'center', paddingHorizontal: 32 }}>
+        <CallStatusBar />
         <View style={{ width: 120, height: 120, alignItems: 'center', justifyContent: 'center' }}>
           <PulseRing size={120} />
           <Avatar id={room.hostId} size={100} />
         </View>
-        <AppText variant="h1" style={{ fontSize: 22, marginTop: 32, textAlign: 'center' }}>Asking to join…</AppText>
+        <AppText color={colors.text} variant="h1" style={{ fontSize: 22, marginTop: 32, textAlign: 'center' }}>Asking to join…</AppText>
         <AppText color={colors.textSecondary} style={{ marginTop: 8, textAlign: 'center' }}>{getPerson(room.hostId).name} will let you in soon.</AppText>
         <View style={{ flex: 1 }} />
         <RoundBtn icon={PhoneOff} label="Cancel" danger size={64} onPress={() => { void groupCall.leave(); leave(); }} />
@@ -158,17 +180,18 @@ export default function GroupCall() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
+      <CallStatusBar />
       <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 4 }}>
-        <IconButton icon={ChevronDown} label="Minimise" onPress={() => router.back()} />
+        <IconButton color={colors.text} icon={ChevronDown} label="Minimise" onPress={leave} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <AppText style={{ fontFamily: fonts.semibold, fontSize: 15.5 }} numberOfLines={1}>{tiles.length ? groupCallName(others, room.ringing) : room.linkCode ? 'Call link' : 'Call'}</AppText>
+          <AppText color={colors.text} style={{ fontFamily: fonts.semibold, fontSize: 15.5 }} numberOfLines={1}>{tiles.length ? groupCallName(others, room.ringing) : room.linkCode ? 'Call link' : 'Call'}</AppText>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <Lock size={11} color={colors.textSecondary} />
             {status ? <AppText variant="caption" color={colors.textSecondary}>{status}</AppText> : <CallTimer since={room.startedAt!} variant="caption" color={colors.textSecondary} />}
           </View>
         </View>
-        {room.linkCode ? <IconButton icon={LinkIcon} label="Share call link" onPress={shareLink} /> : null}
-        <IconButton icon={UserPlus} label="Add participant" onPress={() => (full ? undefined : nav.push({ pathname: '/new-call', params: { add: '1' } }))} />
+        {room.linkCode ? <IconButton color={colors.text} icon={LinkIcon} label="Share call link" onPress={shareLink} /> : null}
+        <IconButton color={colors.text} icon={UserPlus} label="Add participant" onPress={() => (full ? toast(`Calls can have up to ${MAX_CALL_PEOPLE} people`) : nav.push({ pathname: '/new-call', params: { add: '1' } }))} />
       </View>
 
       {isHost && room.knocking.length ? (
@@ -176,7 +199,7 @@ export default function GroupCall() {
           {room.knocking.map((id) => (
             <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <Avatar id={id} size={36} />
-              <AppText style={{ flex: 1 }} numberOfLines={1}><AppText style={{ fontFamily: fonts.semibold }}>{getPerson(id).name}</AppText> wants to join</AppText>
+              <AppText color={colors.text} style={{ flex: 1 }} numberOfLines={1}><AppText color={colors.text} style={{ fontFamily: fonts.semibold }}>{getPerson(id).name}</AppText> wants to join</AppText>
               <Pressable onPress={() => void groupCall.admit(id, false)} accessibilityRole="button" style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
                 <AppText style={{ fontFamily: fonts.semibold }} color={colors.textSecondary}>Deny</AppText>
               </Pressable>

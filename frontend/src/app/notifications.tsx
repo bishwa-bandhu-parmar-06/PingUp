@@ -11,7 +11,7 @@ import { ConfirmDialog, PopupMenu, RadioDialog } from '@/components/Sheets';
 import { nativeNotify } from '@/lib/nativeNotify';
 import { nav } from '@/lib/nav';
 import {
-  isDefaultNotify, LIGHT_OPTIONS, lightHex, lightLabel, notifySettings, useNotifySettings, VIBRATE_OPTIONS, vibrateLabel, vibrationPattern,
+  LIGHT_OPTIONS, lightHex, lightLabel, notifySettings, useNotifySettings, VIBRATE_OPTIONS, vibrateLabel, vibrationPattern,
   type LightColor, type VibrateMode,
 } from '@/lib/notifySettings';
 import { useApp } from '@/store/AppStore';
@@ -20,11 +20,7 @@ import { colors } from '@/theme';
 type VibTarget = 'messages' | 'groups' | 'calls' | 'status';
 type LightTarget = 'messages' | 'groups';
 
-/**
- * Settings › Notifications (WhatsApp's layout): conversation tones, reminders, then Messages, Groups,
- * Calls and Status — tone, vibrate, light, high priority, reactions — and the app icon badge.
- * ⋮ › Reset notification settings. Changes apply at once, also to pushes while PingUp is closed.
- */
+/** Settings › Notifications: tones, vibration, light, priority and reactions per type, plus the app icon badge. */
 export default function NotificationsScreen() {
   const { toast } = useApp();
   const s = useNotifySettings();
@@ -67,7 +63,7 @@ export default function NotificationsScreen() {
         <Card>
           <Row icon={Volume2} title="Conversation tones" subtitle="Play sounds for incoming and outgoing messages." wrap
             right={<Toggle value={s.conversationTones} onChange={(v) => notifySettings.set({ conversationTones: v })} label="Conversation tones" />} />
-          <Row icon={BellRing} title="Reminders" subtitle="Get occasional reminders about messages, calls or status updates you haven’t seen" wrap
+          <Row icon={BellRing} title="Reminders" subtitle="Get occasional reminders about messages or calls you haven’t seen" wrap
             right={<Toggle value={s.reminders} onChange={(v) => notifySettings.set({ reminders: v })} label="Reminders" />} />
         </Card>
 
@@ -128,7 +124,8 @@ export default function NotificationsScreen() {
           const target = vib!;
           setVib(null);
           notifySettings.update(target, { vibrate: v });
-          const pattern = vibrationPattern(v);
+          // Calls preview the ringing pattern (once through), not the message buzz
+          const pattern = vibrationPattern(v, target === 'calls');
           if (pattern.length) nativeNotify.vibrate(pattern, false);
         }} />
       <RadioDialog visible={!!light} title="Light" value={lightValue}
@@ -145,7 +142,7 @@ export default function NotificationsScreen() {
         onCancel={() => setConfirmReset(false)}
         onConfirm={() => {
           setConfirmReset(false);
-          if (isDefaultNotify(notifySettings.get())) return toast('Notification settings are already at their defaults');
+          // always reset: even at the defaults it re-creates the channels changed in the phone's settings
           notifySettings.reset();
           toast('Notification settings reset');
         }} />

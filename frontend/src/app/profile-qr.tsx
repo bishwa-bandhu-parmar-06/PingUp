@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { Image as GalleryIcon } from 'lucide-react-native';
@@ -17,11 +17,8 @@ import { getCameraKit } from '@/lib/videoKit';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
-/**
- * Profile sharing: "Share profile" shows your PingUp QR code; "Scan code" reads someone's PingUp QR
- * (camera or a photo) and opens your chat with them. The code holds only your @username — never your
- * phone number or email.
- */
+/** Profile sharing: "Share profile" shows your PingUp QR code; "Scan code" reads someone's PingUp QR (camera or a
+ *  photo) and opens your chat with them. The code holds only your @username — never your phone number or email. */
 export default function ProfileSharing() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const [mode, setMode] = useState<'share' | 'scan'>(tab === 'scan' ? 'scan' : 'share');
@@ -158,8 +155,9 @@ function Scanner({ kit }: { kit: NonNullable<ReturnType<typeof getCameraKit>> })
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}>
         <AppText style={{ textAlign: 'center' }}>Allow camera access to scan a PingUp QR code.</AppText>
-        <Pressable onPress={() => void ask()} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, paddingVertical: 10 }}>
-          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>Allow camera</AppText>
+        {/* refused for good ("Don't ask again"): Android shows no prompt any more, only Settings can turn it on */}
+        <Pressable onPress={() => (perm.canAskAgain ? void ask() : void Linking.openSettings())} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, paddingVertical: 10 }}>
+          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{perm.canAskAgain ? 'Allow camera' : 'Open settings'}</AppText>
         </Pressable>
         <Pressable onPress={() => void fromPhoto()} accessibilityRole="button"><AppText color={colors.accentText}>Scan a photo instead</AppText></Pressable>
       </View>

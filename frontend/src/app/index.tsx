@@ -5,16 +5,31 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Lock } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Logo, Wordmark } from '@/components/Logo';
+import { takePendingLink } from '@/lib/deepLinks';
 import { api, isApiConfigured } from '@/services/api';
 import { connectSocket } from '@/services/socket';
 import { colors } from '@/theme';
 
-/** Signed in on this device before? (refresh token in the secure store) → straight to chats. */
+/** Signed in on this device before? (refresh token in the secure store) → straight to chats, then the screen a
+ *  cold-start link asked for (if any) on top, so Back returns to Chats. */
+let continuing = false;
 async function continueFromSplash() {
-  if (isApiConfigured && (await api.hasSession())) {
-    connectSocket();
-    router.replace('/chats');
-  } else router.replace('/login');
+  if (continuing) return;
+  continuing = true;
+  try {
+    if (isApiConfigured && (await api.hasSession())) {
+      connectSocket();
+      router.replace('/chats');
+      const next = takePendingLink();
+      if (next) router.push(next as never);
+    } else {
+      takePendingLink(); // signed out: a link never opens an app screen
+      router.replace('/login');
+    }
+  } finally {
+    // the splash can be shown again later (e.g. a link while signed out), so allow it next time
+    setTimeout(() => { continuing = false; }, 1000);
+  }
 }
 
 /** 01 · Splash — brand moment, then continues to Login (tap to skip). */

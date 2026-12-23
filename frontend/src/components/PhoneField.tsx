@@ -5,10 +5,8 @@ import { groupDigits, indianDigits } from '@/lib/phone';
 import { colors, fonts, radii } from '@/theme';
 import { AppText } from './AppText';
 
-/**
- * Mobile number with a fixed 🇮🇳 +91 (India only for now) — only the 10 digits can be typed. Pasting
- * "+91 98765 43210" or "098765…" keeps just the digits. `value` / `onChangeDigits` are the bare digits.
- */
+/** Mobile number with a fixed 🇮🇳 +91 (India only for now) — only the 10 digits can be typed. Pasting "+91 98765
+ *  43210" or "098765…" keeps just the digits. `value` / `onChangeDigits` are the bare digits. */
 export function PhoneField({ label, value, onChangeDigits, hint, outlined, ...rest }: Omit<TextInputProps, 'value' | 'onChangeText'> & {
   label?: string; value: string; onChangeDigits: (digits: string) => void; hint?: React.ReactNode; outlined?: boolean;
 }) {

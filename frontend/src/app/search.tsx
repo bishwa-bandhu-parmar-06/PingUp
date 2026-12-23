@@ -26,7 +26,7 @@ import { usePeople } from '@/lib/usePeople';
 import { formatStamp } from '@/services/api/mappers';
 import { useApp } from '@/store/AppStore';
 import { filterChats, isUnread } from '@/store/reducer';
-import { colors, fonts, radii } from '@/theme';
+import { colors, fonts, radii, rgba } from '@/theme';
 
 /** Typing pauses this long before the phone's message database is searched. */
 const DEBOUNCE_MS = 200;
@@ -43,7 +43,7 @@ type Item =
   | { kind: 'person'; key: string; id: UserId; name: string; sub: string }
   | { kind: 'message'; key: string; message: Message; chat: Chat };
 
-const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' });
+const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' });
 const rowStyle = { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 9 } as const;
 
 /** `text` with every hit of `term` in the accent colour. */
@@ -71,11 +71,8 @@ function kindLabel(m: Message): { icon?: LucideIcon; text: string } {
   }
 }
 
-/**
- * Chats › Search — WhatsApp's global search: filter pills, then chats, contacts, other people and
- * messages as you type. Messages are searched only on this phone (SQLite) — end-to-end encrypted
- * history never goes to the server. A message hit opens its chat and flashes that message.
- */
+/** Chats › Search — WhatsApp's global search: filter pills, then chats, contacts, other people and messages as you
+ *  type. Messages are searched only on this phone (SQLite) — end-to-end encrypted history never goes to the server. */
 export default function Search() {
   const { state, security, openChatWith } = useApp();
   const { book } = useContacts();
@@ -87,11 +84,7 @@ export default function Search() {
   const { locked, hasSecret } = useChatLock();
   const [checked, setChecked] = useState<{ term: string; ok: boolean }>({ term: '', ok: false });
   const [submitted, setSubmitted] = useState('');
-  /**
-   * what may go to the server's people search: never the secret code, nor the half-typed code on the
-   * way to it — with a code set, the server lookup waits for the keyboard's search key and runs only
-   * once this phone has checked the text isn't the code
-   */
+  /** What may go to the server's people search: never the secret code, nor a half-typed part of it. */
   const serverTerm = !hasSecret ? term : submitted === term && checked.term === term && !checked.ok ? term : '';
   const searchable = useMemo(() => withoutLocked(state.chats, locked), [state.chats, locked]);
   // …unless you type your exact secret code, which opens Locked chats (checked against its salted hash)
@@ -99,8 +92,8 @@ export default function Search() {
     if (!hasSecret) return;
     let cancelled = false;
     const h = setTimeout(() => {
-      // (too short to be a code: checkSecret answers false without hashing)
-      void chatLock.checkSecret(term).then((ok) => {
+      // (not code-shaped: answers false without hashing; limited per hour so search can't be used to guess)
+      void chatLock.checkSecretFromSearch(term).then((ok) => {
         if (cancelled) return;
         setChecked({ term, ok });
         if (!ok) return;

@@ -1,9 +1,4 @@
-/**
- * Chat lock — the parts with no native code (so they run under node tests):
- * which chats show where, the unlock session with auto-relock, privacy-safe notifications,
- * and the secret code's salted hash. `lib/chatLock.ts` wires these to SQLite, SecureStore,
- * the device's biometric / screen lock and the app's lifecycle.
- */
+/** Chat lock logic with no native code, so it runs under node tests. */
 
 /* ---------------- what shows where ---------------- */
 
@@ -29,10 +24,8 @@ export interface NotificationContent { title: string; body: string; personId?: s
 export const LOCKED_TITLE = 'PingUp';
 export const lockedBody = (count = 1) => `${count} new message${count === 1 ? '' : 's'}`;
 
-/**
- * A message notification as it may be shown. For a locked chat the sender, chat name, preview and
- * photo are replaced, and tapping opens Chats (the Locked chats row then asks for authentication).
- */
+/** A message notification as it may be shown. For a locked chat the sender, chat name, preview and photo are
+ *  replaced, and tapping opens Chats (the Locked chats row then asks for authentication). */
 export function notificationFor(
   n: NotificationContent & { chatId?: string },
   isLocked: (chatId: string) => boolean,
@@ -47,10 +40,8 @@ export function notificationFor(
 /** Coming back after this long in the background locks again (a camera / file picker / Android's own PIN screen is shorter). */
 export const BACKGROUND_GRACE_MS = 5_000;
 
-/**
- * Locked chats stay open only while you're inside them: the Locked chats screen and any locked chat
- * "hold" the session. Leaving the last of them, or putting PingUp in the background, locks again.
- */
+/** Locked chats stay open only while you're inside them: the Locked chats screen and any locked chat "hold" the
+ *  session. Leaving the last of them, or putting PingUp in the background, locks again. */
 export function createLockSession(now: () => number = Date.now) {
   let unlocked = false;
   let holds = 0;
@@ -63,6 +54,9 @@ export function createLockSession(now: () => number = Date.now) {
     isUnlocked: () => unlocked,
     markUnlocked() { unlocked = true; emit(); },
     relock,
+    /** After a check that didn't open locked content, end the session unless a screen now holds it; otherwise every
+     *  locked chat would open without asking. */
+    relockIfIdle() { if (holds === 0) relock(); },
     /** a screen showing locked content; the release function locks again once nothing holds it */
     hold(): () => void {
       holds += 1;
@@ -89,7 +83,6 @@ export function createLockSession(now: () => number = Date.now) {
     get holds() { return holds; },
   };
 }
-export type LockSession = ReturnType<typeof createLockSession>;
 
 /* ---------------- secret code ---------------- */
 
@@ -104,6 +97,32 @@ export function secretProblem(code: string, confirm?: string): string {
   if (confirm !== undefined && normalizeSecret(confirm) !== c) return 'Codes don’t match';
   return '';
 }
+
+/** Typing in search also tries the secret code (it opens Locked chats). */
+export const SEARCH_CHECKS_PER_HOUR = 20;
+const HOUR = 3_600_000;
+export function takeSearchCheck(prev: readonly number[], now = Date.now()): { allowed: boolean; next: number[] } {
+  const recent = prev.filter((t) => Number.isFinite(t) && t > now - HOUR && t <= now);
+  if (recent.length >= SEARCH_CHECKS_PER_HOUR) return { allowed: false, next: recent };
+  return { allowed: true, next: [...recent, now] };
+}
+export function parseSearchChecks(raw: string | null | undefined): number[] {
+  try {
+    const v = JSON.parse(raw ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((t): t is number => typeof t === 'number').slice(-SEARCH_CHECKS_PER_HOUR) : [];
+  } catch {
+    // unreadable: treat the budget as used up for now rather than unlimited
+    return Array.from({ length: SEARCH_CHECKS_PER_HOUR }, () => Date.now());
+  }
+}
+
+/** The keystore entries Chat lock keeps for one account (secret code, its cooldown, search budget). */
+const ownerPart = (o: string) => o.replace(/[^A-Za-z0-9._-]/g, '_');
+export const chatLockSecureKeys = (owner: string) => ({
+  secret: `pingup.chatlock.secret.${ownerPart(owner)}`,
+  lockout: `pingup.chatlock.lockout.${ownerPart(owner)}`,
+  searchChecks: `pingup.chatlock.searchchecks.${ownerPart(owner)}`,
+});
 
 export interface StoredSecret { v: 1; salt: string; hash: string }
 type Hash = (text: string) => Promise<string>;

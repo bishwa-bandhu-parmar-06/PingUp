@@ -1,11 +1,7 @@
 import { expiredLogs, isLogFile, logFileName } from './storage/paths';
 
-/**
- * Diagnostics log — errors, warnings, socket disconnects, API failures and call failure codes only,
- * one file per day in PingUp/Logs (kept 7 days). Zero sensitive data: values under sensitive keys
- * are dropped and any string is scrubbed of tokens, emails, phone numbers, OTP-like codes and URL
- * query strings before it's written. Message text never reaches the logger.
- */
+/** Diagnostics log — errors, warnings, socket disconnects, API failures and call failure codes only, one file per
+ *  day in PingUp/Logs (kept 7 days). Message text never reaches the logger. */
 export type LogLevel = 'error' | 'warn' | 'event';
 export type LogData = Record<string, unknown>;
 

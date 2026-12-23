@@ -1,8 +1,4 @@
-/**
- * The only cryptographic primitives PingUp uses — all from the audited, pure-JS @noble libraries
- * (no native bindings, so they run the same on Hermes and in Node tests):
- *   X25519 (DH) · Ed25519 (signatures) · HKDF-SHA256 · HMAC-SHA256 · SHA-256/512 · AES-256-GCM
- */
+/** The only cryptographic primitives PingUp uses, all from the audited pure-JS @noble libraries. */
 import { gcm } from '@noble/ciphers/aes.js';
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';

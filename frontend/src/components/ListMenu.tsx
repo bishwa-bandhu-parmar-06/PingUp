@@ -2,16 +2,14 @@ import React from 'react';
 import { Modal, Pressable, View, useWindowDimensions } from 'react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
-import { colors, fonts } from '@/theme';
+import { colors, fonts, rgba } from '@/theme';
 
 export interface ListMenuItem { key: string; label: string; icon: LucideIcon; danger?: boolean; onPress: () => void; dividerBefore?: boolean }
 
 const W = 260;
 
-/**
- * The small menu that opens under a filter pill on long-press (WhatsApp lists): Manage, Mute, Edit,
- * Delete, Reorder lists… Tap outside to close.
- */
+/** The small menu that opens under a filter pill on long-press (WhatsApp lists): Manage, Mute, Edit, Delete,
+ *  Reorder lists… Tap outside to close. */
 export function ListMenu({ anchor, items, onClose }: { anchor: { x: number; y: number } | null; items: ListMenuItem[]; onClose: () => void }) {
   const { width } = useWindowDimensions();
   if (!anchor) return null;
@@ -29,7 +27,7 @@ export function ListMenu({ anchor, items, onClose }: { anchor: { x: number; y: n
               <Pressable
                 onPress={() => { onClose(); it.onPress(); }}
                 accessibilityRole="menuitem"
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 18, paddingHorizontal: 20, paddingVertical: 15, backgroundColor: pressed ? 'rgba(255,255,255,0.05)' : 'transparent' })}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 18, paddingHorizontal: 20, paddingVertical: 15, backgroundColor: pressed ? rgba(colors.text, 0.05) : 'transparent' })}
               >
                 <it.icon size={22} color={it.danger ? colors.danger : colors.textSecondary} />
                 <AppText style={{ fontFamily: fonts.medium, fontSize: 16 }} color={it.danger ? colors.danger : colors.text}>{it.label}</AppText>

@@ -8,8 +8,9 @@ import { Button, Toggle } from '@/components/Controls';
 import { Radio } from '@/components/GroupBits';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
-import { BottomSheet } from '@/components/Sheets';
+import { BottomSheet, ConfirmDialog } from '@/components/Sheets';
 import { callInviteText, callLinkUrl } from '@/lib/callLinks';
+import { requireOnline } from '@/lib/connectivity';
 import { groupCall } from '@/lib/groupCall';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
@@ -35,6 +36,7 @@ export default function CallLinkScreen() {
   const [link, setLink] = useState<Link | null>(null);
   const [typeOpen, setTypeOpen] = useState(false);
   const [pending, setPending] = useState<'voice' | 'video'>('video');
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const made = useRef(false);
 
   useEffect(() => {
@@ -42,20 +44,25 @@ export default function CallLinkScreen() {
     made.current = true;
     const port = callControls.group;
     if (!state.live || !port) { toast('Call links need the PingUp server'); router.back(); return; }
+    // making a link needs the server: offline, say so once (same message as every other network action)
+    if (!requireOnline()) { router.back(); return; }
     port.request<Link>('/calls/links', { method: 'POST', body: { media: 'video', requireApproval: false } })
       .then(setLink)
       .catch(() => { toast('Couldn’t create a call link — check your connection'); router.back(); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const patch = async (p: Partial<Link> & { revoke?: boolean }) => {
-    if (!link) return;
+  /** true once the server has it */
+  const patch = async (p: Partial<Link> & { revoke?: boolean }): Promise<boolean> => {
+    if (!link) return false;
     const before = link;
     setLink({ ...link, ...p });
     try {
       await callControls.group?.request(`/calls/links/${link.code}`, { method: 'PATCH', body: p });
+      return true;
     } catch {
       setLink(before);
-      toast('Couldn’t update the link');
+      toast(p.revoke ? 'Couldn’t delete the link — check your connection' : 'Couldn’t update the link');
+      return false;
     }
   };
 
@@ -86,7 +93,7 @@ export default function CallLinkScreen() {
         <Row icon={ShieldCheck} label="Require approval to join call" sub="You let each person in" right={<Toggle value={link.requireApproval} onChange={(v) => void patch({ requireApproval: v })} label="Require approval to join call" />} />
         <Row icon={Share2} label="Share link" onPress={() => void Share.share({ message: callInviteText(link.media, link.code) }).catch(() => {})} />
         <Row icon={Copy} label="Copy link" onPress={() => void Clipboard.setStringAsync(url).then(() => toast('Link copied'))} />
-        <Row icon={Trash2} label="Delete link" danger onPress={() => void patch({ revoke: true }).then(() => { toast('Call link deleted'); router.back(); })} />
+        <Row icon={Trash2} label="Delete link" danger onPress={() => setConfirmDelete(true)} />
       </View>
       <View style={{ flex: 1 }} />
       <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
@@ -101,6 +108,14 @@ export default function CallLinkScreen() {
           <Button title="OK" onPress={() => { setTypeOpen(false); if (pending !== link.media) void patch({ media: pending }); }} />
         </View>
       </BottomSheet>
+      <ConfirmDialog
+        visible={confirmDelete}
+        title="Delete call link?"
+        message="Anyone with this link won’t be able to join with it any more."
+        confirmLabel="Delete"
+        onConfirm={() => { setConfirmDelete(false); void patch({ revoke: true }).then((ok) => { if (ok) { toast('Call link deleted'); router.back(); } }); }}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </Screen>
   );
 }

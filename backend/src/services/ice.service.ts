@@ -3,12 +3,8 @@ import type { Config } from '../config/env.js';
 
 export type IceServer = Config['ice']['iceServers'][number];
 
-/**
- * The ICE servers one signed-in user gets: STUN, plus TURN — with the shared TURN_USERNAME /
- * TURN_CREDENTIAL, or (TURN_SECRET set) a password only this user can use and only until it expires,
- * in coturn's REST-API format: username "<expiry epoch>:<userId>", credential base64(HMAC-SHA1(secret, username)).
- * `ttlSeconds` tells the app when to fetch fresh ones.
- */
+/** ICE servers for one signed-in user: STUN, plus TURN with shared credentials or, when TURN_SECRET is set,
+ *  expiring per-user ones (coturn REST format). */
 export function iceServersFor(ice: Config['ice'], userId: string, now = Date.now()): { iceServers: IceServer[]; ttlSeconds: number } {
   if (!ice.turnSecret) return { iceServers: ice.iceServers, ttlSeconds: 3600 };
   const { urls, secret, ttlSeconds } = ice.turnSecret;

@@ -1,10 +1,4 @@
-/**
- * Call link quality + adaptive video (pure — unit tested).
- *
- * Every ~2 s the engine reads WebRTC stats → `readStats` turns counters into loss / RTT / jitter for
- * that window → `classify` → `QualityTracker` (drops at once, recovers only after 3 good windows so the
- * picture doesn't flap) → `videoProfile` caps bitrate / resolution / frame rate, or turns video off.
- */
+/** Call link quality + adaptive video (pure — unit tested). */
 export type Quality = 'good' | 'fair' | 'poor';
 
 export interface Sample {

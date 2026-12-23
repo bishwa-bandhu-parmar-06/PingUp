@@ -8,10 +8,8 @@ export const MAX_FORWARD = 10;
 /** Date dividers, "security code changed" and other notices are never selectable. */
 export const isSelectable = (m: Message) => m.kind !== 'system' && m.kind !== 'call';
 
-/**
- * Tap / long-press on a row (an album row passes all its photos): if every id is already selected they
- * are all removed, otherwise all are added. An empty selection ends selection mode (null).
- */
+/** Tap / long-press on a row (an album row passes all its photos): if every id is already selected they are all
+ *  removed, otherwise all are added. An empty selection ends selection mode (null). */
 export function toggleSelection(current: readonly string[] | null, ids: readonly string[]): string[] | null {
   const base = current ?? [];
   const all = ids.length > 0 && ids.every((id) => base.includes(id));
@@ -76,10 +74,8 @@ function stamp(t: number) {
   return `${h % 12 || 12}:${two(d.getMinutes())} ${h < 12 ? 'AM' : 'PM'}, ${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}`;
 }
 
-/**
- * Clipboard text. One message → just its text. Several → WhatsApp's format, one per line:
- * `[10:32 AM, 20/12/2026] Asha: text`. Messages without text (photos without caption…) are skipped.
- */
+/** Clipboard text. One message → just its text. Several → WhatsApp's format, one per line: `[10:32 AM, 20/12/2026]
+ *  Asha: text`. Messages without text (photos without caption…) are skipped. */
 export function copyText(selected: readonly Message[], nameOf: (senderId: string) => string): string {
   const withText = selected.filter((m) => isSelectable(m) && !m.deleted && (m.text || m.caption));
   if (withText.length === 1) return (withText[0].text || withText[0].caption)!;

@@ -1,7 +1,5 @@
-/**
- * What the backup layer needs to ask the user after sign-in (shown by <BackupPrompts/> in the root
- * layout). Pure: no React Native imports.
- */
+/** What the backup layer needs to ask the user after sign-in (shown by <BackupPrompts/> in the root layout). Pure:
+ *  no React Native imports. */
 import type { ForeignBackup } from './manager';
 
 export type BackupPrompt =

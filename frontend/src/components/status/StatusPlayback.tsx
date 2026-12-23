@@ -18,10 +18,8 @@ function sync(p: VideoPlayer, play: boolean, muted: boolean) {
   else p.pause();
 }
 
-/**
- * A video status filling the screen: loops while shown, pauses with the viewer (typing a reply,
- * the reaction tray), follows the viewer's sound button. The composer uses it as the preview.
- */
+/** A video status filling the screen: loops while shown, pauses with the viewer (typing a reply, the reaction
+ *  tray), follows the viewer's sound button. The composer uses it as the preview. */
 export function StatusVideo({ uri, paused, muted, label = 'Video status', overlayUrl }: { uri: string; paused?: boolean; muted?: boolean; label?: string; /** stickers / text / drawing (PNG, the video's shape) */ overlayUrl?: string }) {
   const kit = getVideoKit();
   if (!kit) {
@@ -57,10 +55,8 @@ export function StatusVoice({ uri, personId, durationSec, background, paused, mu
   );
 }
 
-/**
- * A status's song: plays the chosen part on a loop (the editor while you edit, the viewer while the
- * status is on screen). Draws nothing.
- */
+/** A status's song: plays the chosen part on a loop (the editor while you edit, the viewer while the status is on
+ *  screen). Draws nothing. */
 export function StatusMusicLoop({ music, paused, muted }: { music: { uri?: string; url?: string; startSec: number; durationSec: number }; paused?: boolean; muted?: boolean }) {
   const src = music.uri ?? music.url ?? null;
   const player = useAudioPlayer(src, { updateInterval: 200 });

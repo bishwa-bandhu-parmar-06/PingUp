@@ -1,20 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, View, useAnimatedValue } from 'react-native';
+import { Animated, AppState, Pressable, View, useAnimatedValue } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { ChevronUp, Image as GalleryIcon, RefreshCcw, X, Zap, ZapOff } from 'lucide-react-native';
 import type { CameraView as CameraViewType } from 'expo-camera';
 import { AppText } from '@/components/AppText';
+import { openAppSettings } from '@/lib/appPermissions';
 import { photoMime } from '@/lib/pendingMedia';
 import { nowMs } from '@/lib/time';
 import { getCameraKit, getTrimmer } from '@/lib/videoKit';
+import { MAX_VIDEO_BYTES } from '@/lib/videoMath';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
 /** Longest video the status camera records; a gallery video may be a little longer (server: 90 s). */
 export const MAX_STATUS_RECORD_SEC = 60;
 export const MAX_STATUS_VIDEO_SEC = 90;
-/** keep well under the server's 64 MB video limit */
-const MAX_FILE_BYTES = 58 * 1024 * 1024;
+/** Status videos are capped at MAX_VIDEO_BYTES (32 MB) when they're posted (video-preview checks it): the camera
+ *  stops a little under that so a recording is never refused afterwards. */
+const MAX_FILE_BYTES = MAX_VIDEO_BYTES - 2 * 1024 * 1024;
+const MB = 1024 * 1024;
 const CIRCLE = 'rgba(22,22,26,0.62)';
 
 export interface CapturedPhoto { uri: string; mimeType: string }
@@ -31,11 +35,7 @@ function Round({ label, onPress, children, size = 46, disabled }: { label: strin
   );
 }
 
-/**
- * The status composer's camera (Photo / Video modes): × close, flash / torch, gallery, shutter and
- * flip, drawn over a rounded preview — the mode bar (Video · Photo · Text · Voice) sits below it.
- * Video: tap the shutter to start, tap again to stop (00:00 counts up, stops itself at 60 s).
- */
+/** The status composer's camera (Photo / Video modes), drawn over a rounded preview. */
 export function StatusCamera(props: { video: boolean; onPhoto: (p: CapturedPhoto) => void; onVideo: (v: CapturedVideo) => void; onClose: () => void; onRecording: (on: boolean) => void }) {
   const kit = getCameraKit();
   if (!kit) return <NoCamera {...props} />;
@@ -46,8 +46,16 @@ export function StatusCamera(props: { video: boolean; onPhoto: (p: CapturedPhoto
 function NoCamera({ video, onPhoto, onVideo, onClose }: { video: boolean; onPhoto: (p: CapturedPhoto) => void; onVideo: (v: CapturedVideo) => void; onClose: () => void }) {
   const { toast } = useApp();
   async function open(source: 'camera' | 'gallery') {
-    const perm = source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return toast(source === 'camera' ? 'Allow camera access to take a photo' : 'Allow photo access to post a picture');
+    // the gallery is Android's own photo picker: it needs no permission
+    const perm = source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : null;
+    if (perm && !perm.granted) {
+      // blocked for good: Android won't ask again, so open the app's settings page instead
+      if (!perm.canAskAgain) {
+        toast('Turn on Camera in Settings › Permissions');
+        return openAppSettings();
+      }
+      return toast('Allow camera access to take a photo');
+    }
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: [video ? 'videos' : 'images'], quality: 0.8, exif: false, videoMaxDuration: MAX_STATUS_RECORD_SEC };
     const r = source === 'camera' ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
     const a = r.canceled ? undefined : r.assets[0];
@@ -72,7 +80,7 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
   const { CameraView, useCameraPermissions, useMicrophonePermissions } = kit;
   const { toast } = useApp();
   const cam = useRef<CameraViewType>(null);
-  const [camPerm, askCam] = useCameraPermissions();
+  const [camPerm, askCam, getCam] = useCameraPermissions();
   const [micPerm, askMic] = useMicrophonePermissions();
   const [front, setFront] = useState(false);
   const [flash, setFlash] = useState(false);
@@ -85,6 +93,11 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
   useEffect(() => {
     if (camPerm && !camPerm.granted && camPerm.canAskAgain) void askCam();
   }, [camPerm, askCam]);
+  // back from the phone's Settings (after "Open settings"): pick up the new answer
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') void getCam().catch(() => {}); });
+    return () => sub.remove();
+  }, [getCam]);
 
   // the 00:00 timer and the pulsing dot while recording
   useEffect(() => {
@@ -123,7 +136,7 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
     }
     let mic = micPerm?.granted ?? false;
     if (!mic && (micPerm?.canAskAgain ?? true)) mic = (await askMic()).granted;
-    if (!mic) toast('Recording without sound — allow the microphone to record audio');
+    if (!mic) toast(micPerm && !micPerm.canAskAgain ? 'Recording without sound — turn on the microphone in Settings › Apps › PingUp › Permissions' : 'Recording without sound — allow the microphone to record audio');
     const began = nowMs();
     setRecStart(began);
     setNow(began);
@@ -143,8 +156,6 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
 
   async function openGallery() {
     if (recording) return;
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return toast('Allow photo access to post from your gallery');
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: [video ? 'videos' : 'images'], quality: 0.85, exif: false }).catch(() => null);
     const a = r && !r.canceled ? r.assets[0] : undefined;
     if (!a) return;
@@ -152,7 +163,7 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
       const secs = a.duration ? a.duration / 1000 : undefined;
       // longer videos are fine when this build can trim (the editor picks the part); otherwise ≤ 90 s
       if (!getTrimmer() && secs && secs > MAX_STATUS_VIDEO_SEC + 0.5) return toast(`Pick a video up to ${MAX_STATUS_VIDEO_SEC} seconds long`);
-      if (!getTrimmer() && a.fileSize && a.fileSize > 64 * 1024 * 1024) return toast('That video is too big — status videos can be up to 64 MB');
+      if (!getTrimmer() && a.fileSize && a.fileSize > MAX_VIDEO_BYTES) return toast(`That video is too big — status videos can be up to ${Math.round(MAX_VIDEO_BYTES / MB)} MB`);
       onVideo({ uri: a.uri, mimeType: videoMime(a.mimeType), durationSec: secs });
     } else {
       onPhoto({ uri: a.uri, mimeType: photoMime(a.mimeType) });
@@ -166,14 +177,18 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
 
   if (!camPerm) return <View style={{ flex: 1, backgroundColor: '#000' }} />;
   if (!camPerm.granted) {
+    // "Don't allow" for good: the system prompt won't show again — only Settings can turn it on
+    const blocked = !camPerm.canAskAgain;
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}>
         <View style={{ position: 'absolute', top: 12, left: 14 }}><Round label="Close" onPress={onClose}><X size={24} color={colors.white} /></Round></View>
-        <AppText color={colors.white} style={{ textAlign: 'center' }}>Allow PingUp to use the camera to post a photo or video status.</AppText>
-        <Pressable onPress={() => void askCam()} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, paddingVertical: 10 }}>
-          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>Allow camera</AppText>
+        <AppText color={colors.white} style={{ textAlign: 'center' }}>
+          {blocked ? 'Camera access is turned off for PingUp. Open Settings › Permissions › Camera and choose Allow.' : 'Allow PingUp to use the camera to post a photo or video status.'}
+        </AppText>
+        <Pressable onPress={() => (blocked ? openAppSettings() : void askCam())} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, minHeight: 44, justifyContent: 'center' }}>
+          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{blocked ? 'Open settings' : 'Allow camera'}</AppText>
         </Pressable>
-        <Pressable onPress={() => void openGallery()} accessibilityRole="button"><AppText color={colors.textSecondary}>Choose from gallery</AppText></Pressable>
+        <Pressable onPress={() => void openGallery()} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}><AppText color="rgba(255,255,255,0.75)">Choose from gallery</AppText></Pressable>
       </View>
     );
   }

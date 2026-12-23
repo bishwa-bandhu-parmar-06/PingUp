@@ -111,10 +111,8 @@ export function BrushBar({ value, onChange }: { value: BrushId; onChange: (b: Br
 const STYLE_NAME = ['Plain', 'On a colour', 'On a dark box'];
 const ALIGNS = ['center', 'left', 'right'] as const;
 type TextResult = Pick<Overlay, 'text' | 'color' | 'style' | 'font' | 'align'>;
-/**
- * Full-screen text entry over the dimmed photo (WhatsApp): Done · alignment · A (style) along the
- * top, the colour bar on the right, typefaces along the bottom above the keyboard.
- */
+/** Full-screen text entry over the dimmed photo (WhatsApp): Done · alignment · A (style) along the top, the colour
+ *  bar on the right, typefaces along the bottom above the keyboard. */
 export function TextComposer({ initial, boxW, onDone, onCancel }: { initial: Overlay | null; boxW: number; onDone: (o: TextResult) => void; onCancel: () => void }) {
   const [text, setText] = useState(initial?.text ?? '');
   const [color, setColor] = useState(initial?.color ?? '#FFFFFF');

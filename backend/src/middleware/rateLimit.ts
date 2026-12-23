@@ -2,10 +2,8 @@ import { ipKeyGenerator, rateLimit, type RateLimitRequestHandler } from 'express
 import type { Request } from 'express';
 import type { Config } from '../config/env.js';
 
-/**
- * HTTP rate limits (in-memory store — swap for `rate-limit-redis` when running several instances).
- * Auth endpoints are tight per IP; the general API limit is per signed-in user.
- */
+/** HTTP rate limits (in-memory store — swap for `rate-limit-redis` when running several instances). Auth endpoints
+ *  are tight per IP; the general API limit is per signed-in user. */
 /** Single-number lookups allowed per user per 15 minutes (before RATE_LIMIT_MULTIPLIER). */
 export const NUMBER_LOOKUP_LIMIT = 30;
 

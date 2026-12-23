@@ -14,16 +14,13 @@ import { useContacts } from '@/lib/useContacts';
 import { usePeople } from '@/lib/usePeople';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
-import { colors, fonts } from '@/theme';
+import { colors, fonts, rgba } from '@/theme';
 import { defaultToSeconds } from '@/lib/disappearing';
 
 type Row = { kind: 'label'; key: string; text: string } | { kind: 'person'; key: string; id: string };
 
-/**
- * WhatsApp "New group" step 1 — pick members: search field, chips of who's picked (tap ✕ to drop),
- * "Frequently contacted", then "Contacts on PingUp", round checkboxes, → to continue.
- * Also "Add members" (?add=<group>) and "Create a similar group" (?similar=<group>, members preselected).
- */
+/** WhatsApp "New group" step 1 — pick members: search field, chips of who's picked (tap ✕ to drop), "Frequently
+ *  contacted", then "Contacts on PingUp", round checkboxes, → to continue. */
 export default function PickGroupMembers() {
   const params = useLocalSearchParams<{ add?: string; similar?: string }>();
   const addTo = (params.add ? safeId(params.add) : '') ?? '';
@@ -72,13 +69,14 @@ export default function PickGroupMembers() {
       .sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0))
       .map((c) => c.avatarId)
       .filter(ok)
-      .slice(0, t ? 0 : 5);
+      // while searching: every chat partner that matches (they may be in neither the phonebook nor the server's results)
+      .slice(0, t ? undefined : 5);
     const contacts = [...new Set([...(book?.onPingUp ?? []).map((r) => r.user.id), ...found])]
       .filter((id) => ok(id) && !frequent.includes(id))
       .sort((a, b) => getPerson(a).name.localeCompare(getPerson(b).name));
     const out: Row[] = [];
     if (frequent.length) {
-      out.push({ kind: 'label', key: 'l-f', text: 'Frequently contacted' });
+      out.push({ kind: 'label', key: 'l-f', text: t ? 'Chats' : 'Frequently contacted' });
       frequent.forEach((id) => out.push({ kind: 'person', key: `f-${id}`, id }));
     }
     if (contacts.length) {
@@ -110,6 +108,7 @@ export default function PickGroupMembers() {
     setBusy(false);
     if (!r) return;
     if (r.skipped) toast(`${r.skipped} couldn’t be added`);
+    if (r.needsInvite) toast(`${r.needsInvite} can only be invited (their privacy settings) — share the group’s invite link with them`);
     nav.back();
   };
 
@@ -172,7 +171,7 @@ export default function PickGroupMembers() {
           const on = isIn || selected.includes(item.id);
           return (
             <Pressable onPress={() => toggle(item.id)} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: isIn }}
-              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, opacity: isIn ? 0.55 : 1, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, opacity: isIn ? 0.55 : 1, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
               <Avatar id={item.id} size={48} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} numberOfLines={1}>{p.name}</AppText>

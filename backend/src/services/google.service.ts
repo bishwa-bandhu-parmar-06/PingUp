@@ -16,12 +16,8 @@ export interface GoogleVerifier {
   verify(idToken: string): Promise<GoogleIdentity>;
 }
 
-/**
- * Verifies Google ID tokens server-side (signature via Google's public keys, issuer, expiry and that
- * the audience is one of OUR client ids — web / Android / iOS, from GOOGLE_CLIENT_ID).
- * Returns undefined when Google sign-in isn't configured (the endpoint then answers 503).
- * Tests inject their own verifier through startServer({ google }) — there is no bypass in the server.
- */
+/** Verifies Google ID tokens server-side (signature via Google's public keys, issuer, expiry and that the audience
+ *  is one of OUR client ids — web / Android / iOS, from GOOGLE_CLIENT_ID). */
 export function createGoogleVerifier(config: Config): GoogleVerifier | undefined {
   const audience = config.google?.clientIds;
   if (!audience?.length) return undefined;

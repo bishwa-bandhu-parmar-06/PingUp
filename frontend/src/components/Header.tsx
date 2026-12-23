@@ -22,7 +22,7 @@ export function Header({ title, subtitle, back = true, right, flat, large }: Hea
   return (
     <View
       style={{
-        height: large ? 58 : 62, flexDirection: 'row', alignItems: 'center',
+        minHeight: large ? 58 : 62, flexDirection: 'row', alignItems: 'center',
         paddingLeft: large ? 20 : 6, paddingRight: 8, gap: 4,
         backgroundColor: flat || large ? 'transparent' : colors.surface,
         borderBottomWidth: flat || large ? 0 : 1, borderBottomColor: colors.border,

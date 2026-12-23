@@ -7,13 +7,8 @@ import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { webDeleteConfirmSchema, webDeleteRequestSchema } from '../validators/compliance.js';
 
-/**
- * Public account-deletion page — the "web link" Google Play's account deletion policy requires
- * (https://<api-host>/account/delete). No JavaScript, no cookies: plain forms, so it works in any
- * browser and under helmet's default Content-Security-Policy.
- *   1. enter the account email → a 6-digit code is emailed (same response whether or not it exists)
- *   2. enter the code → the account is deleted exactly like Settings › Account › Delete my account
- */
+/** Public account-deletion page — the "web link" Google Play's account deletion policy requires
+ *  (https://<api-host>/account/delete). */
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 function page(title: string, body: string) {

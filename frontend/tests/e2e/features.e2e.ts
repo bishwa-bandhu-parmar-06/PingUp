@@ -1,10 +1,5 @@
 /// <reference types="node" />
-/**
- * End to end, part 2: photos & voice notes (upload → send → receive), history pagination,
- * delete-before-send tombstones, statuses (post / view / like → chat reply / mute / viewers) and
- * calls (invite → ringing → accept → WebRTC relay → end, decline, missed after the ring timeout,
- * history, group calls not available yet) — the app's real live-sync layer against a real backend.
- */
+/** End to end, part 2: media messages, history, deletes, statuses and calls. */
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';

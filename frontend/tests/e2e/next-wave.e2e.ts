@@ -1,11 +1,5 @@
 /// <reference types="node" />
-/**
- * End to end, next wave — the app's real live-sync layer + real media store (SQLite catalogue, files in
- * a temp PingUp/ folder) against a real backend: Message yourself, forwarding without re-upload,
- * download ACK → the server deletes its copy, delete-for-everyone removes the receiver's file,
- * consented recording (start / decline / auto refused after decline / stop), screen share and
- * low-data signalling, ICE servers.
- */
+/** End to end: self chat, forwarding, media ACKs, delete for everyone and call recording against a real backend. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

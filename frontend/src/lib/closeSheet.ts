@@ -1,10 +1,8 @@
 import { Keyboard } from 'react-native';
 import { router } from 'expo-router';
 
-/**
- * ✕ on a sheet-style screen (New list, Reorder lists): hide the keyboard first (on Android the first
- * tap can otherwise go to dismissing it), then go back — or to Chats when there's nothing behind.
- */
+/** ✕ on a sheet-style screen: hide the keyboard first (Android can swallow the first tap), then go back or to
+ *  Chats. */
 export function closeSheet() {
   Keyboard.dismiss();
   if (router.canGoBack()) router.back();

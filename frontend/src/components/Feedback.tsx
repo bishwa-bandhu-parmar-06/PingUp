@@ -2,20 +2,23 @@ import React, { useEffect, useState } from 'react';
 import { Animated, Pressable, View, useAnimatedValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '@/store/AppStore';
-import { colors, fonts } from '@/theme';
+import { useKeyboardHeight } from '@/lib/useKeyboardVisible';
+import { colors, fonts, rgba } from '@/theme';
 import { AppText, type AppTextProps } from './AppText';
-import { TypingDots } from './Motion';
+import { motionOff, TypingDots } from './Motion';
 
 /** Global toast pill (driven by store.toast). Rendered once in the root layout. */
 export function Toast() {
   const { state, runToastAction } = useApp();
   const insets = useSafeAreaInsets();
+  // with the keyboard up the pill sits just above it (insets.bottom + 96 alone was behind the keyboard)
+  const kb = useKeyboardHeight();
   const a = useAnimatedValue(0);
   // keep the last message (and its action label) on screen while the pill fades out
   const [shown, setShown] = useState<{ text: string; action: string | null } | null>(null);
   if (state.toast && (state.toast !== shown?.text || state.toastAction !== shown?.action)) setShown({ text: state.toast, action: state.toastAction });
   useEffect(() => {
-    Animated.timing(a, { toValue: state.toast ? 1 : 0, duration: 180, useNativeDriver: true }).start();
+    Animated.timing(a, { toValue: state.toast ? 1 : 0, duration: motionOff() ? 0 : 180, useNativeDriver: true }).start();
   }, [state.toast, a]);
   if (!shown) return null;
   const live = !!state.toast;
@@ -25,7 +28,7 @@ export function Toast() {
       pointerEvents={live && action ? 'box-none' : 'none'}
       accessibilityLiveRegion="polite"
       style={{
-        position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 96, alignItems: 'center', paddingHorizontal: 16,
+        position: 'absolute', left: 0, right: 0, bottom: kb ? kb + 72 : insets.bottom + 96, alignItems: 'center', paddingHorizontal: 16,
         opacity: a, transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }],
       }}
     >
@@ -39,7 +42,7 @@ export function Toast() {
             accessibilityRole="button"
             accessibilityLabel={action}
             hitSlop={8}
-            style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: pressed ? 'rgba(224,87,127,0.16)' : 'transparent' })}
+            style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: pressed ? rgba(colors.accentText, 0.16) : 'transparent' })}
           >
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={colors.accentText}>{action}</AppText>
           </Pressable>
@@ -80,6 +83,7 @@ export function CallTimer({ start = 0, since, ...rest }: AppTextProps & { start?
 export function LiveDot({ color = colors.online, size = 8 }: { color?: string; size?: number }) {
   const a = useAnimatedValue(0);
   useEffect(() => {
+    if (motionOff()) return; // reduce motion: a steady dot, no pulse
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(a, { toValue: 1, duration: 900, useNativeDriver: true }),
       Animated.timing(a, { toValue: 0, duration: 900, useNativeDriver: true }),
@@ -99,6 +103,7 @@ export function LiveDot({ color = colors.online, size = 8 }: { color?: string; s
 export function PulseRing({ size, delay = 0 }: { size: number; delay?: number }) {
   const a = useAnimatedValue(0);
   useEffect(() => {
+    if (motionOff()) { a.setValue(1); return; } // reduce motion: no expanding rings (1 = fully faded)
     const loop = Animated.loop(
       Animated.sequence([Animated.delay(delay), Animated.timing(a, { toValue: 1, duration: 2400, useNativeDriver: true }), Animated.timing(a, { toValue: 0, duration: 0, useNativeDriver: true })]),
     );
@@ -109,7 +114,7 @@ export function PulseRing({ size, delay = 0 }: { size: number; delay?: number })
     <Animated.View
       pointerEvents="none"
       style={{
-        position: 'absolute', width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: 'rgba(224,87,127,0.5)',
+        position: 'absolute', width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: rgba(colors.accentText, 0.5),
         opacity: a.interpolate({ inputRange: [0, 1], outputRange: [0.9, 0] }),
         transform: [{ scale: a.interpolate({ inputRange: [0, 1], outputRange: [1, 1.7] }) }],
       }}

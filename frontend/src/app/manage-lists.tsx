@@ -11,13 +11,9 @@ import { useChatLock } from '@/lib/chatLock';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { filterChats } from '@/store/reducer';
-import { colors, fonts } from '@/theme';
+import { colors, fonts, rgba } from '@/theme';
 
-/**
- * Lists (Settings › Lists, or long-press All): ＋ creates a list; "Your lists" is every filter on the
- * Chats tab in order — Unread, Favorites, Groups and the lists you made — and each opens its own page;
- * "Available presets" are the built-in lists you took off, each with Add. ≡ reorders.
- */
+/** Settings › Lists: create, open, reorder and restore the filters shown on the Chats tab. */
 export default function ManageLists() {
   const prefs = useListPrefs();
   const { state, toast } = useApp();
@@ -39,7 +35,7 @@ export default function ManageLists() {
     if (!list && !isPreset(k)) return null;
     return (
       <Pressable key={k} onPress={() => nav.push({ pathname: '/list/[id]', params: { id: list ? list.id : k } })} accessibilityRole="button" accessibilityLabel={`${label}, ${sub}`}
-        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <AppText style={{ fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>{label}</AppText>
           <AppText variant="caption" color={colors.textSecondary}>{sub}</AppText>
@@ -62,7 +58,7 @@ export default function ManageLists() {
       />
       <ScrollView>
         <Pressable onPress={create} accessibilityRole="button"
-          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
           <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
             <Plus size={22} color={colors.white} />
           </View>

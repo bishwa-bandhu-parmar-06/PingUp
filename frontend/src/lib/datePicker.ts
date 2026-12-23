@@ -3,11 +3,7 @@ import { NativeModules, TurboModuleRegistry } from 'react-native';
 type Picker = typeof import('@react-native-community/datetimepicker');
 let picker: Picker | null | undefined;
 
-/**
- * Android's own date / time picker — only when this build has it. An app built before the package
- * was added would crash just by importing it, so it's loaded lazily and callers fall back to an
- * in-app picker when this returns false.
- */
+/** Android's own date / time picker — only when this build has it. */
 export function openNativePicker(opts: { value: Date; mode: 'date' | 'time'; minimumDate?: Date; onPick: (d: Date) => void }): boolean {
   if (picker === undefined) {
     try {

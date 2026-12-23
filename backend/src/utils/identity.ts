@@ -6,10 +6,8 @@ export const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 
 export const normalizeUsername = (u: string) => u.trim().replace(/^@/, '').toLowerCase();
 
-/**
- * Names nobody may take (staff / system look-alikes) — anything containing "pingup" included, so no
- * one can pose as the app. Compared without dots/underscores, so "ping.up" and "ad_min" are blocked too.
- */
+/** Names nobody may take (staff / system look-alikes) — anything containing "pingup" included, so no one can pose
+ *  as the app. Compared without dots/underscores, so "ping.up" and "ad_min" are blocked too. */
 const RESERVED = new Set([
   'admin', 'administrator', 'root', 'system', 'support', 'help', 'helpdesk', 'official', 'moderator', 'mod', 'staff', 'team',
   'security', 'safety', 'abuse', 'legal', 'privacy', 'billing', 'payments', 'verify', 'verified', 'account', 'accounts',
@@ -23,10 +21,8 @@ export function isReservedUsername(u: string) {
 export const isIndianMobile = (e164: string) => /^\+91[6-9]\d{9}$/.test(e164);
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
 
-/**
- * Normalise a mobile number to E.164 (+919876543210). Accepts spaces, dashes, brackets, a leading 0 or
- * 00, and numbers without a country code (DEFAULT_COUNTRY). Returns undefined when it isn't a valid number.
- */
+/** Normalise a mobile number to E.164 (+919876543210). Accepts spaces, dashes, brackets, a leading 0 or 00, and
+ *  numbers without a country code (DEFAULT_COUNTRY). Returns undefined when it isn't a valid number. */
 export function normalizeMobile(input: string, defaultCountry = 'IN'): string | undefined {
   // drop formatting first so "(+91) 98765-43210", "+91 98765 43210" and "0091…" all parse the same
   const raw = input.trim().replace(/[\s().-]/g, '').replace(/^00/, '+');

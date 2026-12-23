@@ -1,6 +1,4 @@
-/**
- * User-facing auth messages (pure, unit-tested). None of them says whether an account exists.
- */
+/** User-facing auth messages (pure, unit-tested). None of them says whether an account exists. */
 
 /** Wrong password, unknown account and Google-only account (no password yet) all get this. */
 export const LOGIN_MISMATCH_MESSAGE =
@@ -12,14 +10,14 @@ export const SIGNED_IN_ELSEWHERE_MESSAGE = 'You were logged out because your acc
 /** Login screen notice for why the last session ended (null = say nothing). */
 export function sessionEndedNotice(reason: string | undefined | null): string | null {
   if (reason === 'signed_in_elsewhere') return SIGNED_IN_ELSEWHERE_MESSAGE;
-  if (reason === 'session_revoked' || reason === 'refresh_reused' || reason === 'invalid_refresh') return 'You’ve been logged out on this device. Log in again to continue.';
+  if (reason === 'account_deleted') return 'Your PingUp account was deleted, and its data was removed from this phone.';
+  if (reason === 'refresh_expired') return 'Your session expired. Log in again to continue.';
+  if (reason === 'password_changed') return 'Your password was changed, so you were logged out. Log in with the new password.';
+  if (reason === 'session_revoked' || reason === 'refresh_reused' || reason === 'invalid_refresh' || reason === 'invalid_refresh_token') return 'You’ve been logged out on this device. Log in again to continue.';
   return null;
 }
 
-/**
- * What the login identifier field sends: an email or @username as typed (trimmed), a mobile number as
- * E.164 when it can be normalised (so "98765 43210" and "+91-98765-43210" are the same account).
- */
+/** What the login field sends: an email or @username as typed, a mobile number as E.164 when it can be normalised. */
 export function normalizeIdentifier(raw: string, toE164: (s: string) => string | undefined): string {
   const v = raw.trim();
   if (!v || v.includes('@')) return v;

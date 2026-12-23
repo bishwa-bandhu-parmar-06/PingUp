@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, PanResponder, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { FlatList, Modal, PanResponder, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { AssetField, getPermissionsAsync, MediaType, Query, requestPermissionsAsync } from 'expo-media-library';
 import { ArrowLeft, ArrowRight, FolderOpen, Music, Pause, Play, Search, Star, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { useLatest } from '@/components/editor/EditCanvas';
@@ -13,9 +12,8 @@ import { useApp } from '@/store/AppStore';
 import type { StatusMusicPick } from '@/store/live';
 import { colors, fonts } from '@/theme';
 
-type Tab = 'phone' | 'recent' | 'starred';
+type Tab = 'recent' | 'starred';
 const TABS: { key: Tab; label: string }[] = [
-  { key: 'phone', label: 'On this phone' },
   { key: 'recent', label: 'Recent' },
   { key: 'starred', label: 'Starred' },
 ];
@@ -23,63 +21,24 @@ const COVERS = [['#7C3AED', '#DB2777'], ['#0E7C66', '#15803D'], ['#B91C1C', '#C2
 const coverOf = (s: string) => COVERS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % COVERS.length];
 const BARS = 60;
 
-/** The songs on this phone (needs music access; asked from the list). */
-async function loadPhoneSongs(): Promise<Song[] | 'denied'> {
-  try {
-    const perm = await getPermissionsAsync(false, ['audio']);
-    if (!perm.granted) return 'denied';
-    const assets = await new Query().within(AssetField.MEDIA_TYPE, [MediaType.AUDIO]).orderBy({ key: AssetField.CREATION_TIME, ascending: false }).limit(300).exe();
-    const rows = await Promise.all(assets.map(async (a): Promise<Song | null> => {
-      try {
-        const [uri, name, duration] = await Promise.all([a.getUri(), a.getFilename(), a.getDuration()]);
-        const mimeType = songMime(name);
-        if (!mimeType) return null;
-        return { uri, mimeType, durationSec: duration ?? undefined, ...songFromFileName(name) };
-      } catch {
-        return null;
-      }
-    }));
-    return rows.filter((r): r is Song => !!r && (r.durationSec ?? 10) >= 3);
-  } catch {
-    return 'denied';
-  }
-}
-
-/**
- * Status › ♪ — pick a song: 🔍, On this phone / Recent / Starred / Files, ▶ to listen, ☆ to star,
- * → to use it; then choose the part that plays (15 or 30 s) and Done.
- */
+/** Status › ♪ — pick a song: 🔍, Files (Android's own file picker) / Recent / Starred, ▶ to listen, ☆ to star, → to
+ *  use it; then choose the part that plays (15 or 30 s) and Done. */
 export function MusicPicker({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (m: StatusMusicPick) => void }) {
   const insets = useSafeAreaInsets();
   const { toast } = useApp();
   const saved = useSavedSongs();
-  const [tab, setTab] = useState<Tab>('phone');
+  const [tab, setTab] = useState<Tab>('recent');
   const [q, setQ] = useState('');
-  const [phone, setPhone] = useState<Song[] | 'denied' | null>(null);
   const [chosen, setChosen] = useState<Song | null>(null);
   const player = useAudioPlayer(null, { updateInterval: 120 });
   const status = useAudioPlayerStatus(player);
   const [playing, setPlaying] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!visible || phone !== null) return;
-    let live = true;
-    void loadPhoneSongs().then((r) => { if (live) setPhone(r); });
-    return () => { live = false; };
-  }, [visible, phone]);
   // closing stops any preview
   useEffect(() => {
     if (!visible) player.pause();
   }, [visible, player]);
 
-  const allowMusic = async () => {
-    const p = await requestPermissionsAsync(false, ['audio']).catch(() => null);
-    if (p?.granted) {
-      setPhone(null);
-      return;
-    }
-    toast('Music access isn’t available — pick a song from Files instead');
-  };
   const fromFiles = async () => {
     const r = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true, multiple: false }).catch(() => null);
     const a = r && !r.canceled ? r.assets[0] : undefined;
@@ -103,7 +62,7 @@ export function MusicPicker({ visible, onClose, onPick }: { visible: boolean; on
     player.play();
   };
 
-  const base: Song[] = tab === 'phone' ? (Array.isArray(phone) ? phone : []) : tab === 'recent' ? saved.recent : saved.starred;
+  const base: Song[] = tab === 'recent' ? saved.recent : saved.starred;
   const t = q.trim().toLowerCase();
   const list = t ? base.filter((s) => `${s.title} ${s.artist ?? ''}`.toLowerCase().includes(t)) : base;
   const featured = (saved.starred.length ? saved.starred : saved.recent).slice(0, 5);
@@ -179,26 +138,16 @@ export function MusicPicker({ visible, onClose, onPick }: { visible: boolean; on
                 </View>
               ) : undefined}
               ListEmptyComponent={
-                tab === 'phone' && phone === null ? <ActivityIndicator color={colors.accentText} style={{ marginTop: 40 }} />
-                  : (
                     <View style={{ alignItems: 'center', padding: 32, gap: 14 }}>
                       <Music size={40} color={colors.textTertiary} />
                       <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>
                         {t ? `No songs match “${q.trim()}”`
-                          : tab === 'phone' && phone === 'denied' ? 'Allow music access to see the songs on this phone, or pick one from Files.'
-                            : tab === 'phone' ? 'No songs on this phone yet.'
-                              : tab === 'recent' ? 'Songs you add to a status show up here.' : 'Star a song to keep it here.'}
+                          : tab === 'recent' ? 'Pick a song from Files. Songs you add to a status show up here.' : 'Star a song to keep it here.'}
                       </AppText>
-                      {tab === 'phone' && phone === 'denied' && !t ? (
-                        <Pressable onPress={() => void allowMusic()} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, paddingVertical: 11 }}>
-                          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>Allow music access</AppText>
-                        </Pressable>
-                      ) : null}
                       <Pressable onPress={() => void fromFiles()} accessibilityRole="button" style={{ paddingHorizontal: 18, paddingVertical: 10 }}>
                         <AppText color={colors.accentText} style={{ fontFamily: fonts.semibold }}>Choose from Files</AppText>
                       </Pressable>
                     </View>
-                  )
               }
               renderItem={({ item: s }) => (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 9 }}>

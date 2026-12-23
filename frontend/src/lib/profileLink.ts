@@ -1,13 +1,9 @@
-/**
- * Profile QR codes: the code holds only `pingup://u/<username>` (never a phone number or email, and
- * no website). Scanning one inside PingUp opens a chat with that person.
- */
+/** Profile QR codes: the code holds only `pingup://u/<username>` (never a phone number or email, and no website).
+ *  Scanning one inside PingUp opens a chat with that person. */
 /** same rule as the server: 3–24 of a-z 0-9 . _, no leading / trailing / double dots */
 const USERNAME = /^(?!.*\.\.)(?!\.)(?!.*\.$)[a-z0-9._]{3,24}$/;
 
 const clean = (u: string) => u.trim().replace(/^@/, '').toLowerCase();
-
-export const isUsername = (u: string) => USERNAME.test(clean(u));
 
 /** What your QR code contains: pingup://u/<username> */
 export function profileCode(username: string): string {

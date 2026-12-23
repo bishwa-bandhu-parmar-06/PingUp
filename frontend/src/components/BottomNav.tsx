@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Animated, View, useAnimatedValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CircleDashed, MessageCircle, Phone, Settings, type LucideIcon } from 'lucide-react-native';
+import { useChatLock } from '@/lib/chatLock';
 import { useApp } from '@/store/AppStore';
 import { isUnread } from '@/store/reducer';
 import { colors, fonts } from '@/theme';
@@ -65,7 +66,9 @@ function TabItem({ name, active, onPress, badge, dot }: { name: string; active: 
 export function BottomNav({ state, navigateToTab }: TabBarLikeProps) {
   const insets = useSafeAreaInsets();
   const { state: s } = useApp();
-  const unreadChats = s.chats.filter((c) => isUnread(c) && !c.archived).length;
+  const { locked } = useChatLock();
+  // locked chats stay out of the count (like the Unread pill): a badge must not hint at them
+  const unreadChats = s.chats.filter((c) => isUnread(c) && !c.archived && !locked.has(c.id)).length;
   const freshStatus = s.statuses.some((st) => !st.viewed && !s.viewedStatus[st.id] && !s.mutedStatus.includes(st.personId));
   const updatesDot = freshStatus || s.unseenReactions > 0;
 

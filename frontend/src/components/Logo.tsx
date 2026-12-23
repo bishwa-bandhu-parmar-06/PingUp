@@ -4,10 +4,8 @@ import Svg, { Circle, Defs, G, LinearGradient, Path, RadialGradient, Rect, Stop 
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 
-/**
- * PingUp mark: a speech bubble with an upward "ping" chevron and a notification dot,
- * on a maroon gradient tile. Same geometry as assets/brand/logo.svg.
- */
+/** PingUp mark: a speech bubble with an upward "ping" chevron and a notification dot, on a maroon gradient tile.
+ *  Same geometry as assets/brand/logo.svg. */
 export function Logo({ size = 56 }: { size?: number }) {
   return (
     <View

@@ -17,10 +17,8 @@ const same = (a: WallpaperChoice, b: WallpaperChoice) => {
   return JSON.stringify(a) === JSON.stringify(b);
 };
 
-/**
- * The wallpaper library: Featured · Nature · Live · Vibrant · Gradient · Solid colours · Patterns, plus
- * your own photo from the gallery. `onPick` gets the choice (library photos are downloaded first).
- */
+/** The wallpaper library: Featured · Nature · Live · Vibrant · Gradient · Solid colours · Patterns, plus your own
+ *  photo from the gallery. `onPick` gets the choice (library photos are downloaded first). */
 export function WallpaperPicker({ value, scheme, onPick, onError }: {
   value: WallpaperChoice;
   scheme: WallpaperScheme;

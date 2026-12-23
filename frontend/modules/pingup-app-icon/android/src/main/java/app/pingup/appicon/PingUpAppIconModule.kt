@@ -7,11 +7,8 @@ import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
-/**
- * Settings › Appearance › App icon. Every icon is an <activity-alias> ".MainActivity_<id>" (added by
- * plugins/withAppIcons.js); exactly one is enabled. The new alias is enabled before the others are
- * disabled, with DONT_KILL_APP, so the app keeps running and the launcher always has an entry.
- */
+/** App icon: every icon is an <activity-alias> and exactly one is enabled.
+ *  The new one is enabled before the others are disabled, so the launcher always has an entry. */
 class PingUpAppIconModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw CodedException("NO_CONTEXT", "No Android context", null)

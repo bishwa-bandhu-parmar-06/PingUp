@@ -20,12 +20,7 @@ import { colors, fonts, radii, readTickColors, type ReadTickColor } from '@/them
 
 type Tab = 'bubble' | 'wallpaper';
 
-/**
- * Settings › Appearance › Default chat theme: Chat bubble (sent + received colour pairs) and
- * Wallpaper (Featured, Nature, Live, Vibrant, Gradient, Solid colours, Patterns, your photos), with a
- * live preview. ⋮ resets the open tab to PingUp's default. Applies to every chat at once (a chat's own
- * wallpaper, set from inside it, still wins).
- */
+/** Settings › Appearance › Default chat theme: bubble colours and wallpaper, with a live preview. */
 export default function ChatTheme() {
   const { state, setReadTick, toast } = useApp();
   const [tab, setTab] = useState<Tab>('bubble');

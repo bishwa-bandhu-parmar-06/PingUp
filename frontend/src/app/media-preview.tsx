@@ -22,10 +22,14 @@ import { photoMime, PICK_CHAT, setOutgoing, takePendingPhotos, type PickedPhoto 
 import { log } from '@/lib/storage/expo';
 import { MAX_STATUS_PHOTOS } from '@/lib/statusEditor';
 import { LIMITS } from '@/lib/validation';
+import { nowMs } from '@/lib/time';
+import { LightStatusBar } from '@/components/Screen';
 import { MAX_BATCH_PHOTOS, useApp } from '@/store/AppStore';
 import type { StatusMusicPick } from '@/store/live';
 import { colors, fonts } from '@/theme';
 import { dataSettings } from '@/lib/dataSettings';
+import { nextUploadQuality, type UploadQuality } from '@/lib/dataSettingsCore';
+import { withSystemUi } from '@/lib/appLock';
 
 interface Item extends PickedPhoto {
   key: string;
@@ -57,15 +61,7 @@ function moveMarks(e: PhotoEdit, map: (x: number, y: number) => [number, number]
   };
 }
 
-/**
- * WhatsApp's photo editor, shown before photos are sent (and for "Edit" in the photo viewer):
- * ✕ · Save · HD · Crop & rotate · Stickers · Text · Draw on top; a caption with View once, who it
- * goes to and Send below. Drawings, stickers and text are flattened into the photo, which is then
- * sent end-to-end encrypted like any other photo.
- *
- * target=status (a photo status): ✕ (asks before discarding) · ♪ Music · Crop · Stickers · Aa · Draw;
- * below, add photos · caption · @, then Status (Contacts) / Close friends and send.
- */
+/** Photo editor shown before photos are sent, and for "Edit" in the photo viewer. */
 export default function MediaPreview() {
   const { chatId, target } = useLocalSearchParams<{ chatId: string; target?: string }>();
   const isStatus = target === 'status';
@@ -78,8 +74,13 @@ export default function MediaPreview() {
   const { width, height } = useWindowDimensions();
   const [items, setItems] = useState<Item[]>(() => takePendingPhotos(chatId ?? '').map(toItem));
   const [index, setIndex] = useState(0);
-  // starts from Settings › Storage and data › Media upload quality
-  const [hd, setHd] = useState(() => dataSettings.get().uploadQuality === 'hd');
+  // Starts from the Media upload quality setting; the HD button cycles Standard → HD → Original (a status stays at
+  // most HD).
+  const [quality, setQuality] = useState<UploadQuality>(() => {
+    const q = dataSettings.get().uploadQuality;
+    return isStatus && q === 'original' ? 'hd' : q;
+  });
+  const hd = quality !== 'standard';
   const [viewOnce, setViewOnce] = useState(false);
   const [mode, setMode] = useState<'main' | 'draw' | 'crop'>('main');
   const [brush, setBrush] = useState<BrushId>('medium');
@@ -90,6 +91,13 @@ export default function MediaPreview() {
   const [drag, setDrag] = useState<null | { overTrash: boolean }>(null);
   const [crop, setCrop] = useState<NormRect>(FULL);
   const [busy, setBusy] = useState<string | null>(null);
+  // a chat photo with drawings, stickers, text or a caption: ✕ / back asks before throwing the work away
+  const [sent, setSent] = useState(false);
+  const edited = !isStatus && chatId !== PICK_CHAT && items.some((x) => hasMarks(x.edit) || !!x.caption.trim());
+  usePreventRemove(edited && !sent && !busy, ({ repeat }) => setLeave(() => repeat));
+  useEffect(() => { if (sent) nav.back(); }, [sent]);
+  /** album strip: the photo waiting for "Remove this photo?" */
+  const [removeAsk, setRemoveAsk] = useState<string | null>(null);
   /** the hidden full-size copy being flattened */
   const [exporting, setExporting] = useState<null | { item: Item; box: { width: number; height: number } }>(null);
   const exportRef = useRef<React.ComponentRef<typeof View>>(null);
@@ -128,7 +136,35 @@ export default function MediaPreview() {
     if (!current) return;
     setItems((list) => list.map((x) => (x.key === current.key ? f(x) : x)));
   }, [current]);
-  const patchEdit = useCallback((f: (e: PhotoEdit) => PhotoEdit) => patchCurrent((x) => ({ ...x, edit: f(x.edit) })), [patchCurrent]);
+  /** per-photo undo history: the edit before each change (stickers, text and drawing alike) */
+  const [history, setHistory] = useState<Record<string, PhotoEdit[]>>({});
+  /** a continuous gesture (dragging / pinching one sticker) is one undo step, not one per frame */
+  const lastPush = useRef<{ tag: string; at: number } | null>(null);
+  const patchEdit = useCallback((f: (e: PhotoEdit) => PhotoEdit, tag?: string) => {
+    if (!current) return;
+    const at = nowMs();
+    const key = tag ? `${current.key}:${tag}` : null;
+    const merge = !!key && lastPush.current?.tag === key && at - lastPush.current.at < 1000;
+    lastPush.current = key ? { tag: key, at } : null;
+    if (!merge) {
+      const prev = current.edit;
+      setHistory((h) => ({ ...h, [current.key]: [...(h[current.key] ?? []).slice(-30), prev] }));
+    }
+    patchCurrent((x) => ({ ...x, edit: f(x.edit) }));
+  }, [current, patchCurrent]);
+  const canUndo = !!current && !!history[current.key]?.length;
+  const undo = () => {
+    if (!current) return;
+    const prev = history[current.key]?.at(-1);
+    if (!prev) return;
+    lastPush.current = null;
+    // the music chip follows the music pick, not the undo history
+    const isMusic = (o: Overlay) => o.type === 'card' && o.card === 'music';
+    patchCurrent((x) => ({ ...x, edit: { ...prev, overlays: [...prev.overlays.filter((o) => !isMusic(o)), ...x.edit.overlays.filter(isMusic)] } }));
+    setHistory((h) => ({ ...h, [current.key]: (h[current.key] ?? []).slice(0, -1) }));
+  };
+  /** crop / rotate move every mark: older undo steps no longer line up with the new photo */
+  const forgetHistory = (key: string) => setHistory((h) => ({ ...h, [key]: [] }));
 
   /* ---------------- layout ---------------- */
   const areaW = width;
@@ -144,7 +180,7 @@ export default function MediaPreview() {
       toast('Drawings, stickers and text need the latest app build — sending the photo without them');
       return base;
     }
-    const px = exportSize(item.width ?? 0, item.height ?? 0, hd);
+    const px = exportSize(item.width ?? 0, item.height ?? 0, quality);
     const ratio = PixelRatio.get();
     const loaded = new Promise<void>((r) => {
       exportLoaded.current = r;
@@ -186,7 +222,7 @@ export default function MediaPreview() {
       const inputs = [];
       for (const x of items) {
         const out = await flatten(x);
-        inputs.push({ kind: 'image' as const, uri: out.uri, mimeType: out.mimeType, width: out.width, height: out.height, caption: x.caption.trim() || undefined, hd, viewOnce: viewOnce && items.length === 1 });
+        inputs.push({ kind: 'image' as const, uri: out.uri, mimeType: out.mimeType, width: out.width, height: out.height, caption: x.caption.trim() || undefined, hd, quality, viewOnce: viewOnce && items.length === 1 });
       }
       // from the Chats tab camera: pick the chats next
       if (chatId === PICK_CHAT) {
@@ -194,7 +230,7 @@ export default function MediaPreview() {
         nav.push({ pathname: '/send-to', params: { depth: '2' } });
         return;
       }
-      if (sendMediaBatch(chatId, inputs)) nav.back();
+      if (sendMediaBatch(chatId, inputs)) setSent(true);
     } finally {
       setBusy(null);
     }
@@ -238,6 +274,7 @@ export default function MediaPreview() {
     if (!out) return toast('Couldn’t rotate this photo');
     const oldW = current.width ?? out.height;
     patchCurrent((x) => ({ ...x, uri: out.uri, width: out.width, height: out.height, mimeType: 'image/jpeg', pixelUri: undefined, edit: moveMarks(x.edit, rotatePointCw, oldW / (out.width || oldW), 90) }));
+    forgetHistory(current.key);
     setCrop(FULL);
   };
   const applyCrop = async () => {
@@ -250,6 +287,7 @@ export default function MediaPreview() {
     if (!out) return toast('Couldn’t crop this photo');
     const r = crop;
     patchCurrent((x) => ({ ...x, uri: out.uri, width: out.width, height: out.height, mimeType: 'image/jpeg', pixelUri: undefined, edit: moveMarks(x.edit, (px, py) => cropPoint(px, py, r), 1 / r.w) }));
+    forgetHistory(current.key);
     setCrop(FULL);
     setMode('main');
   };
@@ -283,7 +321,7 @@ export default function MediaPreview() {
       overlays: id ? e.overlays.map((o) => (o.id === id ? { ...o, ...t } : o)) : [...e.overlays, { id: editId('o'), type: 'text', x: 0.5, y: 0.4, scale: 1, rotate: 0, ...t }],
     }));
   };
-  const onOverlayChange = useCallback((id: string, p: Partial<Overlay>) => patchEdit((e) => ({ ...e, overlays: e.overlays.map((o) => (o.id === id ? { ...o, ...p } : o)) })), [patchEdit]);
+  const onOverlayChange = useCallback((id: string, p: Partial<Overlay>) => patchEdit((e) => ({ ...e, overlays: e.overlays.map((o) => (o.id === id ? { ...o, ...p } : o)) }), `o:${id}`), [patchEdit]);
   const onOverlayDelete = useCallback((id: string) => patchEdit((e) => ({ ...e, overlays: e.overlays.filter((o) => o.id !== id) })), [patchEdit]);
   const onOverlayTap = useCallback((id: string) => {
     const o = current?.edit.overlays.find((x) => x.id === id);
@@ -304,16 +342,19 @@ export default function MediaPreview() {
   const addMore = async () => {
     const room = maxPhotos - items.length;
     if (room <= 0) return toast(isStatus ? `You can post up to ${maxPhotos} photos at once` : `You can send up to ${MAX_BATCH_PHOTOS} photos at once`);
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: room, quality: 1, exif: false }).catch(() => null);
+    const r = await withSystemUi(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: room, quality: 1, exif: false })).catch(() => null);
     if (!r || r.canceled) return;
     setItems((list) => [...list, ...r.assets.slice(0, room).map((a) => toItem({ uri: a.uri, width: a.width, height: a.height, mimeType: photoMime(a.mimeType) }))]);
     setViewOnce(false);
   };
-  const setCaption = (t: string) => patchCurrent((x) => ({ ...x, caption: t.slice(0, LIMITS.message.max) }));
+  // a status caption is cut to 1,024 by the server: stop there instead of losing the end
+  const captionMax = isStatus ? LIMITS.caption.max : LIMITS.message.max;
+  const setCaption = (t: string) => patchCurrent((x) => ({ ...x, caption: t.slice(0, captionMax) }));
 
   if (!current) {
     return (
       <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+        <LightStatusBar />
         <AppText color={colors.textSecondary}>No photos selected</AppText>
         <Pressable onPress={nav.back} accessibilityRole="button"><AppText color={colors.accentText} style={{ fontFamily: fonts.semibold }}>Back</AppText></Pressable>
       </View>
@@ -331,6 +372,7 @@ export default function MediaPreview() {
   if (mode === 'crop') {
     return (
       <View style={{ flex: 1, backgroundColor: '#000', paddingTop: insets.top + 12, paddingBottom: insets.bottom }}>
+        <LightStatusBar />
         <CropStage uri={current.uri} box={cropBox} rect={crop} onRect={setCrop} busy={!!busy}
           onRotate={() => void rotate()} onReset={() => setCrop(FULL)} onCancel={() => { setCrop(FULL); setMode('main'); }} onDone={() => void applyCrop()} />
         {busy ? <ActivityIndicator color={colors.white} style={{ position: 'absolute', alignSelf: 'center', top: '48%' }} /> : null}
@@ -338,12 +380,12 @@ export default function MediaPreview() {
     );
   }
 
-  const strokes = current.edit.strokes.length;
   const drawing = mode === 'draw';
   const brushPx = BRUSH_WIDTH[brush] * box.width;
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
+      <LightStatusBar />
       {exportStage}
       {/* the photo, centred edge to edge */}
       <View style={{ position: 'absolute', left: 0, right: 0, top: insets.top, bottom: insets.bottom, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' }}>
@@ -371,9 +413,9 @@ export default function MediaPreview() {
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color={colors.white}>Done</AppText>
           </Pressable>
           <View style={{ flex: 1 }} />
-          {strokes ? (
+          {canUndo ? (
             <View style={{ marginRight: 10 }}>
-              <EditorButton label="Undo" onPress={() => patchEdit((e) => ({ ...e, strokes: e.strokes.slice(0, -1) }))}><Undo2 size={21} color={colors.white} /></EditorButton>
+              <EditorButton label="Undo" onPress={undo}><Undo2 size={21} color={colors.white} /></EditorButton>
             </View>
           ) : null}
           <EditorButton label="Drawing" onPress={() => setMode('main')} active><Pencil size={20} color={colors.white} /></EditorButton>
@@ -387,12 +429,21 @@ export default function MediaPreview() {
           ) : null}
           {isStatus ? null : <EditorButton label="Save to Gallery" onPress={() => void save()}><Download size={20} color={colors.white} /></EditorButton>}
           {isStatus ? null : (
-            <EditorButton label={hd ? 'HD quality on' : 'HD quality off'} onPress={() => { setHd((v) => !v); toast(hd ? 'Standard quality' : 'HD quality'); }} active={hd}>
+            <EditorButton
+              label={quality === 'original' ? 'Original quality. Change' : hd ? 'HD quality. Change' : 'Standard quality. Change'}
+              onPress={() => {
+                const next = nextUploadQuality(quality);
+                setQuality(next);
+                toast(next === 'original' ? 'Original quality — full resolution, location removed' : next === 'hd' ? 'HD quality' : 'Standard quality');
+              }}
+              active={hd}
+            >
               <View style={{ borderWidth: 1.6, borderColor: colors.white, borderRadius: 4, paddingHorizontal: 3, opacity: hd ? 1 : 0.65 }}>
-                <AppText style={{ fontFamily: fonts.headingBold, fontSize: 10.5, lineHeight: 14 }} color={colors.white}>HD</AppText>
+                <AppText style={{ fontFamily: fonts.headingBold, fontSize: 10.5, lineHeight: 14 }} color={colors.white}>{quality === 'original' ? 'ORIG' : 'HD'}</AppText>
               </View>
             </EditorButton>
           )}
+          {canUndo ? <EditorButton label="Undo" onPress={undo}><Undo2 size={20} color={colors.white} /></EditorButton> : null}
           <EditorButton label="Crop and rotate" onPress={() => { setCrop(FULL); setMode('crop'); }}><Crop size={20} color={colors.white} /></EditorButton>
           <EditorButton label="Add sticker" onPress={() => setStickers(true)}><Sticker size={20} color={colors.white} /></EditorButton>
           <EditorButton label="Add text" onPress={() => setText({})}><AppText style={{ fontFamily: fonts.semibold, fontSize: 19 }} color={colors.white}>Aa</AppText></EditorButton>
@@ -430,7 +481,7 @@ export default function MediaPreview() {
               showsHorizontalScrollIndicator={false}
               style={{ flexGrow: 0, paddingVertical: 8 }}
               renderItem={({ item, index: i }) => (
-                <Pressable onPress={() => (i === index ? remove(item.key) : setIndex(i))} accessibilityRole="button"
+                <Pressable onPress={() => (i === index ? setRemoveAsk(item.key) : setIndex(i))} accessibilityRole="button"
                   accessibilityLabel={i === index ? `Remove photo ${i + 1}` : `Photo ${i + 1}`} accessibilityState={{ selected: i === index }}
                   style={{ width: 52, height: 52, borderRadius: 8, overflow: 'hidden', borderWidth: 2, borderColor: i === index ? EDIT_ACCENT : 'transparent' }}>
                   <Image source={{ uri: item.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
@@ -459,6 +510,7 @@ export default function MediaPreview() {
               <TextInput
                 value={current.caption}
                 onChangeText={setCaption}
+                maxLength={captionMax}
                 placeholder="Add a caption…"
                 placeholderTextColor="rgba(255,255,255,0.7)"
                 multiline
@@ -522,6 +574,24 @@ export default function MediaPreview() {
           />
         </>
       ) : null}
+      {!isStatus ? (
+        <ConfirmDialog
+          visible={!!leave}
+          title="Discard edits?"
+          message="Your drawings, stickers, text and caption will be lost."
+          confirmLabel="Discard"
+          onConfirm={() => { const go = leave; setLeave(null); go?.(); }}
+          onCancel={() => setLeave(null)}
+        />
+      ) : null}
+      <ConfirmDialog
+        visible={!!removeAsk}
+        title="Remove this photo?"
+        message={items.length > 1 ? 'It won’t be sent. The other photos stay.' : 'It won’t be sent.'}
+        confirmLabel="Remove"
+        onConfirm={() => { const k = removeAsk; setRemoveAsk(null); if (k) remove(k); }}
+        onCancel={() => setRemoveAsk(null)}
+      />
       {text ? <TextComposer initial={editingText} boxW={box.width} onDone={finishText} onCancel={() => setText(null)} /> : null}
       {busy ? (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: exporting ? '#000' : 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center', gap: 12 }}>

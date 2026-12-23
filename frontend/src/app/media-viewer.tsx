@@ -9,6 +9,7 @@ import { ArrowLeft, CircleFadingPlus, Download, EllipsisVertical, Forward, Plus,
 import { AppText } from '@/components/AppText';
 import { DrillMenu, type DrillItem } from '@/components/DrillMenu';
 import { IconButton } from '@/components/IconButton';
+import { LightStatusBar } from '@/components/Screen';
 import { useLocalMedia, useMediaLoader } from '@/components/MediaBits';
 import { VideoPage } from '@/components/VideoPage';
 import { MediaLoader } from '@/components/MediaLoader';
@@ -32,14 +33,13 @@ import { LIMITS } from '@/lib/validation';
 import { viewerTime } from '@/services/api/mappers';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { withSystemUi } from '@/lib/appLock';
 
 const MAX_ZOOM = 4;
 const DOUBLE_TAP_MS = 280;
 
-/**
- * Pinch / drag / double-tap zoom, kept outside React: the gesture's numbers live in this closure and
- * only drive Animated values (nothing re-renders while a finger moves).
- */
+/** Pinch / drag / double-tap zoom, kept outside React: the gesture's numbers live in this closure and only drive
+ *  Animated values (nothing re-renders while a finger moves). */
 function createZoom(v: { scale: Animated.Value; tx: Animated.Value; ty: Animated.Value }, size: { width: number; height: number }, onZoom: (zoomed: boolean) => void, onSingleTap?: () => void) {
   const g = { s: 1, x: 0, y: 0, d0: 0, s0: 1, x0: 0, y0: 0, lastTap: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined };
   const set = (s: number, x: number, y: number) => {
@@ -160,13 +160,8 @@ function Page({ m, width, height, rotation, onZoom, onTap, active }: { m: Messag
 /* ------------------------------------------------------------------ */
 
 
-/**
- * Full-screen photos (WhatsApp): sender + time, Save, Forward, Add to status and a ⋮ menu that drills
- * down (More › Set as ›); at the bottom the caption, a Reply box and quick reactions. Tap the photo to
- * hide / show everything; pinch / double-tap to zoom, swipe sideways through the chat's photos, swipe
- * down to close. Chat media lives in PingUp's private folder, so nothing reaches the phone's Gallery
- * unless you tap Save.
- */
+/** Full-screen photos (WhatsApp): sender + time, Save, Forward, Add to status and a ⋮ menu that drills down (More ›
+ *  Set as ›); at the bottom the caption, a Reply box and quick reactions. */
 export default function MediaViewer() {
   const params = useLocalSearchParams<{ uri?: string; mime?: string; title?: string; chatId?: string; id?: string }>();
   const app = useApp();
@@ -264,7 +259,7 @@ export default function MediaViewer() {
     if (!f) return;
     try {
       if (!(await Sharing.isAvailableAsync())) return toast('Sharing isn’t available on this phone');
-      await Sharing.shareAsync(f, { mimeType: rot ? 'image/jpeg' : mime, dialogTitle: 'Share photo' });
+      await withSystemUi(() => Sharing.shareAsync(f, { mimeType: rot ? 'image/jpeg' : mime, dialogTitle: current?.kind === 'video' ? 'Share video' : 'Share photo' }));
     } catch (e) {
       log.warn('share_failed', { err: e });
     }
@@ -379,6 +374,7 @@ export default function MediaViewer() {
 
   return (
     <View style={{ flex: 1 }}>
+      <LightStatusBar />
       <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000', opacity: bgOpacity }} />
       <Animated.View {...swipe.panHandlers} style={{ flex: 1, transform: [{ translateY: dy }] }}>
         {photos.length ? (
@@ -468,7 +464,7 @@ export default function MediaViewer() {
       <EmojiPickerSheet visible={picker} current={myReaction} onPick={(e) => { react(e); setPicker(false); }} onClose={() => setPicker(false)} />
       <ChoiceDialog
         visible={deleteOpen && !!current}
-        title="Delete this photo?"
+        title={current?.kind === 'video' ? (current.media?.gif ? 'Delete this GIF?' : 'Delete this video?') : 'Delete this photo?'}
         message={rules?.deleteForEveryone ? undefined : 'It’ll be removed from this phone only.'}
         choices={[
           ...(rules?.deleteForEveryone ? [{ label: 'Delete for everyone', onPress: () => del(true), danger: true }] : []),

@@ -1,13 +1,5 @@
-/**
- * Concurrency check: N real Socket.io clients (default 120) connected at once, chatting in pairs and in
- * groups, typing and heart-beating — then reports connect time, ack latency (p50/p95/p99), delivery
- * completeness, duplicates and server memory.
- *
- *   npm run load-test                         # in-process server, in-memory Postgres (PGlite)
- *   USERS=200 MESSAGES=10 npm run load-test
- *   LOAD_TEST_URL=http://localhost:4000 npm run load-test   # against a running server
- *     (start that server with RATE_LIMIT_MULTIPLIER=100 so 100+ signups from one IP aren't throttled)
- */
+/** Load test: N real Socket.io clients (default 120) chatting at once; reports latency, delivery, duplicates and
+ *  memory. */
 import { performance } from 'node:perf_hooks';
 import { io as ioClient, type Socket } from 'socket.io-client';
 import { loadConfig } from '../src/config/env.js';

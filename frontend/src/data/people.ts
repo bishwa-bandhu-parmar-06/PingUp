@@ -46,6 +46,9 @@ let version = 0;
 const watchers = new Set<() => void>();
 const bump = () => { version++; watchers.forEach((f) => f()); };
 export const peopleVersion = () => version;
+/** goes up when a shown name changes (chat bubbles skip redraws, so they need to be told) */
+let names = 0;
+export const namesVersion = () => names;
 export function subscribePeople(fn: () => void) {
   watchers.add(fn);
   return () => { watchers.delete(fn); };
@@ -56,7 +59,9 @@ export function registerPeople(list: (Partial<Person> & { id: string })[]) {
   for (const p of list) {
     const prev = live.get(p.id);
     if (p.avatarUrl !== undefined && (prev?.avatarUrl ?? null) !== (p.avatarUrl ?? null)) photoChanged = true;
-    live.set(p.id, { username: '', about: '', gradient: gradientFor(p.id), name: 'PingUp user', ...prev, ...p } as Person);
+    const next = { username: '', about: '', gradient: gradientFor(p.id), name: 'PingUp user', ...prev, ...p } as Person;
+    if (next.name !== prev?.name) names++;
+    live.set(p.id, next);
   }
   if (photoChanged) bump();
 }
@@ -67,17 +72,18 @@ export function setPresence(id: string, online: boolean, lastSeenAt?: number) {
 export function clearLivePeople() {
   live.clear();
   savedNames.clear();
+  names++;
   bump();
 }
 /** user id → the name I saved them under in my phone's contacts (from contact sync; stays on the phone) */
 const savedNames = new Map<string, string>();
 /** Replace the phonebook names (after a contact sync, or loading the cached one). */
-export function setSavedNames(names: Record<string, string>) {
+export function setSavedNames(saved: Record<string, string>) {
+  names++;
   savedNames.clear();
-  for (const [id, n] of Object.entries(names)) if (n.trim()) savedNames.set(id, n.trim());
+  for (const [id, n] of Object.entries(saved)) if (n.trim()) savedNames.set(id, n.trim());
 }
 export const savedNameOf = (id: string): string | undefined => savedNames.get(id);
-export const isLivePerson = (id: string) => live.has(id);
 
 export function getPerson(id: string): Person {
   const p = live.get(id) ?? people[id] ?? { id, name: /^[0-9a-f-]{36}$/i.test(id) ? 'PingUp user' : id, username: id, about: '', gradient: gradientFor(id) };

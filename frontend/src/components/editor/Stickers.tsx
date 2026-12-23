@@ -4,6 +4,7 @@ import Svg, { Circle, Ellipse, Line, Path, Rect } from 'react-native-svg';
 import * as ImagePicker from 'expo-image-picker';
 import { CirclePlus, HelpCircle, Image as ImageIcon, MapPin, Music, Search, Smile, Sticker, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
+import { withSystemUi } from '@/lib/appLock';
 import { ALL_REACTIONS, EMOJI } from '@/lib/emoji';
 import { colors, fonts } from '@/theme';
 
@@ -182,10 +183,7 @@ function Chip({ label, icon, onPress, children }: { label: string; icon?: React.
   );
 }
 
-/**
- * Stickers (WhatsApp): 🙂 emoji tab and 🗒 stickers tab — Add yours, the time, a clock, Location,
- * Photo, Music, Question, Reaction, then shapes (arrow, circle, square, bubbles) and recents. 🔍 searches.
- */
+/** Stickers sheet: an emoji tab and a stickers tab with shapes, recents and search. */
 export function StickerPicker({ visible, onPick, onMusic, onClose }: { visible: boolean; onPick: (p: StickerPick) => void; onMusic?: () => void; onClose: () => void }) {
   const [tab, setTab] = useState<'emoji' | 'stickers'>('stickers');
   const [searching, setSearching] = useState(false);
@@ -198,7 +196,10 @@ export function StickerPicker({ visible, onPick, onMusic, onClose }: { visible: 
   const recent = recentStore.list;
 
   const emojis = useMemo(() => (t ? EMOJI_STICKERS.filter((e) => (EMOJI_WORDS[e] ?? '').includes(t) || e === t) : EMOJI_STICKERS), [t]);
-  const chips = t ? CHIPS.filter((c) => c.words.includes(t)) : CHIPS;
+  // Music only where the editor can add a song (status); elsewhere the chip would do nothing
+  const chips = (t ? CHIPS.filter((c) => c.words.includes(t)) : CHIPS).filter((c) => c.card !== 'music' || !!onMusic);
+  /** the photo picker couldn't open / read the photo: said in the sheet instead of failing silently */
+  const [photoError, setPhotoError] = useState(false);
   const shapes = t ? SHAPES.filter((s) => SHAPE_LABEL[s].toLowerCase().includes(t) || 'shapes'.includes(t)) : SHAPES;
 
   const pick = (p: StickerPick) => {
@@ -215,11 +216,13 @@ export function StickerPicker({ visible, onPick, onMusic, onClose }: { visible: 
       return onMusic?.();
     }
     if (c === 'photo') {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) return;
-      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: false }).catch(() => null);
-      const a = r && !r.canceled ? r.assets[0] : undefined;
-      if (a) pick({ type: 'image', uri: a.uri, aspect: a.width && a.height ? a.width / a.height : 1 });
+      setPhotoError(false);
+      // a PingUp-opened system screen: App lock's "Immediately" mustn't lock behind it
+      const r = await withSystemUi(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: false })).catch(() => null);
+      if (!r) return setPhotoError(true);
+      const a = !r.canceled ? r.assets[0] : undefined;
+      if (a?.uri) pick({ type: 'image', uri: a.uri, aspect: a.width && a.height ? a.width / a.height : 1 });
+      else if (!r.canceled) setPhotoError(true);
       return;
     }
     setDraft(c === 'question' ? 'Ask me a question' : c === 'addyours' ? '' : c === 'reaction' ? '😍' : '');
@@ -278,6 +281,7 @@ export function StickerPicker({ visible, onPick, onMusic, onClose }: { visible: 
                   ),
                 )}
               </View>
+              {photoError ? <AppText variant="caption" color="#FCA5A5" style={{ textAlign: 'center', paddingTop: 10 }}>Couldn’t open your photos — try again</AppText> : null}
               {shapes.length ? (
                 <>
                   <AppText style={{ fontFamily: fonts.semibold, fontSize: 16, paddingHorizontal: 18, paddingTop: 24, paddingBottom: 10 }} color={colors.textSecondary}>Shapes</AppText>

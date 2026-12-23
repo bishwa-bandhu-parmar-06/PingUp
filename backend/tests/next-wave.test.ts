@@ -1,8 +1,4 @@
-/**
- * Message yourself · forwarding (media reused, "Forwarded") · media download ACKs + cloud cleanup
- * (download / TTL / delete for everyone / self-chat backup / shared forwarded file) · ICE servers ·
- * screen-share and consented call-recording signalling.
- */
+/** Message yourself, forwarding, media ACKs and cloud cleanup, ICE servers, screen share and call recording. */
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

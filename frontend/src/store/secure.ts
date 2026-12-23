@@ -1,15 +1,5 @@
-/**
- * End-to-end encrypted messaging for live mode. The server is an untrusted relay: it only ever sees
- * opaque envelopes and deletes each one when this phone ACKs it. This phone's SQLite database is the
- * source of truth for history.
- *
- *  send:     message → payload → encrypted per recipient (Double Ratchet / Sender Keys) → relay:send
- *  receive:  relay:message (live) or GET /relay/pending (catch-up) → decrypt → save locally → ACK
- *  control:  receipts, reactions, edits, deletes, votes are encrypted payloads too (durable outbox)
- *  media:    encrypted on the phone (fresh AES-256-GCM key), only the .enc blob is uploaded; the key
- *            travels inside the encrypted message; the receiver verifies the hash and decrypts locally
- *  self chat ("Message yourself") never leaves the phone.
- */
+/** End-to-end encrypted messaging for live mode. The server is an untrusted relay: it only ever sees opaque
+ *  envelopes and deletes each one when this phone ACKs it. */
 import type { Dispatch } from 'react';
 import { getPerson } from '@/data/people';
 import type { Chat, ChatId, Message, MessageId, UserId } from '@/data/types';
@@ -18,7 +8,7 @@ import { decryptMedia, encryptMedia, MAX_ENCRYPTED_MEDIA_BYTES } from '@/lib/e2e
 import type { ContentKind, Payload, WireEnvelope } from '@/lib/e2ee/protocol';
 import type { Logger } from '@/lib/logger';
 import type { MediaStore } from '@/lib/storage/mediaStore';
-import type { MessageDb } from '@/lib/storage/messageDb';
+import type { MessageDb, SnapshotKind } from '@/lib/storage/messageDb';
 import { ApiError, type ApiClient } from '@/services/api/client';
 import { asMe } from '@/services/api/mappers';
 import { tombstoned, withReaction, type Action, type AppState } from './reducer';
@@ -26,10 +16,15 @@ import { runSelfTicks } from './selfTicks';
 import { transfers, withTimeout } from '@/lib/transfers';
 import { ttlOf } from '@/lib/disappearing';
 import { autoDownloadAllowed } from '@/lib/dataSettingsCore';
+import { DELETE_FOR_EVERYONE_MS, EDIT_WINDOW_MS } from '@/lib/selection';
 import { sendsReadReceipt, shownReceipt } from '@/lib/privacyCore';
+import { nextVote } from '@/lib/polls';
 
 /** Reading / saving / writing one file on the phone must finish within this. */
 const STEP_TIMEOUT_MS = 60_000;
+
+/** clock drift / short queue allowance on the edit & delete windows */
+export const CONTROL_SLACK_MS = 2 * 60_000;
 
 export interface RelayMessageDTO { id: string; messageId: string; senderId: string; chatId: string; type: 'prekey' | 'msg' | 'group'; body: string; createdAt: string; seq?: number }
 
@@ -170,6 +165,9 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
   const messageIn = (chatId: ChatId, id: string) => getState().messages[chatId]?.find((x) => x.id === id);
 
   /* ------------------------------ sending ------------------------------ */
+  /** automatic retries after the server said "rate_limited", per message */
+  const rateWaits = new Map<string, number>();
+  const MAX_RATE_RETRIES = 3;
   async function send(m: Message) {
     const clientId = m.clientId ?? m.id;
     if (cancelled.has(clientId) || sending.has(clientId)) return;
@@ -241,7 +239,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         forwarded: m.forwarded || undefined,
         viewOnce: ((m.kind === 'image' || m.kind === 'video') && m.viewOnce) || undefined,
         replyTo: m.replyTo ? { id: m.replyTo.id, senderId: real(m.replyTo.senderId), text: m.replyTo.text.slice(0, 400), kind: m.replyTo.kind } : undefined,
-        poll: m.poll ? { question: m.poll.question, options: m.poll.options.map((o) => ({ id: o.id, text: o.text })) } : undefined,
+        poll: m.poll ? { question: m.poll.question, options: m.poll.options.map((o) => ({ id: o.id, text: o.text })), multi: m.poll.multi || undefined } : undefined,
         ttl: ttlOf(m),
         media: media?.url && media.enc
           ? {
@@ -253,8 +251,9 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
       };
       const envelopes = await encryptForChat(chat, payload);
       if (!envelopes.length) {
-        // nobody to deliver to yet (no encryption session): don't leave it pending silently
-        if (m.media) dispatch({ type: 'PATCH_MESSAGE', chatId: m.chatId, id: m.id, patch: { failed: true } });
+        // nobody to deliver to yet (no encryption session): don't leave it pending silently —
+        // text and media alike end as "failed" with a Retry
+        dispatch({ type: 'PATCH_MESSAGE', chatId: m.chatId, id: m.id, patch: { failed: true } });
         return;
       }
       if (cancelled.has(clientId)) return;
@@ -262,7 +261,8 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         chatId: m.chatId, messageId: m.id, ...packGroup(envelopes), mediaKeys: media?.key ? [media.key] : undefined,
       });
       if (ack.ok) {
-        dispatch({ type: 'PATCH_MESSAGE', chatId: m.chatId, id: m.id, patch: { server: true } });
+        rateWaits.delete(clientId);
+        dispatch({ type: 'PATCH_MESSAGE', chatId: m.chatId, id: m.id, patch: { server: true, failed: undefined } });
         dispatch({ type: 'SET_STATUS', chatId: m.chatId, id: m.id, status: 'sent' });
         markE2ee(m.chatId);
         if (ack.data.rejected.length && chat.type === 'group') {
@@ -271,7 +271,14 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
           if (members) await (await ready()).e2ee.membersChanged(chat.id, members.filter((x) => x !== 'me'));
         }
       } else if (ack.error.code === 'rate_limited') {
-        if (m.media) dispatch({ type: 'PATCH_MESSAGE', chatId: m.chatId, id: m.id, patch: { failed: true } });
+        // sending too fast: try again by itself a few times (3 s, 6 s, 12 s), then show Retry
+        const tries = (rateWaits.get(clientId) ?? 0) + 1;
+        rateWaits.set(clientId, tries);
+        if (tries <= MAX_RATE_RETRIES) setTimeout(() => void send(messageIn(m.chatId, m.id) ?? m), 3000 * 2 ** (tries - 1));
+        else {
+          rateWaits.delete(clientId);
+          dispatch({ type: 'PATCH_MESSAGE', chatId: m.chatId, id: m.id, patch: { failed: true } });
+        }
       } else {
         dispatch({ type: 'DELETE', chatId: m.chatId, id: m.id, forEveryone: false });
         ctx.toast(ack.error.message);
@@ -418,6 +425,13 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
       .catch(() => undefined);
   }
 
+  /** Was this edit / delete relayed within `windowMs` of the message it changes? (2 min slack for clocks / queues) */
+  function withinWindow(env: RelayMessageDTO, m: Message, windowMs: number) {
+    const at = Date.parse(env.createdAt);
+    if (!Number.isFinite(at) || !m.createdAt) return true;
+    return at - m.createdAt <= windowMs + CONTROL_SLACK_MS;
+  }
+
   async function applyPayload(env: RelayMessageDTO, p: Payload) {
     const from = asMe(env.senderId, me());
     const chatId = env.chatId;
@@ -447,7 +461,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
               }
             : undefined,
           replyTo: p.replyTo ? { ...p.replyTo, senderId: asMe(p.replyTo.senderId, me()), kind: (p.replyTo.kind as Message['kind']) ?? 'text' } : undefined,
-          poll: p.poll ? { question: p.poll.question, options: p.poll.options.map((o) => ({ id: o.id, text: o.text, votes: 0, voters: [] })) } : undefined,
+          poll: p.poll ? { question: p.poll.question, options: p.poll.options.map((o) => ({ id: o.id, text: o.text, votes: 0, voters: [] })), multi: p.poll.multi === true || undefined } : undefined,
         };
         await d.upsert([m]); // saved on this phone BEFORE the ACK
         if (!chatOf(chatId)) ctx.reloadChatsSoon();
@@ -494,15 +508,20 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         return;
       }
       case 'edit':
-        return mutate(chatId, p.id, (m) => (m.senderId !== from || m.deleted ? null : m.kind === 'text' ? { ...m, text: p.text, edited: true } : { ...m, caption: p.text, edited: true }));
+        // the server can't read (or time-check) an encrypted edit: every phone enforces the 15-min window,
+        // measured by when the server relayed it (envelope time), with a little slack for clock drift
+        return mutate(chatId, p.id, (m) => (m.senderId !== from || m.deleted || !withinWindow(env, m, EDIT_WINDOW_MS) ? null : m.kind === 'text' ? { ...m, text: p.text, edited: true } : { ...m, caption: p.text, edited: true }));
       case 'delete':
-        await mutate(chatId, p.id, (m) => (m.senderId !== from || m.deleted ? null : tombstoned(m)));
+        // "Delete for everyone" only within its window (same rule as the server's plain-text path)
+        await mutate(chatId, p.id, (m) => (m.senderId !== from || m.deleted || !withinWindow(env, m, DELETE_FOR_EVERYONE_MS) ? null : tombstoned(m)));
         void ctx.store?.removeForMessage(p.id).catch(() => {});
         return;
       case 'vote':
         return mutate(chatId, p.id, (m) => {
           if (!m.poll || m.deleted) return null;
-          const chosen = new Set(p.optionIds.filter((o) => m.poll!.options.some((x) => x.id === o)));
+          // a single-answer poll counts one pick per person, whatever a sender's app put in the vote
+          const valid = p.optionIds.filter((o) => m.poll!.options.some((x) => x.id === o));
+          const chosen = new Set(m.poll.multi ? valid : valid.slice(0, 1));
           const options = m.poll.options.map((o) => {
             const voters = o.voters.filter((v) => v !== from);
             if (chosen.has(o.id)) voters.push(from);
@@ -549,11 +568,8 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
     await d.markSeen(env.id);
     ackLater(env.id);
   }
-  /**
-   * A message I couldn't decrypt: drop my (broken) session with the sender and send them a "resync",
-   * which goes out as a fresh X3DH message and rebuilds the session; in a group it also asks for their
-   * group key again. Rate-limited so two broken phones can't ping-pong.
-   */
+  /** A message I couldn't decrypt: drop the broken session and send a "resync" that rebuilds it (and re-asks for
+   *  the group key). */
   async function recover(env: RelayMessageDTO, code: string) {
     if (code === 'bad_envelope') return;
     const k = `${env.chatId}|${env.senderId}`;
@@ -633,6 +649,21 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
     onConnect,
     overlayChats,
     drainPending,
+    /** offline cold start: the last chat list / call log / status feed / profile saved on this phone */
+    async saveSnapshot(kind: SnapshotKind, value: unknown) {
+      const { db: d } = await ready();
+      await d.saveSnapshot(kind, JSON.stringify(value));
+    },
+    async loadSnapshot<T>(kind: SnapshotKind): Promise<T | null> {
+      const { db: d } = await ready();
+      const r = await d.loadSnapshot(kind);
+      if (!r) return null;
+      try {
+        return JSON.parse(r.data) as T;
+      } catch {
+        return null;
+      }
+    },
     send: (m: Message) => void send(m),
     cancel: (m: Message) => void cancelled.add(m.clientId ?? m.id),
 
@@ -647,10 +678,8 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         for (const m of r.messages) if (m.senderId === 'me' && (m.status === 'sent' || m.status === 'delivered') && !selfTicks.has(m.id)) dispatch({ type: 'SET_STATUS', chatId, id: m.id, status: 'read' });
       }
     },
-    /**
-     * Disappearing messages: delete expired rows and their media files from this phone, hide them, and
-     * bring each affected chat's preview back to the newest message that's still here. Returns how many went.
-     */
+    /** Disappearing messages: delete expired rows and their media files from this phone, hide them, and bring each
+     *  affected chat's preview back to the newest message that's still here. Returns how many went. */
     async purgeExpired(): Promise<number> {
       const { db: d } = await ready();
       const gone = await d.purgeExpired();
@@ -718,7 +747,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
     },
     vote(chatId: ChatId, id: MessageId, optionId: string) {
       const poll = stateMsg(chatId, id)?.poll;
-      const optionIds = poll?.myVote === optionId ? [] : [optionId];
+      const optionIds = poll ? nextVote(poll, optionId) : [optionId];
       return control(chatId, 'chat', { t: 'vote', chatId, id, optionIds });
     },
 
@@ -762,6 +791,11 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
     safetyNumber: async (userId: UserId) => (await ready()).e2ee.safetyNumberWith(userId),
     isVerified: async (userId: UserId) => (await ready()).e2ee.isVerified(userId),
     setVerified: async (userId: UserId, v: boolean) => (await ready()).e2ee.setVerified(userId, v),
+    /** Starred messages screen: every starred message on this phone, not only the chats loaded right now */
+    starred: async (): Promise<Message[]> => (await ready()).db.starred(),
+    /** star / unstar a message that may not be loaded on screen (saved on this phone) */
+    setStarred: (chatId: ChatId, id: MessageId, starred: boolean) =>
+      mutate(chatId, id, (m) => (m.deleted || !!m.starred === starred ? null : { ...m, starred })),
     /** local search across the whole history on this phone */
     search: async (term: string) => (await ready()).db.search(term),
     /** local search with a type filter (photos, links…) — Chats › Search pills */
@@ -787,5 +821,4 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
     },
   };
 }
-export type SecureMessaging = ReturnType<typeof createSecureMessaging>;
 export type SecureCtxIncoming = NonNullable<Ctx['onIncoming']>;

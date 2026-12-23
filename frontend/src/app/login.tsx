@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { KeyboardAvoidingView, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AtSign, Info, KeyRound, Lock, Mail } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
@@ -54,12 +54,7 @@ function Notice({ text }: { text: string }) {
   );
 }
 
-/**
- * 02 · Log in — two tabs + Google:
- *  1. Password: one "Email, username or mobile" field (mobile numbers are normalised to E.164) + password
- *  2. Email OTP: email → Send OTP → 6-digit code
- * Errors never say whether an account exists.
- */
+/** 02 · Log in — two tabs + Google. */
 export default function Login() {
   const params = useLocalSearchParams<{ ended?: string; identifier?: string }>();
   const notice = sessionEndedNotice(typeof params.ended === 'string' ? params.ended : null);
@@ -68,6 +63,7 @@ export default function Login() {
   // no pre-filled credentials — nothing sensitive ships in the bundle
   const [identifier, setIdentifier] = useState(typeof params.identifier === 'string' ? params.identifier : '');
   const [pw, setPw] = useState('');
+  const pwRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [otpEmail, setOtpEmail] = useState('');
   const [otpStep, setOtpStep] = useState<'email' | 'code'>('email');
   const [code, setCode] = useState('');
@@ -188,11 +184,11 @@ export default function Login() {
                 <Field
                   label="Email, username or mobile" icon={AtSign} value={identifier} onChangeText={(t) => { setIdentifier(t); setError(null); }}
                   placeholder="you@email.com · aditya.v · 98765 43210" autoCapitalize="none" autoCorrect={false} autoComplete="username" textContentType="username"
-                  maxLength={LIMITS.email.max} returnKeyType="next"
+                  maxLength={LIMITS.email.max} returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => pwRef.current?.focus()}
                   hint={e164 ? <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 6 }}>Mobile · {prettyE164(e164)}</AppText> : undefined}
                 />
                 <Field
-                  label="Password" icon={Lock} value={pw} onChangeText={(t) => { setPw(t); setError(null); }} placeholder="Your password" password
+                  inputRef={pwRef} label="Password" icon={Lock} value={pw} onChangeText={(t) => { setPw(t); setError(null); }} placeholder="Your password" password
                   autoComplete="current-password" textContentType="password" autoCorrect={false} autoCapitalize="none" maxLength={LIMITS.password.max}
                   returnKeyType="go" onSubmitEditing={submitPassword}
                 />

@@ -33,10 +33,8 @@ export interface SignInMethods {
   device: { id: string; name: string | null; platform: string | null; signedInAt: string | null; lastUsedAt: string | null };
 }
 
-/**
- * Auth endpoints. Every successful sign-in stores the session (refresh token → secure store).
- * Identifier = username, email or mobile number. OTP codes are only ever sent by **email**.
- */
+/** Auth endpoints. Every successful sign-in stores the session (refresh token → secure store). Identifier =
+ *  username, email or mobile number. OTP codes are only ever sent by **email**. */
 export function authApi(api: ApiClient, device?: { name?: string; platform?: 'ios' | 'android' | 'web' | 'other' }) {
   return {
     signup: async (input: SignupInput) => (await api.adopt(await api.request<SignupPayload>('/auth/signup', { auth: false, body: { ...input, device } }))) as SignupPayload,
@@ -75,9 +73,11 @@ export function authApi(api: ApiClient, device?: { name?: string; platform?: 'io
     requestPasswordCode: () => api.request<CodeSent>('/auth/password/code', { method: 'POST', body: {} }),
     setPassword: (newPassword: string, proof: { currentPassword: string } | { code: string }) =>
       api.request<{ user: ApiUser }>('/auth/password/set', { body: { newPassword, ...proof } }),
-    /** change email: a code goes to the NEW address… */
-    requestEmailChange: (email: string) =>
-      api.request<{ sent: boolean; email: string; expiresInMinutes: number; resendAfterSeconds: number }>('/auth/email/change/request', { body: { email } }),
+    /** change email without the password: first a code to the CURRENT address… */
+    requestEmailProofCode: () => api.request<CodeSent>('/auth/email/change/code', { method: 'POST', body: {} }),
+    /** …then, with the password or that code, one goes to the NEW address… */
+    requestEmailChange: (email: string, proof: { currentPassword: string } | { currentCode: string }) =>
+      api.request<{ sent: boolean; email: string; expiresInMinutes: number; resendAfterSeconds: number }>('/auth/email/change/request', { body: { email, ...proof } }),
     /** …and that code + the same address makes it the account's (verified) email */
     confirmEmailChange: (email: string, code: string) => api.request<{ user: ApiUser }>('/auth/email/change', { body: { email, code } }),
     changeUsername: (username: string) => api.request<{ user: ApiUser }>('/auth/username', { method: 'PUT', body: { username } }),

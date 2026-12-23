@@ -1,7 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
-import { AppState as RNAppState } from 'react-native';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Image as RNImage, AppState as RNAppState } from 'react-native';
 import { envIce } from '@/lib/rtc/ice';
-import { OFFLINE_MESSAGE, requireOnline, setConnectivity } from '@/lib/connectivity';
+import type { UploadQuality } from '@/lib/dataSettingsCore';
+import { OFFLINE_MESSAGE, isOffline, requireOnline, setConnectivity } from '@/lib/connectivity';
 import { contactIds, firstName, getPerson, savedNameOf } from '@/data/people';
 import type { ActiveCall, Banner, Chat, ChatId, Message, MessageId, MessageStatus, PrivacyKey, PrivacyLevel, QuotedMessage, UserId } from '@/data/types';
 import { cancelChatDeliveries, cancelDeliveries, flightKey } from '@/lib/deliveries';
@@ -16,13 +17,13 @@ import { aboutCacheKey } from '@/lib/aboutList';
 import { getBackupManager } from '@/lib/backup/device';
 import { backupPrompts } from '@/lib/backup/prompts';
 import { runSelfTicks } from './selfTicks';
-import { prepareImage } from '@/lib/imagePrep';
+import { fallbackImage, prepareImage } from '@/lib/imagePrep';
 import { ApiError } from '@/services/api/client';
 import { transfers, withTimeout } from '@/lib/transfers';
 
 import { mockTransport, type MessageTransport } from '@/services/transport';
 import { nowMs } from '@/lib/time';
-import { defaultToSeconds, isExpired, nextExpiry, timerLabel, timerNoticeText, visibleMessages } from '@/lib/disappearing';
+import { defaultToSeconds, lastShown, nextExpiry, timerLabel, timerNoticeText, visibleMessages } from '@/lib/disappearing';
 import { createLiveSync, type ChatActionName, type IceServer, type LiveSync, type NewGroupOptions, type NumberLookup, type StatusAudience, type StatusPost } from './live';
 import { getCatalog, getMediaStore, log, setMediaAck, storageSupported } from '@/lib/storage/expo';
 import { deviceSecureDeps, getMessageDb } from '@/lib/e2ee/device';
@@ -32,16 +33,19 @@ import { createPersister } from './persist';
 import { saveReceivedToGallery } from '@/lib/gallery';
 import { onBackgroundEvent, onCallCleared, onIncoming, onIncomingCall, playOutgoingTone, registerPush, startNotifier, unregisterPush } from '@/lib/notifier';
 import { nativeNotify } from '@/lib/nativeNotify';
+import { appLockSession } from '@/lib/appLock';
 import { messagePreview } from '@/lib/notifySettingsCore';
+import { isMutedNow, muteSecondsLeft, nextMuteEnd } from '@/lib/muteUntil';
+import { buildPoll } from '@/lib/polls';
 import type { ReadTickColor } from '@/theme';
-import { MAX_PINNED, canPin, chatFlagsSnapshot, initialState, pendingMessages, reducer, type Action, type AppState, type CallPrefs, type ChatFlags, type DisappearingTimer, type SettingKey, type ThemePref } from './reducer';
+import { MAX_PINNED, canPin, chatFlagsSnapshot, initialState, pendingMessages, reducer, type Action, type AppState, type CallPrefs, type ChatFlags, type DisappearingTimer, type SettingKey } from './reducer';
 
 /** Resizing a photo must finish within this (else the original is sent). */
 const PREPARE_TIMEOUT_MS = 20_000;
 /** settings that live on this phone only (read receipts are on the account) */
 const LOCAL_SETTINGS = ['silenceUnknown', 'hideTyping'] as const;
 
-export type { AppState, DisappearingTimer, SettingKey, ThemePref } from './reducer';
+export type { AppState, DisappearingTimer, SettingKey } from './reducer';
 
 /* ------------------------------------------------------------------ */
 /* Context API                                                          */
@@ -50,6 +54,8 @@ export interface Api {
   state: AppState;
   /** Returns false (and toasts why) if the message was rejected: empty, blocked or rate-limited. */
   sendMessage: (chatId: ChatId, text: string, replyTo?: QuotedMessage) => boolean;
+  /** Attach › Poll: a question with 2–12 options, end-to-end encrypted like any message. False (and why) if not sent. */
+  sendPoll: (chatId: ChatId, question: string, options: string[], multi: boolean) => boolean;
   /** Send a photo or voice note (uploads first in live mode; works offline — queued like text). */
   sendMedia: (chatId: ChatId, input: MediaInput) => boolean;
   /** Several photos at once (the multi-select preview): shown at once, compressed + sent in order. */
@@ -94,11 +100,11 @@ export interface Api {
   searchUsers: (q: string) => Promise<UserId[]>;
   /** Live mode: is this one typed phone number on PingUp? (null in demo mode) */
   lookupNumber: (raw: string) => Promise<NumberLookup | null>;
-  toggleMuteChat: (chatId: ChatId) => void;
+  /** Mute one chat until `until` (epoch ms), or null = Always (8 hours / 1 week / Always picker). */
+  muteChat: (chatId: ChatId, until: number | null) => void;
   toggleBlock: (personId: UserId) => void;
   setOnline: (online: boolean) => void;
   setReadTick: (v: ReadTickColor) => void;
-  setTheme: (v: ThemePref) => void;
   setDisappearing: (v: DisappearingTimer) => void;
   /** this chat's disappearing-messages timer (seconds; 0 = off). Resolves false when it couldn't be changed. */
   setChatTimer: (chatId: ChatId, seconds: number) => Promise<boolean>;
@@ -137,6 +143,10 @@ export interface Api {
   setCallPrefs: (prefs: Partial<CallPrefs>) => void;
   /** in-call controls (consented recording, screen share, low data) */
   callControls: {
+    /** changes each time the live connection is created (0: none yet): effects that use the ports below depend on it */
+    ready: number;
+    /** my user id, once signed in ('' before) */
+    myId: string;
     shareScreen: (active: boolean) => Promise<boolean>;
     startRecording: (mode: 'manual' | 'auto') => Promise<boolean>;
     stopRecording: () => void;
@@ -146,6 +156,10 @@ export interface Api {
     signal: Pick<LiveSync, 'sendSignal' | 'onSignal'> | null;
     /** group calls, call links, scheduled calls (null offline / demo) */
     group: LiveSync['groupPort'] | null;
+    /** Add participant: the 1-to-1 call becomes a group call and these people are rung; false if it couldn't (toasted) */
+    addPeople: (userIds: UserId[]) => Promise<boolean>;
+    /** the media host moves a call that became a group call into its room (null in demo) */
+    onCallMoved: LiveSync['onCallMoved'] | null;
   };
   /** live calls (resolve false when the call couldn't start / be answered — the reason is toasted) */
   placeCall: (personId: UserId, media: 'voice' | 'video', group?: { chatId: ChatId }) => Promise<boolean>;
@@ -193,6 +207,8 @@ export interface MediaInput {
   caption?: string;
   /** photos: send close to the original quality (the "HD" toggle) */
   hd?: boolean;
+  /** photos: Standard / HD / Original (wins over `hd`) */
+  quality?: UploadQuality;
   /** photos / videos: the receiver can open it once */
   viewOnce?: boolean;
   /** video: tiny first-frame JPEG (data: URI) */
@@ -204,8 +220,6 @@ export interface MediaInput {
 /** Most photos one send can carry (the server allows 30 uploads a minute). */
 export const MAX_BATCH_PHOTOS = 30;
 
-/** Who sees a status, and who's mentioned (@) in it. */
-export interface StatusShare { audience?: 'contacts' | 'close_friends'; mentions?: UserId[] }
 export type StatusInput = StatusPost;
 
 export interface ToastAction {
@@ -224,14 +238,16 @@ const FLAG_ACTIONS = {
 } as const satisfies Record<string, readonly [ChatActionName, ChatActionName]>;
 
 const Ctx = createContext<Api | null>(null);
+/** The little that ticks and message bodies need. Unlike useApp() it doesn't change on every event, so they don't
+ *  all redraw when someone types or a message arrives elsewhere. */
+type BubbleApp = Pick<AppState, 'readTick'> & Pick<Api, 'retrySend' | 'toast'>;
+const BubbleCtx = createContext<BubbleApp | null>(null);
 
 // 1 message / 250 ms and at most 12 per 10 s per chat — stops double taps & flooding.
 const sendLimiter = createRateLimiter({ max: 12, windowMs: 10_000, minGapMs: 250 });
 
-/**
- * After sign-in: keep / restore this account's chats and guard against other accounts' backups
- * (never restored; removed now or after 24 hours). Prompts are shown by <BackupPrompts/>.
- */
+/** After sign-in: keep / restore this account's chats and guard against other accounts' backups (never restored;
+ *  removed now or after 24 hours). Prompts are shown by <BackupPrompts/>. */
 async function checkBackups(myId: string, reloadChats: () => Promise<void>, toast: (t: string) => void) {
   const mgr = getBackupManager();
   if (!mgr) return;
@@ -254,10 +270,8 @@ async function checkBackups(myId: string, reloadChats: () => Promise<void>, toas
 export function AppProvider({ children, transport = mockTransport }: { children: React.ReactNode; transport?: MessageTransport }) {
   const [state, reactDispatch] = useReducer(reducer, { live: isApiConfigured }, initialState);
   const stateRef = useRef(state);
-  /**
-   * E2EE: the phone's database is the source of truth for history. Every action also runs through the
-   * (pure) reducer on a shadow copy so exactly what changed is written to SQLite, in order.
-   */
+  /** E2EE: the phone's database is the source of truth for history. Every action also runs through the (pure)
+   *  reducer on a shadow copy so exactly what changed is written to SQLite, in order. */
   const shadow = useRef(state);
   const persister = useMemo(
     () => (isApiConfigured && storageSupported ? createPersister(getMessageDb(), (e) => log.warn('local_db_write_failed', { err: e })) : null),
@@ -273,6 +287,8 @@ export function AppProvider({ children, transport = mockTransport }: { children:
   useEffect(() => { stateRef.current = state; }, [state]);
   /** Live mode (EXPO_PUBLIC_API_URL set): sync with the PingUp API; null = offline demo */
   const liveRef = useRef<LiveSync | null>(null);
+  const [liveReady, setLiveReady] = useState(0);
+  const [myId, setMyId] = useState('');
   const toastRef = useRef<(t: string) => void>(() => {});
   const bannerRef = useRef<(b: Omit<Banner, 'id'>) => void>(() => {});
   useEffect(() => {
@@ -296,7 +312,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const text = e.kind === 'reaction'
           ? `Reacted ${e.emoji} to “${messagePreview(e.message.kind, e.message.text, e.message.caption).slice(0, 40)}”`
           : messagePreview(e.message.kind, e.message.kind === 'poll' ? e.message.poll?.question : e.message.text, e.message.caption, e.message.viewOnce);
-        const banner = onIncoming({ chatId: e.chatId, kind: e.kind, group, title, sender, text, muted: !!chat.muted });
+        const banner = onIncoming({ chatId: e.chatId, kind: e.kind, group, title, sender, text, muted: isMutedNow(chat, nowMs()) });
         if (banner) bannerRef.current({ personId: e.from, chatId: e.chatId, title: group ? `${sender} · ${chat.title}` : sender, body: text, href: `/chat/${e.chatId}` });
       },
       media: getMediaStore(), log,
@@ -304,6 +320,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       secure: storageSupported ? deviceSecureDeps(apiClient) : undefined,
       // contacts: cached copy at once, quiet refresh if allowed and old
       onSignedIn: (myId) => {
+        setMyId(myId);
         void bootContacts().catch(() => {});
         // push notifications (FCM): permission + this phone's token → server
         void registerPush((path, opts) => apiClient.request(path, opts as never));
@@ -311,11 +328,17 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         void live.aboutHistory().then((items) => getCatalog().setPref(aboutCacheKey(getPerson('me').username), JSON.stringify(items))).catch(() => {});
         void checkBackups(myId, () => live.reloadChats(), (t) => toastRef.current(t));
       },
-      onSignedOut: () => { contactsStore.reset(); backupPrompts.clear(); unregisterPush(); },
+      onSignedOut: () => { setMyId(''); contactsStore.reset(); backupPrompts.clear(); unregisterPush(); },
       // Settings › Chats › Media visibility: new photos / videos into the gallery's PingUp album
       onMediaReceived: (m, uri) => { void saveReceivedToGallery(m, uri); },
+      // changes made offline (chat flags, block, settings, profile, statuses) survive a restart
+      pendingStore: storageSupported
+        ? { load: (id) => getCatalog().getPref(`pendingOps:${id}`), save: (id, json) => getCatalog().setPref(`pendingOps:${id}`, json) }
+        : undefined,
     });
     liveRef.current = live;
+    // children's effects run before this one: tell the call hosts the connection exists now
+    setLiveReady((n) => n + 1); // eslint-disable-line react-hooks/set-state-in-effect
     setMediaAck(live.ackDownloaded);
     const unbind = live.bind();
     return () => { unbind(); setMediaAck(() => {}); liveRef.current = null; };
@@ -343,13 +366,14 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     void mgr.purgeExpired().catch((e) => log.warn('backup_purge_failed', { err: e }));
     const sub = RNAppState.addEventListener('change', (s) => {
       if (s !== 'background') return;
+      // also here, so another account's backup doesn't outlive its 24 hours while the app stays alive
+      void mgr.purgeExpired().catch((e) => log.warn('backup_purge_failed', { err: e }));
       void apiClient.currentUserId().then((id) => (id ? mgr.autoBackupIfDue(id) : false)).catch((e) => log.warn('backup_auto_failed', { err: e }));
     });
     return () => sub.remove();
   }, []);
-  // Disappearing messages: expired messages are hidden at once and deleted from this phone (rows + media
-  // files) on launch, whenever the app comes back to the foreground, at the next expiry and at least
-  // once a minute while it's open. Chat screens also purge when they open (openChat).
+  // Expired disappearing messages are deleted from this phone on launch, on return to the app, at the next expiry
+  // and once a minute.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
@@ -410,6 +434,19 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     [transport, dispatch],
   );
 
+  // a timed mute (8 hours / 1 week) ends on this phone by itself, even before the next sync
+  useEffect(() => {
+    const now = nowMs();
+    if (state.chats.some((c) => c.muted && c.mutedUntil != null && c.mutedUntil <= now)) {
+      dispatch({ type: 'EXPIRE_MUTES', now });
+      return;
+    }
+    const next = nextMuteEnd(state.chats, now);
+    if (next == null) return;
+    const t = setTimeout(() => dispatch({ type: 'EXPIRE_MUTES', now: nowMs() }), Math.min(next - now + 50, 2_147_000_000));
+    return () => clearTimeout(t);
+  }, [state.chats, dispatch]);
+
   // offline-first: final network actions (calls, downloads, retries, lookups) check this
   useEffect(() => {
     setConnectivity({ live: state.live, online: state.online, toast: (m) => toastRef.current(m) });
@@ -452,6 +489,10 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     };
     /** Toast with an Undo that restores the chats' list flags as they were. */
     const live = () => liveRef.current;
+    /** an account change made offline: applied here now, sent by the sync layer's queue on reconnect */
+    const SYNC_LATER = ' · syncs when you’re back online';
+    const syncNote = () => (live() && isOffline() ? SYNC_LATER : '');
+    const offlineSaved = () => { if (live() && isOffline()) toast('Saved on this phone — it will sync when you’re back online'); };
     /** Live: send the list flags in `keys` back to how the snapshot had them. */
     const restoreRemote = (snapshot: ChatFlags[], keys: (keyof typeof FLAG_ACTIONS)[]) => {
       const l = live();
@@ -460,7 +501,10 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const [on, off] = FLAG_ACTIONS[key];
         const onIds = snapshot.filter((f) => !!f[key]).map((f) => f.id);
         const offIds = snapshot.filter((f) => !f[key]).map((f) => f.id);
-        if (onIds.length) void l.chatAction(onIds, on);
+        if (key === 'muted') {
+          // each mute back with its own end time
+          for (const f of snapshot) if (f.muted) void l.chatAction([f.id], 'mute', muteSecondsLeft(f.mutedUntil, nowMs()), f.mutedUntil ?? null);
+        } else if (onIds.length) void l.chatAction(onIds, on);
         if (offIds.length) void l.chatAction(offIds, off);
       }
     };
@@ -530,6 +574,38 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       return true;
     };
 
+    const sendPoll = (chatId: ChatId, question: string, options: string[], multi: boolean): boolean => {
+      const partner = chatPartner(chatId);
+      if (partner && stateRef.current.blocked.includes(partner)) {
+        toast(`Unblock ${firstName(partner)} to send a message`);
+        return false;
+      }
+      let n = 0;
+      const built = buildPoll(question, options, multi, () => `o${Date.now().toString(36)}${(n++).toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+      if ('error' in built) {
+        toast(built.error === 'question' ? 'Type a question' : built.error === 'options' ? 'Add at least 2 options' : 'Each option must be different');
+        return false;
+      }
+      if (!sendLimiter.tryAcquire(chatId)) {
+        toast('Slow down a little ✋');
+        return false;
+      }
+      const id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
+      const m: Message = { id, clientId: id, chatId, senderId: 'me', kind: 'poll', poll: built.poll, createdAt: Date.now(), status: 'pending', local: true };
+      dispatch({ type: 'ADD_MESSAGE', message: m });
+      playOutgoingTone();
+      const l = live();
+      if (l) {
+        l.send(m); // end-to-end encrypted like text; offline → 🕓 and goes out on reconnect
+        return true;
+      }
+      setTimeout(() => {
+        const s = stateRef.current;
+        if (s.online && s.messages[chatId]?.some((x) => x.id === m.id)) deliver(m);
+      }, 450);
+      return true;
+    };
+
     const sendMedia = (chatId: ChatId, input: MediaInput, opts: { batch?: boolean } = {}): boolean => {
       const partner = chatPartner(chatId);
       if (partner && stateRef.current.blocked.includes(partner)) {
@@ -544,7 +620,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       const durationSec = input.durationSec ? Math.max(1, Math.round(input.durationSec)) : undefined;
       const m: Message = {
         id, clientId: id, chatId, senderId: 'me', kind: input.kind,
-        caption: input.kind !== 'voice' ? sanitizeText(input.caption ?? '', LIMITS.message.max, { multiline: true }) || undefined : undefined,
+        caption: input.kind !== 'voice' ? sanitizeText(input.caption ?? '', LIMITS.caption.max, { multiline: true }) || undefined : undefined,
         durationSec,
         viewOnce: ((input.kind === 'image' || input.kind === 'video') && input.viewOnce) || undefined,
         media: { localUri: input.uri, mimeType: input.mimeType, width: input.width, height: input.height, durationSec: input.durationSec, fileName: input.fileName ? sanitizeText(input.fileName, 120) : undefined, thumb: input.kind === 'video' ? input.thumb : undefined, gif: (input.kind === 'video' && input.gif) || undefined },
@@ -565,8 +641,9 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       // the loader shows from the first moment (compressing counts as uploading)
       transfers.start(id);
       const original = { uri: input.uri, width: input.width ?? 0, height: input.height ?? 0, mimeType: input.mimeType };
-      void withTimeout(prepareImage({ uri: input.uri, width: input.width, height: input.height, mimeType: input.mimeType }, input.hd ? 'hd' : 'standard'), PREPARE_TIMEOUT_MS)
-        .catch(() => original) // a phone that can't resize in time sends the original
+      void withTimeout(prepareImage({ uri: input.uri, width: input.width, height: input.height, mimeType: input.mimeType }, input.quality ?? (input.hd ? 'hd' : 'standard')), PREPARE_TIMEOUT_MS)
+        // a phone that can't resize in time sends the original — with its location / camera details cut out
+        .catch(() => fallbackImage(original))
         .then((p) => {
         transfers.end(id);
         if (!stateRef.current.messages[chatId]?.some((x) => x.id === id)) return; // deleted meanwhile
@@ -595,6 +672,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     return {
       state,
       sendMessage,
+      sendPoll,
       sendMedia: (chatId, input) => sendMedia(chatId, input),
       sendMediaBatch,
       retrySend: (chatId, id) => {
@@ -790,6 +868,8 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         void getCatalog().setPref('callPrefs', JSON.stringify(next)).catch(() => {});
       },
       callControls: {
+        ready: liveReady,
+        myId,
         shareScreen: async (active) => {
           const l = live();
           if (l) return l.shareScreen(active);
@@ -824,6 +904,16 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         get group() {
           return live()?.groupPort ?? null;
         },
+        addPeople: async (userIds) => {
+          const l = live();
+          if (l) return l.addPeopleToCall(userIds);
+          toast(OFFLINE_MESSAGE);
+          return false;
+        },
+        get onCallMoved() {
+          const l = live();
+          return l ? l.onCallMoved : null;
+        },
       },
       openChatWith: async (personId) => {
         const l = live();
@@ -847,19 +937,19 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const t = q.trim().toLowerCase();
         return contactIds.filter((id) => { const p = getPerson(id); return p.name.toLowerCase().includes(t) || p.username.includes(t); });
       },
-      toggleMuteChat: (chatId) => {
+      muteChat: (chatId, until) => {
         const c = stateRef.current.chats.find((x) => x.id === chatId);
-        dispatch({ type: 'TOGGLE_MUTE_CHAT', chatId });
-        if (c) {
-          void live()?.chatAction([chatId], c.muted ? 'unmute' : 'mute');
-          toast(c.muted ? `${c.title} unmuted 🔔` : `${c.title} muted 🔕`);
-        }
+        if (!c) return;
+        dispatch({ type: 'MUTE_CHATS', ids: [chatId], muted: true, until });
+        void live()?.chatAction([chatId], 'mute', muteSecondsLeft(until, nowMs()), until);
+        toast(`${c.title} muted 🔕${syncNote()}`);
       },
       toggleBlock: (personId) => {
         const was = stateRef.current.blocked.includes(personId);
         dispatch({ type: 'TOGGLE_BLOCK', personId });
+        // offline: queued and sent on reconnect (a refusal puts the server's list back and says why)
+        toast(`${getPerson(personId).name} ${was ? 'unblocked' : 'blocked'}${syncNote()}`);
         void live()?.setBlocked(personId, !was);
-        toast(was ? `${getPerson(personId).name} unblocked` : `${getPerson(personId).name} blocked`);
       },
       setOnline: (online) => {
         const l = live();
@@ -869,10 +959,11 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         else l.disconnect();
       },
       setReadTick: (value) => dispatch({ type: 'SET_READ_TICK', value }),
-      setTheme: (value) => dispatch({ type: 'SET_THEME', value }),
       setDisappearing: (value) => {
         dispatch({ type: 'SET_DISAPPEARING', value });
-        // kept on my account: the server applies it to every new chat or group I start
+        // kept on my account: the server applies it to every new chat or group I start (queued offline;
+        // a refusal restores the server's value)
+        offlineSaved();
         void live()?.saveSettings({ defaultDisappearingSeconds: defaultToSeconds(value) });
       },
       setChatTimer: async (chatId, seconds) => {
@@ -897,7 +988,10 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       },
       setSetting: (key, value) => {
         dispatch({ type: 'SET_SETTING', key, value });
-        if (key === 'readReceipts') void live()?.saveSettings({ readReceipts: value });
+        if (key === 'readReceipts') {
+          offlineSaved();
+          void live()?.saveSettings({ readReceipts: value });
+        }
         if ((LOCAL_SETTINGS as readonly string[]).includes(key)) {
           const next = { ...Object.fromEntries(LOCAL_SETTINGS.map((k) => [k, stateRef.current.settings[k]])), [key]: value };
           void getCatalog().setPref('localSettings', JSON.stringify(next)).catch(() => {});
@@ -908,6 +1002,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const name = sanitizeName(rawName) || 'PingUp user';
         const about = sanitizeAbout(rawAbout);
         dispatch({ type: 'SET_PROFILE', name, about });
+        // offline: queued (survives a restart) and sent on reconnect; refused → the server's copy is shown again
         void live()?.saveProfile(name, about);
       },
       viewStatus: (id) => {
@@ -964,6 +1059,17 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         if (!l) {
           toast('Posting statuses needs the PingUp server (see README → Connect to the backend)');
           return false;
+        }
+        // a photo straight from the camera / gallery is resized + re-encoded like a chat photo (full-size
+        // camera shots can be over the upload limit); edited photos are already flattened, this is cheap
+        if (input.kind === 'image' && !/gif/i.test(input.mimeType)) {
+          const size = await withTimeout(
+            new Promise<{ width: number; height: number } | null>((res) => RNImage.getSize(input.uri, (width, height) => res({ width, height }), () => res(null))),
+            5_000,
+          ).catch(() => null);
+          const p = await withTimeout(prepareImage({ uri: input.uri, mimeType: input.mimeType, ...(size ?? {}) }, 'hd'), PREPARE_TIMEOUT_MS)
+            .catch(() => fallbackImage({ uri: input.uri, mimeType: input.mimeType, ...(size ?? {}) }));
+          return l.postStatus({ ...input, uri: p.uri, mimeType: p.mimeType });
         }
         return l.postStatus(input);
       },
@@ -1078,19 +1184,49 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const c = stateRef.current.chats.find((x) => x.id === chatId);
         if (!c || c.type !== 'group' || c.left) return;
         dispatch({ type: 'EXIT_GROUP', chatId, at: Date.now() });
+        toast(`You left “${c.title}”${syncNote()}`);
         void live()?.exitGroup(chatId);
-        toast(`You left “${c.title}”`);
       },
       setKeepArchived: (value) => {
         dispatch({ type: 'SET_KEEP_ARCHIVED', value });
+        offlineSaved();
         void live()?.saveSettings({ keepArchived: value });
       },
       get security() { return live()?.security ?? null; },
     };
-  }, [state, deliver, dispatch]);
+  }, [state, deliver, dispatch, liveReady, myId]);
 
   useEffect(() => { toastRef.current = api.toast; bannerRef.current = api.showBanner; }, [api]);
-  // notifications: badge clearing, reminders, call actions from a notification
+  // App lock on → FLAG_SECURE: no screenshots / screen recording and a blank Recent-apps preview (the
+  // native side remembers it, so it is back on before any JavaScript runs on the next start)
+  useEffect(() => {
+    let last: boolean | undefined;
+    const apply = () => {
+      const snap = appLockSession.get();
+      if (!snap.ready || snap.enabled === last) return;
+      last = snap.enabled;
+      nativeNotify.setSecureScreen(snap.enabled);
+    };
+    apply();
+    return appLockSession.subscribe(apply);
+  }, []);
+  // "Mark as read" on a notification: once the chat is on this phone, load its messages (so the read
+  // receipts name them) and mark it read like opening it would
+  const notifReads = useRef(new Set<string>());
+  const apiRef = useRef(api);
+  useEffect(() => { apiRef.current = api; }, [api]);
+  const drainNotifReads = () => {
+    for (const id of [...notifReads.current]) {
+      if (!stateRef.current.chats.some((c) => c.id === id)) continue;
+      notifReads.current.delete(id);
+      const l = liveRef.current;
+      const done = () => setTimeout(() => apiRef.current.markRead(id), 300);
+      if (l) void l.loadMessages(id).then(done, done);
+      else apiRef.current.markRead(id);
+    }
+  };
+  useEffect(() => { if (notifReads.current.size) drainNotifReads(); }, [state.chats]);
+  // notifications: badge clearing (after drainNotifReads, which it uses), reminders, call actions from a notification
   useEffect(() => {
     startNotifier(() => {
       const s = stateRef.current;
@@ -1099,19 +1235,39 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         unreadChats: s.chats.filter((c) => !c.muted && !c.archived && (c.unread > 0 || c.markedUnread)).length,
         missedCalls: s.callLogs.filter((l) => l.direction === 'missed' && (l.at ?? 0) > since).length,
       };
-    }, () => {});
+    }, () => {}, (ids) => {
+      for (const id of ids) notifReads.current.add(id);
+      drainNotifReads();
+    });
   }, []);
   // an incoming call rings (in the open app) or shows the call notification (in the background)
   const incoming = state.incomingCall;
+  const ringingCallId = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!incoming) return onCallCleared();
-    onIncomingCall({ callId: incoming.callId, chatId: incoming.chatId ?? '', media: incoming.media, callerId: incoming.personId, name: getPerson(incoming.personId).name });
+    // stop only this 1:1 call's ring: a group call ringing at the same moment keeps ringing
+    if (!incoming) {
+      const id = ringingCallId.current;
+      ringingCallId.current = undefined;
+      return id ? onCallCleared(id) : undefined;
+    }
+    ringingCallId.current = incoming.callId;
+    onIncomingCall({ callId: incoming.callId, chatId: incoming.chatId ?? '', media: incoming.media, callerId: incoming.personId, name: getPerson(incoming.personId).name, token: incoming.dt });
   }, [incoming?.callId]); // eslint-disable-line react-hooks/exhaustive-deps
-  // a call answered from the lock screen shows over it; once no call is left, the lock screen is back
-  const anyCall = !!incoming || !!state.activeCall;
-  useEffect(() => { if (!anyCall) nativeNotify.setShowWhenLocked(false); }, [anyCall]);
 
-  return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
+  const readTick = state.readTick;
+  const bubbleApp = useMemo<BubbleApp>(() => ({
+    readTick,
+    retrySend: (...args) => apiRef.current.retrySend(...args),
+    toast: (...args) => apiRef.current.toast(...args),
+  }), [readTick]);
+
+  return <Ctx.Provider value={api}><BubbleCtx.Provider value={bubbleApp}>{children}</BubbleCtx.Provider></Ctx.Provider>;
+}
+
+export function useBubbleApp(): BubbleApp {
+  const v = useContext(BubbleCtx);
+  if (!v) throw new Error('useBubbleApp must be used inside <AppProvider>');
+  return v;
 }
 
 export function useApp(): Api {
@@ -1138,7 +1294,7 @@ export interface ChatPreview {
 /** Preview line for the chat list — derived from the latest message, falling back to seed text. */
 export function chatPreview(chat: Chat, messages: Message[] | undefined): ChatPreview {
   const t = nowMs();
-  const last = messages?.filter((m) => m.kind !== 'system' && !isExpired(m, t)).at(-1);
+  const last = lastShown(messages, t);
   if (!last) return { text: chat.preview, kind: 'text', fromMe: false, time: chat.time };
   const fromMe = last.senderId === 'me';
   const kind = last.kind === 'image' ? 'photo' : last.kind === 'video' ? 'video' : last.kind === 'voice' ? 'voice' : last.kind === 'poll' ? 'poll' : 'text';

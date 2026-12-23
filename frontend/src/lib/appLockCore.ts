@@ -1,11 +1,5 @@
-/**
- * App lock — the parts with no native code (so they run under node tests):
- * the PIN's salted hash, the auto-lock timing and the lock session's state machine.
- * `lib/appLock.ts` wires these to SecureStore (services/pinVault.ts) and the app's lifecycle.
- *
- * App lock is PIN-only (4 digits, on-screen keypad): it never uses fingerprint / face unlock.
- * It's separate from Chat lock (lib/chatLock.ts), which has its own secret code and session.
- */
+/** App lock — the parts with no native code (so they run under node tests): the PIN's salted hash, the auto-lock
+ *  timing and the lock session's state machine. */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
@@ -61,15 +55,17 @@ export const AUTO_LOCK_OPTIONS: readonly AutoLockDelay[] = ['immediate', '1m', '
 export const parseAutoLock = (raw: string | null | undefined): AutoLockDelay =>
   raw === 'immediate' || raw === '1m' || raw === '30m' ? raw : DEFAULT_AUTO_LOCK;
 
-/**
- * Back from the background: lock when it was away at least `delayMs`.
- * A clock that went backwards (the user changed the phone's time) counts as "long enough": fail closed.
- */
+/** Back from the background: lock when it was away at least `delayMs`. A clock that went backwards (the user
+ *  changed the phone's time) counts as "long enough": fail closed. */
 export function shouldLockOnResume(lastBackgroundAt: number | null, now: number, delayMs: number): boolean {
   if (lastBackgroundAt === null) return false;
   const away = now - lastBackgroundAt;
   return away < 0 || away >= delayMs;
 }
+
+/** A trip PingUp itself started into a system screen (a permission prompt, the phone's own lock for Chat lock…)
+ *  pauses the app on Android like leaving it does. */
+export const SYSTEM_UI_GRACE_MS = 60_000;
 
 /* ---------------- lock session ---------------- */
 
@@ -84,13 +80,14 @@ export interface AppLockSnapshot {
   covered: boolean;
 }
 
-/**
- * Cold start → locked (when enabled). Background → covered, and the time is noted.
- * Active again → locked if it was away ≥ the auto-lock delay, else uncovered.
- */
+/** Cold start → locked (when enabled). Background → covered, and the time is noted. Active again → locked if it was
+ *  away ≥ the auto-lock delay, else uncovered. */
 export function createAppLockSession(now: () => number = Date.now) {
   let snap: AppLockSnapshot = { ready: false, enabled: false, delay: DEFAULT_AUTO_LOCK, locked: false, covered: false };
   let lastBackgroundAt: number | null = null;
+  /** system screens PingUp has open right now, and whether the current trip away began on one */
+  let systemUi = 0;
+  let awayViaSystemUi = false;
   const subs = new Set<() => void>();
   const set = (patch: Partial<AppLockSnapshot>) => {
     const next = { ...snap, ...patch };
@@ -110,10 +107,22 @@ export function createAppLockSession(now: () => number = Date.now) {
     disabled() { lastBackgroundAt = null; set({ enabled: false, locked: false, covered: false }); },
     setDelay(delay: AutoLockDelay) { set({ delay }); },
     unlock() { lastBackgroundAt = null; set({ locked: false, covered: false }); },
+    /** PingUp is about to open a system screen (permission prompt, the phone's lock screen…): the pause it causes
+     *  gets SYSTEM_UI_GRACE_MS before it counts as leaving. Call the returned function when it's done. */
+    expectSystemUi(): () => void {
+      systemUi += 1;
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        systemUi = Math.max(0, systemUi - 1);
+      };
+    },
     /** app lifecycle: 'active' | 'background' | 'inactive' (Android sends only active / background) */
     onAppState(state: string) {
       if (state === 'background') {
         if (!snap.enabled) return;
+        if (lastBackgroundAt === null) awayViaSystemUi = systemUi > 0;
         lastBackgroundAt ??= now();
         set({ covered: true });
         return;
@@ -121,18 +130,17 @@ export function createAppLockSession(now: () => number = Date.now) {
       if (state !== 'active') return;
       const away = lastBackgroundAt;
       lastBackgroundAt = null;
-      const lock = snap.enabled && (snap.locked || shouldLockOnResume(away, now(), AUTO_LOCK_MS[snap.delay]));
+      const delayMs = awayViaSystemUi ? Math.max(AUTO_LOCK_MS[snap.delay], SYSTEM_UI_GRACE_MS) : AUTO_LOCK_MS[snap.delay];
+      awayViaSystemUi = false;
+      const lock = snap.enabled && (snap.locked || shouldLockOnResume(away, now(), delayMs));
       set({ locked: lock, covered: false });
     },
   };
 }
-export type AppLockSession = ReturnType<typeof createAppLockSession>;
 
 /* ---------------- incoming calls ---------------- */
 
-/**
- * The PIN pad steps aside for a ringing (or answered) call, so it can be seen and answered;
- * the app stays locked and the pad comes back as soon as the call screen is left.
- */
+/** The PIN pad steps aside for a ringing (or answered) call, so it can be seen and answered; the app stays locked
+ *  and the pad comes back as soon as the call screen is left. */
 export const callMayShowOverLock = (pathname: string, call: { incoming: boolean; active: boolean }) =>
   pathname.startsWith('/call/') && (call.incoming || call.active);

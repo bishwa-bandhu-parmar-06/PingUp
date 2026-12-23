@@ -23,10 +23,8 @@ const fresh = (number: string): Settled | undefined => {
   return c && Date.now() - c.at < CACHE_MS ? c.hit : undefined;
 };
 
-/**
- * New chat search: when the term is a full phone number that isn't in my phonebook (`target`, E.164),
- * ask the server — debounced — whether it's on PingUp. Only that one number is sent; nothing is stored.
- */
+/** New chat search: when the term is a full phone number that isn't in my phonebook (`target`, E.164), ask the
+ *  server — debounced — whether it's on PingUp. Only that one number is sent; nothing is stored. */
 export function useNumberLookup(target: string | undefined): NumberHit | null {
   const { state, lookupNumber } = useApp();
   const lookup = useRef(lookupNumber);

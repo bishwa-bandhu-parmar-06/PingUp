@@ -1,13 +1,7 @@
 import type { ActiveCall } from '@/data/types';
 import type { CallPrefs } from '@/store/reducer';
 
-/**
- * Consented call recording — what this phone does when the call state changes (pure, unit tested).
- *
- * The server only relays consent signals; the recording itself happens on the recorder's phone, and it
- * starts only after the other person has been told (call:recording-started reaches them first). If they
- * decline, the partial file is discarded, never saved.
- */
+/** Consented call recording — what this phone does when the call state changes (pure, unit tested). */
 export interface RecordingStep {
   /** start the local recorder / stop and keep the file / stop and delete the file */
   recorder: 'start' | 'save' | 'discard' | null;

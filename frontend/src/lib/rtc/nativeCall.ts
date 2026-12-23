@@ -1,14 +1,17 @@
 import { requireOptionalNativeModule } from 'expo';
 
-/**
- * The call-related parts of modules/pingup-notify (Android): audio routing for calls, and Silence
- * unknown callers for call pushes that arrive while PingUp is closed. Absent in Expo Go / tests →
- * every call is a harmless no-op.
- */
+/** The call-related parts of modules/pingup-notify (Android): audio routing for calls, and Silence unknown callers
+ *  for call pushes that arrive while PingUp is closed. Absent in Expo Go / tests → every call is a harmless no-op. */
+/** 'auto': loudspeaker unless a headset is connected; 'speaker': loudspeaker even then */
+export type CallRoute = 'speaker' | 'auto' | 'earpiece' | 'off';
+
 interface NativeCall {
-  setCallAudio?(route: 'speaker' | 'earpiece' | 'off'): void;
+  setCallAudio?(route: CallRoute): void;
   setCallSilence?(json: string): void;
   silencedCalls?(): string;
+  /** ongoing-call foreground service (PingUpCallService): keeps the mic / camera while backgrounded */
+  startCallService?(title: string, video: boolean): void;
+  stopCallService?(): void;
 }
 
 const mod = requireOptionalNativeModule<NativeCall>('PingUpNotify');
@@ -24,9 +27,13 @@ function run<T>(fn: (m: NativeCall) => T | undefined, fallback: T): T {
 
 export const nativeCall = {
   /** loudspeaker, earpiece (a headset / Bluetooth wins), or back to normal once no call is left */
-  setAudio: (route: 'speaker' | 'earpiece' | 'off') => run((m) => m.setCallAudio?.(route), undefined),
+  setAudio: (route: CallRoute) => run((m) => m.setCallAudio?.(route), undefined),
   /** who may ring this phone when PingUp is closed (Silence unknown callers) */
   setSilence: (on: boolean, contacts: readonly string[]) => run((m) => m.setCallSilence?.(JSON.stringify({ on, contacts })), undefined),
+  /** a call connected: keep its microphone (and camera) working while PingUp is in the background */
+  startService: (title: string, video: boolean) => run((m) => m.startCallService?.(title, video), undefined),
+  /** the call ended: drop the "Ongoing call" notification and the foreground service */
+  stopService: () => run((m) => m.stopCallService?.(), undefined),
   /** call ids the phone silenced from a push */
   silencedCalls: (): string[] => {
     const raw = run((m) => m.silencedCalls?.(), '[]');

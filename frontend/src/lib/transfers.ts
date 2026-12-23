@@ -1,8 +1,4 @@
-/**
- * Uploads / downloads that are running right now (pure, observable — unit tested). A bubble shows a
- * loader only while its transfer is registered here, so a loader can never outlive the work: every
- * transfer ends (done, failed, cancelled or timed out) by calling `end`.
- */
+/** Uploads / downloads that are running right now (pure, observable — unit tested). */
 export interface Transfer {
   /** 0…1 when known (uploads), undefined → indeterminate arc */
   progress?: number;

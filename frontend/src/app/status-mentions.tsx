@@ -19,11 +19,8 @@ import { colors, fonts } from '@/theme';
 const AVATAR = 46;
 const animate = () => LayoutAnimation.configureNext(LayoutAnimation.create(160, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity));
 
-/**
- * Status composer › @ — "Select contacts" to mention: tick as many people as you like (only people who
- * will see the status — your close friends when it's for Close friends), then ✓. Each one gets a
- * message in your chat when the status is posted.
- */
+/** Status composer › @ — "Select contacts" to mention: tick as many people as you like (only people who will see
+ *  the status — your close friends when it's for Close friends), then ✓. */
 export default function StatusMentions() {
   const { audience } = useLocalSearchParams<{ audience?: string }>();
   const closeOnly = audience === 'close_friends';

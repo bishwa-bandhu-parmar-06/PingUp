@@ -8,19 +8,25 @@ import { EmptyState, Toggle } from '@/components/Controls';
 import { FooterNotice } from '@/components/FooterNotice';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
+import { useProfilePeek } from '@/components/ProfilePeek';
 import { BottomInset, Screen } from '@/components/Screen';
 import { BottomSheet, PopupMenu } from '@/components/Sheets';
+import { useChatLock } from '@/lib/chatLock';
+import { withoutLocked } from '@/lib/chatLockCore';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { filterChats } from '@/store/reducer';
-import { colors, fonts } from '@/theme';
+import { colors, fonts, rgba } from '@/theme';
 
 /** Archived chats — long-press multi-select with Unarchive / Delete / Mute / Mark read-unread. */
 export default function Archived() {
   const { state, setKeepArchived } = useApp();
-  const list = useMemo(() => filterChats(state.chats, { archived: true }), [state.chats]);
+  // Chat lock: a locked chat that's also archived stays behind Locked chats, never here
+  const { locked } = useChatLock();
+  const list = useMemo(() => filterChats(withoutLocked(state.chats, locked), { archived: true }), [state.chats, locked]);
   const visibleIds = useMemo(() => list.map((c) => c.id), [list]);
   const sel = useChatSelection({ visibleIds, archived: true });
+  const { openPeek, peek } = useProfilePeek();
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const keep = state.keepArchived;
@@ -64,6 +70,7 @@ export default function Archived() {
             selected={sel.selected.includes(c.id)}
             onPress={() => sel.onPress(c.id, () => nav.push({ pathname: '/chat/[id]', params: { id: c.id } }))}
             onLongPress={() => sel.onLongPress(c.id)}
+            onPhotoPress={() => openPeek(c.id)}
           />
         )}
         ListEmptyComponent={
@@ -91,7 +98,7 @@ export default function Archived() {
           onPress={() => setKeepArchived(!keep)}
           accessibilityRole="switch"
           accessibilityState={{ checked: keep }}
-          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? 'rgba(255,255,255,0.04)' : 'transparent' })}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? rgba(colors.text, 0.04) : 'transparent' })}
         >
           <View style={{ flex: 1 }}>
             <AppText style={{ fontFamily: fonts.medium, fontSize: 15.5 }}>Keep chats archived</AppText>
@@ -103,6 +110,7 @@ export default function Archived() {
         </Pressable>
       </BottomSheet>
       {sel.overlays}
+      {peek}
     </Screen>
   );
 }

@@ -31,10 +31,8 @@ function Spans({ spans }: { spans: LegalSpan[] }) {
 
 const plain = (spans: LegalSpan[]) => spans.map((s) => s.s).join('');
 
-/**
- * Renders a legal document generated from /legal/*.md (see legal/build.mjs). Tables become one small
- * card per row ("Header: value" lines) so they stay readable on a phone.
- */
+/** Renders a legal document generated from /legal/*.md (see legal/build.mjs). Tables become one small card per row
+ *  ("Header: value" lines) so they stay readable on a phone. */
 export function LegalText({ blocks }: { blocks: LegalBlock[] }) {
   return (
     <View style={{ gap: 12 }}>

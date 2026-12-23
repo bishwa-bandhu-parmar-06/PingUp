@@ -1,13 +1,4 @@
-/**
- * Push notifications (FCM, data-only):
- *  - the HTTP v1 body: data-only, high priority, no `title` key (so the app's own task builds the
- *    notification with the user's tones), TTL + collapse key
- *  - dead tokens are recognised; the service-account env is parsed without ever being echoed
- *  - encrypted messages / reactions push to offline recipients only — "New message", never content;
- *    muted chats don't push
- *  - calls: a push with a one-call decline token; Decline from the notification; ringing again when the
- *    callee's app connects; a cancelled call pushes "Missed call"
- */
+/** Push notifications (FCM, data-only). */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';

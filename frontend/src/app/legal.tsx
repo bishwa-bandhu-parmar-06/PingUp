@@ -15,10 +15,8 @@ import { colors } from '@/theme';
 
 const ICONS: Record<LegalDocId, LucideIcon> = { privacy: ShieldCheck, terms: Scale, guidelines: Users, grievance: Gavel, deletion: Trash2 };
 
-/**
- * Settings › Legal & policies — the Privacy Policy, Terms, Community Guidelines, Grievance Officer and
- * account-deletion notice, readable offline (bundled with the app). `?doc=privacy` opens one directly.
- */
+/** Settings › Legal & policies — the Privacy Policy, Terms, Community Guidelines, Grievance Officer and
+ *  account-deletion notice, readable offline (bundled with the app). `?doc=privacy` opens one directly. */
 export default function Legal() {
   const { doc } = useLocalSearchParams<{ doc?: string }>();
   const chevron = <ChevronRight size={18} color={colors.textSecondary} />;

@@ -20,13 +20,17 @@ import { ActiveCallBanner, ConsentWatcher, IncomingCallWatcher, MobileSetupWatch
 import { AppLockOverlay } from '@/components/AppLockOverlay';
 import { BackupPrompts } from '@/components/BackupPrompts';
 import { Toast } from '@/components/Feedback';
-import { onSessionEnded } from '@/services/api';
+import { UpdatePrompt } from '@/components/UpdatePrompt';
+import { api, onSessionEnded } from '@/services/api';
 import { disconnectSocket } from '@/services/socket';
 import { CallMediaHost } from '@/components/CallMediaHost';
 import { GroupCallHost } from '@/components/GroupCallHost';
 import { appLock, startAppLock } from '@/lib/appLock';
 import { installCrashLogging } from '@/lib/storage/expo';
 import { installSecureRandom } from '@/lib/e2ee/device';
+import { resetMyAccount } from '@/lib/myAccount';
+import { chatDrafts } from '@/lib/chatExtras';
+import { onCallEventAlarmTap } from '@/lib/callEventAlarms';
 import { AppProvider } from '@/store/AppStore';
 import '@/lib/netUsage';
 import '@/lib/callSilence';
@@ -54,10 +58,18 @@ export default function RootLayout() {
   // reset, stolen-token reuse) sends the user back to Log in.
   useEffect(() => onSessionEnded((reason) => {
     disconnectSocket();
-    // logging out on this phone forgets the App lock PIN (Forgot PIN → log out → sign back in)
-    if (reason === 'logged_out') void appLock.reset();
+    resetMyAccount();
+    chatDrafts.clear();
+    // any session end forgets the App lock PIN: the next sign-in may be a different account, which
+    // must not inherit this PIN (Forgot PIN → log out → sign back in still works the same)
+    void appLock.reset();
     // the Login screen explains why (e.g. "signed in on another device" — single-device login)
     if (reason !== 'logged_out') router.replace({ pathname: '/login', params: { ended: reason } });
+  }), []);
+
+  // a tapped scheduled-call reminder opens its event (only when signed in; otherwise the splash decides)
+  useEffect(() => onCallEventAlarmTap((eventId) => {
+    void api.hasSession().then((ok) => { if (ok) router.push(`/event/${eventId}`); }, () => {});
   }), []);
 
   if (!loaded && !error) return null;
@@ -123,6 +135,7 @@ export default function RootLayout() {
             <PermissionsWatcher />
             <NotificationBanner />
             <BackupPrompts />
+            <UpdatePrompt />
             <Toast />
             <CallMediaHost />
             <GroupCallHost />

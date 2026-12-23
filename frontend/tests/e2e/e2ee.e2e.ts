@@ -1,11 +1,5 @@
 /// <reference types="node" />
-/**
- * End to end, E2EE — the app's real sync layer with real encryption (X3DH + Double Ratchet + Sender
- * Keys), real local databases (node:sqlite) and a real backend that refuses plaintext, inspected
- * directly: the server's relay rows hold ciphertext only, vanish on ACK, encrypted attachments are
- * opaque .enc blobs, removed group members can't read new messages, a reinstall changes the security
- * code, and history survives a restart from the phone's own database.
- */
+/** End-to-end E2EE: the app's real sync layer with real encryption against a backend that refuses plaintext. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

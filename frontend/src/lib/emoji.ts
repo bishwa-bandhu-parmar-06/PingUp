@@ -1,7 +1,5 @@
-/**
- * Emoji lists shared by the input bar, reactions and the photo editor's stickers. Plain data with
- * no imports, so any component can use it without creating a require cycle.
- */
+/** Emoji lists shared by the input bar, reactions and the photo editor's stickers. Plain data with no imports, so
+ *  any component can use it without creating a require cycle. */
 export const EMOJI = ['😀', '😂', '🤣', '😊', '😍', '😘', '😎', '🤔', '😅', '😭', '😡', '🥳', '👍', '🙏', '👏', '🙌', '💪', '🔥', '❤️', '💯', '🎉', '✨', '☕', '🍿', '🏏', '🌴', '🚀', '✅'];
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 export const MORE_REACTIONS = ['🔥', '🎉', '👏', '😍', '🤣', '😡', '🤯', '💯', '🙌', '👀', '🥳', '😅', '🤝', '✅', '💔', '🤔'];

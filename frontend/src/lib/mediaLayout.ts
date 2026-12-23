@@ -52,24 +52,16 @@ export interface Row { key: string; message: Message; album?: Message[] }
 
 /** Photos sent within this long of the previous one, by the same person, join one album. */
 export const ALBUM_GROUP_WINDOW_MS = 10 * 60 * 1000;
-/** @deprecated same as ALBUM_GROUP_WINDOW_MS */
-export const ALBUM_GAP_MS = ALBUM_GROUP_WINDOW_MS;
 /** Like WhatsApp: 4+ photos in a row make the 2×2 grid; 1–3 stay single photo bubbles. */
 export const MIN_ALBUM = 4;
 
-/**
- * Photos that may sit in a grid: no caption (it would be hidden), not a reply or forward (their
- * labels need a bubble of their own), not view-once / deleted. Reactions are fine: they show on the tile.
- */
+/** Photos that may sit in a grid: no caption (it would be hidden), not a reply or forward (their labels need a
+ *  bubble of their own), not view-once / deleted. Reactions are fine: they show on the tile. */
 const albumable = (m: Message) =>
   m.kind === 'image' && !m.viewOnce && !m.deleted && !!m.media && !m.caption && !m.replyTo && !m.forwarded;
 
-/**
- * WhatsApp-style grouping, purely for display (every photo stays its own encrypted message):
- * MIN_ALBUM+ consecutive uncaptioned photos from the same sender, each within
- * ALBUM_GROUP_WINDOW_MS of the one before, on the same day, become one album row. Anything else in
- * between — text, a call, a notice, another sender, a day divider — ends the album.
- */
+/** Groups MIN_ALBUM+ consecutive uncaptioned photos from one sender into an album row (display only; each stays its
+ *  own message). */
 export function groupAlbums(messages: Message[]): Row[] {
   const rows: Row[] = [];
   let run: Message[] = [];

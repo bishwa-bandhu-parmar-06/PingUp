@@ -1,10 +1,5 @@
 /// <reference types="node" />
-/**
- * End-to-end encryption, unit level: X3DH + Double Ratchet (forward secrecy, out-of-order, duplicates,
- * tampering), identity change → session reset + notice, Sender Keys + rotation on removal, encrypted
- * media, safety numbers, the sealed key store, the phone's message database and the persister.
- * Uses an in-memory "key server" with the same pop-one-key semantics as the real backend.
- */
+/** E2EE unit tests: X3DH, Double Ratchet, Sender Keys, encrypted media, safety numbers and the key store. */
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
@@ -456,5 +451,15 @@ describe('Recovery and hygiene', () => {
     assert.ok(!line.includes(key) && !line.includes(key.slice(0, 30)), line);
     assert.ok(!line.includes('my secret'));
     assert.ok(line.includes('decrypt_failed'));
+  });
+});
+
+describe('Verify security code · scanning', () => {
+  it('a scanned QR matches only the same 60-digit code', async () => {
+    const { safetyQrCheck, safetyQrPayload } = await import('@/lib/e2ee/safetyNumber');
+    const n = '1'.repeat(60);
+    assert.equal(safetyQrCheck(safetyQrPayload(n).toUpperCase(), n), 'match');
+    assert.equal(safetyQrCheck(safetyQrPayload('2'.repeat(60)), n), 'mismatch');
+    assert.equal(safetyQrCheck('https://example.com', n), 'not-a-code');
   });
 });

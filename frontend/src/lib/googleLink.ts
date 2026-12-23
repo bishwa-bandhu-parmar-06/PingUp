@@ -1,8 +1,5 @@
-/**
- * "Continue with Google" found an existing PingUp account whose email was never verified, so the server
- * refused to auto-link it (anti-takeover). The Google ID token waits here, in memory only (never in a
- * URL or on disk), while the Link screen asks for the account's password or an emailed code.
- */
+/** "Continue with Google" found an existing PingUp account whose email was never verified, so the server refused to
+ *  auto-link it (anti-takeover). */
 export interface PendingGoogleLink {
   idToken: string;
   /** masked, e.g. a•••••@gmail.com */

@@ -1,9 +1,5 @@
-/**
- * Chat wallpaper renderer: a tileable SVG doodle / grid / dots pattern over a gradient, or a custom
- * photo, with an optional dimming overlay. Pure vector (react-native-svg), so it needs no image assets
- * and works offline. Memoised: it only redraws when the wallpaper itself changes, never while the user
- * types or scrolls.
- */
+/** Chat wallpaper renderer: a tileable SVG doodle / grid / dots pattern over a gradient, or a custom photo, with an
+ *  optional dimming overlay. Pure vector (react-native-svg), so it needs no image assets and works offline. */
 import React, { useId } from 'react';
 import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Circle, Defs, G, LinearGradient, Path, Pattern, Rect, Stop } from 'react-native-svg';

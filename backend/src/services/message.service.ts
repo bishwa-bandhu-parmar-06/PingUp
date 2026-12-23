@@ -4,7 +4,7 @@ import {
   cancelledSends, chatMembers, chats, messageHides, messageReactions, messageReceipts, messages, pollOptions, polls, pollVotes, starredMessages, statuses, users,
   type MessageRow,
 } from '../db/schema.js';
-import { AppError, badRequest, conflict, forbidden, notFound, uniqueViolation } from '../utils/errors.js';
+import { badRequest, conflict, forbidden, notFound, uniqueViolation } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { activeMemberIds, activeMembership, membership } from './chat.service.js';
 import { blockedBetween } from './user.service.js';
@@ -19,7 +19,6 @@ const NO_VIEWER = '00000000-0000-0000-0000-000000000000';
 export const DELETE_FOR_EVERYONE_WINDOW_MS = 60 * 60 * 60_000; // 60 h
 
 export type MessageStatus = 'sent' | 'delivered' | 'read';
-const RANK: Record<MessageStatus, number> = { sent: 0, delivered: 1, read: 2 };
 
 export interface MessageDTO {
   id: string;
@@ -700,7 +699,3 @@ const typingAudience = async (ctx: AppContext, me: string, chatId: string) => {
   }
   return audience;
 };
-
-export function assertStatus(s: string): asserts s is MessageStatus {
-  if (!(s in RANK)) throw new AppError(400, 'invalid_status', 'Unknown status');
-}

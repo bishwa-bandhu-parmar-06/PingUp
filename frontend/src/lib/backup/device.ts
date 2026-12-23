@@ -1,12 +1,4 @@
-/**
- * App wiring for encrypted chat backups:
- *  - folder: PingUpBackup/ in the app's private files. Android Auto Backup (on by default, to the
- *    user's own Google account) copies it, so after a reinstall + sign-in it's found again. The file
- *    is encrypted with the user's passphrase before it is written: Google only ever holds ciphertext.
- *  - "Export backup": shares the same encrypted file (Drive, Files, a USB stick…)
- *  - "Restore from file": picks a .pubak file (e.g. after a reinstall without Google backup)
- *  - backup key: Android Keystore, this device only (never backed up)
- */
+/** App wiring for encrypted chat backups. */
 import { Directory, File, Paths } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SecureStore from 'expo-secure-store';

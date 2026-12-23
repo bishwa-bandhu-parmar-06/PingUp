@@ -1,16 +1,12 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allowed, DEFAULT_PERMS, disappearingLabel, groupDraft, MEMBER_CHANGE, membersTitle, PERMS, permValue } from '../src/lib/groupDraft';
+import { allowed, DEFAULT_PERMS, disappearingLabel, groupDraft, MEMBER_CHANGE, PERMS, permValue } from '../src/lib/groupDraft';
 import { groupCode, inviteCodeOf, parseGroupCode } from '../src/lib/profileLink';
 import { toSafeRoute } from '../src/lib/deepLinks';
 import { autoGroupTitle } from '../src/services/api/mappers';
 
 describe('WhatsApp group flow', () => {
   test('an unnamed group is titled after its members', () => {
-    assert.equal(membersTitle(['Bikash Parmar', '~ sweety singh🥰']), 'Bikash & sweety');
-    assert.equal(membersTitle(['A One', 'B Two', 'C Three']), 'A, B & C');
-    assert.equal(membersTitle(['A', 'B', 'C', 'D', 'E']), 'A, B, C & 2 others');
-    assert.equal(membersTitle([]), 'Group');
     assert.equal(autoGroupTitle(['Bikash Parmar', 'Sweety Singh']), 'Bikash & Sweety');
   });
   test('default permissions match WhatsApp and read like its rows', () => {

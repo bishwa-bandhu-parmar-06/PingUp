@@ -11,15 +11,12 @@ import { ConfirmDialog } from '@/components/Sheets';
 import { log } from '@/lib/storage/expo';
 import { formatBytes } from '@/lib/storage/paths';
 import { useApp } from '@/store/AppStore';
-import { colors, fonts } from '@/theme';
+import { colors, fonts, readableOn } from '@/theme';
 
 type Summary = Awaited<ReturnType<typeof log.summary>>;
 
-/**
- * Settings → Help → Diagnostics & Error Logs. What's in the logs: errors, warnings, socket
- * disconnects, API failure codes and call failure codes — never messages, passwords, codes, tokens,
- * emails or phone numbers. Logs stay on the phone (7 days) unless the user shares a file.
- */
+/** Settings → Help → Diagnostics & Error Logs. What's in the logs: errors, warnings, socket disconnects, API
+ *  failure codes and call failure codes — never messages, passwords, codes, tokens, emails or phone numbers. */
 export default function Diagnostics() {
   const { toast } = useApp();
   const [s, setS] = useState<Summary | null>(null);
@@ -87,9 +84,9 @@ export default function Diagnostics() {
         {s?.recent.length ? (
           <>
             <SectionLabel>Most recent</SectionLabel>
-            <View style={{ marginHorizontal: 16, padding: 12, borderRadius: 12, backgroundColor: '#0A0A0D', borderWidth: 1, borderColor: colors.border }}>
+            <View style={{ marginHorizontal: 16, padding: 12, borderRadius: 12, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border }}>
               {s.recent.map((l, i) => (
-                <AppText key={i} selectable style={{ fontFamily: 'monospace', fontSize: 11, lineHeight: 16 }} color={l.includes(' ERROR ') ? colors.danger : l.includes(' WARN ') ? '#FBBF24' : colors.textSecondary}>{l}</AppText>
+                <AppText key={i} selectable style={{ fontFamily: 'monospace', fontSize: 11, lineHeight: 16 }} color={l.includes(' ERROR ') ? colors.danger : l.includes(' WARN ') ? readableOn('#F59E0B', colors.bg) : colors.textSecondary}>{l}</AppText>
               ))}
             </View>
           </>

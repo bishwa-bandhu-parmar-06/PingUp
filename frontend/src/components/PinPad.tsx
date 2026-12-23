@@ -8,11 +8,8 @@ import { colors, fonts } from '@/theme';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'] as const;
 
-/**
- * 4 masked dots and an on-screen numeric keypad (no system keyboard, no biometrics).
- * When the 4th digit is entered `onComplete` runs; resolving `false` shakes the dots and clears them.
- * The digits live only in this component's state and are never logged.
- */
+/** 4 masked dots and an on-screen numeric keypad (no system keyboard, no biometrics). The digits live only in this
+ *  component's state and are never logged. */
 export function PinPad({ title, message, error, disabled, onComplete, resetKey }: {
   title: string;
   /** the line under the title (hint, countdown…) */

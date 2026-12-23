@@ -44,6 +44,8 @@ export default function ChatBackup() {
   const [newPass, setNewPass] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
+  /** the "Turn on" form's own error (the restore card above may be showing at the same time) */
+  const [enableError, setEnableError] = useState<string | null>(null);
   /** asking for the passphrase to restore: this phone's backup (own) or a picked file (bytes) */
   const [unlock, setUnlock] = useState<{ bytes?: Uint8Array } | null>(null);
   const [freqOpen, setFreqOpen] = useState(false);
@@ -64,6 +66,7 @@ export default function ChatBackup() {
     if (busy) return;
     setBusy(label);
     setError(null);
+    setEnableError(null);
     try {
       await fn();
     } finally {
@@ -74,7 +77,7 @@ export default function ChatBackup() {
 
   const turnOn = () => run('Encrypting your backup…', async () => {
     const problem = passphraseProblem(newPass, confirm);
-    if (problem) { setError(problem); return; }
+    if (problem) { setEnableError(problem); return; }
     try {
       const r = await mgr!.enable(owner!, newPass);
       setNewPass('');
@@ -82,7 +85,7 @@ export default function ChatBackup() {
       toast(`Backed up ${r.messages} messages`);
     } catch (e) {
       log.warn('backup_enable_failed', { err: e });
-      setError('Couldn’t create the backup — check free space and try again');
+      setEnableError('Couldn’t create the backup — check free space and try again');
     }
   });
 
@@ -190,7 +193,7 @@ export default function ChatBackup() {
               </Card>
               <SectionLabel>Settings</SectionLabel>
               <Card>
-                <Row icon={CalendarClock} title="Automatic backup" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><ValueText>{FREQ.find((f) => f.value === st.frequency)?.label.split(' ')[0] ?? 'Daily'}</ValueText><ChevronRight size={16} color={colors.textSecondary} /></View>} onPress={() => setFreqOpen(true)} />
+                <Row icon={CalendarClock} title="Automatic backup" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><ValueText>{st.frequency === 'off' ? 'Manual' : FREQ.find((f) => f.value === st.frequency)?.label ?? 'Daily'}</ValueText><ChevronRight size={16} color={colors.textSecondary} /></View>} onPress={() => setFreqOpen(true)} />
                 <Row icon={FileDown} title="Export backup file" subtitle="Save the encrypted file to Drive, Files or a computer" onPress={() => void exportFile()} />
                 <Row icon={FileUp} title="Restore from file" subtitle="Bring back chats from a .pubak backup of this account" onPress={() => void restoreFromFile()} />
                 <Row icon={PowerOff} title="Turn off chat backup" subtitle="Deletes the backup on this phone" danger onPress={() => setOffOpen(true)} />
@@ -202,12 +205,13 @@ export default function ChatBackup() {
               <Card style={{ padding: 16, gap: 12 }}>
                 <AppText variant="caption" color={colors.textSecondary} style={{ lineHeight: 19 }}>
                   Choose a passphrase of at least {MIN_PASSPHRASE} characters. You’ll need it to restore on a new or reset phone.
-                  {foundAt ? ' Turning backup on with a new passphrase replaces the backup above — restore it first.' : ''}
+                  {foundAt ? ' Turning backup on with a new passphrase replaces the backup above — restore it first if you still know its passphrase.' : ''}
                 </AppText>
-                <Field password icon={KeyRound} placeholder="Passphrase" value={newPass} onChangeText={(t) => { setNewPass(t); setError(null); }} autoCapitalize="none" autoCorrect={false} editable={!busy && !unlockCard} />
-                <Field password icon={KeyRound} placeholder="Confirm passphrase" value={confirm} onChangeText={(t) => { setConfirm(t); setError(null); }} autoCapitalize="none" autoCorrect={false} editable={!busy && !unlockCard} />
-                {!unlockCard ? <FormError text={error} /> : null}
-                <Button title="Turn on & back up" onPress={() => void turnOn()} disabled={!!busy || !!unlockCard || !newPass || !confirm} />
+                <Field password icon={KeyRound} placeholder="Passphrase" value={newPass} onChangeText={(t) => { setNewPass(t); setEnableError(null); }} autoCapitalize="none" autoCorrect={false} editable={!busy && !unlock} />
+                <Field password icon={KeyRound} placeholder="Confirm passphrase" value={confirm} onChangeText={(t) => { setConfirm(t); setEnableError(null); }} autoCapitalize="none" autoCorrect={false} editable={!busy && !unlock} />
+                <FormError text={enableError ?? (!unlockCard ? error : null)} />
+                {/* a forgotten passphrase must not lock backup off forever: a new one replaces the old backup */}
+                <Button title={foundAt ? 'Replace old backup & turn on' : 'Turn on & back up'} onPress={() => void turnOn()} disabled={!!busy || !!unlock || !newPass || !confirm} />
               </Card>
               <Card style={{ marginTop: 16 }}>
                 <Row icon={FileUp} title="Restore from file" subtitle="Bring back chats from a .pubak backup of this account" onPress={() => void restoreFromFile()} />

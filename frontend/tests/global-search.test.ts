@@ -1,8 +1,5 @@
 /// <reference types="node" />
-/**
- * Chats › Search: filter pills (photos, videos, GIFs, audio, documents, links, polls), the memory
- * fallback, highlighting, and the phone database's `browse` query (SQLite; nothing leaves the phone).
- */
+/** Chats › Search: filter pills, memory fallback, highlighting and the phone database's `browse` query. */
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';

@@ -27,11 +27,8 @@ export interface SyncResult {
 
 export const SYNC_BATCH = 500;
 
-/**
- * Hashed contact discovery: normalise every number to E.164, sha256 it on the phone, send only the
- * hashes (in batches of ≤500) and split the address book into "On PingUp" and "Invite".
- * `hash` and `request` are injected (expo-crypto + the API client in the app; Node crypto in tests).
- */
+/** Hashed contact discovery: normalise every number to E.164, sha256 it on the phone, send only the hashes (in
+ *  batches of ≤500) and split the address book into "On PingUp" and "Invite". */
 export async function matchContacts(
   entries: BookEntry[],
   deps: {

@@ -7,10 +7,8 @@ import type { GoogleIdentity, GoogleVerifier } from '../src/services/google.serv
 import { AppError } from '../src/utils/errors.js';
 import { PASSWORD, auth, signup, startTestServer, type TestServer } from './helpers.js';
 
-/**
- * Stub verifier: tokens look like JWTs ("h.<base64url json>.s") whose middle part is the identity.
- * Anything else is rejected the way the real verifier rejects a bad token.
- */
+/** Stub verifier: tokens look like JWTs ("h.<base64url json>.s") whose middle part is the identity. Anything else
+ *  is rejected the way the real verifier rejects a bad token. */
 const stub: GoogleVerifier = {
   async verify(idToken) {
     try {

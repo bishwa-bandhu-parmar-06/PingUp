@@ -1,9 +1,5 @@
-/**
- * Server DTOs (backend/src/services/*.service.ts) → the app's domain types (src/data/types.ts).
- * Pure functions: no React Native, no globals — unit-tested in tests/live.test.ts.
- *
- * The current user's server id is always rewritten to 'me', because the UI compares senderId === 'me'.
- */
+/** Server DTOs (backend/src/services/*.service.ts) → the app's domain types (src/data/types.ts). Pure functions: no
+ *  React Native, no globals — unit-tested in tests/live.test.ts. */
 import { savedNameOf } from '@/data/people';
 import type { Chat, Message, MessageKind, MessageStatus, MyStatusItem, Person, Poll, Reaction, StatusItem, StatusUpdate, StatusViewer } from '@/data/types';
 import { isTimerNotice } from '@/lib/disappearing';
@@ -163,7 +159,7 @@ export function toReactions(list: MessageDTO['reactions'], myId: string): Reacti
 
 export function toPoll(p: NonNullable<MessageDTO['poll']>, myId: string): Poll {
   const options = p.options.map((o) => ({ id: o.id, text: o.text, votes: o.votes, voters: o.voterIds.map((v) => asMe(v, myId)) }));
-  return { question: p.question, options, myVote: options.find((o) => o.voters.includes('me'))?.id };
+  return { question: p.question, options, myVote: options.find((o) => o.voters.includes('me'))?.id, multi: p.allowMultiple || undefined };
 }
 
 export function toMessage(m: MessageDTO, myId: string): Message {
@@ -304,6 +300,17 @@ export interface StatusDTO {
 export interface StatusFeedDTO {
   mine: (StatusDTO & { viewCount: number; reactionCount: number })[];
   updates: { user: PublicUserDTO; muted: boolean; allViewed: boolean; lastAt: string; statuses: (StatusDTO & { viewed: boolean; myReaction: string | null })[] }[];
+}
+/** A cached status feed shown before the network is back: only what hasn't expired yet. */
+export function freshFeed(f: StatusFeedDTO, nowMs: number): StatusFeedDTO {
+  const live = (s: { expiresAt: string }) => (Date.parse(s.expiresAt) || 0) > nowMs;
+  return {
+    mine: f.mine.filter(live),
+    updates: f.updates
+      .map((u) => ({ ...u, statuses: u.statuses.filter(live) }))
+      .filter((u) => u.statuses.length)
+      .map((u) => ({ ...u, allViewed: u.statuses.every((s) => s.viewed) })),
+  };
 }
 export interface StatusViewerDTO { user: PublicUserDTO; viewedAt: string; reaction: string | null; reactedAt: string | null }
 

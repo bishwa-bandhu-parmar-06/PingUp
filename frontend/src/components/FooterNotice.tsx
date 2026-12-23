@@ -4,12 +4,7 @@ import type { LucideIcon } from 'lucide-react-native';
 import { AppText } from './AppText';
 import { colors } from '@/theme';
 
-/**
- * Small centered "icon + one line" notice at the foot of a list (e.g. the E2EE lock, the 24h status
- * clock). The text is kept to one line (shrinking slightly on narrow phones) so it is only as wide as
- * its words: the icon then sits right beside it and the pair centres as one unit. A wrapping <Text>
- * would stretch to the full row width and leave the icon stranded at the left edge.
- */
+/** Small centered "icon + one line" notice at the foot of a list (e.g. the E2EE lock, the 24h status clock). */
 export function FooterNotice({ icon: Icon, text, style }: { icon: LucideIcon; text: string; style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[{ alignItems: 'center', paddingHorizontal: 24 }, style]}>

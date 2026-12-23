@@ -1,8 +1,4 @@
-/**
- * Pure geometry for the photo editor. Every drawing / sticker / text position is stored relative to
- * the photo (0..1 on each side, sizes as a fraction of the photo's width), so it lines up the same on
- * screen and in the full-size exported file, and survives rotating / cropping the photo.
- */
+/** Pure geometry for the photo editor. */
 
 /** WhatsApp's vertical colour bar, top → bottom */
 export const SLIDER_COLORS = ['#FFFFFF', '#FFEB3B', '#FF3B30', '#34C759', '#00E5FF', '#2979FF', '#E040FB', '#000000'] as const;
@@ -57,13 +53,6 @@ export interface NormRect { x: number; y: number; w: number; h: number }
 /** Where a photo point lands after cropping to `r` (may fall outside 0..1 — it is then cut off). */
 export const cropPoint = (x: number, y: number, r: NormRect): [number, number] => [(x - r.x) / r.w, (y - r.y) / r.h];
 
-/** Keep a crop rectangle inside the photo and at least `min` big on each side. */
-export function clampRect(r: NormRect, min = 0.08): NormRect {
-  const w = Math.max(min, Math.min(1, r.w));
-  const h = Math.max(min, Math.min(1, r.h));
-  return { x: Math.max(0, Math.min(1 - w, r.x)), y: Math.max(0, Math.min(1 - h, r.y)), w, h };
-}
-
 /** Drag one corner of the crop box by (dx, dy) photo units. */
 export function dragCorner(r: NormRect, corner: 'tl' | 'tr' | 'bl' | 'br', dx: number, dy: number, min = 0.08): NormRect {
   let { x, y, w, h } = r;
@@ -78,10 +67,8 @@ export function dragCorner(r: NormRect, corner: 'tl' | 'tr' | 'bl' | 'br', dx: n
   return { x, y, w, h };
 }
 
-/**
- * The biggest centred square crop of a photo `aspect` (= width / height) wide, in photo units —
- * where a profile photo / group icon crop starts.
- */
+/** The biggest centred square crop of a photo `aspect` (= width / height) wide, in photo units — where a profile
+ *  photo / group icon crop starts. */
 export function centredSquare(aspect: number): NormRect {
   if (!(aspect > 0)) return { x: 0, y: 0, w: 1, h: 1 };
   if (aspect >= 1) {
@@ -92,10 +79,8 @@ export function centredSquare(aspect: number): NormRect {
   return { x: 0, y: (1 - h) / 2, w: 1, h };
 }
 
-/**
- * Drag one corner of a square crop (square on screen, i.e. in the photo's real pixels) by (dx, dy)
- * photo units; the opposite corner stays put and the square stays inside the photo.
- */
+/** Drag one corner of a square crop (square on screen, i.e. in the photo's real pixels) by (dx, dy) photo units;
+ *  the opposite corner stays put and the square stays inside the photo. */
 export function dragSquareCorner(r: NormRect, corner: 'tl' | 'tr' | 'bl' | 'br', dx: number, dy: number, aspect: number, minPx = 0.15): NormRect {
   // work in "height units": x · aspect, so one unit is the same length across and down
   const sx = corner[1] === 'r' ? 1 : -1;
@@ -120,11 +105,18 @@ export function rectToPixels(r: NormRect, w: number, h: number) {
   return { originX, originY, width: Math.max(1, Math.min(w - originX, Math.round(r.w * w))), height: Math.max(1, Math.min(h - originY, Math.round(r.h * h))) };
 }
 
-/** Size of the flattened file: the photo's own size, capped (standard 1600 px / HD 2560 px long side). */
-export function exportSize(w: number, h: number, hd: boolean) {
-  const cap = hd ? 2560 : 1600;
+/** Size of the flattened file: the photo's own size, capped (standard 1600 px / HD 2560 px / Original 4096 px long side). */
+export function exportSize(w: number, h: number, quality: boolean | 'standard' | 'hd' | 'original') {
+  const cap = quality === 'original' ? 4096 : quality === true || quality === 'hd' ? 2560 : 1600;
   const long = Math.max(w, h);
   if (!w || !h) return { width: cap, height: cap };
   const s = long > cap ? cap / long : 1;
   return { width: Math.round(w * s), height: Math.round(h * s) };
+}
+
+/** Camera pinch-to-zoom: the new zoom (0…1, the lens's range) from the zoom when the pinch began and how far the
+ *  fingers moved apart. Doubling the finger distance adds half of the range. */
+export function pinchZoom(start: number, startDist: number, dist: number): number {
+  if (!(startDist > 0) || !Number.isFinite(dist)) return Math.min(1, Math.max(0, start));
+  return Math.min(1, Math.max(0, start + (dist / startDist - 1) * 0.5));
 }

@@ -57,10 +57,8 @@ CREATE TABLE IF NOT EXISTS recordings (
 CREATE TABLE IF NOT EXISTS prefs (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
-/**
- * Local catalogue of every file in the PingUp folder: which message it belongs to, where it is, its
- * size / type and download state. Plain SQL over an injected database.
- */
+/** Local catalogue of every file in the PingUp folder: which message it belongs to, where it is, its size / type
+ *  and download state. Plain SQL over an injected database. */
 export function createCatalog(db: SqlDb) {
   let ready: Promise<void> | undefined;
   const init = () => (ready ??= db.execAsync(SCHEMA));
@@ -93,7 +91,6 @@ export function createCatalog(db: SqlDb) {
     listMedia: (folder?: FolderKey) =>
       folder ? q<MediaRow>(`SELECT * FROM media_files WHERE folder = ? ORDER BY created_at DESC`, [folder]) : q<MediaRow>(`SELECT * FROM media_files ORDER BY created_at DESC`),
     removeMedia: (id: number) => run(`DELETE FROM media_files WHERE id = ?`, [id]).then(() => undefined),
-    removeFolder: (folder: FolderKey) => run(`DELETE FROM media_files WHERE folder = ?`, [folder]).then((r) => r.changes),
     /** message id → stored path, for rendering from the phone instead of the network */
     allLinks: () => q<{ message_id: string | null; client_id: string | null; url: string | null; rel_path: string }>(`SELECT message_id, client_id, url, rel_path FROM media_files WHERE status IN ('local', 'done')`),
 
@@ -106,7 +103,6 @@ export function createCatalog(db: SqlDb) {
     recording: (id: number) => one<RecordingRow>(`SELECT * FROM recordings WHERE id = ?`, [id]),
     renameRecording: (id: number, title: string) => run(`UPDATE recordings SET title = ? WHERE id = ?`, [title, id]).then((r) => r.changes > 0),
     removeRecording: (id: number) => run(`DELETE FROM recordings WHERE id = ?`, [id]).then(() => undefined),
-    clearRecordings: () => run(`DELETE FROM recordings`, []).then((r) => r.changes),
 
     getPref: async (k: string) => (await one<{ v: string }>(`SELECT v FROM prefs WHERE k = ?`, [k]))?.v,
     setPref: (k: string, v: string) => run(`INSERT INTO prefs (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, [k, v]).then(() => undefined),

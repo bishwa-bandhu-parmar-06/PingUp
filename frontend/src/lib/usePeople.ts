@@ -3,11 +3,7 @@ import { contactIds, getPerson } from '@/data/people';
 import type { UserId } from '@/data/types';
 import { useApp } from '@/store/AppStore';
 
-/**
- * People to pick from (new chat, new group).
- * Demo: the mock contacts. Live: people you already have a 1-to-1 chat with, plus — once you type
- * 2+ characters — PingUp users matching the name / @username (server search, debounced 300 ms).
- */
+/** People to pick from (new chat, new group). Demo: the mock contacts. */
 export function usePeople(term: string): { ids: UserId[]; searching: boolean } {
   const { state, searchUsers } = useApp();
   const t = term.trim().toLowerCase();

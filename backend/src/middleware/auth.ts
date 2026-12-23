@@ -14,10 +14,8 @@ declare global {
 
 export const bearer = (header?: string) => (header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined);
 
-/**
- * Verifies the access JWT *and* that its device session is still live (logout / password reset take
- * effect immediately, not after the token's 30-minute lifetime).
- */
+/** Verifies the access JWT *and* that its device session is still live (logout / password reset take effect
+ *  immediately, not after the token's 30-minute lifetime). */
 export const requireAuth = (ctx: AppContext) => async (req: Request, _res: Response, next: NextFunction) => {
   const token = bearer(req.headers.authorization);
   if (!token) throw unauthorized();

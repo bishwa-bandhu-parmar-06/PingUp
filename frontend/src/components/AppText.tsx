@@ -11,11 +11,13 @@ export interface AppTextProps extends TextProps {
   fixed?: boolean;
 }
 
-/**
- * Text with PingUp type styles baked in. Never set fontWeight — the family carries the weight.
- * Follows Settings › Chat settings › Font size everywhere in the app.
- */
-export function AppText({ variant = 'body', color: given, style, fixed, ...rest }: AppTextProps) {
+/** Text with PingUp type styles baked in. Never set fontWeight — the family carries the weight. Follows Settings ›
+ *  Chat settings › Font size everywhere in the app. */
+/** Cap on the phone's own font-size setting. It multiplies with the in-app Font size (up to 1.2), and bars, chips
+ *  and pills have fixed-ish heights: 1.3 × 1.2 still reads large without clipping them. */
+export const MAX_OS_FONT_SCALE = 1.3;
+
+export function AppText({ variant = 'body', color: given, style, fixed, maxFontSizeMultiplier = MAX_OS_FONT_SCALE, ...rest }: AppTextProps) {
   const k = useFontScale();
   // inside a chat bubble the theme tokens become that bubble's own readable colours (chat bubble themes)
   const ink = useContext(BubbleInk);
@@ -26,5 +28,5 @@ export function AppText({ variant = 'body', color: given, style, fixed, ...rest 
     else if (given === colors.accentText) color = ink.accent;
   }
   const flat = StyleSheet.flatten([type[variant], { color }, style]);
-  return <Text {...rest} style={fixed || rest.allowFontScaling === false ? flat : scaleFont(flat, k)} />;
+  return <Text maxFontSizeMultiplier={maxFontSizeMultiplier} {...rest} style={fixed || rest.allowFontScaling === false ? flat : scaleFont(flat, k)} />;
 }

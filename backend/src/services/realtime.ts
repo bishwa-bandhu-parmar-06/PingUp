@@ -1,19 +1,14 @@
 import type { Server } from 'socket.io';
 
-/**
- * Fan-out of real-time events. Services call this (REST and socket paths alike); the Socket.io layer
- * attaches the server at boot. Rooms: `user:<id>` (all of a user's devices), `session:<id>` (one device).
- * With @socket.io/redis-adapter installed on `io`, these calls work unchanged across instances.
- */
+/** Fan-out of real-time events. Services call this (REST and socket paths alike); the Socket.io layer attaches the
+ *  server at boot. Rooms: `user:<id>` (all of a user's devices), `session:<id>` (one device). */
 export interface Realtime {
   toUser(userId: string, event: string, payload: unknown): void;
   toUsers(userIds: Iterable<string>, event: string, payload: unknown, exceptUserId?: string): void;
   /** Forcefully disconnect one device (logout) */
   disconnectSession(sessionId: string): void;
-  /**
-   * Single-device login: tell one device it was signed out because the account signed in elsewhere
-   * (`force_logout`, then the legacy `session:revoked`), and drop its sockets.
-   */
+  /** Single-device login: tell one device it was signed out because the account signed in elsewhere
+   *  (`force_logout`, then the legacy `session:revoked`), and drop its sockets. */
   forceLogout(sessionId: string, reason: ForceLogoutReason): void;
   disconnectUser(userId: string, reason?: 'password_changed' | 'account_deleted'): void;
 }

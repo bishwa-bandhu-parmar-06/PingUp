@@ -1,8 +1,5 @@
-/**
- * Sliding-window rate limiter + minimum gap between actions.
- * Used to stop rapid-fire sends / double taps. UX protection only — the server
- * must rate-limit too (a scripted client never touches this code).
- */
+/** Sliding-window rate limiter + minimum gap between actions. Used to stop rapid-fire sends / double taps. UX
+ *  protection only — the server must rate-limit too (a scripted client never touches this code). */
 export interface RateLimiter {
   /** Returns true if the action may proceed (and records it). */
   tryAcquire(key?: string, now?: number): boolean;

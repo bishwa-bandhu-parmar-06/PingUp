@@ -11,17 +11,17 @@ import { LOGIN_MISMATCH_MESSAGE, loginLockedMessage } from '@/lib/authMessages';
 import { useFlightLock } from '@/lib/flightLock';
 import { clearPendingGoogleLink, getPendingGoogleLink } from '@/lib/googleLink';
 import { nav } from '@/lib/nav';
+import { useOnboardingBack } from '@/lib/onboardingBack';
 import { useCooldown } from '@/lib/useCooldown';
 import { isOtpCode, LIMITS } from '@/lib/validation';
 import { ApiError, auth } from '@/services/api';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
 
-/**
- * "Continue with Google" matched an existing PingUp account whose email was never verified. We never
- * link that automatically (whoever created it may not own the inbox): prove the account first — its
- * password, or a code emailed to the address — then Google is linked and you're signed in.
- */
+/** "Continue with Google" matched an existing PingUp account whose email was never verified. */
+/** ← / Android back: forget the pending Google token and return to Log in. */
+const cancel = () => { clearPendingGoogleLink(); nav.replace('/login'); };
+
 export default function GoogleLink() {
   const pending = getPendingGoogleLink();
   const { toast } = useApp();
@@ -38,6 +38,8 @@ export default function GoogleLink() {
   useEffect(() => {
     if (!pending) nav.replace('/login');
   }, [pending]);
+  // hardware back = the ← arrow: forget the pending Google token, back to Log in
+  useOnboardingBack(true, cancel);
   if (!pending) return null;
 
   const fail = (e: unknown) => {
@@ -87,7 +89,7 @@ export default function GoogleLink() {
 
   return (
     <Screen>
-      <Header flat back={() => { clearPendingGoogleLink(); nav.replace('/login'); }} />
+      <Header flat back={cancel} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 16 }} keyboardShouldPersistTaps="handled">
           <AppText variant="h1">Confirm it’s your account</AppText>

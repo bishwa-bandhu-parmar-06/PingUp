@@ -1,10 +1,7 @@
 @import "tailwindcss";
 
-/*
- * PingUp design tokens, mirrored from frontend/src/theme/palettes.ts (default "PingUp Maroon" accent).
- * Dark is PingUp's home look; light follows the app's Light base. The theme is set on <html data-theme>
- * by the inline script in layout.tsx (saved choice, else the system setting).
- */
+/* PingUp design tokens, mirrored from frontend/src/theme/palettes.ts.
+   The inline script in layout.tsx sets <html data-theme>. */
 :root,
 [data-theme="dark"] {
   --bg: #0f0f12;

@@ -14,10 +14,8 @@ export function localFileOf(m: Message): string | undefined {
 
 export type ShareResult = 'shared' | 'not_downloaded' | 'unavailable';
 
-/**
- * Android's Share sheet: one photo / file shares the file itself (with its type); text messages share
- * their text (several → WhatsApp's "[time, date] Name: text" lines).
- */
+/** Android's Share sheet: one photo / file shares the file itself (with its type); text messages share their text
+ *  (several → WhatsApp's "[time, date] Name: text" lines). */
 export async function shareMessages(list: readonly Message[], nameOf: (id: string) => string): Promise<ShareResult> {
   const media = list.find((m) => m.media);
   if (media) {

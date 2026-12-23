@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ScrollView } from 'react-native';
-import { Archive, ChevronRight, DatabaseBackup, History, Image as ImageIcon, Images, SendHorizontal, SmilePlus, Sticker, Type } from 'lucide-react-native';
+import { Archive, ChevronRight, DatabaseBackup, History, Image as ImageIcon, SendHorizontal, SmilePlus, Sticker, Type } from 'lucide-react-native';
 import { Card, Row, SectionLabel, Toggle } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
@@ -20,9 +20,9 @@ export default function ChatSettingsScreen() {
   const [fontSheet, setFontSheet] = useState(false);
 
   /** turning a gallery feature on asks for access (once); without it the feature quietly does nothing */
-  const withGallery = async (write: boolean, on: boolean, patch: Parameters<typeof chatSettings.set>[0], why: string) => {
+  const withGallery = async (on: boolean, patch: Parameters<typeof chatSettings.set>[0], why: string) => {
     chatSettings.set(patch);
-    if (on && !(await galleryAccess(write, true))) toast(why);
+    if (on && !(await galleryAccess(true))) toast(why);
   };
 
   return (
@@ -41,12 +41,9 @@ export default function ChatSettingsScreen() {
             right={<Toggle value={s.enterIsSend} onChange={(v) => chatSettings.set({ enterIsSend: v })} label="Enter is send" />} />
           <Row icon={ImageIcon} title="Media visibility" subtitle="Show newly downloaded media in your phone’s gallery"
             right={<Toggle value={s.mediaVisibility} label="Media visibility"
-              onChange={(v) => void withGallery(true, v, { mediaVisibility: v }, 'Allow photo access so PingUp can save media to your gallery')} />} />
+              onChange={(v) => void withGallery(v, { mediaVisibility: v }, 'Allow storage access so PingUp can save media to your gallery')} />} />
           <Row icon={Sticker} title="Sticker suggestions" subtitle="Show stickers for the emoji you type"
             right={<Toggle value={s.stickerSuggestions} onChange={(v) => chatSettings.set({ stickerSuggestions: v })} label="Sticker suggestions" />} />
-          <Row icon={Images} title="Recent media suggestions" subtitle="Offer photos and videos you just took when you start typing"
-            right={<Toggle value={s.recentMediaSuggestions} label="Recent media suggestions"
-              onChange={(v) => void withGallery(false, v, { recentMediaSuggestions: v }, 'Allow photo access to see your recent photos here')} />} />
         </Card>
 
         <SectionLabel>Archived chats</SectionLabel>

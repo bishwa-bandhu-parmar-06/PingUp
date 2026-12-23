@@ -21,16 +21,18 @@ scripts/load-test.ts  100+ concurrent Socket.io clients
 
 ## Run it locally (no database install needed)
 
+All commands for the app, the APK / AAB and the website are in [`frontend/README.md`](../frontend/README.md).
+
 ```powershell
 cd backend
 npm install
-Copy-Item .env.development.example .env.development
+Copy-Item .env.example .env.development
 npm run dev
 ```
 
 With `DATABASE_URL` empty the server starts an embedded PostgreSQL (PGlite) in `.data/pglite`, runs the migrations, and prints email OTP codes to the console (`MAIL_PROVIDER=console`). Check it at http://localhost:4000/health.
 
-To point the app at it, set `EXPO_PUBLIC_API_URL` in `frontend/.env`. Use `http://10.0.2.2:4000` on the Android emulator, or `http://<your-PC-LAN-IP>:4000` on a phone running Expo Go.
+The development app finds this server by itself, on the PC that runs Expo. Keep `PORT=4000`.
 
 | Script | What it does |
 | --- | --- |
@@ -38,7 +40,7 @@ To point the app at it, set `EXPO_PUBLIC_API_URL` in `frontend/.env`. Use `http:
 | `npm run build` / `npm start` | compile to `dist/`, run compiled in production mode, loads `.env.production` if present |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | integration tests (auth, messaging, chats, groups, polls, status, calls, media) |
-| `npm run check:env-keys` | warn if a variable is missing from one of the env files (names only, never values). When you add a variable, add it to all four |
+| `npm run check:env-keys` | warn if a variable is missing from one of the env files (names only, never values). When you add a variable, add it to all three |
 | `npm run load-test` | 120 concurrent sockets (env: `USERS`, `MESSAGES`, `LOAD_TEST_URL`) |
 | `npm run db:generate` | new SQL migration after editing `src/db/schema.ts` |
 | `npm run db:migrate` | apply migrations to the development database (the server also does this on boot) |
@@ -73,7 +75,7 @@ Local development can keep using Gmail (`smtp.gmail.com`, port 465, an App Passw
 1. Push the repo to GitHub. On **render.com** → New → *Web Service* → pick the repo, **Root directory** `backend`.
 2. Build command: `npm ci --include=dev && npm run build` (TypeScript is a dev dependency, and `NODE_ENV=production` would otherwise skip it). Start command: `npm start`. Health check path: `/health`. Set `NODE_VERSION=22`, the version CI tests with.
 3. Environment variables:
-   - `.env.production.example` lists them all and marks the required ones
+   - `.env.example` lists them all and marks the ones production requires
    - `NODE_ENV=production`; leave `PORT` unset (Render injects it)
    - `DATABASE_URL`
    - `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` and `OTP_SECRET`: generate each with `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`

@@ -1,12 +1,5 @@
-/**
- * The saved chat wallpaper: one global choice plus an optional override per chat, kept in this phone's
- * local SQLite prefs (`wallpaper:global`, `wallpaper:chat:<id>`). Observable, so every screen showing a
- * wallpaper updates the moment it changes. Custom photos are copied into PingUp's private
- * `Wallpapers/` folder when applied (so a picked photo survives the gallery / cache being cleared) and
- * deleted again once nothing uses them.
- *
- * `setPhotoWallpaper` is the entry point for "Set as › Wallpaper" in the photo viewer.
- */
+/** The saved chat wallpaper: one global choice plus an optional override per chat, kept in this phone's local
+ *  SQLite prefs (`wallpaper:global`, `wallpaper:chat:<id>`). */
 import { Directory, File, Paths } from 'expo-file-system';
 import { getCatalog } from '@/lib/storage/expo';
 import { orphanedPhoto, parseWallpaper, PHOTO_DIM, serializeWallpaper, type WallpaperSetting } from '@/lib/wallpaper';
@@ -139,10 +132,8 @@ export const wallpaperStore = {
   },
 };
 
-/**
- * "Set as › Wallpaper" from the photo viewer (or anywhere else holding a local image): uses the photo
- * behind one chat, or behind every chat when no chat id is given.
- */
+/** "Set as › Wallpaper" from the photo viewer (or anywhere else holding a local image): uses the photo behind one
+ *  chat, or behind every chat when no chat id is given. */
 export function setPhotoWallpaper(sourceUri: string, chatId?: string | null, dim = PHOTO_DIM): Promise<boolean> {
   const s: WallpaperSetting = { choice: { kind: 'photo', uri: sourceUri }, dim };
   return chatId ? wallpaperStore.setChat(chatId, s) : wallpaperStore.setGlobal(s);

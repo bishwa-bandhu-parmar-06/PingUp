@@ -1,9 +1,4 @@
-/**
- * Safety numbers ("Verify security code"): a 60-digit number both people compute from their own
- * and the other person's identity public key — the same construction as Signal's numeric fingerprint
- * (5200 iterations of SHA-512 per side, 30 digits per side, the two halves in a fixed order so both
- * phones show the identical number). If it matches on both phones, nobody is in the middle.
- */
+/** Safety numbers: a 60-digit number both people compute from their identity keys (same construction as Signal's). */
 import { concat, utf8, type Bytes } from './bytes';
 import { hash512 } from './primitives';
 
@@ -35,3 +30,9 @@ export const formatSafetyNumber = (n: string) => (n.match(/\d{5}/g) ?? []).join(
 
 /** What the QR code holds (scanning it is the same as comparing the digits). */
 export const safetyQrPayload = (n: string) => `pingup-sn:1:${n}`;
+/** A scanned QR against this chat's code: both phones compute the same number, so the payloads match. */
+export function safetyQrCheck(scanned: string, n: string): 'match' | 'mismatch' | 'not-a-code' {
+  const v = scanned.trim().toLowerCase();
+  if (!/^pingup-sn:1:\d{60}$/.test(v)) return 'not-a-code';
+  return v === safetyQrPayload(n).toLowerCase() ? 'match' : 'mismatch';
+}

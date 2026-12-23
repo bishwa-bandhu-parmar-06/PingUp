@@ -20,12 +20,7 @@ export interface Device { name?: string; platform?: 'ios' | 'android' | 'web' | 
 export interface AccessClaims { sub: string; did: string; tv: number }
 export interface TokenPair { accessToken: string; refreshToken: string; expiresIn: number; deviceId: string }
 
-/**
- * Access token: short-lived JWT (default 30 min) carrying user id, device id and token version.
- * Refresh token: 384-bit opaque random string, stored only as SHA-256, rotated on every use with a
- * rolling expiry (default 365 days) — so an app that opens at least once a year never logs out.
- * Each device is a "family" of refresh tokens; logging out revokes the family.
- */
+/** Access token: short-lived JWT (default 30 min) carrying user id, device id and token version. */
 export function signAccess(ctx: AppContext, userId: string, deviceId: string, tokenVersion: number) {
   return jwt.sign({ did: deviceId, tv: tokenVersion } satisfies Omit<AccessClaims, 'sub'>, ctx.config.jwt.accessSecret, {
     algorithm: 'HS256',
@@ -139,10 +134,8 @@ export async function rotateRefresh(ctx: AppContext, rawToken: string): Promise<
   };
 }
 
-/**
- * Single-device login: sign out every other device of this account, in the database first (their
- * refresh tokens stop working at once) and then live (`force_logout` over their sockets).
- */
+/** Single-device login: sign out every other device of this account, in the database first (their refresh tokens
+ *  stop working at once) and then live (`force_logout` over their sockets). */
 export async function revokeOtherDevices(ctx: AppContext, userId: string, keepFamilyId: string, reason: ForceLogoutReason) {
   const rows = await ctx.db
     .update(sessions)

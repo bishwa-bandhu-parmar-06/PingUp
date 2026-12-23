@@ -27,7 +27,7 @@ import { startCall } from '@/lib/calls';
 import { nav } from '@/lib/nav';
 import { isOffline, OFFLINE_MESSAGE, requireOnline } from '@/lib/connectivity';
 import { useApp } from '@/store/AppStore';
-import { colors, fonts } from '@/theme';
+import { colors, fonts, rgba } from '@/theme';
 
 /** Opening this screen refreshes contacts quietly when the last sync is older than this. */
 const OPEN_REFRESH_MS = 10 * 60 * 1000;
@@ -43,7 +43,7 @@ type Row =
   | { kind: 'invite'; key: string; row: InviteRow }
   | { kind: 'lookup'; key: string; text: string; busy?: boolean };
 
-const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' });
+const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' });
 const rowStyle = { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 9 } as const;
 
 /** Round silhouette: soft accent tint for PingUp people without a photo, neutral grey for invite rows. */
@@ -75,11 +75,7 @@ function NameLines({ name, sub, blocked }: { name: string; sub?: string | null; 
   );
 }
 
-/**
- * "Select contact" (Chats FAB) — WhatsApp's contact picker in PingUp colours: quick actions, "Contacts on
- * PingUp" (me first, then my phonebook as I saved it), "Invite to PingUp", and instant search that also
- * checks one typed phone number with the server. `?mode=call` (Calls FAB) adds voice / video buttons.
- */
+/** "Select contact" (Chats FAB): quick actions, contacts on PingUp, invites and instant search. */
 export default function NewChat() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const callMode = mode === 'call';

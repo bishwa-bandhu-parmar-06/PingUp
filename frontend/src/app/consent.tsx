@@ -11,6 +11,8 @@ import { BottomInset, Screen } from '@/components/Screen';
 import { useFlightLock } from '@/lib/flightLock';
 import { complianceApi, LEGAL_MIN_AGE, LEGAL_VERSION } from '@/lib/legal';
 import { nav } from '@/lib/nav';
+import { useOnboardingBack } from '@/lib/onboardingBack';
+import { privacy } from '@/lib/privacySettings';
 import { api, ApiError, auth, isApiConfigured } from '@/services/api';
 import { disconnectSocket } from '@/services/socket';
 import { useApp } from '@/store/AppStore';
@@ -18,11 +20,8 @@ import { colors } from '@/theme';
 
 const legal = complianceApi(api);
 
-/**
- * Consent gate (DPDP Act s.6): shown after a first Google sign-in (which skips the signup form) and to
- * existing accounts when the Terms / Privacy Policy change. Nothing else in the app opens until the user
- * accepts — or they can log out, or delete their account instead.
- */
+/** Consent gate (DPDP Act s.6): shown after a first Google sign-in (which skips the signup form) and to existing
+ *  accounts when the Terms / Privacy Policy change. */
 export default function Consent() {
   const { state, toast, setNeedsConsent } = useApp();
   const [terms, setTerms] = useState(false);
@@ -30,6 +29,7 @@ export default function Consent() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lock = useFlightLock();
+  useOnboardingBack(); // nothing opens until the terms are accepted: back leaves the app
 
   const accept = () => lock.run(async () => {
     if (!terms || !age || busy) return;
@@ -49,6 +49,8 @@ export default function Consent() {
   const logOut = () => {
     disconnectSocket();
     if (isApiConfigured) void auth.logout();
+    // like Settings › Log out: this account's privacy choices don't carry over to the next sign-in
+    privacy.reset();
     setNeedsConsent(false);
     toast('You need to accept the terms to use PingUp');
     router.replace('/login');
@@ -60,7 +62,7 @@ export default function Consent() {
         <Logo size={54} />
         <AppText variant="h1" style={{ marginTop: 32 }}>Before you continue</AppText>
         <AppText color={colors.textSecondary} style={{ marginTop: 8, lineHeight: 22 }}>
-          Please review and accept PingUp’s terms. You can read them any time in Settings › Legal & policies.
+          Please review and accept PingUp’s terms. You can read them any time in Settings › Help.
         </AppText>
 
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 24, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>

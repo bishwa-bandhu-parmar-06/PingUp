@@ -25,10 +25,8 @@ export function callLogName(c: CallLog) {
   return getPerson(c.personId).name;
 }
 
-/**
- * WhatsApp groups consecutive calls with the same person / group, same direction, same media into
- * one row with a count: "Sweety (3)".
- */
+/** WhatsApp groups consecutive calls with the same person / group, same direction, same media into one row with a
+ *  count: "Sweety (3)". */
 export function groupCallLogs(logs: CallLog[]): (CallLog & { ids: string[] })[] {
   const out: (CallLog & { ids: string[] })[] = [];
   const key = (c: CallLog) => `${c.personId}|${c.direction}|${c.media}|${c.isGroup ? (c.participants ?? []).join(',') : ''}`;

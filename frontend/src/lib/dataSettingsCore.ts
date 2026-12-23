@@ -1,11 +1,9 @@
-/**
- * Settings › Storage and data — pure parts (tested): the saved settings, the auto-download rules and the
- * network usage counters. `dataSettings.ts` / `netUsage.ts` add persistence and the phone's network.
- */
+/** Settings › Storage and data — pure parts (tested): the saved settings, the auto-download rules and the network
+ *  usage counters. `dataSettings.ts` / `netUsage.ts` add persistence and the phone's network. */
 
 export type MediaKind = 'photo' | 'audio' | 'video' | 'document';
 export type NetworkKind = 'mobile' | 'wifi' | 'roaming';
-export type UploadQuality = 'standard' | 'hd';
+export type UploadQuality = 'standard' | 'hd' | 'original';
 export type DownloadQuality = 'auto' | 'standard' | 'hd' | 'original';
 
 export const MEDIA_KINDS: { key: MediaKind; label: string }[] = [
@@ -22,7 +20,10 @@ export const NETWORKS: { key: NetworkKind; label: string }[] = [
 export const UPLOAD_QUALITIES: { value: UploadQuality; label: string; sub: string }[] = [
   { value: 'standard', label: 'Standard quality', sub: 'Faster to send, smaller files' },
   { value: 'hd', label: 'HD quality', sub: 'Sharper photos, larger files' },
+  { value: 'original', label: 'Original quality', sub: 'Full resolution, no extra compression. Location and camera details are removed' },
 ];
+/** The photo editor's quality button: Standard → HD → Original → Standard. */
+export const nextUploadQuality = (q: UploadQuality): UploadQuality => (q === 'standard' ? 'hd' : q === 'hd' ? 'original' : 'standard');
 export const DOWNLOAD_QUALITIES: { value: DownloadQuality; label: string; sub?: string }[] = [
   { value: 'auto', label: 'Auto', sub: 'Original on Wi-Fi, standard on mobile data' },
   { value: 'standard', label: 'Standard quality' },
@@ -80,6 +81,13 @@ export function autoDownloadLabel(list: MediaKind[]): string {
   if (!list.length) return 'No media';
   if (list.length === ALL.length) return 'All media';
   return MEDIA_KINDS.filter((k) => list.includes(k.key)).map((k) => k.label).join(', ');
+}
+
+/** Which auto-download rule applies: Wi-Fi / Ethernet → Wi-Fi; otherwise roaming when the phone says its mobile
+ *  data is on a roaming network; else mobile data. */
+export function classifyNetwork(type: string | undefined, roaming: boolean): NetworkKind {
+  if (type === 'WIFI' || type === 'ETHERNET') return 'wifi';
+  return roaming ? 'roaming' : 'mobile';
 }
 
 export function allowsAutoDownload(s: DataSettings, network: NetworkKind, mime: string | undefined): boolean {

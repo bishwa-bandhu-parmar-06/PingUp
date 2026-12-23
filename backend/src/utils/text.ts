@@ -1,8 +1,4 @@
-/**
- * Server-side text sanitising — the authoritative version of frontend/src/lib/validation.ts.
- * Strips C0/C1 control chars (keeps \n when multiline), bidi overrides/isolates and zero-width chars,
- * normalises to NFC, collapses runs of blank lines, trims, and caps by code point (never splits emoji).
- */
+/** Server-side text sanitising — the authoritative version of frontend/src/lib/validation.ts. */
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 const BIDI = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;

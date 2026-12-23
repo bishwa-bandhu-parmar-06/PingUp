@@ -1,12 +1,6 @@
 import { stripIndianPrefix } from './phone';
 
-/**
- * Client-side input limits & sanitisation.
- *
- * These protect the UI (no 50k-char bubbles, no invisible control characters, no
- * malformed usernames). They are NOT a security boundary — the backend must apply
- * the same limits again, because a modified client can skip all of this.
- */
+/** Client-side input limits & sanitisation. */
 export const LIMITS = {
   username: { min: 3, max: 24 },
   email: { max: 254 },
@@ -91,8 +85,6 @@ export function validatePassword(pw: string): Check {
   return ok;
 }
 
-export const isValidPin = (pin: string) => /^\d{4}$/.test(pin);
-
 /** Route params come from deep links too — accept only simple ids. */
 export const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export function safeId(param: string | string[] | undefined): string | undefined {
@@ -100,11 +92,8 @@ export function safeId(param: string | string[] | undefined): string | undefined
   return v && SAFE_ID.test(v) ? v : undefined;
 }
 
-/**
- * Mobile number as typed: optional +country code, 8–15 digits, spaces/dashes/brackets allowed.
- * The server normalises it to E.164 (numbers without a country code default to +91 / DEFAULT_COUNTRY).
- * Used to find & chat with contacts — PingUp never sends SMS codes.
- */
+/** Mobile number as typed: optional +country code, 8–15 digits, spaces/dashes/brackets allowed. Used to find & chat
+ *  with contacts — PingUp never sends SMS codes. */
 /** Account mobile numbers are Indian only for now (the +91 is fixed): the 10 digits, or any way of writing them. */
 export function validateMobile(raw: string): Check {
   const d = stripIndianPrefix(raw);

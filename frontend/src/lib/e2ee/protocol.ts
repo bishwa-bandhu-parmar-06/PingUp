@@ -1,8 +1,5 @@
-/**
- * What travels inside the encryption. The server only ever sees `WireEnvelope`s: who it's for, a
- * type ('prekey' | 'msg' | 'group') and an opaque body. Everything a person wrote — text, captions,
- * file keys, reactions, edits, read receipts — is a `Payload`, encrypted before it leaves the phone.
- */
+/** What travels inside the encryption. The server only ever sees `WireEnvelope`s: who it's for, a type ('prekey' |
+ *  'msg' | 'group') and an opaque body. */
 import type { Header, } from './ratchet';
 import type { EncryptedMediaRef } from './media';
 import type { GroupCiphertext, SenderKeyDistribution } from './senderKeys';
@@ -37,14 +34,9 @@ export type Payload =
   | { t: 'vote'; chatId: string; id: string; optionIds: string[] }
   /** internal: my sender key for a group, sent pairwise */
   | { t: 'skdm'; chatId: string; dist: SenderKeyDistribution }
-  /**
-   * "I couldn't decrypt your message": sent after the receiver dropped its broken session (so this one
-   * goes out as a fresh X3DH pre-key message, which rebuilds the session). In a group it also asks the
-   * sender to hand over their group key again.
-   */
+  /** "I couldn't decrypt your message": sent after the receiver dropped its broken session (so this one goes out as
+   *  a fresh X3DH pre-key message, which rebuilds the session). */
   | { t: 'resync'; chatId: string };
-
-export type ControlPayload = Exclude<Payload, { t: 'msg' } | { t: 'skdm' }>;
 
 const MAX_TEXT = 65_536;
 const str = (v: unknown, max = MAX_TEXT): v is string => typeof v === 'string' && v.length <= max;
@@ -64,10 +56,8 @@ function validMedia(m: unknown): m is EncryptedMediaRef {
     && (x.gif === undefined || x.gif === true);
 }
 
-/**
- * Strict parse of a decrypted payload — a buggy or hostile sender can't push odd shapes into the
- * store. Returns null for anything unexpected (it's then dropped, not rendered).
- */
+/** Strict parse of a decrypted payload — a buggy or hostile sender can't push odd shapes into the store. Returns
+ *  null for anything unexpected (it's then dropped, not rendered). */
 export function parsePayload(json: string): Payload | null {
   let p: Record<string, unknown>;
   try {

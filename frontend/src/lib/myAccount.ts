@@ -23,6 +23,12 @@ export function setMyAccount(u: Partial<ApiUser>) {
   emit();
 }
 
+/** Forget the signed-out account, so the next sign-in on this phone never shows its email / number. */
+export function resetMyAccount() {
+  current = null;
+  emit();
+}
+
 export function reloadMyAccount() {
   if (!isApiConfigured) return Promise.resolve();
   loading ??= api.request<ApiUser>('/users/me').then((u) => setMyAccount(u), () => undefined).finally(() => { loading = null; });

@@ -4,7 +4,7 @@ import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from '
 import { checkContactsPermission } from '@/lib/useContacts';
 import { getCatalog } from '@/lib/storage/expo';
 
-export type PermKey = 'contacts' | 'notifications' | 'camera' | 'microphone' | 'media';
+export type PermKey = 'contacts' | 'notifications' | 'camera' | 'microphone';
 /** granted · can be asked · blocked (Android won't ask again: Settings only) */
 export type PermState = 'granted' | 'ask' | 'blocked';
 
@@ -27,17 +27,14 @@ export async function checkPermission(key: PermKey): Promise<PermState> {
         return (await PermissionsAndroid.check(NOTIF)) ? 'granted' : 'ask';
       case 'camera': return toState(await ImagePicker.getCameraPermissionsAsync());
       case 'microphone': return toState(await getRecordingPermissionsAsync());
-      case 'media': return toState(await ImagePicker.getMediaLibraryPermissionsAsync());
     }
   } catch {
     return 'ask';
   }
 }
 
-/**
- * Ask Android for one permission (each package's own API). Contacts goes through `askContacts` so the
- * contacts store knows the answer.
- */
+/** Ask Android for one permission (each package's own API). Contacts goes through `askContacts` so the contacts
+ *  store knows the answer. */
 export async function requestPermission(key: PermKey, askContacts: () => Promise<string>): Promise<PermState> {
   try {
     switch (key) {
@@ -52,7 +49,6 @@ export async function requestPermission(key: PermKey, askContacts: () => Promise
       }
       case 'camera': return toState(await ImagePicker.requestCameraPermissionsAsync());
       case 'microphone': return toState(await requestRecordingPermissionsAsync());
-      case 'media': return toState(await ImagePicker.requestMediaLibraryPermissionsAsync());
     }
   } catch {
     return 'ask';

@@ -9,13 +9,12 @@ import { nav } from '@/lib/nav';
 import { takePendingCrop, type PendingCrop } from '@/lib/pendingMedia';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { useStatusBarStyle } from '@/components/Screen';
+import { useDiscardGuard } from '@/components/UiDiscardGuard';
 
-/**
- * Crop a photo into a square before it becomes my profile photo or a group icon (chat photo ›
- * Set as…): drag the corners or the box, ⟳ rotates, Cancel / Done — like the system cropper the
- * camera and gallery pickers show.
- */
+/** Crop a photo into a square for my profile photo or a group icon. */
 export default function AvatarCrop() {
+  useStatusBarStyle('light'); // always dark: light status-bar icons while focused
   const [job] = useState<PendingCrop | null>(takePendingCrop);
   const { setAvatar, setGroupIcon, toast } = useApp();
   const insets = useSafeAreaInsets();
@@ -23,6 +22,9 @@ export default function AvatarCrop() {
   const [photo, setPhoto] = useState(job ? { uri: job.uri, width: job.width ?? 0, height: job.height ?? 0 } : null);
   const [rect, setRect] = useState<NormRect>(() => centredSquare(job?.width && job.height ? job.width / job.height : 1));
   const [busy, setBusy] = useState<string | null>(null);
+  /** moved / resized the box or rotated: leaving without Done asks first */
+  const [edited, setEdited] = useState(false);
+  const guard = useDiscardGuard(edited);
 
   // some photos come without a size: read it (the square needs the real shape)
   useEffect(() => {
@@ -53,6 +55,7 @@ export default function AvatarCrop() {
     if (!out) return toast('Couldn’t rotate this photo');
     setPhoto({ uri: out.uri, width: out.width, height: out.height });
     setRect(centredSquare(out.width / out.height));
+    setEdited(true);
   };
 
   const done = async () => {
@@ -66,7 +69,7 @@ export default function AvatarCrop() {
       const ok = job.target === 'profile' ? await setAvatar(out.uri, size) : job.chatId ? await setGroupIcon(job.chatId, out.uri, size) : false;
       if (!ok) return;
       toast(job.target === 'profile' ? 'Profile photo updated' : 'Group icon updated');
-      nav.back();
+      guard.leave(nav.back);
     } finally {
       setBusy(null);
     }
@@ -81,11 +84,11 @@ export default function AvatarCrop() {
         uri={photo.uri}
         box={box}
         rect={rect}
-        onRect={setRect}
+        onRect={(r) => { setRect(r); setEdited(true); }}
         square
         busy={!!busy}
         onRotate={() => void rotate()}
-        onReset={() => setRect(centredSquare(photo.width / photo.height || 1))}
+        onReset={() => { setRect(centredSquare(photo.width / photo.height || 1)); setEdited(photo.uri !== job.uri); }}
         onCancel={nav.back}
         onDone={() => void done()}
       />
@@ -95,6 +98,7 @@ export default function AvatarCrop() {
           <AppText color={colors.white}>{busy}</AppText>
         </View>
       ) : null}
+      {guard.dialog}
     </View>
   );
 }

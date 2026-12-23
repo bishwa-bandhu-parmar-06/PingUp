@@ -1,15 +1,5 @@
-/**
- * PingUp call features for the native (development / EAS) build.
- *
- *  - live audio/video (react-native-webrtc): camera, microphone, audio routing, network state
- *  - screen share (Android MediaProjection): react-native-webrtc ships `MediaProjectionService`; Android 14+
- *    needs FOREGROUND_SERVICE_MEDIA_PROJECTION and the user approves every share in a system dialog.
- *
- * Options: { screenShare?: boolean = true } — the build-time feature flag. With `false` the
- * MediaProjection service is removed from the merged manifest and the app hides nothing but tells
- * the user screen share isn't in this build. Expo Go ignores this file (it can't load native code).
- */
-const { AndroidConfig, withAndroidManifest } = require('expo/config-plugins');
+/** PingUp call features for the native (development / EAS) build. */
+const { AndroidConfig, withAndroidManifest, withMainApplication } = require('expo/config-plugins');
 
 const CALL_PERMISSIONS = [
   'android.permission.CAMERA',
@@ -17,6 +7,11 @@ const CALL_PERMISSIONS = [
   'android.permission.MODIFY_AUDIO_SETTINGS',
   'android.permission.ACCESS_NETWORK_STATE',
   'android.permission.BLUETOOTH_CONNECT',
+  // ongoing-call foreground service (keeps the mic / camera while PingUp is in the background)
+  'android.permission.FOREGROUND_SERVICE',
+  'android.permission.FOREGROUND_SERVICE_MICROPHONE',
+  'android.permission.FOREGROUND_SERVICE_CAMERA',
+  'android.permission.POST_NOTIFICATIONS',
 ];
 const SCREEN_SHARE_PERMISSIONS = [
   'android.permission.FOREGROUND_SERVICE',
@@ -24,15 +19,33 @@ const SCREEN_SHARE_PERMISSIONS = [
   'android.permission.POST_NOTIFICATIONS',
 ];
 const SERVICE = 'com.oney.WebRTCModule.MediaProjectionService';
+const CALL_SERVICE = 'app.pingup.notify.PingUpCallService';
+
+const MEDIA_PROJECTION_ON = 'com.oney.WebRTCModule.WebRTCModuleOptions.getInstance().enableMediaProjectionService = true';
+
+/** react-native-webrtc starts its screen-share service only when this is set; Android 10+ shares nothing without it. */
+function enableScreenShareService(source) {
+  if (source.includes(MEDIA_PROJECTION_ON)) return source;
+  const out = source.replace(/^([ \t]*)super\.onCreate\(\)[ \t]*$/m, (line, indent) => `${line}\n${indent}${MEDIA_PROJECTION_ON}`);
+  if (out === source) throw new Error('withPingUpCalls: super.onCreate() not found in MainApplication');
+  return out;
+}
 
 function withPingUpCalls(config, props = {}) {
   const screenShare = props.screenShare !== false;
   config = AndroidConfig.Permissions.withPermissions(config, [...CALL_PERMISSIONS, ...(screenShare ? SCREEN_SHARE_PERMISSIONS : [])]);
+  if (screenShare) {
+    config = withMainApplication(config, (c) => {
+      c.modResults.contents = enableScreenShareService(c.modResults.contents);
+      return c;
+    });
+  }
   return withAndroidManifest(config, (c) => {
     const manifest = c.modResults.manifest;
     manifest.$ = { ...manifest.$, 'xmlns:tools': 'http://schemas.android.com/tools' };
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(c.modResults);
-    app.service = (app.service ?? []).filter((s) => s.$['android:name'] !== SERVICE);
+    app.service = (app.service ?? []).filter((s) => s.$['android:name'] !== SERVICE && s.$['android:name'] !== CALL_SERVICE);
+    app.service.push({ $: { 'android:name': CALL_SERVICE, 'android:exported': 'false', 'android:foregroundServiceType': 'microphone|camera' } });
     app.service.push({
       $: screenShare
         ? { 'android:name': SERVICE, 'android:exported': 'false', 'android:foregroundServiceType': 'mediaProjection', 'tools:replace': 'android:foregroundServiceType' }
@@ -43,3 +56,4 @@ function withPingUpCalls(config, props = {}) {
 }
 
 module.exports = withPingUpCalls;
+module.exports.enableScreenShareService = enableScreenShareService;

@@ -1,7 +1,5 @@
-/**
- * Sharing someone's status when they allowed it: the photo / video is copied to this phone, then
- * forwarded (Send to…) or opened in the status editor as my own status.
- */
+/** Sharing someone's status when they allowed it: the photo / video is copied to this phone, then forwarded (Send
+ *  to…) or opened in the status editor as my own status. */
 import { Directory, File, Paths } from 'expo-file-system';
 import type { StatusItem } from '@/data/types';
 import { nav } from '@/lib/nav';

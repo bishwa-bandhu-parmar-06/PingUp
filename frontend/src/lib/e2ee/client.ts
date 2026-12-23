@@ -1,15 +1,5 @@
-/**
- * The phone's E2EE engine: owns my keys and every session, and turns payloads into wire envelopes
- * (and back). The server is treated as an untrusted relay — it only ever receives public keys and
- * ciphertext.
- *
- *  - keys: identity + signed pre-key + 100 one-time pre-keys, uploaded once; replenished below 20
- *  - 1-to-1: X3DH on first contact, then the Double Ratchet (forward secrecy, out-of-order tolerant)
- *  - groups: Sender Keys, handed out pairwise; rotated when someone leaves or is removed
- *  - identity changes (reinstall / cleared data): detected, the old session is dropped, the app is
- *    told so it can show "Your security code with X changed"
- * All work runs one operation at a time (ratchet state must never be updated concurrently).
- */
+/** The phone's E2EE engine: owns my keys and every session, and turns payloads into wire envelopes (and back). The
+ *  server is treated as an untrusted relay — it only ever receives public keys and ciphertext. */
 import { fromB64, fromUtf8, toB64, utf8 } from './bytes';
 import { parsePayload, type EnvelopeType, type GroupBody, type PairwiseBody, type Payload, type WireEnvelope } from './protocol';
 import { initAlice, initBob, ratchetDecrypt, ratchetEncrypt, type RatchetState } from './ratchet';
@@ -110,10 +100,8 @@ export function createE2ee(deps: E2eeDeps) {
     return batch;
   }
 
-  /**
-   * Make sure the server has my current public bundle and enough one-time pre-keys. Call on every
-   * connect: it's a single small request when nothing needs doing.
-   */
+  /** Make sure the server has my current public bundle and enough one-time pre-keys. Call on every connect: it's a
+   *  single small request when nothing needs doing. */
   const ensureKeys = () => serial(async () => {
     const id = await identity();
     let spks = await signedPreKeys();
@@ -296,10 +284,8 @@ export function createE2ee(deps: E2eeDeps) {
     /** Group: encrypted once with my sender key; one envelope per current member. */
     encryptGroup: (groupId: string, memberIds: string[], payload: Payload) => serial(() => encryptGroupLocked(groupId, memberIds, payload)),
 
-    /**
-     * Any incoming envelope → its payload (null = undecodable / unexpected shape). Throws when it
-     * can't be decrypted (e.g. a duplicate, or keys that no longer exist).
-     */
+    /** Any incoming envelope → its payload (null = undecodable / unexpected shape). Throws when it can't be
+     *  decrypted (e.g. a duplicate, or keys that no longer exist). */
     decrypt: (env: { senderId: string; chatId: string; type: EnvelopeType; body: string }) => serial(async (): Promise<Payload | null> => {
       const body = JSON.parse(env.body) as PairwiseBody | GroupBody;
       if (env.type === 'group') return decryptGroupLocked(env.senderId, env.chatId, body as GroupBody);
@@ -326,10 +312,6 @@ export function createE2ee(deps: E2eeDeps) {
       return !!changed;
     },
 
-    /** My identity public key (base64). */
-    myIdentityKey: async () => toB64((await identity()).pub),
-    /** The identity key I trust for someone (null before our first message). */
-    identityOf: (userId: string) => kv.get(`trust:${userId}`),
     /** Do we have an active pairwise session (→ the chat is end-to-end encrypted)? */
     hasSession: async (userId: string) => !!(await loadSessions(userId)).current,
     /** 60-digit safety number with someone (null until I know their identity key). */

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
+import { BackHandler, KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { KeyRound, MailCheck } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
@@ -8,6 +8,7 @@ import { Button, Field } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { useFlightLock } from '@/lib/flightLock';
+import { reloadMyAccount } from '@/lib/myAccount';
 import { nav } from '@/lib/nav';
 import { useCooldown } from '@/lib/useCooldown';
 import { isOtpCode } from '@/lib/validation';
@@ -15,11 +16,8 @@ import { ApiError, auth, isApiConfigured } from '@/services/api';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
-/**
- * Confirm the email address with the 6-digit code we emailed. Shown right after signup
- * (?next=profile-setup) and from Settings › Account › Sign-in methods (back when done).
- * Until it's verified the address is only "claimed": Google won't auto-link to it.
- */
+/** Confirm the email address with the 6-digit code we emailed. Shown right after signup (?next=profile-setup) and
+ *  from Settings › Account › Sign-in methods (back when done). */
 export default function VerifyEmail() {
   const params = useLocalSearchParams<{ next?: string; email?: string }>();
   const afterSignup = params.next === 'profile-setup';
@@ -34,6 +32,17 @@ export default function VerifyEmail() {
     if (afterSignup) cooldown.start(60);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // right after signup the screen underneath is Sign up / Log in: Android back must not return a
+  // signed-in user there — it skips to profile setup instead (same as "Do it later")
+  useEffect(() => {
+    if (!afterSignup) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      router.replace('/profile-setup');
+      return true;
+    });
+    return () => sub.remove();
+  }, [afterSignup]);
+
   const done = () => (afterSignup ? router.replace('/profile-setup') : nav.back());
 
   const resend = () => lock.run(async () => {
@@ -43,9 +52,10 @@ export default function VerifyEmail() {
     setBusy(true);
     try {
       const r = await auth.requestEmailVerification();
-      if (r.alreadyVerified) { toast('Your email is already verified'); done(); return; }
+      if (r.alreadyVerified) { void reloadMyAccount(); toast('Your email is already verified'); done(); return; }
       cooldown.start(r.resendAfterSeconds);
-      toast('We sent a new code');
+      // sent:false — skipped inside the server's resend cooldown; the code we sent last still works
+      toast(r.sent === false ? 'We sent a code a moment ago — check your email (and spam)' : 'We sent a new code');
     } catch (e) {
       if (e instanceof ApiError && e.isNetwork) toast(e.message);
       else setError(e instanceof ApiError ? e.message : 'Couldn’t send a code — try again.');
@@ -61,6 +71,8 @@ export default function VerifyEmail() {
     setBusy(true);
     try {
       await auth.verifyEmail(code);
+      // Account / Profile show "not verified" from this cache until it reloads
+      void reloadMyAccount();
       toast('Email verified ✓');
       done();
     } catch (e) {

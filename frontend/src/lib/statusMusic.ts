@@ -1,7 +1,5 @@
-/**
- * Music on a status: songs from this phone (or Files), which part plays, and the Recent / Starred
- * lists (kept on this phone only). The pure helpers are tested in tests/status-music.test.ts.
- */
+/** Music on a status: songs from this phone (or Files), which part plays, and the Recent / Starred lists (kept on
+ *  this phone only). The pure helpers are tested in tests/status-music.test.ts. */
 import { useEffect, useState } from 'react';
 import { getCatalog } from '@/lib/storage/expo';
 import type { Song } from './musicMath';

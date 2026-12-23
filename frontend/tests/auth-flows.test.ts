@@ -1,9 +1,5 @@
 /// <reference types="node" />
-/**
- * App-side auth edge cases: double taps send one request, every sign-in method stores exactly one
- * session (and a failed one stores none), the Google "password removed" notice, lockout / mismatch
- * messages, and mobile-number formats that must agree with the server.
- */
+/** App-side auth edge cases: double taps, stored sessions, error messages and mobile-number formats. */
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { authApi } from '../src/services/api/auth';

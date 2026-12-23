@@ -11,6 +11,7 @@ import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 import { Avatar } from './Avatar';
 import { CallTimer } from './Feedback';
+import { motionOff } from './Motion';
 
 /** Top slide-down in-app notification (status reactions, incoming calls…). Rendered once in the root layout. */
 export function NotificationBanner() {
@@ -43,7 +44,7 @@ export function NotificationBanner() {
         accessibilityLabel={`${shown.title}: ${shown.body}`}
         style={({ pressed }) => ({
           flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18,
-          backgroundColor: pressed ? '#26262E' : colors.raised, borderWidth: 1, borderColor: colors.borderStrong,
+          backgroundColor: colors.raised, opacity: pressed ? 0.82 : 1, borderWidth: 1, borderColor: colors.borderStrong,
           shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 14,
         })}
       >
@@ -70,7 +71,8 @@ export function ActiveCallBanner() {
   const visible = !!call && !pathname.startsWith('/call');
 
   useEffect(() => {
-    if (!visible) return;
+    // Reduce motion: the dot stays still
+    if (!visible || motionOff()) return;
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(pulse, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
       Animated.timing(pulse, { toValue: 0, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
@@ -124,10 +126,8 @@ export function ConsentWatcher() {
   return null;
 }
 
-/**
- * Once per install: after sign-in and profile setup (Terms accepted, mobile number set), the first time
- * the Chats tab shows, open the permissions step. Never over a call or the app lock.
- */
+/** Once per install: after sign-in and profile setup (Terms accepted, mobile number set), the first time the Chats
+ *  tab shows, open the permissions step. Never over a call or the app lock. */
 export function PermissionsWatcher() {
   const { state } = useApp();
   const pathname = usePathname();

@@ -1,8 +1,4 @@
-/**
- * Settings › Chats — the pure rules (unit-tested). The saved copy and the hook live in `chatSettings.ts`.
- *  - Enter is send · Media visibility · Font size · Default reactions · Sticker suggestions ·
- *    Recent media suggestions (Keep chats archived is an account setting, kept in the store)
- */
+/** Settings › Chats — the pure rules (unit-tested). The saved copy and the hook live in `chatSettings.ts`. */
 import { EMOJI_GROUPS, QUICK_REACTIONS } from './emoji';
 
 export type FontSize = 'small' | 'medium' | 'large';
@@ -14,7 +10,6 @@ export interface ChatSettings {
   /** the reactions shown when you long-press a message (always 6, all different) */
   reactions: string[];
   stickerSuggestions: boolean;
-  recentMediaSuggestions: boolean;
 }
 
 export const REACTION_SLOTS = 6;
@@ -24,7 +19,6 @@ export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
   fontSize: 'medium',
   reactions: [...QUICK_REACTIONS],
   stickerSuggestions: true,
-  recentMediaSuggestions: true,
 };
 
 export const FONT_SIZES: { key: FontSize; label: string }[] = [
@@ -65,7 +59,6 @@ export function parseChatSettings(raw: string | null | undefined): ChatSettings 
     enterIsSend: bool('enterIsSend'),
     mediaVisibility: bool('mediaVisibility'),
     stickerSuggestions: bool('stickerSuggestions'),
-    recentMediaSuggestions: bool('recentMediaSuggestions'),
     fontSize,
     reactions: cleanReactions(o.reactions),
   };
@@ -90,10 +83,8 @@ export function setReaction(list: string[], index: number, emoji: string): strin
   return next;
 }
 
-/**
- * Sticker suggestions: typing a single emoji offers big "stickers" of it and its neighbours from the
- * same emoji group (tap one to send it straight away). Up to 8, the typed emoji first.
- */
+/** Sticker suggestions: typing a single emoji offers big "stickers" of it and its neighbours from the same emoji
+ *  group (tap one to send it straight away). Up to 8, the typed emoji first. */
 export function stickerSuggestionsFor(text: string): string[] {
   const t = text.trim();
   if (!isSingleEmoji(t)) return [];
@@ -104,15 +95,6 @@ export function stickerSuggestionsFor(text: string): string[] {
   // the neighbours around it in its group first (similar faces / hearts / food…)
   const around = i >= 0 ? [...near.slice(Math.max(0, i - 3), i + 4), ...near] : near;
   return [t, ...new Set(around)].slice(0, 8);
-}
-
-/** Recent media suggestions: photos / videos taken in the last few minutes that weren't dismissed. */
-export const RECENT_MEDIA_WINDOW_MS = 10 * 60_000;
-export function recentMediaToSuggest<T extends { id: string; creationTime: number }>(assets: T[], now: number, dismissed: ReadonlySet<string>, max = 4): T[] {
-  return assets
-    .filter((a) => now - a.creationTime <= RECENT_MEDIA_WINDOW_MS && a.creationTime <= now + 60_000 && !dismissed.has(a.id))
-    .sort((a, b) => b.creationTime - a.creationTime)
-    .slice(0, max);
 }
 
 /** Should a received photo / video go to the gallery? A chat's own choice wins over the setting; view-once never. */

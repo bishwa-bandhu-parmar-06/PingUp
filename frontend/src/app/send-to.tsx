@@ -12,6 +12,7 @@ import { Screen } from '@/components/Screen';
 import { getPerson } from '@/data/people';
 import { MAX_STATUS_VIDEO_SEC } from '@/components/status/StatusCamera';
 import { clearOutgoing, peekOutgoing } from '@/lib/pendingMedia';
+import { useChatLock } from '@/lib/chatLock';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { sortChats } from '@/store/reducer';
@@ -21,11 +22,8 @@ import { colors, fonts } from '@/theme';
 export const MAX_SEND_TO = 5;
 const MY_STATUS = '__status__';
 
-/**
- * "Send to…" (WhatsApp) after editing a photo / video from the Chats tab camera, or sharing someone's
- * status: My status at the top, then chats — tick up to 5, then send. Each chat gets its own
- * end-to-end encrypted copy. `depth` = how many screens to close afterwards.
- */
+/** "Send to…" (WhatsApp) after editing a photo / video from the Chats tab camera, or sharing someone's status: My
+ *  status at the top, then chats — tick up to 5, then send. Each chat gets its own end-to-end encrypted copy. */
 export default function SendTo() {
   const { depth } = useLocalSearchParams<{ depth?: string }>();
   const insets = useSafeAreaInsets();
@@ -35,10 +33,14 @@ export default function SendTo() {
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
+  const { locked } = useChatLock();
   const chats = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return sortChats(state.chats.filter((c) => !c.archived && (!t || c.title.toLowerCase().includes(t))));
-  }, [state.chats, q]);
+    // only chats I can still send to: not groups I left, nor "only admins can send" groups where I'm not one
+    return sortChats(state.chats.filter((c) => !c.archived && !locked.has(c.id) && !c.left
+      && !(c.type === 'group' && c.adminOnlyMessages && !(c.adminIds ?? []).includes('me'))
+      && (!t || c.title.toLowerCase().includes(t))));
+  }, [state.chats, locked, q]);
   const titleOf = (id: string) => {
     if (id === MY_STATUS) return 'My status';
     const c = state.chats.find((x) => x.id === id);
@@ -153,7 +155,7 @@ export default function SendTo() {
 function Row({ id, title, sub, on, lead, onPress }: { id: string; title: string; sub: string; on: boolean; lead: React.ReactNode; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={title} testID={`send-to-${id}`}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
       <View>
         {lead}
         {on ? (

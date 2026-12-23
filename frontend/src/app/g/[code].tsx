@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { Users } from 'lucide-react-native';
+import { Users, WifiOff } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
@@ -10,26 +10,34 @@ import type { GroupInvitePreview } from '@/store/live';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
-/**
- * A scanned group QR / opened invite: shows the group (name, icon, size — never its members) and
- * joins only when you tap Join. With "Require admin approval" it sends a request instead.
- */
+/** A scanned group QR / opened invite: shows the group (name, icon, size — never its members) and joins only when
+ *  you tap Join. With "Require admin approval" it sends a request instead. */
 export default function JoinGroup() {
   const raw = useLocalSearchParams<{ code?: string }>().code ?? '';
   const code = /^[A-Za-z0-9]{6,24}$/.test(raw) ? raw : '';
   const { groupAction, toast, state } = useApp();
   const [info, setInfo] = useState<GroupInvitePreview | null | 'error' | 'loading'>(code ? 'loading' : 'error');
   const [busy, setBusy] = useState(false);
+  // offline the preview can't be fetched: say so (with Try again) instead of calling the invite invalid
+  const offline = state.live && !state.online;
+  const [attempt, setAttempt] = useState(0);
+  // back online: show the spinner again while the preview is fetched (state adjusted during render)
+  const [wasOffline, setWasOffline] = useState(offline);
+  if (wasOffline !== offline) {
+    setWasOffline(offline);
+    if (!offline && code) setInfo('loading');
+  }
 
   // the store's actions change identity with every update: read the latest without refetching
   const act = useRef(groupAction);
   useEffect(() => { act.current = groupAction; }, [groupAction]);
   useEffect(() => {
-    if (!code) return;
+    if (!code || offline) return;
     let off = false;
     void act.current((l) => l.invitePreview(code), 'This invite isn’t valid anymore').then((r) => { if (!off) setInfo(r ?? 'error'); });
     return () => { off = true; };
-  }, [code]);
+    // back online (or Try again): fetch it again
+  }, [code, offline, attempt]);
 
   const join = async () => {
     if (busy || typeof info !== 'object' || !info) return;
@@ -50,12 +58,28 @@ export default function JoinGroup() {
     <Screen>
       <Header title="Group invite" />
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 }}>
-        {info === 'loading' ? (
+        {code && offline && (info === 'loading' || info === 'error') ? (
+          <>
+            <WifiOff size={44} color={colors.textSecondary} />
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>You’re offline</AppText>
+            <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Connect to the internet to see this group invite. It opens by itself once you’re back online.</AppText>
+          </>
+        ) : !state.live && code ? (
+          <>
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>Sign in to join groups</AppText>
+            <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Group invites work once you’re signed in to PingUp.</AppText>
+          </>
+        ) : info === 'loading' ? (
           <ActivityIndicator color={colors.accentText} size="large" />
         ) : info === 'error' || !info ? (
           <>
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>This invite isn’t valid</AppText>
             <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>The QR code may have been reset by a group admin. Ask them for a new one.</AppText>
+            {code ? (
+              <Pressable onPress={() => { setInfo('loading'); setAttempt((n) => n + 1); }} accessibilityRole="button" hitSlop={8} style={{ padding: 8 }}>
+                <AppText style={{ fontFamily: fonts.semibold }} color={colors.accentText}>Try again</AppText>
+              </Pressable>
+            ) : null}
           </>
         ) : (
           <>

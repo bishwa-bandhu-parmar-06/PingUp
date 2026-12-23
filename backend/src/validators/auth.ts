@@ -37,10 +37,8 @@ export const mobile = z.string().trim().min(6).max(24);
 export const identifier = z.string().trim().min(3, 'Enter your username, email or mobile number').max(254);
 export const otpCode = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code');
 
-/**
- * DPDP Act consent captured at signup: the Terms / Privacy Policy version shown to the user (a date,
- * e.g. "2026-12-20") and their confirmation that they meet the minimum age (18 — see src/legal.ts).
- */
+/** DPDP Act consent captured at signup: the Terms / Privacy Policy version shown to the user (a date, e.g.
+ *  "2026-12-20") and their confirmation that they meet the minimum age (18 — see src/legal.ts). */
 export const consent = z.object({
   termsVersion: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Unknown terms version'),
   ageConfirmed: z.literal(true, { error: 'You must confirm you are 18 or older' }),

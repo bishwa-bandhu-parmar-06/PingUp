@@ -1,14 +1,12 @@
-/**
- * `npm run check:env-keys`: every env file must list the same variables. Compares key NAMES only and never
- * prints a value. The real files are git-ignored, so where they don't exist (CI) only the examples are compared.
- */
+/** `npm run check:env-keys`: every env file must list the same variables. Compares key NAMES only and never prints
+ *  a value. The real files are git-ignored, so where they don't exist (CI) only the example is read. */
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const FILES = ['.env.development', '.env.production', '.env.development.example', '.env.production.example'];
+const FILES = ['.env.development', '.env.production', '.env.example'];
 
 const keys = new Map<string, Set<string>>();
 for (const f of FILES) {

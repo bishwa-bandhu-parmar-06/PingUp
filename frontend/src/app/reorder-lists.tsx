@@ -7,17 +7,15 @@ import { useLatest } from '@/components/editor/EditCanvas';
 import { chatListStore } from '@/lib/chatListStore';
 import { filterOrder, isPreset, listIdOf, moveItem, PRESETS, REMOVABLE, removeFilter, restorePreset, type ListPrefs, type PresetKey } from '@/lib/chatLists';
 import { IconButton } from '@/components/IconButton';
+import { ConfirmDialog } from '@/components/Sheets';
 import { closeSheet } from '@/lib/closeSheet';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
 const ROW = 72;
 
-/**
- * Reorder lists (WhatsApp): drag ≡ to change the order of the filter pills, 🗑 removes Unread / Groups
- * (they move to "Available presets", Add brings them back) or deletes a custom list. Nothing changes
- * until ✓; ✕ discards.
- */
+/** Reorder lists (WhatsApp): drag ≡ to change the order of the filter pills, 🗑 removes Unread / Groups (they move
+ *  to "Available presets", Add brings them back) or deletes a custom list. Nothing changes until ✓; ✕ discards. */
 export default function ReorderLists() {
   const insets = useSafeAreaInsets();
   const { toast } = useApp();
@@ -27,6 +25,8 @@ export default function ReorderLists() {
   });
   const order = draft.order;
   const [drag, setDrag] = useState<{ key: string; offset: number } | null>(null);
+  // a custom list's 🗑 asks first, like the pill menu and the list page (presets just move to "Available")
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const labelOf = (k: string) => {
     const id = listIdOf(k);
@@ -114,7 +114,7 @@ export default function ReorderLists() {
                   {preset ? <AppText variant="caption" color={colors.textSecondary}>Preset</AppText> : null}
                 </View>
                 {removable ? (
-                  <Pressable onPress={() => remove(k)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`${isPreset(k) ? 'Remove' : 'Delete'} ${labelOf(k)}`}
+                  <Pressable onPress={() => (isPreset(k) ? remove(k) : setConfirmDelete(k))} hitSlop={8} accessibilityRole="button" accessibilityLabel={`${isPreset(k) ? 'Remove' : 'Delete'} ${labelOf(k)}`}
                     style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                     <Trash2 size={22} color={colors.textSecondary} />
                   </Pressable>
@@ -146,6 +146,17 @@ export default function ReorderLists() {
           ) : null}
         </ScrollView>
       </View>
+      <ConfirmDialog
+        visible={!!confirmDelete}
+        title={`Delete “${confirmDelete ? labelOf(confirmDelete) || 'list' : 'list'}”?`}
+        message="The list is removed from your Chats tab when you save. The chats in it aren’t deleted."
+        confirmLabel="Delete"
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => {
+          if (confirmDelete) remove(confirmDelete);
+          setConfirmDelete(null);
+        }}
+      />
     </View>
   );
 }

@@ -14,14 +14,8 @@ const cursors = new Map<string, { start: number; end: number }>();
 /** Code points, so 😀 counts as one (matches the server's limits). */
 export const cpLength = (s: string) => Array.from(s).length;
 
-/**
- * Adds a 😊 button to a text box: tap it and the keyboard makes way for an emoji panel (tap ⌨ or the
- * box to type again); emoji go in at the cursor and never past `max` characters.
- *
- *   const emoji = useEmojiInput(value, setValue, { max: 40 });
- *   <TextInput ref={emoji.ref} {...emoji.inputProps} value={value} onChangeText={setValue} />  {emoji.button}
- *   …{emoji.panel} below the box
- */
+/** Adds a 😊 button to a text box: tap it and the keyboard makes way for an emoji panel (tap ⌨ or the box to type
+ *  again); emoji go in at the cursor and never past `max` characters. */
 export function useEmojiInput(value: string, onChange: (next: string) => void, { max }: { max?: number } = {}) {
   const id = useId();
   const ref = useCallback((el: Input | null) => {
@@ -77,7 +71,7 @@ export function useEmojiInput(value: string, onChange: (next: string) => void, {
       <ScrollView style={{ height: 230 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', padding: 4 }}>
         {list.map((e) => (
           <Pressable key={e} onPress={() => insert(e)} accessibilityRole="button" accessibilityLabel={`Insert ${e}`}
-            style={({ pressed }) => ({ width: '12.5%', height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: pressed ? 'rgba(255,255,255,0.08)' : 'transparent' })}>
+            style={({ pressed }) => ({ width: '12.5%', height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
             <AppText style={{ fontSize: 26, lineHeight: 32 }}>{e}</AppText>
           </Pressable>
         ))}

@@ -9,6 +9,7 @@ import { ChevronLeft, Mic, Pause, Play, Trash2 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { useLatest } from '@/components/editor/EditCanvas';
+import { openAppSettings } from '@/lib/appPermissions';
 import { toBars, voiceTime, waveFor } from '@/lib/voiceWave';
 import { colors, fonts } from '@/theme';
 
@@ -39,10 +40,8 @@ function setMuted(p: { muted: boolean }, m: boolean) {
 /** dB (≈ -60…0) → 0.08…1 bar height */
 const level = (db?: number) => (db == null ? 0.15 : Math.max(0.08, Math.min(1, (db + 60) / 60)));
 
-/**
- * One hold-to-record session, outside React's state so the gesture can drive it: start on press,
- * follow the finger (slide left past CANCEL_SLIDE = cancel), keep the clip on release.
- */
+/** One hold-to-record session, outside React's state so the gesture can drive it: start on press, follow the finger
+ *  (slide left past CANCEL_SLIDE = cancel), keep the clip on release. */
 class VoiceSession {
   private ui: Ui;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -60,7 +59,14 @@ class VoiceSession {
     if (this.active) return;
     this.ended = null;
     // first time: ask, and let them hold again once allowed (the dialog breaks the press)
-    if (!(await getRecordingPermissionsAsync()).granted) {
+    const had = await getRecordingPermissionsAsync();
+    if (!had.granted) {
+      // "Don't allow" for good: the system won't ask again — send them to the app's settings page
+      if (!had.canAskAgain) {
+        this.ui.toast('Turn on Microphone in Settings › Permissions to record a voice status');
+        openAppSettings();
+        return;
+      }
       const p = await requestRecordingPermissionsAsync();
       this.ui.toast(p.granted ? 'Now hold the mic to record' : 'Allow microphone access to record a voice status');
       return;
@@ -196,10 +202,8 @@ export function VoiceLive({ elapsed, levels }: { elapsed: number; levels: number
   );
 }
 
-/**
- * A recorded voice status: ▶ / ❚❚, the waveform with a progress dot, and (in the composer) 🗑.
- * In the viewer it plays by itself while the status is on screen.
- */
+/** A recorded voice status: ▶ / ❚❚, the waveform with a progress dot, and (in the composer) 🗑. In the viewer it
+ *  plays by itself while the status is on screen. */
 export function VoicePlayer({ uri, durationSec, levels, seed, onDelete, autoPlay, paused, muted }: {
   uri: string; durationSec: number; levels?: number[]; seed?: string; onDelete?: () => void; autoPlay?: boolean; paused?: boolean; muted?: boolean;
 }) {

@@ -2,11 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 
-/**
- * Typed, validated configuration. Everything comes from environment variables (see load-env.ts and .env.*.example).
- * In `production`, secrets are mandatory; in development/test, safe throwaway defaults are used and
- * optional integrations (Gmail SMTP, Cloudinary, Google Sign-In) simply switch themselves off.
- */
+/** Typed, validated configuration. Everything comes from environment variables (see load-env.ts and .env.example). */
 const bool = z
   .enum(['true', 'false', '1', '0'])
   .transform((v) => v === 'true' || v === '1');
@@ -46,10 +42,8 @@ const schema = z.object({
   LOGIN_LOCKOUT_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
   /** One signed-in device per account: a new login signs the previous device out (force_logout). 'false' = multi-device. */
   SINGLE_DEVICE_LOGIN: z.enum(['true', 'false']).default('true'),
-  /**
-   * Google Play review account: "Email OTP" login with exactly this email accepts this fixed code, and nothing
-   * is emailed to the address. Both must be set, otherwise the feature is off. No other account is affected.
-   */
+  /** Google Play review account: "Email OTP" login with exactly this email accepts this fixed code, and nothing is
+   *  emailed to the address. Both must be set, otherwise the feature is off. No other account is affected. */
   REVIEW_TEST_EMAIL: z.string().trim().toLowerCase().pipe(z.email()).optional(),
   REVIEW_TEST_OTP: z.string().trim().regex(/^\d{6}$/, 'must be 6 digits').optional(),
 
@@ -59,10 +53,8 @@ const schema = z.object({
   SMTP_PORT: z.coerce.number().int().default(465),
   SMTP_USER: opt,
   SMTP_PASS: opt,
-  /**
-   * IT Rules 2021 grievance mechanism: where new abuse reports are notified (the Grievance Officer's inbox).
-   * Unset = reports are only stored in the database.
-   */
+  /** IT Rules 2021 grievance mechanism: where new abuse reports are notified (the Grievance Officer's inbox). Unset
+   *  = reports are only stored in the database. */
   GRIEVANCE_EMAIL: z.email().optional(),
 
   /** local = files on this server's disk (dev only) · cloudinary. Empty = cloudinary if its keys are set, else local. */
@@ -76,10 +68,8 @@ const schema = z.object({
   /** Google sign-in: OAuth client id(s), comma-separated (web, Android) — tokens must be issued for one of them */
   GOOGLE_CLIENT_ID: opt,
 
-  /**
-   * Push notifications (Firebase Cloud Messaging, HTTP v1). A Firebase service-account key: either the
-   * JSON itself (raw or base64) in FIREBASE_SERVICE_ACCOUNT, or a path to the .json file. Unset → push off.
-   */
+  /** Push notifications (Firebase Cloud Messaging, HTTP v1). A Firebase service-account key: either the JSON itself
+   *  (raw or base64) in FIREBASE_SERVICE_ACCOUNT, or a path to the .json file. Unset → push off. */
   FIREBASE_SERVICE_ACCOUNT: opt,
   FIREBASE_SERVICE_ACCOUNT_FILE: opt,
 
@@ -88,10 +78,8 @@ const schema = z.object({
   TURN_URL: opt,
   TURN_USERNAME: opt,
   TURN_CREDENTIAL: opt,
-  /**
-   * coturn `use-auth-secret` / `static-auth-secret`: when set, each signed-in user gets a TURN password
-   * that expires (TURN_CREDENTIAL_TTL), instead of one shared TURN_USERNAME / TURN_CREDENTIAL
-   */
+  /** coturn `use-auth-secret` / `static-auth-secret`: when set, each signed-in user gets a TURN password that
+   *  expires (TURN_CREDENTIAL_TTL), instead of one shared TURN_USERNAME / TURN_CREDENTIAL */
   TURN_SECRET: opt,
   TURN_CREDENTIAL_TTL: z.string().default('24h'),
 
@@ -101,18 +89,14 @@ const schema = z.object({
   /** keep "Message yourself" files in the cloud as a backup (no auto-delete) */
   MEDIA_KEEP_SELF_CHAT: z.enum(['true', 'false']).default('true'),
 
-  /**
-   * End-to-end encryption: the server is a relay for ciphertext only. Plaintext messages are refused
-   * unless this is 'true' — only for the legacy test suites; never enable it in production.
-   */
+  /** End-to-end encryption: the server is a relay for ciphertext only. Plaintext messages are refused unless this
+   *  is 'true' — only for the legacy test suites; never enable it in production. */
   ALLOW_PLAINTEXT_MESSAGES: z.enum(['true', 'false']).default('false'),
   /** undelivered encrypted envelopes are deleted after this many days */
   RELAY_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
 
-  /**
-   * App updates (GET /app/version). LATEST = newest version people can install (older apps offer the update);
-   * MIN = oldest version still allowed (older apps must update). Unset = no prompts.
-   */
+  /** App updates (GET /app/version). LATEST = newest version people can install (older apps offer the update); MIN
+   *  = oldest version still allowed (older apps must update). Unset = no prompts. */
   APP_LATEST_VERSION: appVersion,
   APP_MIN_VERSION: appVersion,
   APP_UPDATE_URL: z.url({ protocol: /^https$/ }).default('https://play.google.com/store/apps/details?id=app.pingup.mobile'),

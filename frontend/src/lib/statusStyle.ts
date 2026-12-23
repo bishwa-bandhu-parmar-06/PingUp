@@ -1,7 +1,5 @@
-/**
- * Text status looks: backgrounds and typefaces. The server stores only the key (validators/status.ts →
- * STATUS_FONTS) and a `#rrggbb` colour, and every phone draws the text the same way from these.
- */
+/** Text status looks: backgrounds and typefaces. The server stores only the key (validators/status.ts →
+ *  STATUS_FONTS) and a `#rrggbb` colour, and every phone draws the text the same way from these. */
 import type { TextStyle } from 'react-native';
 import { fonts } from '@/theme';
 

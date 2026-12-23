@@ -1,7 +1,5 @@
-/**
- * Minimal structured logger (JSON lines in production, readable in dev).
- * Never pass passwords, OTP codes or tokens in `meta` — only ids and counts.
- */
+/** Minimal structured logger (JSON lines in production, readable in dev). Never pass passwords, OTP codes or tokens
+ *  in `meta` — only ids and counts. */
 type Level = 'debug' | 'info' | 'warn' | 'error';
 const ORDER: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
@@ -22,11 +20,7 @@ export const logger = {
   info: (msg: string, meta?: Record<string, unknown>) => write('info', msg, meta),
   warn: (msg: string, meta?: Record<string, unknown>) => write('warn', msg, meta),
   error: (msg: string, meta?: Record<string, unknown>) => write('error', msg, meta),
-  /**
-   * Security audit trail (CERT-In readiness): sign-ins, failures, lockouts, resets, revocations, deletions,
-   * reports. Only pseudonymous ids and outcomes — never identifiers typed by the user, emails, numbers,
-   * passwords, codes, tokens, keys or message content. Retained by the log drain (configure 180 days).
-   */
+  /** Security audit trail (CERT-In readiness): sign-ins, failures, lockouts, resets, revocations, deletions,
+   *  reports. */
   security: (event: string, meta: Record<string, unknown> = {}) => write('info', 'security', { event, ...meta }),
-  setLevel: (l: Level) => { min = l; },
 };

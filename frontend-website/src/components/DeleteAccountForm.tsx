@@ -15,13 +15,7 @@ interface Props {
   fallbackEmail: string | null;
 }
 
-/**
- * Two-step account deletion against the existing backend's public flow (backend/src/web/accountDeletion.ts):
- *   POST {API}/account/delete/request  email → a 6-digit code is emailed (same reply whether or not the account exists)
- *   POST {API}/account/delete/confirm  email + code → the account is deleted
- * Bodies are form-encoded, which keeps them simple CORS requests (no preflight). The API answers with HTML,
- * so only the status code is used: 200 = ok, 4xx = the input was refused, 429 = rate limited.
- */
+/** Two-step account deletion using the backend's public flow: email a 6-digit code, then confirm it. */
 export function DeleteAccountForm({ apiUrl, fallbackEmail }: Props) {
   const [step, setStep] = useState<Step>(apiUrl ? { kind: 'email' } : { kind: 'offline' });
   const [busy, setBusy] = useState(false);

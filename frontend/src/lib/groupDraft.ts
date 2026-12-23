@@ -1,8 +1,5 @@
-/**
- * WhatsApp group creation flow state, shared by its screens:
- * pick members (create-group) → New group (name, icon, disappearing, permissions) → Group permissions.
- * Plus the permission definitions both "New group" and Group info use. Pure + a tiny store.
- */
+/** WhatsApp group creation flow state, shared by its screens: pick members (create-group) → New group (name, icon,
+ *  disappearing, permissions) → Group permissions. */
 import { useSyncExternalStore } from 'react';
 
 export type PermKey = 'adminOnlyAdd' | 'adminOnlyInvite' | 'approvalRequired' | 'adminOnlyMessages' | 'adminOnlyEdit';
@@ -47,16 +44,6 @@ export const DISAPPEARING_CHOICES = [
   { seconds: 7_776_000, label: '90 days' },
 ] as const;
 export const disappearingLabel = (s: number | undefined) => DISAPPEARING_CHOICES.find((c) => c.seconds === (s ?? 0))?.label ?? 'Off';
-
-/** "Bikash & Sweety" style default title for an unnamed group */
-export function membersTitle(names: string[]): string {
-  const first = names.map((n) => n.replace(/^~\s*/, '').trim().split(/\s+/)[0] || n).filter(Boolean);
-  if (!first.length) return 'Group';
-  const shown = first.slice(0, 3);
-  const rest = first.length - shown.length;
-  if (rest > 0) return `${shown.join(', ')} & ${rest} other${rest === 1 ? '' : 's'}`;
-  return shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(', ')} & ${shown[shown.length - 1]}`;
-}
 
 /** System messages that are membership changes ("View member changes") */
 export const MEMBER_CHANGE = /\b(added|removed|left|joined|approved .+ to join|created (this )?group)\b/i;

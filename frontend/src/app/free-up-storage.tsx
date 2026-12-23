@@ -24,16 +24,16 @@ const BAR: Record<Bucket, string> = { sent: '#E0577F', received: '#60A5FA', reco
 const BAR_LABEL: Record<Bucket, string> = { sent: 'Sent media', received: 'Received media', recordings: 'Call recordings', logs: 'Diagnostic logs' };
 const chevron = <ChevronRight size={16} color={colors.textSecondary} />;
 
-/**
- * Settings › Storage and data › Free up storage: what PingUp uses on this phone, the chats that take the
- * most space (tap one to review and delete its files), and "Clear all app data".
- */
+/** Settings › Storage and data › Free up storage: what PingUp uses on this phone, the chats that take the most
+ *  space (tap one to review and delete its files), and "Clear all app data". */
 export default function FreeUpStorage() {
   const { state, toast } = useApp();
   const store = getMediaStore();
   const [usage, setUsage] = useState<Usage | null>(null);
   const [chats, setChats] = useState<ChatSpace[]>([]);
   const [confirm, setConfirm] = useState<'logs' | 'all' | null>(null);
+  /** "delete this chat's files from this phone" (any type — also documents, voice notes, deleted chats) */
+  const [clearChat, setClearChat] = useState<ChatSpace | null>(null);
 
   const refresh = useCallback(async () => {
     if (!store) return;
@@ -50,6 +50,22 @@ export default function FreeUpStorage() {
   const total = usage?.total ?? 0;
   const buckets: Bucket[] = ['sent', 'received', 'recordings', 'logs'];
   const chatOf = (id: string) => state.chats.find((c) => c.id === id);
+
+  const clearChatFiles = async (c: ChatSpace) => {
+    setClearChat(null);
+    if (!store) return;
+    try {
+      // a file still waiting to be sent (no message id yet) stays: the upload needs it
+      const rows = (await store.listMedia()).filter((r) => r.chat_id === c.chatId && !!r.message_id);
+      let freed = 0;
+      for (const r of rows) if (await store.deleteMedia(r.id)) freed += r.size;
+      toast(`${formatBytes(freed)} freed`);
+    } catch (e) {
+      log.warn('storage_clear_chat_failed', { err: e });
+      toast('Couldn’t delete all the files — try again');
+    }
+    await refresh();
+  };
 
   const clearLogs = async () => {
     setConfirm(null);
@@ -90,8 +106,14 @@ export default function FreeUpStorage() {
                   leading={<View style={{ marginLeft: 12, marginRight: 2 }}><Avatar id={chat?.avatarId ?? c.chatId} size={40} /></View>}
                   title={name}
                   subtitle={`${formatBytes(c.bytes)} · ${c.count} file${c.count === 1 ? '' : 's'}`}
-                  right={chevron}
-                  onPress={() => nav.push({ pathname: '/chat-storage', params: { chatId: c.chatId } })}
+                  right={(
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <IconButton icon={Trash2} label={`Delete ${name}’s files from this phone`} color={colors.danger} onPress={() => setClearChat(c)} />
+                      {chat ? chevron : null}
+                    </View>
+                  )}
+                  // a chat that no longer exists has no media screen: its files can only be deleted
+                  onPress={() => (chat ? nav.push({ pathname: '/chat-storage', params: { chatId: c.chatId } }) : setClearChat(c))}
                 />
               );
             })}
@@ -110,7 +132,7 @@ export default function FreeUpStorage() {
         <View style={{ flexDirection: 'row', gap: 12, marginHorizontal: 20, marginTop: 14 }}>
           <FolderLock size={18} color={colors.accentText} />
           <AppText variant="caption" color={colors.textSecondary} style={{ flex: 1, lineHeight: 18 }}>
-            Files are kept in PingUp’s private folder. Deleting them here removes only this phone’s copy — the messages stay in your chats.
+            Files are kept in PingUp’s private folder. The bin next to a chat removes only this phone’s copy of its files — the messages stay, and media can be downloaded again while it’s still available.
           </AppText>
         </View>
 
@@ -130,6 +152,14 @@ export default function FreeUpStorage() {
         confirmLabel="Clear"
         onCancel={() => setConfirm(null)}
         onConfirm={() => void clearLogs()}
+      />
+      <ConfirmDialog
+        visible={!!clearChat}
+        title="Delete files from this phone?"
+        message={clearChat ? `${clearChat.count} file${clearChat.count === 1 ? '' : 's'} (${formatBytes(clearChat.bytes)}) will be deleted from this phone. The messages stay in the chat.` : ''}
+        confirmLabel="Delete"
+        onCancel={() => setClearChat(null)}
+        onConfirm={() => { if (clearChat) void clearChatFiles(clearChat); }}
       />
       <ConfirmDialog
         visible={confirm === 'all'}

@@ -1,8 +1,5 @@
-/**
- * Chat wallpapers: the default doodle, built-in presets and a custom photo, each with a dimming level.
- * Pure data and helpers (no React Native imports), so they can be unit-tested. The saved choice lives in
- * `wallpaperStore` (global + per-chat override); `ChatWallpaper` draws it.
- */
+/** Chat wallpapers: the default doodle, built-in presets and a custom photo, each with a dimming level. Pure data
+ *  and helpers (no React Native imports), so they can be unit-tested. */
 
 export type WallpaperScheme = 'dark' | 'light';
 export type WallpaperPattern = 'doodle' | 'grid' | 'dots' | null;
@@ -136,10 +133,8 @@ export const LIVES: readonly LiveDef[] = [
 ];
 export const liveById = (id: string) => LIVES.find((l) => l.id === id);
 
-/**
- * Photos: free to use (Unsplash licence), served by Lorem Picsum. Previews load when you open the
- * category; the full picture is downloaded once, when you set it, and kept on the phone.
- */
+/** Photos: free to use (Unsplash licence), served by Lorem Picsum. Previews load when you open the category; the
+ *  full picture is downloaded once, when you set it, and kept on the phone. */
 export type PhotoCategory = 'featured' | 'nature' | 'vibrant';
 export interface LibraryPhoto { picsum: number; label: string; author: string; category: PhotoCategory }
 export const LIBRARY_PHOTOS: readonly LibraryPhoto[] = [

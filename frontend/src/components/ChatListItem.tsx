@@ -1,11 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Pressable, View, useAnimatedValue } from 'react-native';
 import { BarChart3, BellOff, Camera, Check, Heart, LogOut, Mic, Pin, Video as VideoIcon } from 'lucide-react-native';
 import type { Chat, Message } from '@/data/types';
-import { getPerson } from '@/data/people';
-import { chatPreview } from '@/store/AppStore';
+import { getPerson, namesVersion } from '@/data/people';
+import { sameRow } from '@/lib/bubbleMemo';
+import { chatPreview, type ChatPreview } from '@/store/AppStore';
 import { isUnread } from '@/store/reducer';
-import { colors, fonts } from '@/theme';
+import { colors, fonts, rgba } from '@/theme';
 import { AppText } from './AppText';
 import { Avatar } from './Avatar';
 import { Badge } from './Badge';
@@ -37,37 +38,73 @@ function SelectCheck({ on }: { on: boolean }) {
   );
 }
 
-export function ChatListItem({ chat, messages, onPress, onLongPress, selected = false, selecting = false }: {
+interface ChatListItemProps {
   chat: Chat;
   messages?: Message[];
   onPress: () => void;
   onLongPress?: () => void;
+  /** tap on the profile photo (while selecting, the photo toggles the row like the rest of it) */
+  onPhotoPress?: () => void;
   selected?: boolean;
   /** selection mode is on (changes the accessibility role/hint) */
   selecting?: boolean;
-}) {
-  const p = chatPreview(chat, messages);
-  const person = getPerson(chat.avatarId);
+}
+
+/** A chat row that redraws only when what it shows changes: the preview line, the online dot, a name, the chat
+ *  itself or the selection. Its handlers are lasting functions that always call the newest ones. */
+export function ChatListItem({ chat, messages, onPress, onLongPress, onPhotoPress, selected = false, selecting = false }: ChatListItemProps) {
+  const latest = useRef({ onPress, onLongPress, onPhotoPress });
+  useLayoutEffect(() => { latest.current = { onPress, onLongPress, onPhotoPress }; });
+  const [lasting] = useState(() => ({
+    onPress: () => latest.current.onPress(),
+    onLongPress: () => latest.current.onLongPress?.(),
+    onPhotoPress: () => latest.current.onPhotoPress?.(),
+  }));
+  return (
+    <Row
+      chat={chat}
+      preview={chatPreview(chat, messages)}
+      online={chat.type === 'direct' && !!getPerson(chat.avatarId).online}
+      names={namesVersion()}
+      selected={selected}
+      selecting={selecting}
+      onPress={lasting.onPress}
+      onLongPress={onLongPress && lasting.onLongPress}
+      onPhotoPress={onPhotoPress && lasting.onPhotoPress}
+    />
+  );
+}
+
+/** `names` only makes the row redraw when someone's name changes. */
+type RowProps = Omit<ChatListItemProps, 'messages' | 'selected' | 'selecting'>
+  & { preview: ChatPreview; online: boolean; names: number; selected: boolean; selecting: boolean };
+const Row = memo(RowView, sameRow);
+
+function RowView({ chat, preview: p, online, onPress, onLongPress, onPhotoPress, selected, selecting }: RowProps) {
   const unread = isUnread(chat);
+  const photoPress = selecting ? undefined : onPhotoPress;
   return (
     <Pressable
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={320}
-      android_ripple={{ color: 'rgba(255,255,255,0.06)' }}
+      android_ripple={{ color: rgba(colors.text, 0.06) }}
       accessibilityRole={selecting ? 'checkbox' : 'button'}
       accessibilityState={selecting ? { checked: selected } : undefined}
       accessibilityLabel={`${chat.title}${unread ? ', unread' : ''}${chat.muted ? ', muted' : ''}${chat.pinned ? ', pinned' : ''}`}
       accessibilityHint={selecting ? 'Toggles selection' : 'Opens the chat. Long-press to select.'}
+      // TalkBack can't reach a button inside a row, so the photo is also an action of the row
+      accessibilityActions={photoPress ? [{ name: 'photo', label: 'View profile picture' }] : undefined}
+      onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'photo') photoPress?.(); }}
       style={({ pressed }) => [
         { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 10 },
-        selected ? { backgroundColor: SELECTED_BG } : pressed && { backgroundColor: 'rgba(255,255,255,0.03)' },
+        selected ? { backgroundColor: SELECTED_BG } : pressed && { backgroundColor: rgba(colors.text, 0.03) },
       ]}
     >
-      <View>
-        <Avatar id={chat.avatarId} size={52} online={!selected && chat.type === 'direct' && person.online} />
+      <Pressable onPress={photoPress ?? onPress} onLongPress={onLongPress} delayLongPress={320} hitSlop={6} accessible={false}>
+        <Avatar id={chat.avatarId} size={52} online={!selected && online} />
         <SelectCheck on={selected} />
-      </View>
+      </Pressable>
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
           <AppText variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>{chat.isSelf ? `${getPerson('me').name} (You)` : chat.title}</AppText>
@@ -88,7 +125,7 @@ export function ChatListItem({ chat, messages, onPress, onLongPress, selected = 
                 {p.kind === 'voice' ? <Mic size={15} color={colors.accentText} /> : null}
                 {p.kind === 'poll' ? <BarChart3 size={15} color={colors.textSecondary} /> : null}
                 <AppText variant="caption" color={colors.textSecondary} numberOfLines={1} style={{ fontSize: 13.5, flexShrink: 1 }}>
-                  {p.sender ? <AppText variant="caption" color="rgba(242,242,245,0.85)" style={{ fontSize: 13.5 }}>{p.sender}: </AppText> : null}
+                  {p.sender ? <AppText variant="caption" color={rgba(colors.text, 0.85)} style={{ fontSize: 13.5 }}>{p.sender}: </AppText> : null}
                   {p.fromMe && chat.type === 'direct' && !p.status ? 'You: ' : ''}
                   {p.text || (chat.left ? 'You left' : '')}
                 </AppText>

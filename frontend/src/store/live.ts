@@ -1,19 +1,4 @@
-/**
- * Live mode: keeps the store in sync with the PingUp API.
- *
- *  - boot: profile, blocked list, chat list (+ group members), then the socket
- *  - socket events → reducer actions (messages, ticks, reactions, polls, typing, presence, chat changes)
- *  - outbox: my messages are added optimistically with a clientId; they're sent over the socket and
- *    re-sent on every reconnect until acked. The server is idempotent on clientId, so a resend can
- *    never create a duplicate.
- *  - reconnect: chat list + `/sync?since=` catch-up for everything that changed while offline
- *  - delete-before-send: a queued / in-flight message the user deletes is tombstoned by clientId. It is
- *    never sent, its ack / echo is ignored, and POST /messages/cancel (queued until online) makes the
- *    server refuse or take back a copy that was already on the wire — so it can never reappear.
- *  - history: the newest 100 on open, older pages (cursor = oldest message id) when scrolling up
- *
- * Only AppStore.tsx uses this; screens keep calling the same store API in demo and live mode.
- */
+/** Live mode: keeps the store in sync with the PingUp API. */
 import type { Dispatch } from 'react';
 import type { Socket } from 'socket.io-client';
 import { OFFLINE_MESSAGE } from '@/lib/connectivity';
@@ -21,17 +6,27 @@ import { ApiError, type ApiClient } from '@/services/api/client';
 import { clearLivePeople, getPerson, registerPeople, setPresence } from '@/data/people';
 import type { CallLog, Chat, ChatId, Message, MessageId, UserId } from '@/data/types';
 import {
-  asMe, fromGroupInfo, statusTime, toChat, toGroupAvatar, toMessage, toPerson, toPoll, toStatusFeed, toViewers,
+  asMe, fromGroupInfo, statusTime, toChat as toChatBase, toGroupAvatar, toMessage, toPerson, toPoll, toStatusFeed, toViewers, freshFeed,
   type ChatDTO, type GroupInfoDTO, type MessageDTO, type PublicUserDTO, type StatusDTO, type StatusFeedDTO, type StatusViewerDTO,
 } from '@/services/api/mappers';
 import type { SocketManager } from '@/services/socket/manager';
 import { initialState, type Action, type AppState } from './reducer';
 import type { Logger } from '@/lib/logger';
+import { muteSecondsLeft, parseMutedUntil } from '@/lib/muteUntil';
+import { nextVote } from '@/lib/polls';
+import { addOp, blockedOverlay, chatOverlay, deletedStatuses, meOverlay, mutedOverlay, parseOps, type ChatActionName, type PendingOp, type SettingsPatch } from './pendingOps';
 import type { MediaStore } from '@/lib/storage/mediaStore';
 import { createSecureMessaging, type SecureCtxIncoming, type SecureDeps } from './secure';
 import { secondsToDefault } from '@/lib/disappearing';
 import { autoDownloadAllowed, recordUsage } from '@/lib/dataSettingsCore';
 import { silenceIncoming, wasSilenced } from '@/lib/callSilenceCore';
+
+/** A chat-list row, plus when its mute ends (the server sends `mutedUntil`; "Always" = null). */
+function toChat(c: ChatDTO, myId: string, now: number): Chat {
+  const chat = toChatBase(c, myId, now);
+  const until = parseMutedUntil((c as ChatDTO & { mutedUntil?: string | null }).mutedUntil, !!c.muted);
+  return { ...chat, mutedUntil: until };
+}
 
 /** A song picked for a status (a file on this phone) and the part of it that plays. */
 export interface StatusMusicPick { uri: string; mimeType: string; title: string; artist?: string; startSec: number; durationSec: number }
@@ -63,11 +58,16 @@ export type GroupPatch = { title?: string; description?: string; avatarUrl?: str
 export interface GroupInvitePreview { chatId: string | null; title: string; description: string | null; avatarUrl: string | null; memberCount: number; approvalRequired: boolean; alreadyMember: boolean; requested: boolean }
 
 export interface IceServer { urls: string | string[]; username?: string; credential?: string }
+/** "Add participant": a live 1-to-1 call became a group call room (same id); I send offers to `peers` */
+export interface CallMove {
+  callId: string;
+  room: { roomId: string; media: 'voice' | 'video'; hostId: string; chatId: string | null; linkCode: string | null; joined: string[]; ringing: string[]; knocking: string[]; peers: string[] };
+}
 
 const getPersonName = (id: string) => getPerson(id).name;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export type ChatActionName = 'pin' | 'unpin' | 'mute' | 'unmute' | 'archive' | 'unarchive' | 'read' | 'unread' | 'favorite' | 'unfavorite';
+export type { ChatActionName } from './pendingOps';
 
 interface MeDTO {
   id: string;
@@ -96,11 +96,8 @@ export interface LiveDeps {
   media?: Pick<MediaStore, 'saveSent' | 'linkSent' | 'ensureReceived' | 'removeForMessage' | 'localUri'> & Partial<Pick<MediaStore, 'removeForMessages'>>;
   /** diagnostics log (never message text, tokens or numbers) */
   log?: Pick<Logger, 'warn' | 'error' | 'event'>;
-  /**
-   * End-to-end encryption (the app always passes this): messages are encrypted on the phone, the server
-   * only relays ciphertext, history lives in the phone's database. Without it the legacy plaintext API
-   * is used — only the old test suites do that, and the server refuses it in production.
-   */
+  /** End-to-end encryption (the app always passes this): messages are encrypted on the phone, the server only
+   *  relays ciphertext, history lives in the phone's database. */
   secure?: SecureDeps;
   /** signed in and the profile is loaded (the app loads contacts, checks backups then) / signed out */
   onSignedIn?: (myId: string) => void;
@@ -109,6 +106,8 @@ export interface LiveDeps {
   onSignedOut?: () => void;
   /** a new message / a reaction to my message (end-to-end path) */
   onIncoming?: SecureCtxIncoming;
+  /** where the offline action queue is kept, per account (the app: SQLite prefs). Default: memory only. */
+  pendingStore?: { load: (userId: string) => Promise<string | null | undefined>; save: (userId: string, json: string) => Promise<void> };
 }
 
 /** people in call-event replies (host + guests), so avatars and names resolve */
@@ -117,7 +116,7 @@ function extractPeople(r: unknown): PublicUserDTO[] {
   return evs.flatMap((e) => [e?.host, ...(e?.guests ?? []).map((g) => g.user)]).filter((p): p is PublicUserDTO => !!p?.id);
 }
 
-export function createLiveSync({ api, sockets, dispatch, getState, toast, readFile, notify, media: store, log, secure, onSignedIn, onSignedOut, onMediaReceived, onIncoming }: LiveDeps) {
+export function createLiveSync({ api, sockets, dispatch, getState, toast, readFile, notify, media: store, log, secure, onSignedIn, onSignedOut, onMediaReceived, onIncoming, pendingStore }: LiveDeps) {
   const getSocket = sockets.get;
   const emitWithAck = sockets.emitWithAck;
   let myId: string | undefined;
@@ -128,7 +127,8 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
   const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const lastReadAck = new Map<ChatId, MessageId>();
   const typingSent = new Map<ChatId, number>();
-  let typingStop: ReturnType<typeof setTimeout> | undefined;
+  /** per chat: typing in chat B must not cancel chat A's "stopped typing" */
+  const typingStop = new Map<ChatId, ReturnType<typeof setTimeout>>();
   let chatsReload: ReturnType<typeof setTimeout> | undefined;
   /** clientIds the user deleted before the server confirmed them */
   const cancelled = new Set<string>();
@@ -150,6 +150,147 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     fail(e, fallback);
   };
   const chatOf = (id: ChatId) => getState().chats.find((c) => c.id === id);
+
+  /* ------------------------------ offline action queue ------------------------------ */
+  /** what I did while the server couldn't be reached (see pendingOps.ts), oldest first */
+  let ops: PendingOp[] = [];
+  let opsOwner: string | undefined;
+  let opsLoaded: Promise<void> = Promise.resolve();
+  /** the op being sent right now (never folded away under the sender) */
+  let opBusy: PendingOp | undefined;
+  let opsFlushing: Promise<void> | undefined;
+  const connected = () => !!getSocket()?.connected;
+  /** worth trying again later (no network, server busy / down) — anything else the server refused for good */
+  const retryable = (e: unknown) => e instanceof ApiError && (e.isNetwork || e.status >= 500 || e.status === 429 || e.status === 408);
+
+  /** Load this account's saved queue once (before anything is overlaid, queued or replayed). */
+  function opsReady(): Promise<void> {
+    const id = myId;
+    if (!id || opsOwner === id) return opsLoaded;
+    opsOwner = id;
+    const before = ops; // queued before the account was known (rare)
+    opsLoaded = (pendingStore ? pendingStore.load(id) : Promise.resolve(null))
+      .then((json) => {
+        if (opsOwner !== id) return;
+        ops = parseOps(json);
+        for (const o of before) ops = addOp(ops, o);
+        if (before.length) saveOps();
+      })
+      .catch((e) => log?.warn('pending_load_failed', { errorCode: (e as Error).message }));
+    return opsLoaded;
+  }
+  function saveOps() {
+    const id = opsOwner;
+    if (id && pendingStore) void pendingStore.save(id, JSON.stringify(ops)).catch((e) => log?.warn('pending_save_failed', { errorCode: (e as Error).message }));
+  }
+
+  async function runOp(op: PendingOp): Promise<void> {
+    switch (op.kind) {
+      case 'chat': {
+        // a timed mute: the time left now (it may have waited offline); one that already ran out is an unmute
+        let action = op.action;
+        let muteSeconds = op.muteSeconds;
+        if (action === 'mute' && op.until !== undefined) {
+          const left = muteSecondsLeft(op.until, now());
+          if (left !== undefined && left < 60) action = 'unmute';
+          muteSeconds = action === 'mute' ? left : undefined;
+        }
+        const r = await api.request<{ chats: ChatDTO[] }>('/chats/actions', { body: { chatIds: op.ids, action, muteSeconds } });
+        dispatch({ type: 'MERGE_CHATS', chats: r.chats.map((c) => toChat(c, me(), now())) });
+        return;
+      }
+      case 'deleteChat':
+        await api.request(`/chats/${op.chatId}`, { method: 'DELETE' }).catch((e) => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
+        return;
+      case 'exitGroup': {
+        const c = await api.request<ChatDTO>(`/groups/${op.chatId}/exit`, { body: {} });
+        dispatch({ type: 'MERGE_CHATS', chats: [toChat(c, me(), now())] });
+        return;
+      }
+      case 'block':
+        await api.request(`/users/${op.userId}/block`, { method: op.block ? 'PUT' : 'DELETE' });
+        return;
+      case 'settings':
+        await api.request('/users/me/settings', { method: 'PATCH', body: op.patch });
+        return;
+      case 'profile':
+        await api.request('/users/me', { method: 'PATCH', body: { name: op.name, about: op.about } });
+        return;
+      case 'statusMute':
+        await api.request(`/statuses/mutes/${op.userId}`, { method: op.muted ? 'PUT' : 'DELETE' });
+        return;
+      case 'deleteStatus':
+        await api.request(`/statuses/${op.id}`, { method: 'DELETE' }).catch((e) => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
+        return;
+      case 'postStatus':
+        await doPostStatus(op.input as StatusPost);
+        return;
+    }
+  }
+
+  /** The server refused a change for good: say why and show its real state again (rollback). */
+  function undoFailed(op: PendingOp, e: unknown) {
+    fail(e, op.kind === 'postStatus' ? 'Couldn’t post your status' : undefined);
+    if (op.kind === 'chat' || op.kind === 'deleteChat' || op.kind === 'exitGroup') reloadChatsSoon();
+    else if (op.kind === 'block') void reloadBlocked();
+    else if (op.kind === 'settings' || op.kind === 'profile') void reloadMe();
+    else if (op.kind === 'statusMute' || op.kind === 'deleteStatus') reloadStatusesSoon();
+  }
+
+  /** Replay the queue in order while connected; a network failure stops it until the next connect. */
+  function flushOps(): Promise<void> {
+    opsFlushing ??= (async () => {
+      await opsReady();
+      while (ops.length && connected()) {
+        const op = ops[0];
+        opBusy = op;
+        try {
+          await runOp(op);
+        } catch (e) {
+          if (retryable(e)) break;
+          log?.warn('pending_op_dropped', { kind: op.kind, ...(e instanceof ApiError ? { status: e.status, errorCode: e.code } : {}) });
+          undoFailed(op, e);
+        } finally {
+          opBusy = undefined;
+        }
+        ops = ops.filter((o) => o !== op);
+        saveOps();
+      }
+    })().finally(() => { opsFlushing = undefined; });
+    return opsFlushing;
+  }
+
+  /** Send a change now, or — offline, or while older changes are still waiting (order matters) — queue it for the
+   *  next connect. Throws only when the server refused it for good. */
+  async function perform(op: PendingOp): Promise<'done' | 'queued'> {
+    await opsReady();
+    if (ops.length || opsFlushing || !connected()) {
+      ops = addOp(ops, op, opBusy);
+      saveOps();
+      void flushOps();
+      return 'queued';
+    }
+    try {
+      await runOp(op);
+      return 'done';
+    } catch (e) {
+      if (!retryable(e)) throw e;
+      ops = addOp(ops, op, opBusy);
+      saveOps();
+      return 'queued';
+    }
+  }
+
+  async function reloadBlocked() {
+    const r = await api.request<{ users: PublicUserDTO[] }>('/users/me/blocked').catch(() => null);
+    if (!r) return;
+    registerPeople(r.users.map(toPerson));
+    dispatch({ type: 'SET_BLOCKED', ids: blockedOverlay(r.users.map((u) => u.id), ops) });
+  }
+  async function reloadMe() {
+    const meDto = await api.request<MeDTO>('/users/me').catch(() => null);
+    if (meDto && meDto.id === myId) applyMe(meDto);
+  }
 
   /* ------------------------------ loading ------------------------------ */
   async function loadGroupInfo(chatId: ChatId): Promise<UserId[]> {
@@ -180,12 +321,25 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     }
   }
 
+  /** which home lists came from the server this session (a cached copy never overwrites them) */
+  const fresh = { chats: false, calls: false, statuses: false, me: false };
+  const snapshot = (kind: 'me' | 'chats' | 'calls' | 'statuses', value: unknown) => {
+    if (sec) void sec.saveSnapshot(kind, value).catch((e) => log?.warn('snapshot_save_failed', { kind, errorCode: (e as Error).message }));
+  };
+
   async function loadChats() {
     const { chats } = await api.request<{ chats: ChatDTO[] }>('/chats');
+    fresh.chats = true;
+    snapshot('chats', chats);
+    await applyChats(chats);
+  }
+  async function applyChats(chats: ChatDTO[]) {
     registerChats(chats);
     dispatch({ type: 'HYDRATE_CHATS', chats: chats.map((c) => toChat(c, me(), now())) });
     // E2EE: previews, unread counts and lock labels come from this phone's database
     if (sec) await sec.overlayChats().catch((e) => log?.warn('e2ee_overlay_failed', { errorCode: (e as Error).message }));
+    // what I changed offline and the server hasn't got yet (pins, mutes, deletes, left groups …) stays
+    for (const a of chatOverlay(ops)) dispatch(a as Action);
     // group members (names for "~ Priya" in bubbles, group info screen) — in the background
     for (const c of chats) if (c.type === 'group') loadGroupInfo(c.id).catch(() => {});
   }
@@ -242,12 +396,19 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
   /** group calls (mesh) + scheduled call events: raw socket events for the group call store */
   const groupListeners = new Set<(event: string, data: Record<string, unknown>) => void>();
   const signalListeners = new Set<(event: Signal, data: { callId: string; from: string; sdp?: unknown; candidate?: unknown }) => void>();
+  const moveListeners = new Set<(m: CallMove) => void>();
   let callsReload: ReturnType<typeof setTimeout> | undefined;
-  let iceCache: IceServer[] | undefined;
+  /** the server's ICE servers until they need refreshing (per-user TURN passwords expire) */
+  let iceCache: { servers: IceServer[]; until: number } | undefined;
   const fmtDur = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
   async function loadCalls() {
     const { calls } = await api.request<{ calls: CallDTO[] }>('/calls');
+    fresh.calls = true;
+    snapshot('calls', calls);
+    applyCalls(calls);
+  }
+  function applyCalls(calls: CallDTO[]) {
     registerPeople(calls.flatMap((c) => [...(c.peer ? [toPerson(c.peer)] : []), ...(c.participants ?? []).map(toPerson)]));
     const t = now();
     const logs: CallLog[] = calls
@@ -273,6 +434,12 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     if (callsReload) clearTimeout(callsReload);
     callsReload = setTimeout(() => void loadCalls().catch(() => {}), 500);
   };
+  /** the call became a group call room: move the media into it first, then the 1-to-1 call ends here */
+  const moveToRoom = (callId: string, room: CallMove['room']) => {
+    for (const l of moveListeners) l({ callId, room });
+    dispatch({ type: 'END_CALL', callId });
+    reloadCallsSoon();
+  };
   const callErr = (ack: { ok: false; error: { code: string; message: string } }) => {
     toast(ack.error.message);
   };
@@ -280,9 +447,16 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
   /* ------------------------------ statuses ------------------------------ */
   let statusReload: ReturnType<typeof setTimeout> | undefined;
   async function loadStatuses() {
-    const f = toStatusFeed(await api.request<StatusFeedDTO>('/statuses'), now());
+    const dto = await api.request<StatusFeedDTO>('/statuses');
+    fresh.statuses = true;
+    snapshot('statuses', dto);
+    applyStatuses(dto);
+  }
+  function applyStatuses(dto: StatusFeedDTO) {
+    const f = toStatusFeed(dto, now());
     registerPeople(f.people);
-    dispatch({ type: 'SET_STATUS_FEED', statuses: f.updates, mine: f.mine, muted: f.muted, reactions: f.reactions });
+    dispatch({ type: 'SET_STATUS_FEED', statuses: f.updates, mine: f.mine, muted: mutedOverlay(f.muted, ops), reactions: f.reactions });
+    for (const id of deletedStatuses(ops)) dispatch({ type: 'REMOVE_MY_STATUS', id });
   }
   const reloadStatusesSoon = () => {
     if (statusReload) clearTimeout(statusReload);
@@ -300,10 +474,8 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     publicUrl: string;
   }
   const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'video/mp4': 'mp4' };
-  /**
-   * Upload a file straight to storage with a one-time ticket from the API (R2 / Cloudinary / the dev
-   * server's local store). Returns the public URL to put in the message or status.
-   */
+  /** Upload a file straight to storage with a one-time ticket from the API (R2 / Cloudinary / the dev server's
+   *  local store). Returns the public URL to put in the message or status. */
   async function uploadFile(
     localUri: string,
     mimeType: string,
@@ -400,7 +572,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     if (!autoDownloadAllowed(dto.media.mimeType)) return;
     void store.ensureReceived({ messageId: dto.id, chatId: dto.chatId, url: dto.media.url, mimeType: dto.media.mimeType, fileName: dto.media.fileName, expired: dto.media.expired });
   }
-  const KIND_OUT: Partial<Record<Message['kind'], MessageDTO['kind']>> = { image: 'image', video: 'video', voice: 'audio', document: 'document' };
+  const KIND_OUT: Partial<Record<Message['kind'], MessageDTO['kind']>> = { image: 'image', video: 'video', voice: 'audio', document: 'document', poll: 'poll' };
 
   /* ------------------------------ end-to-end encryption ------------------------------ */
   const lastReadAt = new Map<ChatId, number>();
@@ -444,6 +616,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
           : undefined,
         forwarded: m.forwarded || undefined,
         replyToId: m.replyTo && UUID.test(m.replyTo.id) ? m.replyTo.id : undefined,
+        poll: m.kind === 'poll' && m.poll ? { question: m.poll.question, options: m.poll.options.map((o) => o.text), allowMultiple: !!m.poll.multi } : undefined,
       });
       if (cancelled.has(clientId) || (!ack.ok && ack.error.code === 'send_cancelled')) {
         // deleted while it was on the wire: never show it (the cancel takes back the server's copy)
@@ -508,6 +681,8 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       dispatch({ type: 'SET_ONLINE', online: true });
       void (async () => {
         await boot();
+        // changes made offline reach the server before anything is reloaded over them
+        await flushOps().catch(() => {});
         try {
           await loadChats();
           await catchUp();
@@ -603,7 +778,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     });
 
     /* calls */
-    listen('call:incoming', (p: { callId: string; chatId: string; media: 'voice' | 'video'; from: PublicUserDTO }) => {
+    listen('call:incoming', (p: { callId: string; chatId: string; media: 'voice' | 'video'; from: PublicUserDTO; dt?: string }) => {
       registerPeople([toPerson(p.from)]);
       if (getState().blocked.includes(p.from.id)) return void emitWithAck('call:decline', { callId: p.callId }).catch(() => {});
       // tell the caller it's ringing here (their screen switches from "Calling…" to "Ringing…")
@@ -614,7 +789,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         notify?.({ personId: p.from.id, title: getPersonName(p.from.id), body: `Silenced ${p.media} call · not in your contacts`, href: '/calls' });
         return;
       }
-      dispatch({ type: 'SET_INCOMING_CALL', call: { callId: p.callId, personId: p.from.id, chatId: p.chatId, media: p.media } });
+      dispatch({ type: 'SET_INCOMING_CALL', call: { callId: p.callId, personId: p.from.id, chatId: p.chatId, media: p.media, dt: p.dt } });
     });
     listen('call:ringing', (p: { callId: string }) => dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { phase: 'ringing' } }));
     listen('call:accepted', (p: { callId: string; elsewhere?: boolean }) => {
@@ -655,6 +830,13 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { recording: undefined, recordingEnded: p.reason } });
     });
     listen('call:media-state', (p: { callId: string; video: boolean }) => dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { peerVideoPaused: !p.video } }));
+    // the other person added people: this call is a group call now — move into its room (no ring)
+    listen('call:to-group', (p: { callId: string; from: string; room: CallMove['room']; people?: PublicUserDTO[] }) => {
+      if (p.people?.length) registerPeople(p.people.map(toPerson));
+      if (getState().activeCall?.callId !== p.callId) return;
+      toast(`${getPersonName(p.from)} added people · it’s a group call now`);
+      moveToRoom(p.callId, p.room);
+    });
     listen('call:missed', (p: { callId: string; from: string; media: 'voice' | 'video'; reason?: string }) => {
       dispatch({ type: 'CLEAR_INCOMING_CALL', callId: p.callId });
       // a silenced call already showed its quiet notice
@@ -667,6 +849,12 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         if (people.length) registerPeople(people.map(toPerson));
         if (ev === 'gcall:incoming' && getState().blocked.includes((p.from as PublicUserDTO | undefined)?.id ?? '')) {
           void emitWithAck('gcall:decline', { roomId: p.roomId }).catch(() => {});
+          return;
+        }
+        // Silence unknown callers: someone not in my contacts adding me to a call (not a group chat's call)
+        const caller = (p.from as PublicUserDTO | undefined)?.id;
+        if (ev === 'gcall:incoming' && !p.chatId && caller && silenceIncoming(getState().settings.silenceUnknown, p.roomId as string, caller)) {
+          notify?.({ personId: caller, title: getPersonName(caller), body: `Silenced group ${p.media as string} call · not in your contacts`, href: '/calls' });
           return;
         }
         if (ev === 'gcall:ended' || ev === 'gcall:declined' || ev === 'gcall:left') reloadCallsSoon();
@@ -699,25 +887,64 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     try {
       const meDto = await api.request<MeDTO>('/users/me');
       myId = meDto.id;
+      await opsReady();
       // E2EE: open this account's keys + message database (and bring back the offline queue)
       if (sec) await sec.start(meDto.id);
-      registerPeople([{ id: 'me', name: meDto.name, username: meDto.username, about: meDto.about, avatarUrl: meDto.avatarUrl ?? null }]);
-      dispatch({ type: 'SET_PROFILE', name: meDto.name, about: meDto.about });
-      dispatch({ type: 'SET_AVATAR', url: meDto.avatarUrl ?? null });
-      dispatch({ type: 'SET_NEEDS_MOBILE', value: !!meDto.needsMobileSetup });
-      dispatch({ type: 'SET_NEEDS_CONSENT', value: !!meDto.consent?.needsConsent });
-      dispatch({ type: 'SET_KEEP_ARCHIVED', value: meDto.settings.keepArchived });
-      dispatch({ type: 'SET_SETTING', key: 'readReceipts', value: meDto.settings.readReceipts });
-      // Privacy › Default message timer is kept on my account (the server applies it to chats I start)
-      if (meDto.settings.defaultDisappearingSeconds !== undefined) dispatch({ type: 'SET_DISAPPEARING', value: secondsToDefault(meDto.settings.defaultDisappearingSeconds) });
+      fresh.me = true;
+      snapshot('me', meDto);
+      applyMe(meDto);
       const blocked = await api.request<{ users: PublicUserDTO[] }>('/users/me/blocked');
       registerPeople(blocked.users.map(toPerson));
-      dispatch({ type: 'SET_BLOCKED', ids: blocked.users.map((u) => u.id) });
+      dispatch({ type: 'SET_BLOCKED', ids: blockedOverlay(blocked.users.map((u) => u.id), ops) });
       booted = true;
       onSignedIn?.(meDto.id);
     } catch (e) {
       if (!(e instanceof ApiError && (e.status === 401 || e.isNetwork))) fail(e, 'Couldn’t load your profile');
     }
+  }
+
+  function applyMe(server: MeDTO) {
+    // name / About / settings changed offline win over the server's copy until they're sent
+    const meDto = meOverlay(server, ops);
+    registerPeople([{ id: 'me', name: meDto.name, username: meDto.username, about: meDto.about, avatarUrl: meDto.avatarUrl ?? null }]);
+    dispatch({ type: 'SET_PROFILE', name: meDto.name, about: meDto.about });
+    dispatch({ type: 'SET_AVATAR', url: meDto.avatarUrl ?? null });
+    dispatch({ type: 'SET_NEEDS_MOBILE', value: !!meDto.needsMobileSetup });
+    dispatch({ type: 'SET_NEEDS_CONSENT', value: !!meDto.consent?.needsConsent });
+    dispatch({ type: 'SET_KEEP_ARCHIVED', value: meDto.settings.keepArchived });
+    dispatch({ type: 'SET_SETTING', key: 'readReceipts', value: meDto.settings.readReceipts });
+    // Privacy › Default message timer is kept on my account (the server applies it to chats I start)
+    if (meDto.settings.defaultDisappearingSeconds !== undefined) dispatch({ type: 'SET_DISAPPEARING', value: secondsToDefault(meDto.settings.defaultDisappearingSeconds) });
+  }
+
+  /** Offline-first cold start: show this account's saved chats, calls, statuses and profile before the server
+   *  answers. */
+  let warming: Promise<void> | undefined;
+  function warmStart(): Promise<void> {
+    warming ??= (async () => {
+      if (!sec) return;
+      const id = await api.currentUserId().catch(() => undefined);
+      if (!id || booted) return;
+      myId ??= id;
+      await opsReady(); // what I changed offline is laid over the cached lists below
+      await sec.start(id); // keys + message db + queued messages (🕓) — all on this phone
+      const [meDto, chats, calls, feed] = await Promise.all([
+        sec.loadSnapshot<MeDTO>('me'),
+        sec.loadSnapshot<ChatDTO[]>('chats'),
+        sec.loadSnapshot<CallDTO[]>('calls'),
+        sec.loadSnapshot<StatusFeedDTO>('statuses'),
+      ]);
+      if (myId !== id) return; // signed out / another account meanwhile
+      if (meDto && !fresh.me && meDto.id === id) applyMe(meDto);
+      if (chats && !fresh.chats) await applyChats(chats);
+      if (calls && !fresh.calls) applyCalls(calls);
+      if (feed && !fresh.statuses) applyStatuses(freshFeed(feed, now()));
+      log?.event('warm_start', { count: chats?.length ?? 0 });
+    })().catch((e) => {
+      warming = undefined;
+      log?.warn('warm_start_failed', { errorCode: (e as Error).message });
+    });
+    return warming;
   }
 
   async function refreshPerson(userId: string) {
@@ -733,6 +960,12 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
   /** Logged out / session ended: forget everything from this account. */
   function stop() {
     sec?.stop();
+    warming = undefined;
+    ops = [];
+    opsOwner = undefined;
+    opsLoaded = Promise.resolve();
+    opBusy = undefined;
+    fresh.chats = fresh.calls = fresh.statuses = fresh.me = false;
     lastReadAt.clear();
     booted = false;
     myId = undefined;
@@ -793,10 +1026,45 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     void sendOne(m);
   }
 
+  /** Upload + post a status (throws; the queue retries it on a network failure). */
+  async function doPostStatus(input: StatusPost) {
+    const share = { audience: input.audience, mentions: input.mentions?.length ? input.mentions : undefined, allowShare: input.allowShare || undefined };
+    let posted: StatusDTO;
+    const pick = input.kind !== 'voice' ? input.music : undefined;
+    let music: object | undefined;
+    if (pick) {
+      const song = await uploadFile(pick.uri, pick.mimeType, 'status');
+      music = { url: song.url, key: song.key, mimeType: pick.mimeType, size: song.size, title: pick.title, artist: pick.artist || undefined, startSec: Math.round(pick.startSec * 10) / 10, durationSec: Math.round(pick.durationSec * 10) / 10 };
+    }
+    if (input.kind === 'text') {
+      posted = await api.request<StatusDTO>('/statuses', { body: { kind: 'text', text: input.text, background: input.background, font: input.font, music, ...share } });
+    } else {
+      const up = await uploadFile(input.uri, input.mimeType, 'status');
+      const durationSec = input.kind === 'image' ? undefined : input.durationSec ? Math.round(input.durationSec * 10) / 10 : undefined;
+      const media = { url: up.url, key: up.key, mimeType: input.mimeType, size: up.size, durationSec };
+      let overlay: object | undefined;
+      if (input.kind === 'video' && input.overlayUri) {
+        const layer = await uploadFile(input.overlayUri, 'image/png', 'status');
+        overlay = { url: layer.url, key: layer.key, mimeType: 'image/png', size: layer.size };
+      }
+      posted = await api.request<StatusDTO>('/statuses', {
+        body: input.kind === 'voice'
+          ? { kind: 'voice', background: input.background, media, ...share }
+          : { kind: input.kind, caption: input.caption || undefined, media, music, overlay, ...share },
+      });
+    }
+    // tell each mentioned person in our chat (sent — and end-to-end encrypted — by this phone)
+    for (const userId of input.mentions ?? []) await mentionMessage(posted, userId).catch(() => undefined);
+    // it's posted: a failed refresh must not make the queue post it twice
+    await loadStatuses().catch(() => reloadStatusesSoon());
+  }
+
   /* ------------------------------ commands ------------------------------ */
   return {
     /** Follow the socket: attach to each new one, reset the store when it's closed (logout). Returns unsubscribe. */
     bind: () => {
+      // show this phone's data at once, whether or not the network is there
+      void warmStart();
       const off = sockets.onLifecycle(attach, stop);
       return () => {
         off();
@@ -850,17 +1118,20 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         typingSent.set(chatId, t);
         s.emit('typing', { chatId, isTyping: true });
       }
-      if (typingStop) clearTimeout(typingStop);
-      typingStop = setTimeout(() => {
+      const prev = typingStop.get(chatId);
+      if (prev) clearTimeout(prev);
+      typingStop.set(chatId, setTimeout(() => {
+        typingStop.delete(chatId);
         typingSent.delete(chatId);
         getSocket()?.emit('typing', { chatId, isTyping: false });
-      }, 4000);
+      }, 4000));
     },
 
-    async chatAction(ids: ChatId[], action: ChatActionName, muteSeconds?: number) {
+    /** Offline: applied already by the store, queued here and sent on the next connect. */
+    async chatAction(ids: ChatId[], action: ChatActionName, muteSeconds?: number, until?: number | null) {
+      if (!ids.length) return;
       try {
-        const r = await api.request<{ chats: ChatDTO[] }>('/chats/actions', { body: { chatIds: ids, action, muteSeconds } });
-        dispatch({ type: 'MERGE_CHATS', chats: r.chats.map((c) => toChat(c, me(), now())) });
+        await perform(until !== undefined ? { kind: 'chat', ids, action, muteSeconds, until } : { kind: 'chat', ids, action, muteSeconds });
       } catch (e) {
         fail(e);
         void loadChats().catch(() => {});
@@ -878,10 +1149,8 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         return null;
       }
     },
-    /**
-     * Forward to up to 5 chats. The server reuses the stored files (no second upload, nothing more
-     * billed). If a file's cloud copy was already cleaned up, the phone's saved copy is sent instead.
-     */
+    /** Forward to up to 5 chats. The server reuses the stored files (no second upload, nothing more billed). If a
+     *  file's cloud copy was already cleaned up, the phone's saved copy is sent instead. */
     async forward(sources: Message[], chatIds: ChatId[]): Promise<boolean> {
       if (sec) return sec.forward(sources, chatIds);
       const ids = sources.filter((m) => m.server && UUID.test(m.id)).map((m) => m.id);
@@ -922,7 +1191,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     ackDownloaded: (messageId: string) => (sec ? sec.ackDownloaded(messageId) : ackDownloaded(messageId)),
     /** E2EE: security codes + whole-history search on this phone (null without E2EE) */
     security: sec
-      ? { safetyNumber: sec.safetyNumber, isVerified: sec.isVerified, setVerified: sec.setVerified, search: sec.search, browse: sec.browse }
+      ? { safetyNumber: sec.safetyNumber, isVerified: sec.isVerified, setVerified: sec.setVerified, search: sec.search, browse: sec.browse, starred: sec.starred, setStarred: sec.setStarred }
       : null,
     async openDirect(userId: UserId): Promise<ChatId | null> {
       try {
@@ -951,12 +1220,14 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
 
     async createGroup(title: string, description: string, memberIds: UserId[], opts: NewGroupOptions = {}): Promise<ChatId | null> {
       try {
-        const r = await api.request<{ chat: ChatDTO; skipped: string[] }>('/groups', {
+        const r = await api.request<{ chat: ChatDTO; skipped: string[]; needsInvite?: string[] }>('/groups', {
           body: { title, description: description || undefined, memberIds, disappearingSeconds: opts.disappearingSeconds, permissions: opts.permissions },
         });
         registerChats([r.chat]);
         dispatch({ type: 'MERGE_CHATS', chats: [toChat(r.chat, me(), now())] });
         if (r.skipped.length) toast(`${r.skipped.length} couldn’t be added`);
+        // their Groups privacy doesn't let me add them: the server didn't add them, so say so
+        if (r.needsInvite?.length) toast(`${r.needsInvite.length} can only be invited (their privacy settings) — share the group’s invite link with them`);
         void loadGroupInfo(r.chat.id).catch(() => {});
         return r.chat.id;
       } catch (e) {
@@ -965,20 +1236,24 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       }
     },
 
-    async setBlocked(userId: UserId, block: boolean) {
+    /** Offline: queued (the phone already shows it) and sent on the next connect. Resolves 'queued' then. */
+    async setBlocked(userId: UserId, block: boolean): Promise<'done' | 'queued' | 'failed'> {
       try {
-        await api.request(`/users/${userId}/block`, { method: block ? 'PUT' : 'DELETE' });
+        return await perform({ kind: 'block', userId, block });
       } catch (e) {
         fail(e);
-        const r = await api.request<{ users: PublicUserDTO[] }>('/users/me/blocked').catch(() => null);
-        if (r) dispatch({ type: 'SET_BLOCKED', ids: r.users.map((u) => u.id) });
+        // put my list back at once (the reload below may not get through)
+        const cur = getState().blocked;
+        dispatch({ type: 'SET_BLOCKED', ids: block ? cur.filter((id) => id !== userId) : cur.includes(userId) ? cur : [...cur, userId] });
+        await reloadBlocked();
+        return 'failed';
       }
     },
 
     async deleteChats(ids: ChatId[]) {
       for (const id of ids) {
         try {
-          await api.request(`/chats/${id}`, { method: 'DELETE' });
+          await perform({ kind: 'deleteChat', chatId: id });
         } catch (e) {
           fail(e);
           reloadChatsSoon();
@@ -992,10 +1267,10 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       await api.request(`/groups/${chatId}`, { method: 'PATCH', body: patch });
       await loadGroupInfo(chatId).catch(() => {});
     },
-    async addGroupMembers(chatId: ChatId, userIds: UserId[]): Promise<{ added: number; skipped: number }> {
-      const r = await api.request<{ added: string[]; skipped: string[] }>(`/groups/${chatId}/members`, { body: { userIds } });
+    async addGroupMembers(chatId: ChatId, userIds: UserId[]): Promise<{ added: number; skipped: number; needsInvite: number }> {
+      const r = await api.request<{ added: string[]; skipped: string[]; needsInvite?: string[] }>(`/groups/${chatId}/members`, { body: { userIds } });
       await loadGroupInfo(chatId).catch(() => {});
-      return { added: r.added.length, skipped: r.skipped.length };
+      return { added: r.added.length, skipped: r.skipped.length, needsInvite: r.needsInvite?.length ?? 0 };
     },
     async removeGroupMember(chatId: ChatId, userId: UserId) {
       await api.request(`/groups/${chatId}/members/${userId}`, { method: 'DELETE' });
@@ -1026,24 +1301,20 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       }
       return { chatId: r.chatId, pending: !!r.pending };
     },
-    refreshGroup: (chatId: ChatId) => loadGroupInfo(chatId).then(() => undefined),
-    /**
-     * This chat's disappearing-messages timer (1-to-1 and groups; groups: anyone unless only admins edit
-     * settings). The server keeps both sides in step (`chat:settings`) and posts the "… turned on
-     * disappearing messages" notice; message contents never pass through it.
-     */
+    /** This chat's disappearing-messages timer (1-to-1 and groups; groups: anyone unless only admins edit
+     *  settings). */
     async setChatTimer(chatId: ChatId, seconds: number) {
       await api.request(`/chats/${chatId}/disappearing`, { method: 'PUT', body: { seconds } });
       dispatch({ type: 'UPDATE_CHAT', chatId, patch: { disappearingSeconds: seconds } });
     },
 
-    async exitGroup(chatId: ChatId) {
+    async exitGroup(chatId: ChatId): Promise<'done' | 'queued' | 'failed'> {
       try {
-        const c = await api.request<ChatDTO>(`/groups/${chatId}/exit`, { body: {} });
-        dispatch({ type: 'MERGE_CHATS', chats: [toChat(c, me(), now())] });
+        return await perform({ kind: 'exitGroup', chatId });
       } catch (e) {
         fail(e);
         reloadChatsSoon();
+        return 'failed';
       }
     },
 
@@ -1087,7 +1358,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       if (sec) return void (await sec.vote(chatId, id, optionId).catch((e) => fail(e)));
       const poll = getState().messages[chatId]?.find((m) => m.id === id)?.poll;
       try {
-        const p = await api.request<NonNullable<MessageDTO['poll']>>(`/messages/${id}/vote`, { body: { optionIds: poll?.myVote === optionId ? [] : [optionId] } });
+        const p = await api.request<NonNullable<MessageDTO['poll']>>(`/messages/${id}/vote`, { body: { optionIds: poll ? nextVote(poll, optionId) : [optionId] } });
         dispatch({ type: 'POLL_UPDATE', chatId, id, poll: toPoll(p, me()) });
       } catch (e) {
         fail(e);
@@ -1140,6 +1411,8 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         if (inc?.callId === callId) dispatch({ type: 'SET_CALL', call: { personId: inc.personId, media: inc.media, startedAt: now(), callId, phase: 'connected' } });
         return true;
       } catch {
+        // stop ringing here; if the call still rings when we're back online, the server rings this phone again
+        dispatch({ type: 'CLEAR_INCOMING_CALL', callId });
         toast('Couldn’t answer — check your connection');
         return false;
       }
@@ -1155,6 +1428,24 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       dispatch({ type: 'END_CALL', callId: c.callId });
       await emitWithAck('call:end', { callId: c.callId }).catch(() => undefined);
       reloadCallsSoon();
+    },
+    /** Add participant: this 1-to-1 call becomes a group call (same call) and the people picked are rung. */
+    async addPeopleToCall(userIds: UserId[]): Promise<boolean> {
+      const c = getState().activeCall;
+      if (!c?.callId) return false;
+      const r = await emitWithAck<{ room: CallMove['room']; rung: string[]; people: PublicUserDTO[] }>('call:add-people', { callId: c.callId, userIds }).catch(() => null);
+      if (!r?.ok) {
+        toast(r && !r.ok ? r.error.message : OFFLINE_MESSAGE);
+        return false;
+      }
+      registerPeople(r.data.people.map(toPerson));
+      moveToRoom(c.callId, r.data.room);
+      return true;
+    },
+    /** the media host moves the call's media into the group call room (see CallMediaHost) */
+    onCallMoved(cb: (m: CallMove) => void) {
+      moveListeners.add(cb);
+      return () => void moveListeners.delete(cb);
     },
     /** Screen share (video calls): tells the other side; the track swap happens in the media engine. */
     async shareScreen(active: boolean): Promise<boolean> {
@@ -1204,14 +1495,16 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     },
     /** STUN + optional TURN from the server (cached for the session). */
     async iceServers(): Promise<IceServer[]> {
-      if (iceCache) return iceCache;
+      if (iceCache && Date.now() < iceCache.until) return iceCache.servers;
       try {
-        iceCache = (await api.request<{ iceServers: IceServer[] }>('/calls/ice-servers')).iceServers;
+        const r = await api.request<{ iceServers: IceServer[]; ttlSeconds?: number }>('/calls/ice-servers');
+        const ttl = r.ttlSeconds && r.ttlSeconds > 0 ? r.ttlSeconds : 3600;
+        iceCache = { servers: r.iceServers, until: Date.now() + ttl * 1000 };
       } catch (e) {
         log?.warn('ice_servers_failed', e instanceof ApiError ? { status: e.status } : {});
-        return [];
+        return iceCache?.servers ?? []; // an older list beats none (STUN still works)
       }
-      return iceCache;
+      return iceCache.servers;
     },
     /** Group calls, call links and scheduled calls: socket requests + events (people in replies are remembered). */
     groupPort: {
@@ -1287,42 +1580,16 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     },
     async setStatusMute(userId: UserId, muted: boolean) {
       try {
-        await api.request(`/statuses/mutes/${userId}`, { method: muted ? 'PUT' : 'DELETE' });
+        await perform({ kind: 'statusMute', userId, muted });
       } catch (e) {
         fail(e);
         reloadStatusesSoon();
       }
     },
+    /** Offline: kept (with its files on this phone) and posted on the next connect — true either way. */
     async postStatus(input: StatusPost): Promise<boolean> {
       try {
-        const share = { audience: input.audience, mentions: input.mentions?.length ? input.mentions : undefined, allowShare: input.allowShare || undefined };
-        let posted: StatusDTO;
-        const pick = input.kind !== 'voice' ? input.music : undefined;
-        let music: object | undefined;
-        if (pick) {
-          const song = await uploadFile(pick.uri, pick.mimeType, 'status');
-          music = { url: song.url, key: song.key, mimeType: pick.mimeType, size: song.size, title: pick.title, artist: pick.artist || undefined, startSec: Math.round(pick.startSec * 10) / 10, durationSec: Math.round(pick.durationSec * 10) / 10 };
-        }
-        if (input.kind === 'text') {
-          posted = await api.request<StatusDTO>('/statuses', { body: { kind: 'text', text: input.text, background: input.background, font: input.font, music, ...share } });
-        } else {
-          const up = await uploadFile(input.uri, input.mimeType, 'status');
-          const durationSec = input.kind === 'image' ? undefined : input.durationSec ? Math.round(input.durationSec * 10) / 10 : undefined;
-          const media = { url: up.url, key: up.key, mimeType: input.mimeType, size: up.size, durationSec };
-          let overlay: object | undefined;
-          if (input.kind === 'video' && input.overlayUri) {
-            const layer = await uploadFile(input.overlayUri, 'image/png', 'status');
-            overlay = { url: layer.url, key: layer.key, mimeType: 'image/png', size: layer.size };
-          }
-          posted = await api.request<StatusDTO>('/statuses', {
-            body: input.kind === 'voice'
-              ? { kind: 'voice', background: input.background, media, ...share }
-              : { kind: input.kind, caption: input.caption || undefined, media, music, overlay, ...share },
-          });
-        }
-        // tell each mentioned person in our chat (sent — and end-to-end encrypted — by this phone)
-        for (const userId of input.mentions ?? []) await mentionMessage(posted, userId).catch(() => undefined);
-        await loadStatuses();
+        if ((await perform({ kind: 'postStatus', input })) === 'queued' && !connected()) toast('You’re offline — your status will be posted when you’re back online');
         return true;
       } catch (e) {
         fail(e, 'Couldn’t post your status');
@@ -1368,7 +1635,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     async deleteStatus(id: string) {
       dispatch({ type: 'REMOVE_MY_STATUS', id });
       try {
-        await api.request(`/statuses/${id}`, { method: 'DELETE' });
+        await perform({ kind: 'deleteStatus', id });
       } catch (e) {
         fail(e);
         reloadStatusesSoon();
@@ -1384,11 +1651,20 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       }
     },
 
-    saveProfile: (name: string, about: string) => api.request('/users/me', { method: 'PATCH', body: { name, about } }).catch((e) => fail(e)),
-    /** About only (the "Select About" list): true when saved */
+    /** Offline: kept on this phone and sent on the next connect; refused → the server's copy is shown again. */
+    saveProfile: async (name: string, about: string): Promise<'done' | 'queued' | 'failed'> => {
+      try {
+        return await perform({ kind: 'profile', name, about });
+      } catch (e) {
+        fail(e, 'Couldn’t update your profile');
+        void reloadMe();
+        return 'failed';
+      }
+    },
+    /** About only (the "Select About" list): true when saved (or queued offline) */
     saveAbout: async (about: string): Promise<boolean> => {
       try {
-        await api.request('/users/me', { method: 'PATCH', body: { about } });
+        await perform({ kind: 'profile', about });
         return true;
       } catch (e) {
         fail(e, 'Couldn’t update your About');
@@ -1433,8 +1709,16 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       if (!getSocket()?.connected) toast('Waiting for network — it will send when you’re back online');
       void sendOne({ ...m, failed: undefined });
     },
-    saveSettings: (patch: { keepArchived?: boolean; readReceipts?: boolean; defaultDisappearingSeconds?: number }) =>
-      api.request('/users/me/settings', { method: 'PATCH', body: patch }).catch((e) => fail(e)),
+    /** Account settings. Offline: queued and sent on the next connect; refused → rolled back to the server's values. */
+    saveSettings: async (patch: SettingsPatch): Promise<'done' | 'queued' | 'failed'> => {
+      try {
+        return await perform({ kind: 'settings', patch });
+      } catch (e) {
+        fail(e, 'Couldn’t save the setting');
+        void reloadMe();
+        return 'failed';
+      }
+    },
   };
 }
 

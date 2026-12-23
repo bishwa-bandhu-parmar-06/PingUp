@@ -37,11 +37,7 @@ let allowShareSaved: boolean | null = null;
 export const ALLOW_SHARE_ON = 'Your contacts who can see this status will be able to share it: forward it in a chat or add it to their own status.';
 export const ALLOW_SHARE_OFF = 'Sharing is off: people who see this status can’t forward it or add it to their status.';
 
-/**
- * Who sees a status being composed, and who's mentioned — shared by the status composer and the
- * photo editor: "Status (Contacts)" (opens Choose audience: My contacts / except… / only share
- * with…, ⇄ allow sharing, Share), "💜 Close friends", @ mentions and the send button.
- */
+/** Who sees a status being composed and who's mentioned, shared by the status composer and the photo editor. */
 export function useStatusShare() {
   const { getCloseFriends, getStatusAudience, setStatusAudience, toast } = useApp();
   const { book } = useContacts();

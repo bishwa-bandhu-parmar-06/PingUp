@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { chatMembers, chats, groupJoinRequests, users } from '../db/schema.js';
 import { randomCode } from '../utils/crypto.js';
@@ -24,10 +24,8 @@ async function requireAdmin(ctx: AppContext, chatId: string, me: string) {
   return m;
 }
 
-/**
- * Who the actor may add. People with a block either way are skipped; people whose Settings › Privacy ›
- * Groups doesn't allow the actor come back as `needsInvite` (the app offers to send them the invite link).
- */
+/** Who the actor may add. People with a block either way are skipped; people whose Settings › Privacy › Groups
+ *  doesn't allow the actor come back as `needsInvite` (the app offers to send them the invite link). */
 async function addable(ctx: AppContext, me: string, ids: string[]) {
   const unique = [...new Set(ids)].filter((id) => id !== me);
   const existing = unique.length ? await ctx.db.select({ id: users.id, privacyGroups: users.privacyGroups }).from(users).where(inArray(users.id, unique)) : [];
@@ -279,8 +277,6 @@ export async function exitGroup(ctx: AppContext, me: string, chatId: string) {
   ctx.realtime.toUsers(await activeMemberIds(ctx.db, chatId), 'chat:member', { chatId, change: 'left' });
   return getChat(ctx, me, chatId);
 }
-
-export const groupSql = { sql };
 
 /** Admin approves or declines someone waiting to join ("Require admin approval"). */
 export async function answerJoinRequest(ctx: AppContext, me: string, chatId: string, userId: string, approve: boolean) {

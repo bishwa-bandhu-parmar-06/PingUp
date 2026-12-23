@@ -1,16 +1,13 @@
 /// <reference types="node" />
-/**
- * Android Auto Backup / device-transfer rules (plugins/withPingUpBackupRules.js): only the encrypted
- * PingUpBackup/ folder may leave the phone; the plaintext SQLite database (+ WAL/SHM) and
- * SecureStore never do.
- */
+/** Android backup rules: only the encrypted PingUpBackup/ folder may leave the phone, never SQLite or SecureStore. */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 
 const rules = createRequire(__filename)('../plugins/withPingUpBackupRules.js') as { fullBackupXml: () => string; dataExtractionXml: () => string };
 
-const tags = (xml: string, kind: 'include' | 'exclude') => [...xml.matchAll(new RegExp(`<${kind} domain="([^"]+)" path="([^"]+)"/>`, 'g'))].map((m) => `${m[1]}:${m[2]}`);
+/** every rule element, whatever its form, so nothing can slip past the check */
+const ruleTags = (xml: string) => xml.match(/<(include|exclude)\b[^>]*>/g) ?? [];
 /** each section of the file (Android ≤11 has one; 12+ has cloud-backup and device-transfer) */
 function sections(): [string, string][] {
   const ext = rules.dataExtractionXml();
@@ -23,14 +20,10 @@ function sections(): [string, string][] {
 
 describe('Android backup rules', () => {
   for (const [name, xml] of sections()) {
-    it(`${name}: includes only the encrypted PingUpBackup/ folder`, () => {
-      assert.deepEqual(tags(xml, 'include'), ['file:PingUpBackup/']);
-    });
-    it(`${name}: excludes the SQLite database, its WAL/SHM/journal, and SecureStore`, () => {
-      const ex = tags(xml, 'exclude');
-      for (const p of ['file:SQLite/', 'file:SQLite/pingup.db', 'file:SQLite/pingup.db-wal', 'file:SQLite/pingup.db-shm', 'file:SQLite/pingup.db-journal', 'database:pingup.db', 'database:pingup.db-wal', 'database:pingup.db-shm', 'sharedpref:SecureStore']) {
-        assert.ok(ex.includes(p), `${name} must exclude ${p}`);
-      }
+    // Android backs up only what is included, so one <include> keeps the database and SecureStore out.
+    // An <exclude> outside it fails the release build (lint FullBackupContent).
+    it(`${name}: the encrypted PingUpBackup/ folder is the only rule`, () => {
+      assert.deepEqual(ruleTags(xml), ['<include domain="file" path="PingUpBackup/"/>']);
     });
   }
   it('both files are well-formed with the right root elements', () => {

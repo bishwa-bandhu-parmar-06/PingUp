@@ -1,9 +1,5 @@
-/**
- * Encrypted attachments. Every photo / voice note / document gets a fresh random AES-256-GCM key and
- * IV on the sender's phone; only the encrypted blob is uploaded (Cloudinary sees `.enc` bytes). The
- * key, IV and the blob's SHA-256 travel inside the end-to-end encrypted message, so only the people in
- * the chat can fetch, verify and open the file.
- */
+/** Encrypted attachments. Every photo / voice note / document gets a fresh random AES-256-GCM key and IV on the
+ *  sender's phone; only the encrypted blob is uploaded (Cloudinary sees `.enc` bytes). */
 import { equal, fromB64, randomBytes, toB64, type Bytes } from './bytes';
 import { hash256, open, seal } from './primitives';
 

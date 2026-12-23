@@ -1,7 +1,5 @@
-/**
- * Settings › Privacy — pure parts (tested). The server enforces every choice; the app only shows and
- * saves them. Keys match the server's: lastSeen · avatar (profile photo) · about · groups.
- */
+/** Settings › Privacy — pure parts (tested). The server enforces every choice; the app only shows and saves them.
+ *  Keys match the server's: lastSeen · avatar (profile photo) · about · groups. */
 export type Level = 'everyone' | 'contacts' | 'except' | 'nobody';
 export type GroupsLevel = 'everyone' | 'contacts' | 'except';
 export type OnlineLevel = 'everyone' | 'same';
@@ -86,10 +84,8 @@ export function settingsPatch(change: Partial<Omit<PrivacyChoices, 'exceptions'>
 }
 
 /* ---------------- Calls › Silence unknown callers ---------------- */
-/**
- * WhatsApp: with the switch on, a call from someone who isn't in your saved contacts doesn't ring — it
- * shows up as a silenced call in Calls (and as a quiet notification).
- */
+/** WhatsApp: with the switch on, a call from someone who isn't in your saved contacts doesn't ring — it shows up as
+ *  a silenced call in Calls (and as a quiet notification). */
 export function shouldSilence(enabled: boolean, callerId: string, savedContacts: ReadonlySet<string>): boolean {
   return enabled && !savedContacts.has(callerId);
 }

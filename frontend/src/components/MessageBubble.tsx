@@ -1,12 +1,14 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, Pressable, View, useAnimatedValue } from 'react-native';
-import { Ban, Image as ImageIcon, Lock, ShieldAlert, Star, Timer } from 'lucide-react-native';
+import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Animated, Linking, PanResponder, Pressable, View, useAnimatedValue } from 'react-native';
+import { AlertCircle, Ban, Image as ImageIcon, Lock, Reply, ShieldAlert, Star, Timer } from 'lucide-react-native';
 import { nav } from '@/lib/nav';
 import type { ChatId, Message, MessageStatus } from '@/data/types';
-import { firstName, getPerson } from '@/data/people';
-import { formatTime } from '@/store/AppStore';
+import { firstName, getPerson, namesVersion } from '@/data/people';
+import { sameBubble } from '@/lib/bubbleMemo';
+import { formatTime, useBubbleApp } from '@/store/AppStore';
 import { jumboEmojiCount } from '@/lib/chatSettings';
-import { BubbleInkProvider, useBubbles } from '@/lib/bubbleTheme';
+import { BubbleInkProvider, useBubbleInk, useBubbles } from '@/lib/bubbleTheme';
+import { splitMessageText } from '@/lib/chatLinks';
 import { colors, fonts, memberColors, radii } from '@/theme';
 import { AppText } from './AppText';
 import { Avatar } from './Avatar';
@@ -47,7 +49,12 @@ export interface MessageBubbleProps {
   onOpenMedia?: (m: Message, uri: string) => void;
   /** consecutive photos shown as one album bubble (message = the first of them) */
   album?: Message[];
+  /** swipe the bubble to the right to reply to it (WhatsApp) */
+  onSwipeReply?: (m: Message) => void;
 }
+
+/** how far (px) a bubble must be dragged to the right to start a reply */
+export const SWIPE_REPLY_PX = 64;
 
 const RANK: Record<MessageStatus, number> = { pending: 0, sent: 1, delivered: 2, read: 3 };
 
@@ -56,18 +63,30 @@ const nameColor = (id: string) => memberColors[Math.abs([...id].reduce((a, c) =>
 /** how long "Show in chat" / a jump tints the message */
 export const FLASH_MS = 2000;
 
-/** Splits text on @mentions and highlights them. */
-function RichText({ text, style }: { text: string; style?: { fontSize: number; lineHeight: number } }) {
-  const parts = text.split(/(@[A-Za-z][A-Za-z0-9._]{0,23})/g);
+/** @mentions highlighted, links tappable (opened in the browser / mail app; no previews are fetched). */
+function RichText({ text, style, onLongPress }: { text: string; style?: { fontSize: number; lineHeight: number }; onLongPress?: () => void }) {
+  const ink = useBubbleInk();
   return (
     <AppText variant="message" style={style}>
-      {parts.map((p, i) =>
-        p.startsWith('@') ? (
+      {splitMessageText(text).map((p, i) =>
+        p.type === 'mention' ? (
           <AppText key={i} variant="message" color={colors.accentText} style={{ fontFamily: fonts.semibold, backgroundColor: 'rgba(224,87,127,0.13)' }}>
-            {p}
+            {p.text}
+          </AppText>
+        ) : p.type === 'link' ? (
+          <AppText
+            key={i}
+            variant="message"
+            color={ink?.accent ?? colors.accentText}
+            style={{ textDecorationLine: 'underline' }}
+            accessibilityRole="link"
+            onPress={() => { Linking.openURL(p.href).catch(() => {}); }}
+            onLongPress={onLongPress}
+          >
+            {p.text}
           </AppText>
         ) : (
-          p
+          p.text
         ),
       )}
     </AppText>
@@ -92,10 +111,10 @@ export function EncryptionNotice({ peerId }: { peerId?: string }) {
         disabled={!peerId}
         onPress={() => peerId && nav.push({ pathname: '/security/[id]', params: { id: peerId } })}
         accessibilityRole={peerId ? 'button' : undefined}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 5, borderRadius: radii.chip, backgroundColor: '#1A1410', borderWidth: 1, borderColor: '#3A2A1A', maxWidth: 320 }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 5, borderRadius: radii.chip, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, maxWidth: 320 }}
       >
-        <Lock size={11} color="#E8C98A" />
-        <AppText style={{ fontSize: 11.5, fontFamily: fonts.medium, textAlign: 'center' }} color="#E8C98A">
+        <Lock size={11} color={colors.accentText} />
+        <AppText style={{ fontSize: 11.5, fontFamily: fonts.medium, textAlign: 'center', flexShrink: 1 }} color={colors.textSecondary}>
           Messages are end-to-end encrypted. No one outside this chat, not even PingUp, can read them.{peerId ? ' Tap to verify.' : ''}
         </AppText>
       </Pressable>
@@ -106,7 +125,26 @@ export function EncryptionNotice({ peerId }: { peerId?: string }) {
 /** where a long-pressed bubble is on screen (for the floating reaction bar) */
 export interface BubbleAnchor { x: number; y: number; width: number; height: number; mine: boolean }
 
-export function MessageBubble({ message: first0, isGroup, first = true, onLongPress, onVote, preview, animateIn, selecting, selected, onPress, onQuickForward, onOpenMedia, album, highlight = 0, onQuotePress, onReact, selectedIds }: MessageBubbleProps) {
+type Handler = 'onLongPress' | 'onVote' | 'onPress' | 'onReact' | 'onQuotePress' | 'onQuickForward' | 'onOpenMedia' | 'onSwipeReply';
+const HANDLERS: readonly Handler[] = ['onLongPress', 'onVote', 'onPress', 'onReact', 'onQuotePress', 'onQuickForward', 'onOpenMedia', 'onSwipeReply'];
+type AnyFn = (...args: unknown[]) => unknown;
+
+/** A chat bubble that redraws only when its own content changes. Screens pass new handler functions on every
+ *  render; the bubble gets one lasting function for each, which always calls the newest. */
+export function MessageBubble(props: MessageBubbleProps) {
+  const latest = useRef(props);
+  useLayoutEffect(() => { latest.current = props; });
+  const [lasting] = useState(() =>
+    Object.fromEntries(HANDLERS.map((k) => [k, (...args: unknown[]) => (latest.current[k] as AnyFn | undefined)?.(...args)])) as Record<Handler, AnyFn>);
+  // a handler that isn't given stays absent (no swipe to reply in a group I left)
+  const handlers = Object.fromEntries(HANDLERS.map((k) => [k, props[k] && lasting[k]])) as Pick<MessageBubbleProps, Handler>;
+  return <Bubble {...props} {...handlers} names={namesVersion()} />;
+}
+
+/** `names` only makes the bubble redraw when someone's name changes. */
+const Bubble = memo(BubbleView, sameBubble);
+
+function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVote, preview, animateIn, selecting, selected, onPress, onQuickForward, onOpenMedia, album, highlight = 0, onQuotePress, onReact, selectedIds, onSwipeReply }: MessageBubbleProps & { names: number }) {
   const bubbleRef = useRef<React.ComponentRef<typeof View>>(null);
   const flash = useAnimatedValue(0);
   // Settings › Chats › Font size: message text and captions
@@ -125,6 +163,19 @@ export function MessageBubble({ message: first0, isGroup, first = true, onLongPr
     anim.start();
     return () => { anim.stop(); flash.setValue(0); };
   }, [highlight, flash]);
+  // swipe to reply: a mostly-horizontal drag to the right moves the row; past SWIPE_REPLY_PX it replies
+  const swipeX = useAnimatedValue(0);
+  const swipeTarget = useRef<{ m: Message; on?: (m: Message) => void }>({ m: first0 });
+  useEffect(() => { swipeTarget.current = { m: first0, on: onSwipeReply }; }, [first0, onSwipeReply]);
+  const swipe = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => !!swipeTarget.current.on && g.dx > 12 && Math.abs(g.dy) < Math.abs(g.dx) * 0.5,
+    onPanResponderMove: (_, g) => swipeX.setValue(Math.max(0, Math.min(g.dx, SWIPE_REPLY_PX * 1.4))),
+    onPanResponderRelease: (_, g) => {
+      if (g.dx >= SWIPE_REPLY_PX) swipeTarget.current.on?.(swipeTarget.current.m);
+      Animated.spring(swipeX, { toValue: 0, useNativeDriver: true, bounciness: 6 }).start();
+    },
+    onPanResponderTerminate: () => Animated.spring(swipeX, { toValue: 0, useNativeDriver: true }).start(),
+  })).current;
   // an album shows as its last photo (caption, time) with the least advanced ticks of all of them
   const last = album?.at(-1);
   const m: Message = album && last
@@ -151,10 +202,10 @@ export function MessageBubble({ message: first0, isGroup, first = true, onLongPr
           disabled={!target || m.notice !== 'security_code_changed'}
           onPress={() => target && nav.push({ pathname: '/security/[id]', params: { id: target } })}
           accessibilityRole="button"
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 5, borderRadius: radii.chip, backgroundColor: '#1A1410', borderWidth: 1, borderColor: '#3A2A1A', maxWidth: 320 }}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 5, borderRadius: radii.chip, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, maxWidth: 320 }}
         >
-          <Icon size={12} color="#E8C98A" />
-          <AppText style={{ fontSize: 11.5, fontFamily: fonts.medium, textAlign: 'center' }} color="#E8C98A">{m.text}</AppText>
+          <Icon size={12} color={colors.accentText} />
+          <AppText style={{ fontSize: 11.5, fontFamily: fonts.medium, textAlign: 'center' }} color={colors.textSecondary}>{m.text}</AppText>
         </Pressable>
       </View>
     );
@@ -275,7 +326,7 @@ export function MessageBubble({ message: first0, isGroup, first = true, onLongPr
     const big = jumbo === 1 ? 40 : jumbo === 2 ? 34 : 30;
     body = jumbo
       ? <AppText style={{ fontSize: big, lineHeight: Math.round(big * 1.22) }}>{t.replace(/\s+/g, '')}</AppText>
-      : <RichText text={t} style={textSize} />;
+      : <RichText text={t} style={textSize} onLongPress={longPress} />;
   }
 
   /** long press on one album tile: just that photo (the reaction bar sits on the album) */
@@ -355,7 +406,7 @@ export function MessageBubble({ message: first0, isGroup, first = true, onLongPr
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel={`Your reaction ${r.emoji}. Tap to remove`}
-                style={({ pressed }) => ({ borderRadius: 999, paddingHorizontal: 2, backgroundColor: pressed ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.08)' })}
+                style={({ pressed }) => ({ borderRadius: 999, paddingHorizontal: 2, backgroundColor: pressed ? colors.pressedStrong : colors.pressed })}
               >
                 <AppText style={{ fontSize: 13 }}>{r.emoji}</AppText>
               </Pressable>
@@ -392,11 +443,28 @@ export function MessageBubble({ message: first0, isGroup, first = true, onLongPr
       ) : null}
       {showGroupMeta ? (first ? <Avatar id={m.senderId} size={30} /> : <View style={{ width: 30 }} />) : null}
       {quick && mine ? quick : null}
+      {mine && m.failed && !m.media && !preview && !selecting ? <SendFailed m={m} /> : null}
       {bubble}
       {quick && !mine ? quick : null}
     </EnterView>
   );
-  if (!selecting) return row;
+  const canSwipe = !!onSwipeReply && !preview && !selecting && !m.deleted;
+  if (!selecting) {
+    if (!canSwipe) return row;
+    return (
+      <View {...swipe.panHandlers}>
+        <Animated.View
+          pointerEvents="none"
+          style={{ position: 'absolute', left: 0, top: 0, bottom: 0, justifyContent: 'center', opacity: swipeX.interpolate({ inputRange: [0, SWIPE_REPLY_PX], outputRange: [0, 1], extrapolate: 'clamp' }) }}
+        >
+          <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' }}>
+            <Reply size={16} color={colors.textSecondary} />
+          </View>
+        </Animated.View>
+        <Animated.View style={{ transform: [{ translateX: swipeX }] }}>{row}</Animated.View>
+      </View>
+    );
+  }
   // selection mode: one tap anywhere on the row toggles it; photos, links and files inside don't open
   const toggle = () => onPress?.(album ? first0 : m, album);
   return (
@@ -411,6 +479,24 @@ export function MessageBubble({ message: first0, isGroup, first = true, onLongPr
     >
       {/* an album's tiles stay tappable: each picks just its own photo */}
       <View pointerEvents={album ? 'box-none' : 'none'}>{row}</View>
+    </Pressable>
+  );
+}
+
+/** A text (or poll) message of mine that couldn't be sent: red ⓘ left of the bubble, tap to retry. (Photos and
+ *  files show "Upload failed · tap to retry" on the media itself.) */
+function SendFailed({ m }: { m: Message }) {
+  const { retrySend } = useBubbleApp();
+  return (
+    <Pressable
+      onPress={() => retrySend(m.chatId, m.id)}
+      hitSlop={12}
+      accessibilityRole="button"
+      accessibilityLabel="Message not sent. Tap to retry"
+      style={{ alignSelf: 'center', alignItems: 'center', minWidth: 48, minHeight: 48, justifyContent: 'center' }}
+    >
+      <AlertCircle size={20} color={colors.danger} strokeWidth={2.4} />
+      <AppText style={{ fontSize: 10.5, fontFamily: fonts.medium, marginTop: 2 }} color={colors.danger}>Retry</AppText>
     </Pressable>
   );
 }

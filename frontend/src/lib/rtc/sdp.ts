@@ -1,9 +1,4 @@
-/**
- * SDP tuning for low-bandwidth calls (pure — unit tested).
- *
- * Opus goes first in the audio m-line, with in-band FEC (recovers lost packets), DTX (sends
- * almost nothing during silence) and a capped average bitrate, so voice stays clear on 2G/3G.
- */
+/** SDP tuning for low-bandwidth calls (pure — unit tested). */
 export interface OpusOptions {
   /** bits/s; 24 kbps is clear wideband speech, 16 kbps for low data mode */
   maxAverageBitrate?: number;

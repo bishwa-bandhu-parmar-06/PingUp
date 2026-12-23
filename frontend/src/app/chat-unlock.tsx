@@ -8,22 +8,16 @@ import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { authenticateWithDevice, chatLock, deviceLockAvailable, lockSession, useChatLock } from '@/lib/chatLock';
 import { secretProblem } from '@/lib/chatLockCore';
+import { FREE_ATTEMPTS } from '@/lib/pinLockout';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
-/** wrong secret codes: 5 tries, then a pause that doubles each time (kept for this app session) */
-let wrong = 0;
-let waitUntil = 0;
-const MAX_TRIES = 5;
+/** wrong secret codes: 5 tries, then a pause that doubles each time (kept in the keystore — see chatLock.checkSecret) */
+const formatWait = (ms: number) => (ms >= 60_000 ? `${Math.ceil(ms / 60_000)} min` : `${Math.ceil(ms / 1000)} s`);
 
-/**
- * Chat lock check. Asks the phone's own lock (fingerprint / face, or its PIN / pattern / password);
- * a phone without a screen lock uses PingUp's secret code instead (created here the first time).
- *
- * params: `then` = 'locked' (Locked chats) | 'settings' (Chat lock settings) | a chat id to open;
- * `lock` / `unlock` = a chat to lock / unlock once verified.
- */
+/** Chat lock check. Asks the phone's own lock (fingerprint / face, or its PIN / pattern / password); a phone
+ *  without a screen lock uses PingUp's secret code instead (created here the first time). */
 export default function ChatUnlock() {
   const p = useLocalSearchParams<{ then?: string; lock?: string; unlock?: string }>();
   const lock = safeId(p.lock);
@@ -47,6 +41,8 @@ export default function ChatUnlock() {
     lockSession.markUnlocked();
     if (lock) { chatLock.setLocked(lock, true); toast('Chat locked — find it in Locked chats at the top of your chats'); }
     if (unlock) { chatLock.setLocked(unlock, false); toast('Chat unlocked — it’s back in your chat list'); }
+    // nothing locked is about to show (a chat screen still open under this one takes its own hold)
+    if (!then || then === 'settings') setTimeout(() => lockSession.relockIfIdle(), 1000);
     if (then === 'locked') return router.replace('/locked-chats');
     if (then === 'settings') return router.replace('/chat-lock-settings');
     if (then) return router.replace({ pathname: '/chat/[id]', params: { id: then } });
@@ -59,16 +55,20 @@ export default function ChatUnlock() {
     else if (r === 'unavailable') setDevice(false);
   }, [lock, unlock, success]);
 
-  // which check this phone can do — and start it straight away
+  // `askDevice` changes with every app state change (it uses `toast`): the automatic prompt below must
+  // still run only once, not again over the one already showing
+  const askRef = useRef(askDevice);
+  useEffect(() => { askRef.current = askDevice; }, [askDevice]);
+  // which check this phone can do — and start it straight away (once)
   useEffect(() => {
     let cancelled = false;
     void deviceLockAvailable().then((ok) => {
       if (cancelled) return;
       setDevice(ok);
-      if (ok) void askDevice();
+      if (ok) void askRef.current();
     });
     return () => { cancelled = true; };
-  }, [askDevice]);
+  }, []);
 
   const creating = device === false && !hasSecret;
   const showCode = device === false || useCode;
@@ -91,16 +91,17 @@ export default function ChatUnlock() {
       }
       return;
     }
-    if (Date.now() < waitUntil) return setError(`Too many tries — wait ${Math.ceil((waitUntil - Date.now()) / 1000)} s`);
     setBusy(true);
     try {
-      if (await chatLock.checkSecret(code)) { wrong = 0; setCode(''); success(); return; }
-      wrong += 1;
+      const r = await chatLock.checkSecret(code);
       setCode('');
-      if (wrong >= MAX_TRIES) {
-        waitUntil = Date.now() + 30_000 * 2 ** (wrong - MAX_TRIES);
-        setError('Too many tries — wait a moment and try again');
-      } else setError(`Wrong code · ${MAX_TRIES - wrong} ${MAX_TRIES - wrong === 1 ? 'try' : 'tries'} left`);
+      if (r.ok) { success(); return; }
+      const wait = r.lockout.lockedUntil - Date.now();
+      if (wait > 0) setError(`Too many tries — wait ${formatWait(wait)}`);
+      else {
+        const left = FREE_ATTEMPTS - r.lockout.failures;
+        setError(`Wrong code · ${left} ${left === 1 ? 'try' : 'tries'} left`);
+      }
     } finally {
       setBusy(false);
     }

@@ -1,15 +1,11 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { identityKeys, oneTimePreKeys } from '../db/schema.js';
 import { notFound, tooMany } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { blockedBetween, isBlockedEitherWay, relatedUserIds } from './user.service.js';
 
-/**
- * Public-key directory for end-to-end encryption (X3DH pre-key bundles). The server only ever stores
- * PUBLIC keys: an identity key, a signed pre-key (+ its signature) and a pool of one-time pre-keys.
- * Private keys never leave the phone.
- */
+/** Public-key directory for end-to-end encryption (X3DH pre-key bundles). Private keys never leave the phone. */
 
 export const MAX_ONE_TIME_KEYS = 200;
 
@@ -30,11 +26,7 @@ export interface PreKeyBundleDTO {
   oneTimePreKey: { keyId: number; publicKey: string } | null;
 }
 
-/**
- * Upload my bundle. A different identity key than before means the app was reinstalled (or the data
- * cleared): the old one-time keys are useless and are dropped, and everyone I chat with is told so
- * their phones reset the session and show "Your security code with … changed".
- */
+/** Upload my bundle. */
 export async function uploadBundle(ctx: AppContext, me: string, b: BundleUpload): Promise<{ count: number; identityChanged: boolean }> {
   const [prev] = await ctx.db.select({ identityKey: identityKeys.identityKey }).from(identityKeys).where(eq(identityKeys.userId, me)).limit(1);
   const identityChanged = !!prev && prev.identityKey !== b.identityKey;
@@ -80,11 +72,8 @@ export async function keyStatus(ctx: AppContext, me: string) {
   return { count: await countKeys(ctx, me), identityKey: id?.identityKey ?? null, signedPreKeyId: id?.signedPreKeyId ?? null };
 }
 
-/**
- * Someone's bundle, popping ONE one-time pre-key atomically (DELETE … RETURNING on a row locked with
- * SKIP LOCKED: two phones fetching at once never get the same key). When the pool is empty the bundle
- * has no one-time key — X3DH still works (with slightly weaker replay protection) until they refill.
- */
+/** Someone's bundle, popping ONE one-time pre-key atomically (DELETE … RETURNING on a row locked with SKIP LOCKED:
+ *  two phones fetching at once never get the same key). */
 export async function fetchBundle(ctx: AppContext, me: string, userId: string): Promise<PreKeyBundleDTO> {
   if (userId !== me && (await isBlockedEitherWay(ctx.db, me, userId))) throw notFound('Keys');
   const [id] = await ctx.db.select().from(identityKeys).where(eq(identityKeys.userId, userId)).limit(1);
@@ -131,8 +120,6 @@ function takeOtkAllowance(me: string, target: string, now = Date.now()): boolean
   otkTaken.set(k, recent);
   return true;
 }
-/** Tests: forget the allowance bookkeeping. */
-export const resetOtkAllowance = () => { otkTaken.clear(); identityTaken.clear(); };
 
 /** Current identity keys (no one-time key popped) — for security codes and reinstall detection. */
 export async function identities(ctx: AppContext, me: string, userIds: string[]): Promise<Record<string, string | null>> {
@@ -164,7 +151,3 @@ function takeIdentityAllowance(me: string, n: number, now = Date.now()): boolean
   identityTaken.set(me, recent);
   return true;
 }
-
-/** Test / admin helper: how many one-time keys someone has left. */
-export const oneTimeKeyIds = async (ctx: AppContext, userId: string) =>
-  (await ctx.db.select({ keyId: oneTimePreKeys.keyId }).from(oneTimePreKeys).where(and(eq(oneTimePreKeys.userId, userId)))).map((r) => r.keyId);

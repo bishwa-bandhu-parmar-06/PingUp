@@ -11,11 +11,7 @@ import type { StatusAudience } from '@/store/live';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
 
-/**
- * Settings › Privacy › Status (also Updates › 🔒): who sees my status updates — My contacts, My contacts
- * except…, Only share with… (the lists are edited in the same picker the status composer uses), plus
- * Close friends.
- */
+/** Settings › Privacy › Status: who sees my status updates, plus Close friends. */
 export default function StatusPrivacy() {
   const { getStatusAudience, setStatusAudience, toast } = useApp();
   const [a, setA] = useState<StatusAudience | null>(null);

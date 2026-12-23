@@ -164,11 +164,7 @@ async function freeUsername(ctx: AppContext, email: string): Promise<string> {
   return `user${randomDigits(8)}`;
 }
 
-/**
- * Sign in with a Google ID token (verified server-side). Existing account (by Google id, else by its
- * verified email) → normal persistent session; otherwise a new account from the Google profile with
- * no password and no mobile yet (needsMobileSetup).
- */
+/** Sign in with a Google ID token (verified server-side). */
 export async function signInWithGoogle(ctx: AppContext, idToken: string, device?: Device): Promise<GoogleAuthResult> {
   if (!ctx.google) throw unavailable('google_not_configured', 'Google sign-in isn’t set up on this server yet');
   const g = await ctx.google.verify(idToken);
@@ -187,9 +183,8 @@ export async function signInWithGoogle(ctx: AppContext, idToken: string, device?
     if (byEmail) {
       if (byEmail.googleId && byEmail.googleId !== g.sub) throw conflict('google_account_mismatch', 'This email is linked to a different Google account');
       if (!byEmail.emailVerifiedAt) {
-        // Anti-takeover: the address was only *claimed* at signup, so whoever set this account up may
-        // not be the inbox owner. Never auto-link: the caller must prove the account first (its
-        // password, or an emailed code) through POST /auth/google/link.
+        // Anti-takeover: the address was only *claimed* at signup, so whoever set this account up may not be the
+        // inbox owner.
         logger.security('google_link_needs_proof', { userId: byEmail.id });
         throw new AppError(409, 'google_link_requires_verification',
           'An unverified PingUp account already uses this email. Confirm it with its password or an emailed code to link Google.',
@@ -225,13 +220,8 @@ export async function signInWithGoogle(ctx: AppContext, idToken: string, device?
   return { ...tokens, user: toMe(user), needsMobileSetup: !user.mobile, isNewUser, passwordRemoved };
 }
 
-/**
- * "Continue with Google" hit an existing account whose email was never verified
- * (google_link_requires_verification). The caller proves it owns that account, then Google is linked:
- *  - password: they know the account's password AND hold the Google account → same person; keep it.
- *  - code (an emailed login code, POST /auth/otp/request with the email): proves the inbox only, so the
- *    old password — set by whoever claimed the address — is removed and every device signed out.
- */
+/** "Continue with Google" hit an existing account whose email was never verified
+ *  (google_link_requires_verification). The caller proves it owns that account, then Google is linked. */
 export async function linkGoogle(
   ctx: AppContext,
   input: { idToken: string; password?: string; code?: string; device?: Device },
@@ -281,10 +271,8 @@ export async function linkGoogle(
   return { ...tokens, user: toMe(user), needsMobileSetup: !user.mobile, isNewUser: false, passwordRemoved };
 }
 
-/**
- * Step 1 of linking by code: email a login code to the address in the (verified) Google token. The app
- * never needs to know the full address; same silent answer whether or not an account uses it.
- */
+/** Step 1 of linking by code: email a login code to the address in the (verified) Google token. The app never needs
+ *  to know the full address; same silent answer whether or not an account uses it. */
 export async function requestGoogleLinkCode(ctx: AppContext, idToken: string) {
   if (!ctx.google) throw unavailable('google_not_configured', 'Google sign-in isn’t set up on this server yet');
   const g = await ctx.google.verify(idToken);
@@ -344,10 +332,8 @@ const codeHash = (ctx: AppContext, otpId: string, purpose: Purpose, code: string
 
 export const OTP_SENT_MESSAGE = 'If an account matches, we’ve emailed a 6-digit code to its registered address.';
 
-/**
- * Sends a 6-digit code to the account's registered email only. The response is identical whether or not
- * the account exists (no user enumeration); a per-account cooldown stops email bombing.
- */
+/** Sends a 6-digit code to the account's registered email only. The response is identical whether or not the
+ *  account exists (no user enumeration); a per-account cooldown stops email bombing. */
 export async function requestOtp(ctx: AppContext, identifier: string, purpose: Purpose): Promise<void> {
   const user = await findByIdentifier(ctx, identifier);
   if (!user) return;
@@ -389,10 +375,8 @@ export async function requestOtpForUser(ctx: AppContext, user: Pick<User, 'id' |
 const invalidCode = (left?: number) =>
   new AppError(401, 'invalid_code', left === 0 ? 'Too many wrong attempts — request a new code' : 'That code is wrong or has expired', left !== undefined ? { attemptsLeft: left } : undefined);
 
-/**
- * Checks a code; consumes it on success. Wrong codes count towards OTP_MAX_ATTEMPTS per code, and
- * towards a per-identifier lockout (LOGIN_MAX_FAILURES) so requesting new codes can't reset the count.
- */
+/** Checks a code; consumes it on success. Wrong codes count towards OTP_MAX_ATTEMPTS per code, and towards a
+ *  per-identifier lockout (LOGIN_MAX_FAILURES) so requesting new codes can't reset the count. */
 export async function consumeOtp(ctx: AppContext, identifier: string, purpose: Purpose, code: string): Promise<User> {
   const key = `otp:${guardKey(ctx, identifier)}`;
   const guard = loginGuardFor(ctx.config);
@@ -547,10 +531,8 @@ async function checkCurrentPassword(ctx: AppContext, u: User, currentPassword: s
   guard.clear(key);
 }
 
-/**
- * Set a password (Google-only accounts) or change it. Proof: the current password, or a code just
- * emailed to the account (`password` purpose). Signs out every other device; this one stays.
- */
+/** Set a password (Google-only accounts) or change it. Proof: the current password, or a code just emailed to the
+ *  account (`password` purpose). Signs out every other device; this one stays. */
 export async function setPassword(ctx: AppContext, me: string, deviceId: string, input: { newPassword: string; currentPassword?: string; code?: string }) {
   const u = await loadUser(ctx, me);
   if (input.currentPassword !== undefined) {
@@ -588,12 +570,7 @@ export async function requestEmailProofCode(ctx: AppContext, me: string) {
   return { sent: await requestOtpForUser(ctx, await loadUser(ctx, me), 'email_proof') };
 }
 
-/**
- * Change email, step 1: a code goes to the NEW address (bound to it — it can't confirm any other).
- * Being signed in isn't enough: whoever controls the email controls the account, so a borrowed or stolen
- * phone must not be able to swap it. Proof: the current password, or a code from the current address.
- * Taken addresses are refused here, so nobody waits for a code that can never work.
- */
+/** Change email, step 1: a code goes to the NEW address (bound to it — it can't confirm any other). */
 export async function requestEmailChange(ctx: AppContext, me: string, newEmail: string, proof: { currentPassword?: string; currentCode?: string }) {
   const u = await loadUser(ctx, me);
   const email = normalizeEmail(newEmail);

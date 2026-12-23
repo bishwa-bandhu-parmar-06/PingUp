@@ -1,7 +1,5 @@
-/**
- * Search on the phone (pure, unit tested): contacts by saved name, PingUp name, @username or number,
- * and messages by text. Nothing here talks to the server — message search never leaves the phone.
- */
+/** Search on the phone (pure, unit tested): contacts by saved name, PingUp name, @username or number, and messages
+ *  by text. Nothing here talks to the server — message search never leaves the phone. */
 import type { Message } from '@/data/types';
 import type { SyncResult } from './contactSync';
 import { normalizeE164 } from './phone';
@@ -58,11 +56,7 @@ export function searchBook(book: Pick<SyncResult, 'onPingUp' | 'invite'> | null 
   return { onPingUp: book.onPingUp.filter((r) => matchOnPingUp(r, q)), invite: book.invite.filter((r) => matchInvite(r, q)) };
 }
 
-/**
- * The number to ask the server about, when the search term is a complete phone number that isn't
- * already in my synced phonebook ("9876543210", "09876543210", "+91 98765 43210" → "+919876543210").
- * Anything else (a name, a partial number, a number I already have saved) → undefined: no lookup.
- */
+/** The E.164 number to look up when the search term is a full phone number that isn't in my synced phonebook. */
 export function numberLookupTarget(
   raw: string,
   book: Pick<SyncResult, 'onPingUp' | 'invite'> | null | undefined,
@@ -79,15 +73,6 @@ export function numberLookupTarget(
 /** Text a message can be found by (same fields the SQLite index stores). */
 export const messageText = (m: Message) =>
   m.deleted || m.kind === 'system' ? '' : [m.text, m.caption, m.poll?.question, m.media?.fileName].filter(Boolean).join(' ');
-
-/** In-memory message search (demo mode / not-yet-persisted): newest first. */
-export function searchMessages(all: Record<string, Message[]>, raw: string, limit = 50): Message[] {
-  const q = makeQuery(raw);
-  if (!q) return [];
-  const out: Message[] = [];
-  for (const list of Object.values(all)) for (const m of list) if (fold(messageText(m)).includes(q.text)) out.push(m);
-  return out.sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);
-}
 
 /** "…ordered the cake for Saturday…" — a snippet around the first hit. */
 export function snippet(text: string, raw: string, width = 60): string {

@@ -11,10 +11,8 @@ import { APP_ICONS, DEFAULT_ICON, appIcon, iconById, useAppIcon } from '@/lib/ap
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
-/**
- * Settings › Appearance › App icon: pick how PingUp looks on your home screen. The new icon appears
- * when you leave the app. ⋮ › Reset app icon brings back the classic maroon icon.
- */
+/** Settings › Appearance › App icon: pick how PingUp looks on your home screen. The new icon appears when you leave
+ *  the app. ⋮ › Reset app icon brings back the classic maroon icon. */
 export default function AppIconScreen() {
   const { toast } = useApp();
   const current = useAppIcon();

@@ -6,10 +6,8 @@ type ViewHandle = React.ComponentRef<typeof View>;
 
 type ViewShot = typeof import('react-native-view-shot');
 let viewShot: ViewShot | null | undefined;
-/**
- * react-native-view-shot, loaded only when this build has its native part (an app installed before it
- * was added keeps working: edits that need flattening say so instead of crashing).
- */
+/** react-native-view-shot, loaded only when this build has its native part (an app installed before it was added
+ *  keeps working: edits that need flattening say so instead of crashing). */
 function getViewShot(): ViewShot | null {
   if (viewShot === undefined) {
     try {
@@ -25,10 +23,8 @@ function getViewShot(): ViewShot | null {
 
 export const canFlatten = () => !!getViewShot();
 
-/**
- * Render a mounted view (photo + drawings + stickers + text) into a JPEG file of `size` pixels — or a
- * PNG that keeps transparency (the sticker layer laid over a video status).
- */
+/** Render a mounted view (photo + drawings + stickers + text) into a JPEG file of `size` pixels — or a PNG that
+ *  keeps transparency (the sticker layer laid over a video status). */
 export async function flattenView(view: ViewHandle | null, size: { width: number; height: number }, format: 'jpg' | 'png' = 'jpg'): Promise<string | null> {
   const lib = getViewShot();
   if (!lib || !view) return null;

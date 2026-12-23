@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { ArrowDownUp, ChevronRight, DatabaseBackup, Download, Gauge, HardDrive, ImageUp, Network, Phone, Wifi, Plane, Signal } from 'lucide-react-native';
+import { ArrowDownUp, ChevronRight, DatabaseBackup, Download, HardDrive, ImageUp, Phone, Wifi, Plane, Signal } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
-import { Card, Checkbox, Row, SectionLabel, Toggle, ValueText } from '@/components/Controls';
+import { Card, Checkbox, Row, SectionLabel, Toggle } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { BottomSheet, OptionSheet } from '@/components/Sheets';
 import {
-  autoDownloadLabel, dataSettings, DOWNLOAD_QUALITIES, MEDIA_KINDS, NETWORKS, UPLOAD_QUALITIES, usageTotal, useDataSettings,
+  autoDownloadLabel, canDetectRoaming, dataSettings, MEDIA_KINDS, NETWORKS, UPLOAD_QUALITIES, usageTotal, useDataSettings,
   type MediaKind, type NetworkKind,
 } from '@/lib/dataSettings';
 import { nav } from '@/lib/nav';
@@ -18,9 +18,6 @@ import { formatBytes } from '@/lib/storage/paths';
 import { colors } from '@/theme';
 
 const chevron = <ChevronRight size={16} color={colors.textSecondary} />;
-const value = (v: string) => (
-  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><ValueText>{v}</ValueText>{chevron}</View>
-);
 const NET_ICON = { mobile: Signal, wifi: Wifi, roaming: Plane } as const;
 
 /** Settings › Storage and data. */
@@ -29,7 +26,7 @@ export default function StorageAndData() {
   const usage = useNetUsage();
   const store = getMediaStore();
   const [used, setUsed] = useState<number | null>(null);
-  const [sheet, setSheet] = useState<'upload' | 'download' | NetworkKind | null>(null);
+  const [sheet, setSheet] = useState<'upload' | NetworkKind | null>(null);
 
   const refresh = useCallback(() => {
     void store?.usage().then((u) => setUsed(u.total)).catch(() => undefined);
@@ -54,13 +51,11 @@ export default function StorageAndData() {
           <Row icon={ArrowDownUp} title="Network usage" subtitle={`${formatBytes(net.sent)} sent · ${formatBytes(net.received)} received`} right={chevron} onPress={() => nav.push('/network-usage')} />
           <Row icon={Phone} title="Use less data for calls" subtitle="Lower call quality to save mobile data"
             right={<Toggle value={s.lessDataCalls} onChange={(v) => dataSettings.set({ lessDataCalls: v })} label="Use less data for calls" />} />
-          <Row icon={Network} title="Proxy" right={value('Off')} onPress={() => nav.push('/proxy')} />
         </Card>
 
         <SectionLabel>Media quality</SectionLabel>
         <Card>
           <Row icon={ImageUp} title="Media upload quality" subtitle={UPLOAD_QUALITIES.find((q) => q.value === s.uploadQuality)?.label} right={chevron} onPress={() => setSheet('upload')} />
-          <Row icon={Gauge} title="Auto-download quality" subtitle={DOWNLOAD_QUALITIES.find((q) => q.value === s.downloadQuality)?.label} right={chevron} onPress={() => setSheet('download')} />
         </Card>
 
         <SectionLabel icon={<Download size={14} color={colors.textSecondary} />}>Media auto-download</SectionLabel>
@@ -71,6 +66,9 @@ export default function StorageAndData() {
         </Card>
         <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 24, paddingTop: 12, lineHeight: 18 }}>
           Media that isn’t downloaded automatically shows a download button in the chat — tap it to get the file.
+          {canDetectRoaming()
+            ? ' While your phone is roaming on mobile data, the roaming choice is used instead of the mobile data one.'
+            : ' Update the app to tell roaming apart from mobile data — until then the mobile data choice is used while roaming.'}
         </AppText>
         <BottomInset extra={24} />
       </ScrollView>
@@ -81,14 +79,6 @@ export default function StorageAndData() {
         options={UPLOAD_QUALITIES}
         value={s.uploadQuality}
         onSelect={(v) => dataSettings.set({ uploadQuality: v })}
-        onClose={() => setSheet(null)}
-      />
-      <OptionSheet
-        visible={sheet === 'download'}
-        title="Auto-download quality"
-        options={DOWNLOAD_QUALITIES}
-        value={s.downloadQuality}
-        onSelect={(v) => dataSettings.set({ downloadQuality: v })}
         onClose={() => setSheet(null)}
       />
       <BottomSheet visible={!!pickNet} onClose={() => setSheet(null)} title={NETWORKS.find((n) => n.key === pickNet)?.label ?? ''}>

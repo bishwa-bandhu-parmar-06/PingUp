@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert, Image, Pressable, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Check, CornerUpRight, ImageOff, Play, Video as VideoIcon } from 'lucide-react-native';
@@ -10,8 +10,8 @@ import { openWithDefaultApp, shareFile } from '@/lib/openFile';
 import { formatBytes } from '@/lib/storage/paths';
 import { getMediaStore, log } from '@/lib/storage/expo';
 import { transfers } from '@/lib/transfers';
-import { useApp } from '@/store/AppStore';
-import { colors, fonts, radii } from '@/theme';
+import { useBubbleApp } from '@/store/AppStore';
+import { colors, fonts, radii, rgba } from '@/theme';
 import { AppText } from './AppText';
 import { ParkScene } from './Illustrations';
 import { LiveVoiceNote, PendingVoiceNote, VoiceNote } from './VoiceNote';
@@ -29,11 +29,7 @@ export const PHOTO_PAD = 3;
 
 type Fetch = 'idle' | 'busy' | 'failed' | 'cancelled';
 
-/**
- * Where to show a message's file from: the phone's PingUp folder first, then the network. Received
- * files are downloaded once (decrypted + verified first when end-to-end encrypted) and ACKed so the
- * server can drop its copy. `auto: false` (documents) waits for a tap, like WhatsApp.
- */
+/** Where to show a message's file from: the phone's PingUp folder first, then the network. */
 export function useLocalMedia(m: Message, { auto: wanted = true }: { auto?: boolean } = {}) {
   // Settings › Storage and data › Media auto-download decides, per network and type
   const [auto] = useState(() => wanted && autoDownloadAllowed(m.media?.mimeType));
@@ -43,14 +39,17 @@ export function useLocalMedia(m: Message, { auto: wanted = true }: { auto?: bool
   const local = media && store ? store.localUri({ id: m.server ? m.id : undefined, clientId: m.clientId, url: media.url }) : undefined;
   const canFetch = !!store && !!media?.url && !local && !media.expired && m.senderId !== 'me' && !m.deleted && !!m.server;
   const [fetch, setFetch] = useState<Fetch>('idle');
+  /** which download attempt is current: a cancelled one's late result is ignored */
+  const gen = useRef(0);
 
   /** fetch → verify + decrypt → save; the outcome lands in `fetch` */
   const run = useCallback(() => {
     if (!canFetch || !store || !media?.url) return;
     const enc = media.enc;
+    const mine = ++gen.current;
     void store
       .ensureReceived({ messageId: m.id, chatId: m.chatId, url: media.url, mimeType: media.mimeType, fileName: media.fileName, decrypt: enc ? (blob) => decryptMedia(blob, enc) : undefined })
-      .then((uri) => setFetch(uri ? 'idle' : 'failed'), () => setFetch('failed'));
+      .then((uri) => { if (gen.current === mine) setFetch(uri ? 'idle' : 'failed'); }, () => { if (gen.current === mine) setFetch('failed'); });
   }, [canFetch, store, media, m.id, m.chatId]);
   const download = useCallback(() => {
     // tapped ↓ with no connection: say so, keep the ↓ for later
@@ -74,14 +73,14 @@ export function useLocalMedia(m: Message, { auto: wanted = true }: { auto?: bool
     needsDownload: canFetch && (fetch === 'cancelled' || (fetch === 'idle' && !auto)),
     downloadFailed: canFetch && fetch === 'failed',
     download,
-    /** ✕ while downloading: stop showing it as in progress (tap ↓ to fetch again) */
-    cancelDownload: () => setFetch('cancelled'),
+    /** ✕ while downloading: the download is dropped (not decrypted / saved) and ↓ shows again */
+    cancelDownload: () => { gen.current += 1; store?.cancelReceive?.(m.id); setFetch('cancelled'); },
   };
 }
 
 /** Which loader (if any) a media bubble shows — derived only from real work in progress. */
 export function useMediaLoader(m: Message, local: ReturnType<typeof useLocalMedia>, labels: { size?: string } = {}): LoaderState | null {
-  const { retrySend } = useApp();
+  const { retrySend } = useBubbleApp();
   useSyncExternalStore(transfers.subscribe, transfers.version);
   const t = transfers.get(m.id);
   if (m.senderId === 'me') {
@@ -119,10 +118,8 @@ export function ExpiredMedia({ label, width = PHOTO_W }: { label: string; width?
 const photoHeight = (w: number, media?: Message['media']) =>
   Math.round(w * Math.min(1.33, Math.max(0.56, (media?.height ?? 3) / (media?.width ?? 4))));
 
-/**
- * Photo bubble body: edge-to-edge image with rounded corners. Upload/download state sits in the
- * middle; with no caption the time + ticks sit on a soft gradient in the bottom-right corner.
- */
+/** Photo bubble body: edge-to-edge image with rounded corners. Upload/download state sits in the middle; with no
+ *  caption the time + ticks sit on a soft gradient in the bottom-right corner. */
 /** a long press on a photo selects the message (the photo's own tap target would otherwise swallow it) */
 export const LONG_PRESS_MS = 350;
 
@@ -216,10 +213,8 @@ function AlbumTile({ m, w, h, more, onOpen, onLongPress, onSelect, selecting, se
   );
 }
 
-/**
- * WhatsApp-style album: 2 side by side, 3 as one wide + two, 4+ as a 2×2 grid with "+N" on the last
- * tile. Tapping a tile opens the swipeable viewer at that photo.
- */
+/** WhatsApp-style album: 2 side by side, 3 as one wide + two, 4+ as a 2×2 grid with "+N" on the last tile. Tapping
+ *  a tile opens the swipeable viewer at that photo. */
 export function AlbumBody({ album, onOpen, onLongPress, onLongPressTile, onSelectTile, selecting, selectedIds, tileMeta, disabled, overlay, width = PHOTO_W }: {
   album: Message[]; onOpen?: (m: Message, uri: string) => void; onLongPress?: () => void;
   /** long press on one tile: select just that photo (falls back to the whole album) */
@@ -274,14 +269,10 @@ export function AlbumBody({ album, onOpen, onLongPress, onLongPressTile, onSelec
   );
 }
 
-/**
- * Document bubble: type badge (PDF, XLSX…), name, size and state. Received files download on tap
- * (verified + decrypted on the phone); a downloaded file opens in the phone's default app for its type.
- */
-/**
- * Video bubble: the first frame (sent inside the encrypted message), ▶ in the middle, length (or GIF)
- * bottom-left, time + ticks bottom-right; upload / download progress and Retry like photos.
- */
+/** Document bubble: type badge (PDF, XLSX…), name, size and state. Received files download on tap (verified +
+ *  decrypted on the phone); a downloaded file opens in the phone's default app for its type. */
+/** Video bubble: the first frame (sent inside the encrypted message), ▶ in the middle, length (or GIF) bottom-left,
+ *  time + ticks bottom-right; upload / download progress and Retry like photos. */
 export function VideoBody({ m, onOpen, onLongPress, disabled, overlay, width = PHOTO_W }: { m: Message; onOpen?: (uri: string) => void; onLongPress?: () => void; disabled?: boolean; overlay?: React.ReactNode; width?: number }) {
   const local = useLocalMedia(m);
   const loader = useMediaLoader(m, local);
@@ -351,7 +342,7 @@ export function ViewOnceBody({ m, onOpen, onLongPress, disabled }: { m: Message;
 }
 
 export function DocumentCard({ m }: { m: Message }) {
-  const { toast, retrySend } = useApp();
+  const { toast, retrySend } = useBubbleApp();
   const local = useLocalMedia(m, { auto: false });
   const { uri, expired, downloading, needsDownload, downloadFailed, download } = local;
   const loader = useMediaLoader(m, local);
@@ -399,10 +390,8 @@ export function DocumentCard({ m }: { m: Message }) {
   );
 }
 
-/**
- * Voice message body: the decrypted file plays from this phone; until it's here (downloading,
- * decrypting, waiting to retry, or still uploading) the same bubble shows the loader instead of ▶.
- */
+/** Voice message body: the decrypted file plays from this phone; until it's here (downloading, decrypting, waiting
+ *  to retry, or still uploading) the same bubble shows the loader instead of ▶. */
 export function VoiceBody({ m, bubbleColor, meta, onLongPress }: { m: Message; bubbleColor: string; meta?: React.ReactNode; onLongPress?: () => void }) {
   const local = useLocalMedia(m);
   const loader = useMediaLoader(m, local);
@@ -423,10 +412,8 @@ export function VoiceBody({ m, bubbleColor, meta, onLongPress }: { m: Message; b
   return <PendingVoiceNote {...shared} durationSec={m.durationSec ?? 0} loader={loader} />;
 }
 
-/**
- * Ready to forward: mine once it has really gone out (not queued, uploading or failed); a received one
- * once its file is on this phone. An album is ready when every photo is.
- */
+/** Ready to forward: mine once it has really gone out (not queued, uploading or failed); a received one once its
+ *  file is on this phone. An album is ready when every photo is. */
 export function useMediaReady(list: readonly Message[]): boolean {
   const store = getMediaStore();
   useSyncExternalStore(store?.subscribe ?? noop, store?.version ?? zero);
@@ -450,7 +437,7 @@ export function QuickForward({ list, onPress }: { list: readonly Message[]; onPr
       accessibilityLabel={list.length > 1 ? `Forward ${list.length} photos` : 'Forward'}
       style={({ pressed }) => ({
         alignSelf: 'center', width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center',
-        backgroundColor: pressed ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.12)',
+        backgroundColor: pressed ? rgba(colors.text, 0.22) : colors.pressedStrong,
       })}
     >
       <CornerUpRight size={17} color={colors.text} strokeWidth={2.3} />

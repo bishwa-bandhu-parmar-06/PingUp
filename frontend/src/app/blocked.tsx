@@ -13,10 +13,8 @@ import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
-/**
- * Contact settings › Blocked accounts (WhatsApp's list): tap someone → "Unblock <name>"; the user+ icon
- * opens a contact picker to block one more account.
- */
+/** Contact settings › Blocked accounts (WhatsApp's list): tap someone → "Unblock <name>"; the user+ icon opens a
+ *  contact picker to block one more account. */
 export default function Blocked() {
   const { state, toggleBlock } = useApp();
   const [picked, setPicked] = useState<string | null>(null);
@@ -64,7 +62,7 @@ export default function Blocked() {
           onPress={() => { if (picked) toggleBlock(picked); setPicked(null); }}
           accessibilityRole="button"
           accessibilityLabel={`Unblock ${name}`}
-          style={({ pressed }) => ({ paddingHorizontal: 24, paddingVertical: 18, backgroundColor: pressed ? 'rgba(255,255,255,0.04)' : 'transparent' })}
+          style={({ pressed }) => ({ paddingHorizontal: 24, paddingVertical: 18, backgroundColor: pressed ? colors.pressed : 'transparent' })}
         >
           <AppText style={{ fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>Unblock {name}</AppText>
         </Pressable>

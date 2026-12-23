@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LIMITS, cleanText, requiredText, uuid, uuidList } from './common.js';
+import { LIMITS, cleanText, requiredText, uuidList } from './common.js';
 
 const permissions = z.object({
   adminOnlyAdd: z.boolean().optional(),
@@ -30,7 +30,6 @@ export const updateGroupSchema = z
 
 export const addMembersSchema = z.object({ userIds: uuidList(255) });
 export const joinSchema = z.object({ code: z.string().regex(/^[A-Za-z0-9]{6,24}$/, 'Invalid invite code') });
-export const memberParam = z.object({ id: uuid, userId: uuid });
 export const answerRequestSchema = z.object({ approve: z.boolean() });
 export const memberTagSchema = z.object({ tag: z.union([requiredText(30), z.literal('')]) });
 export const inviteCodeParam = z.string().regex(/^[A-Za-z0-9]{6,24}$/, 'Invalid invite code');

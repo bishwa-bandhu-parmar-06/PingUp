@@ -7,11 +7,8 @@ import { createMediaStore, type FileStore, type MediaStore } from './mediaStore'
 import { FOLDERS, ROOT_NAME } from './paths';
 import { recordUsage } from '@/lib/dataSettingsCore';
 
-/**
- * The real thing: PingUp/ inside the app's private document directory (expo-file-system) and a
- * local SQLite catalogue (expo-sqlite). Both ship in Expo Go and in development builds.
- * Web has no private file system here → storage features are simply off.
- */
+/** The real thing: PingUp/ inside the app's private document directory (expo-file-system) and a local SQLite
+ *  catalogue (expo-sqlite). Both ship in Expo Go and in development builds. */
 export const storageSupported = Platform.OS === 'ios' || Platform.OS === 'android';
 
 const root = () => new Directory(Paths.document, ROOT_NAME);

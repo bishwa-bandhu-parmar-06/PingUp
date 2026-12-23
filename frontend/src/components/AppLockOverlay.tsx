@@ -10,21 +10,14 @@ import { ConfirmDialog } from '@/components/Sheets';
 import { appLock, useAppLock } from '@/lib/appLock';
 import { callMayShowOverLock } from '@/lib/appLockCore';
 import { useGroupCall } from '@/lib/groupCall';
+import { privacy } from '@/lib/privacySettings';
 import { usePinCheck } from '@/lib/usePinCheck';
 import { auth, isApiConfigured } from '@/services/api';
 import { disconnectSocket } from '@/services/socket';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts, gradients } from '@/theme';
 
-/**
- * App lock, at the root of the app (above every screen, sheet and banner): a 4-digit PIN pad whenever
- * PingUp is locked, and a plain cover while it's in the background (app switcher) or still reading
- * whether App lock is on. It's an overlay, not a route, so the screen underneath (a half-written
- * message, a picked photo) is exactly as it was after unlocking.
- *
- * A ringing or answered call is never blocked: the pad steps aside on the call screen and comes back
- * as soon as that screen is left — the app stays locked throughout.
- */
+/** App lock at the root of the app: the PIN pad while locked, a plain cover while in the background or loading. */
 export function AppLockOverlay() {
   const { ready, locked, covered } = useAppLock();
   const pathname = usePathname();
@@ -66,8 +59,11 @@ function LockScreen() {
     setForgot(false);
     disconnectSocket();
     if (isApiConfigured) await auth.logout().catch(() => {});
+    // to Log in first, so no chat shows between the pad going away and the next screen
     router.replace('/login');
     await appLock.reset();
+    // like Settings › Log out: this account's privacy choices don't carry over to the next sign-in
+    privacy.reset();
   };
 
   return (

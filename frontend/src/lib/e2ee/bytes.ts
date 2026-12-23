@@ -1,7 +1,5 @@
-/**
- * Byte helpers for the E2EE layer — no Node / browser globals beyond `crypto.getRandomValues`
- * (Node has it built in; the app installs expo-crypto's CSPRNG at start-up, see `random.ts`).
- */
+/** Byte helpers for the E2EE layer — no Node / browser globals beyond `crypto.getRandomValues` (Node has it built
+ *  in; the app installs expo-crypto's CSPRNG at start-up, see `random.ts`). */
 export type Bytes = Uint8Array;
 
 /** Cryptographically secure random bytes. Throws rather than ever falling back to Math.random. */

@@ -1,7 +1,5 @@
-/**
- * Chats › Search: the filter pills and how each one matches. Pure — the screen feeds it messages from
- * the phone's own database (or memory in demo mode); message content never goes to the server.
- */
+/** Chats › Search: the filter pills and how each one matches. Pure — the screen feeds it messages from the phone's
+ *  own database (or memory in demo mode); message content never goes to the server. */
 import type { Message, MessageKind } from '@/data/types';
 import { messageText } from './contactSearch';
 
@@ -10,10 +8,8 @@ export type MessageFilter = 'photos' | 'videos' | 'links' | 'gifs' | 'audio' | '
 export type PeopleFilter = 'unread' | 'contacts' | 'nonContacts';
 export type SearchFilter = MessageFilter | PeopleFilter;
 
-/**
- * The pills, in WhatsApp's order. Stickers and Events aren't message types PingUp has yet, so they're
- * left out rather than shown as pills that can never match anything.
- */
+/** The pills, in WhatsApp's order. Stickers and Events aren't message types PingUp has yet, so they're left out
+ *  rather than shown as pills that can never match anything. */
 export const SEARCH_FILTERS: { key: SearchFilter; label: string }[] = [
   { key: 'unread', label: 'Unread' },
   { key: 'photos', label: 'Photos' },

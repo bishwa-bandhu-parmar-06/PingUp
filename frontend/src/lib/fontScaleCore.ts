@@ -1,7 +1,5 @@
-/**
- * App-wide font size (Settings › Chat settings › Font size). Pure so it can be tested: the text
- * components flatten their style and pass it through `scaleFont`.
- */
+/** App-wide font size (Settings › Chat settings › Font size). Pure so it can be tested: the text components flatten
+ *  their style and pass it through `scaleFont`. */
 export interface FontMetrics { fontSize?: number; lineHeight?: number }
 
 const round = (n: number) => Math.round(n * 10) / 10;

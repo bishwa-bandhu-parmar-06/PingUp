@@ -1,12 +1,4 @@
-/**
- * Group messages — the Sender Keys pattern (as used by Signal and WhatsApp groups):
- *  - each member has their own sender key per group: a symmetric chain key + an Ed25519 signing key
- *  - it's handed to every current member once, inside the normal pairwise (Double Ratchet) sessions
- *  - a group message is then encrypted once and every member can read it; the signature proves which
- *    member sent it (a member can't forge another member's messages)
- *  - when someone leaves or is removed, everyone rotates to a fresh sender key that the removed
- *    member never receives → they can't read anything sent after that
- */
+/** Group messages — the Sender Keys pattern (as used by Signal and WhatsApp groups). */
 import { concat, fromB64, randomBytes, toB64, utf8, type Bytes } from './bytes';
 import { mac, sign, signingKeyPair, verify } from './primitives';
 import { decryptWithMessageKey, encryptWithMessageKey } from './ratchet';

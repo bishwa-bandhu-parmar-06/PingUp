@@ -18,17 +18,16 @@ import androidx.core.app.Person
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Builds every PingUp notification — from a push while the app is closed (PingUpMessagingService) or
- * from the running app (PingUpNotifyModule). Settings come from SharedPreferences, written by the app
- * whenever Settings › Notifications changes, so they apply even when PingUp's JavaScript isn't running.
- */
+/** Builds every PingUp notification, from a push or from the running app.
+ *  Settings come from SharedPreferences, so they apply even when JavaScript isn't running. */
 object Notifier {
   private const val PREFS = "pingup_notify"
   private const val K_SETTINGS = "settings"
   private const val K_CHAT = "chat:"
   private const val K_SILENCE = "silence"
   private const val K_SILENCED = "silencedCalls"
+  private const val K_PENDING_READS = "pendingReads"
+  private const val K_SECURE = "secureScreen"
   private const val GROUP_MESSAGES = "app.pingup.messages"
   private const val SUMMARY_ID = 1
   const val CALL_ID = 2
@@ -191,10 +190,7 @@ object Notifier {
   private fun chatKey(chatId: String) = K_CHAT + chatId
   private fun chatNotifId(chatId: String) = 1000 + (chatId.hashCode() and 0x7ffffff)
 
-  /**
-   * A message (or a reaction) in a chat. `text` is the real preview when the app decrypted it, or the
-   * server's "New message" from a push. Lines stack per chat; tapping opens the chat.
-   */
+  /** A message or reaction in a chat. `text` is the decrypted preview, or "New message" from a push. */
   fun showChat(ctx: Context, chatId: String, kind: String, group: Boolean, title: String, sender: String, text: String, preview: Boolean) {
     val base = route(ctx, kind, group) ?: return
     val channel = channelId(ctx, base)
@@ -226,6 +222,10 @@ object Notifier {
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
     } else {
       b.setContentIntent(openLink(ctx, "chat/$chatId", chatNotifId(chatId)))
+      // WhatsApp-style buttons. Replies are end-to-end encrypted by the app, so Reply opens the chat;
+      // Mark as read works without opening PingUp (the read receipt goes out when the app next connects)
+      b.addAction(0, "Reply", openLink(ctx, "chat/$chatId", chatNotifId(chatId) + 1))
+      b.addAction(0, "Mark as read", broadcast(ctx, NotifyActionReceiver.ACTION_MARK_READ, mapOf("chatId" to chatId), chatNotifId(chatId) + 2))
       var anyPreview = false
       for (i in 0 until lines.length()) if (lines.getJSONObject(i).optBoolean("p")) anyPreview = true
       if (anyPreview) {
@@ -283,6 +283,31 @@ object Notifier {
     forgetChat(ctx, chatId)
   }
 
+  /** "Mark as read" from a notification: gone now; the app marks the chat read when it next runs. */
+  fun markReadLater(ctx: Context, chatId: String) {
+    cancelChat(ctx, chatId)
+    val p = prefs(ctx)
+    val list = try { JSONArray(p.getString(K_PENDING_READS, "[]")) } catch (_: Exception) { JSONArray() }
+    for (i in 0 until list.length()) if (list.optString(i) == chatId) return
+    list.put(chatId)
+    while (list.length() > 200) list.remove(0)
+    p.edit().putString(K_PENDING_READS, list.toString()).apply()
+  }
+
+  /** Chats marked read from notifications since the app last asked (read once). */
+  fun consumePendingReads(ctx: Context): List<String> {
+    val p = prefs(ctx)
+    val list = try { JSONArray(p.getString(K_PENDING_READS, "[]")) } catch (_: Exception) { JSONArray() }
+    p.edit().remove(K_PENDING_READS).apply()
+    return (0 until list.length()).map { list.optString(it) }.filter { it.isNotEmpty() }
+  }
+
+  /** App lock on: no screenshots / screen recording, and a blank preview in Recent apps (FLAG_SECURE). */
+  fun setSecure(ctx: Context, on: Boolean) {
+    prefs(ctx).edit().putBoolean(K_SECURE, on).apply()
+  }
+  fun secure(ctx: Context) = prefs(ctx).getBoolean(K_SECURE, false)
+
   fun cancelAll(ctx: Context) {
     val p = prefs(ctx)
     val e = p.edit()
@@ -293,27 +318,40 @@ object Notifier {
 
   /* ------------------------------ calls ------------------------------ */
 
-  /**
-   * Incoming call: rings (the channel's ringtone, looping) over the lock screen with Answer / Decline,
-   * until answered, declined, cancelled by the caller or `timeoutMs` passes.
-   * call = { callId, chatId, media, callerId, name, declineUrl?, token? }
-   */
+  /** Where "Decline" tells the server, using the push's one-call token (no sign-in needed). */
+  private fun declineUrl(ctx: Context, call: JSONObject): String {
+    call.optString("declineUrl").let { if (it.isNotEmpty()) return it }
+    val api = settings(ctx).optString("apiUrl").trimEnd('/')
+    val id = Uri.encode(call.optString("callId"))
+    if (api.isEmpty() || id.isEmpty() || call.optString("token").isEmpty()) return ""
+    return if (call.optBoolean("group")) "$api/api/v1/group-calls/$id/decline-from-push" else "$api/api/v1/calls/$id/decline-from-push"
+  }
+
+  /** Incoming call: rings over the lock screen until answered, declined, cancelled or `timeoutMs` passes.
+   *  call = { callId, chatId, media, callerId, name, token?, declineUrl?, group?, caller? } */
   fun showCall(ctx: Context, call: JSONObject, timeoutMs: Long) {
     val callId = call.optString("callId")
     if (callId.isEmpty()) return
     val channel = channelId(ctx, route(ctx, "call", false) ?: "call")
     val name = call.optString("name").ifEmpty { "PingUp" }
     val video = call.optString("media") == "video"
+    val group = call.optBoolean("group")
+    val callerName = call.optString("caller")
+    val text = when {
+      !group -> if (video) "Incoming video call" else "Incoming voice call"
+      callerName.isNotEmpty() && callerName != name -> "$callerName · Incoming group ${if (video) "video" else "voice"} call"
+      else -> "Incoming group ${if (video) "video" else "voice"} call"
+    }
     val caller = Person.Builder().setName(name).setImportant(true).build()
     val open = launchWithCall(ctx, "open", call, 20)
     val answer = launchWithCall(ctx, "answer", call, 21)
-    val decline = broadcast(ctx, NotifyActionReceiver.ACTION_DECLINE, mapOf("callId" to callId, "url" to call.optString("declineUrl"), "token" to call.optString("token")), 22)
+    val decline = broadcast(ctx, NotifyActionReceiver.ACTION_DECLINE, mapOf("callId" to callId, "url" to declineUrl(ctx, call), "token" to call.optString("token")), 22)
 
     val b = NotificationCompat.Builder(ctx, channel)
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)
       .setContentTitle(name)
-      .setContentText(if (video) "Incoming video call" else "Incoming voice call")
+      .setContentText(text)
       .setCategory(NotificationCompat.CATEGORY_CALL)
       .setPriority(NotificationCompat.PRIORITY_MAX)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -336,11 +374,8 @@ object Notifier {
     notify(ctx, "call", CALL_ID, n)
   }
 
-  /**
-   * Settings › Privacy › Calls › Silence unknown callers, for a call push while PingUp is closed:
-   * { on, contacts: [userId] } written by the app. A silenced call doesn't ring; its id is kept so the
-   * app's Calls tab can label it "Silenced" (the missed-call notification still comes).
-   */
+  /** Silence unknown callers while PingUp is closed: { on, contacts: [userId] } written by the app.
+   *  A silenced call doesn't ring; its id is kept so the Calls tab can label it. */
   fun silenceCall(ctx: Context, callId: String?, callerId: String?): Boolean {
     val raw = prefs(ctx).getString(K_SILENCE, null) ?: return false
     val s = try { JSONObject(raw) } catch (_: Exception) { return false }
@@ -369,14 +404,14 @@ object Notifier {
     NotificationManagerCompat.from(ctx).cancel("call", CALL_ID)
   }
 
-  fun showMissedCall(ctx: Context, name: String, media: String) {
+  fun showMissedCall(ctx: Context, name: String, media: String, group: Boolean = false) {
     val p = prefs(ctx)
     val missed = try { JSONArray(p.getString("missed", "[]")) } catch (_: Exception) { JSONArray() }
     missed.put(JSONObject().put("n", name).put("m", media).put("at", System.currentTimeMillis()))
     while (missed.length() > 20) missed.remove(0)
     p.edit().putString("missed", missed.toString()).apply()
     val count = missed.length()
-    val text = if (count == 1) "Missed ${if (media == "video") "video" else "voice"} call" else "$count missed calls"
+    val text = if (count == 1) "Missed ${if (group) "group " else ""}${if (media == "video") "video" else "voice"} call" else "$count missed calls"
     val n = NotificationCompat.Builder(ctx, channelId(ctx, "other"))
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)

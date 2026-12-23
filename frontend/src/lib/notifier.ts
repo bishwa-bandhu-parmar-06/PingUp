@@ -1,20 +1,11 @@
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { notificationsLib } from './notificationsLib';
-import { nativeNotify, type CallAction } from './nativeNotify';
+import { nativeNotify, type CallAction, type RingingNotice } from './nativeNotify';
 import { channelSpecs, clearsOnOpen, REMINDER_DELAY_MS, reminderText, vibrationPattern } from './notifySettingsCore';
 import { notifySettings, syncNativeNotify } from './notifySettings';
 
-/**
- * Notifications while PingUp runs (pushes while it's closed are handled natively, see modules/pingup-notify):
- *  - push token → server (FCM), refreshed when Firebase rotates it
- *  - a message that arrives while PingUp is in the background → a notification with the real preview
- *    (the phone decrypted it); in the open app → conversation tone + in-app banner
- *  - conversation tones for incoming / outgoing messages in the open app
- *  - app icon badge: clears when PingUp opens (default) or as chats / calls are viewed
- *  - reminders: one nudge a few hours after you leave unread chats or missed calls
- *  - incoming call while in the background → the ringing call notification; Answer / tap from it
- */
+/** Notifications while PingUp runs (pushes while it's closed are handled natively, see modules/pingup-notify). */
 
 /* ------------------------------ state ------------------------------ */
 
@@ -24,7 +15,6 @@ export function setViewingChat(chatId: string | null) {
   viewingChat = chatId;
   if (chatId) nativeNotify.cancelChat(chatId);
 }
-export const isViewingChat = (chatId: string) => viewingChat === chatId && AppState.currentState === 'active';
 
 const appActive = () => AppState.currentState === 'active';
 
@@ -61,10 +51,8 @@ export interface IncomingChatEvent {
   muted: boolean;
 }
 
-/**
- * A message / reaction for me arrived over the live connection. Returns true when the caller should
- * show its in-app banner (the app is open on another screen).
- */
+/** A message / reaction for me arrived over the live connection. Returns true when the caller should show its
+ *  in-app banner (the app is open on another screen). */
 export function onIncoming(e: IncomingChatEvent): boolean {
   if (e.muted) return false;
   const s = notifySettings.get();
@@ -79,6 +67,8 @@ export function onIncoming(e: IncomingChatEvent): boolean {
 
 /** missed call / status reaction etc. while in the background (in the open app the banner shows it) */
 export function onBackgroundEvent(kind: 'missed_call' | 'status_reaction' | 'status_mention' | 'call_event', title: string, text: string, link: string, tag: string, media?: string) {
+  // Status › Reactions off: no notification and no in-app banner either (true = handled, nothing to show)
+  if (kind === 'status_reaction' && !notifySettings.get().status.reactions) return true;
   if (appActive()) return false;
   if (kind === 'missed_call') nativeNotify.showMissedCall(title, media ?? 'voice');
   else nativeNotify.showSimple(kind, title, text, link, tag);
@@ -87,7 +77,7 @@ export function onBackgroundEvent(kind: 'missed_call' | 'status_reaction' | 'sta
 
 /* ------------------------------ calls ------------------------------ */
 
-type RingingCall = { callId: string; chatId: string; media: string; callerId: string; name: string; since: number };
+type RingingCall = RingingNotice & { since: number };
 let ringing: RingingCall | null = null;
 const RING_MS = 35_000;
 
@@ -183,6 +173,11 @@ function onAppState(s: AppStateStatus) {
       nativeNotify.cancelChat(viewingChat);
     }
     handleCallAction(nativeNotify.consumeCallAction());
+    // "Mark as read" tapped on a notification while PingUp was in the background / closed
+    const reads = nativeNotify.consumePendingReads();
+    if (reads.length) onMarkRead(reads);
+    // notifications allowed later in the phone's settings, or the token didn't reach the server (offline)
+    void retryPush();
   } else if (s === 'background') {
     void scheduleReminder();
   }
@@ -193,14 +188,31 @@ function onAppState(s: AppStateStatus) {
 type Request = (path: string, opts: { method: string; body: unknown }) => Promise<unknown>;
 let tokenSub: { remove(): void } | null = null;
 let lastToken: string | null = null;
+/** signed in: how to reach the server (kept for retries when the app comes back to the foreground) */
+let pushRequest: Request | null = null;
+let retrying = false;
 
-/**
- * After sign-in: ask for notification permission (Android 13+ shows it once a channel exists), get the
- * FCM token and give it to the server. Without google-services.json in the build there's no token —
- * pushes are off, everything else still works.
- */
+/** Coming back to the app: register now if permission was granted meanwhile or the last try failed. Never prompts. */
+async function retryPush() {
+  const request = pushRequest;
+  if (!request || lastToken || retrying || Platform.OS !== 'android') return;
+  const N = notificationsLib();
+  if (!N) return;
+  retrying = true;
+  try {
+    if ((await N.getPermissionsAsync()).granted && pushRequest === request) await registerPush(request);
+  } catch {
+    // next time
+  } finally {
+    retrying = false;
+  }
+}
+
+/** After sign-in: ask for notification permission (Android 13+ shows it once a channel exists), get the FCM token
+ *  and give it to the server. */
 export async function registerPush(request: Request): Promise<'ok' | 'denied' | 'unavailable'> {
   if (Platform.OS !== 'android') return 'unavailable';
+  pushRequest = request;
   syncNativeNotify();
   const Notifications = notificationsLib();
   if (!Notifications) return 'unavailable';
@@ -224,6 +236,7 @@ export async function registerPush(request: Request): Promise<'ok' | 'denied' | 
 }
 /** signed out: the server already dropped this device's token with the session */
 export function unregisterPush() {
+  pushRequest = null;
   tokenSub?.remove();
   tokenSub = null;
   lastToken = null;
@@ -234,9 +247,12 @@ export function unregisterPush() {
 /* ------------------------------ start ------------------------------ */
 
 let started = false;
-/** Once, from the app root. `probe` counts unread chats / missed calls for reminders. */
-export function startNotifier(probe: typeof unreadProbe, onAction: (a: CallAction) => void) {
+let onMarkRead: (chatIds: string[]) => void = () => {};
+/** Once, from the app root. `probe` counts unread chats / missed calls for reminders; `markRead` gets the chats
+ *  marked read from a notification while the app wasn't open. */
+export function startNotifier(probe: typeof unreadProbe, onAction: (a: CallAction) => void, markRead?: (chatIds: string[]) => void) {
   unreadProbe = probe;
+  if (markRead) onMarkRead = markRead;
   if (started) return;
   started = true;
   syncNativeNotify();

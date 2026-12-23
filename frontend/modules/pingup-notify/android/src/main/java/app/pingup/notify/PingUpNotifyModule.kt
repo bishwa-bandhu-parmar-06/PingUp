@@ -10,12 +10,16 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
 import android.provider.Settings
+import android.telephony.TelephonyManager
+import android.view.WindowManager
 import androidx.core.os.bundleOf
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
@@ -23,11 +27,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONObject
 
-/**
- * Settings › Notifications on the native side: channels (tone / vibrate / light / priority), the
- * system tone picker, your own song as a tone, previews, local notifications from the running app,
- * the incoming-call notification and what its buttons asked for.
- */
+/** Native side of Settings › Notifications: channels, tone picker, previews and call notifications. */
 class PingUpNotifyModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw CodedException("NO_CONTEXT", "No Android context", null)
@@ -62,9 +62,16 @@ class PingUpNotifyModule : Module() {
     }
     Notifier.cancelCall(context, null)
     val j = try { JSONObject(call) } catch (_: Exception) { JSONObject() }
-    val out = mapOf("action" to action, "callId" to j.optString("callId"), "chatId" to j.optString("chatId"), "media" to j.optString("media"), "callerId" to j.optString("callerId"))
+    val out = mapOf("action" to action, "callId" to j.optString("callId"), "chatId" to j.optString("chatId"), "media" to j.optString("media"), "callerId" to j.optString("callerId"), "group" to j.optBoolean("group"))
     if (emit) sendEvent("onCallAction", bundleOf(*out.toList().toTypedArray()))
     return out
+  }
+
+  private fun applySecure(a: Activity, on: Boolean) {
+    a.runOnUiThread {
+      if (on) a.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      else a.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
   }
 
   override fun definition() = ModuleDefinition {
@@ -89,11 +96,13 @@ class PingUpNotifyModule : Module() {
     /** Call ids silenced from a push (JSON array), so Calls can label them. */
     Function("silencedCalls") { Notifier.silencedCalls(context) }
 
-    /**
-     * Call audio: "speaker", "earpiece" (a connected headset / Bluetooth wins over the earpiece) or "off"
-     * once no call is left. Calls use the phone's in-call mode, so echo cancellation and the proximity
-     * routing behave like a phone call.
-     */
+    // Ongoing-call foreground service: keeps the mic (and camera) alive while PingUp is in the background
+    // on Android 14+, and shows the "Ongoing call" notification.
+    Function("startCallService") { title: String, video: Boolean -> PingUpCallService.start(context, title, video) }
+    Function("stopCallService") { PingUpCallService.stop(context) }
+
+    /** Call audio: "speaker", "auto" (speaker unless a headset is connected), "earpiece" (a headset wins) or
+     *  "off" once no call is left. */
     Function("setCallAudio") { route: String ->
       val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@Function
       if (route == "off") {
@@ -103,24 +112,38 @@ class PingUpNotifyModule : Module() {
         return@Function
       }
       am.mode = AudioManager.MODE_IN_COMMUNICATION
-      val speaker = route == "speaker"
+      val headsets = setOf(
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
+      )
       if (Build.VERSION.SDK_INT >= 31) {
         val devices = am.availableCommunicationDevices
-        val headsets = setOf(
-          AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET,
-          AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
-        )
-        val pick = if (speaker) devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-          else devices.firstOrNull { it.type in headsets } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+        val builtIn = if (route == "earpiece") AudioDeviceInfo.TYPE_BUILTIN_EARPIECE else AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        val headset = if (route == "speaker") null else devices.firstOrNull { it.type in headsets }
+        val pick = headset ?: devices.firstOrNull { it.type == builtIn }
         if (pick != null) am.setCommunicationDevice(pick) else am.clearCommunicationDevice()
       } else {
-        @Suppress("DEPRECATION") am.setSpeakerphoneOn(speaker)
+        val plugged = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in headsets }
+        @Suppress("DEPRECATION") am.setSpeakerphoneOn(route == "speaker" || (route == "auto" && !plugged))
       }
       Unit
     }
     Function("cancelChat") { chatId: String -> Notifier.cancelChat(context, chatId) }
     Function("cancelMissedCalls") { Notifier.cancelMissedCalls(context) }
     Function("cancelAll") { Notifier.cancelAll(context) }
+    /** chats marked read from a notification's "Mark as read" while the app wasn't looking (read once) */
+    Function("consumePendingReads") { Notifier.consumePendingReads(context) }
+
+    /** App lock: FLAG_SECURE on the window (no screenshots, blank in Recents).
+     *  Saved, so it is applied before any JavaScript runs on the next start. */
+    Function("setSecureScreen") { on: Boolean ->
+      Notifier.setSecure(context, on)
+      appContext.currentActivity?.let { applySecure(it, on) }
+    }
+    OnActivityEntersForeground {
+      val a = appContext.currentActivity ?: return@OnActivityEntersForeground
+      applySecure(a, Notifier.secure(a))
+    }
 
     /** The app was opened from a call notification (Answer / tap) — read once. */
     Function("consumeCallAction") {
@@ -136,6 +159,22 @@ class PingUpNotifyModule : Module() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
           a.setShowWhenLocked(on)
           a.setTurnScreenOn(on)
+        }
+      }
+    }
+
+    /** Is the phone on mobile data while roaming? Wi-Fi is never roaming. */
+    Function("isRoaming") {
+      val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@Function false
+      try {
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@Function false
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return@Function false
+        !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+      } catch (_: Exception) {
+        try {
+          (context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager)?.isNetworkRoaming ?: false
+        } catch (_: Exception) {
+          false
         }
       }
     }
@@ -191,10 +230,7 @@ class PingUpNotifyModule : Module() {
       p.resolve(out)
     }
 
-    /**
-     * Your own music / song as a tone: copied into the phone's Notifications (or Ringtones) folder so the
-     * system can play it when PingUp is closed. Android 10+.
-     */
+    /** Your own song as a tone: copied where the system can play it when PingUp is closed. Android 10+. */
     AsyncFunction("importTone") { fileUri: String, name: String, mimeType: String, ringtone: Boolean ->
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw CodedException("UNSUPPORTED", "Needs Android 10 or newer", null)
       val resolver = context.contentResolver

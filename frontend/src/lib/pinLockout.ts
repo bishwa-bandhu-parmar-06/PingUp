@@ -1,12 +1,9 @@
-/**
- * Pure PIN-attempt lockout policy (no storage, no React → unit-testable).
- *
- * 5 free attempts, then a cooldown that doubles with every further failure:
- * 30 s → 60 s → 2 min → … capped at 1 hour. A success resets everything.
- */
+/** Pure PIN-attempt lockout policy (no storage, no React → unit-testable). */
 export interface LockoutState {
   failures: number;
   lockedUntil: number; // epoch ms, 0 = not locked
+  /** epoch ms the running cooldown started (lets a clock set backwards be noticed) */
+  lockedAt?: number;
 }
 
 export const FREE_ATTEMPTS = 5;
@@ -24,7 +21,41 @@ export function registerFailure(s: LockoutState, now = Date.now()): LockoutState
   if (failures < FREE_ATTEMPTS) return { failures, lockedUntil: 0 };
   const step = failures - FREE_ATTEMPTS; // 0, 1, 2, …
   const cooldown = Math.min(BASE_COOLDOWN_MS * 2 ** step, MAX_COOLDOWN_MS);
-  return { failures, lockedUntil: now + cooldown };
+  return { failures, lockedUntil: now + cooldown, lockedAt: now };
+}
+
+/** The phone's clock can be changed by whoever holds it. Setting it back must not stretch a cooldown past its own
+ *  length (and never past the 1 h cap): the cooldown restarts from "now" with its length. */
+export function normalizeLockout(s: LockoutState, now = Date.now()): LockoutState {
+  if (!s.lockedUntil) return s;
+  const span = Math.min(
+    s.lockedAt !== undefined && s.lockedAt <= s.lockedUntil ? s.lockedUntil - s.lockedAt : MAX_COOLDOWN_MS,
+    MAX_COOLDOWN_MS,
+  );
+  const wentBack = s.lockedAt !== undefined && now < s.lockedAt;
+  if (wentBack || s.lockedUntil - now > span) return { ...s, lockedAt: now, lockedUntil: now + span };
+  return s;
+}
+
+const defaultMono = () => (typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : Date.now());
+
+/** Setting the clock forward would end a cooldown at once. */
+export function createCooldownGuard(mono: () => number = defaultMono) {
+  let until = 0; // monotonic deadline, 0 = none seen
+  return {
+    /** the lockout as it should be enforced right now */
+    apply(s: LockoutState, now = Date.now()): LockoutState {
+      const n = normalizeLockout(s, now);
+      const m = mono();
+      const wallLeft = Math.max(0, n.lockedUntil - now);
+      if (wallLeft > 0) until = Math.max(until, m + wallLeft);
+      const monoLeft = Math.max(0, until - m);
+      if (monoLeft > wallLeft && n.failures >= FREE_ATTEMPTS) return { ...n, lockedUntil: now + monoLeft, lockedAt: n.lockedAt ?? now };
+      return n;
+    },
+    /** a correct PIN / code */
+    clear() { until = 0; },
+  };
 }
 
 export const registerSuccess = (): LockoutState => ({ ...initialLockout });
@@ -36,7 +67,9 @@ export function parseLockout(raw: string | null): LockoutState {
     const v = JSON.parse(raw) as Partial<LockoutState>;
     const failures = Number.isInteger(v.failures) && (v.failures as number) >= 0 ? (v.failures as number) : 0;
     const lockedUntil = Number.isFinite(v.lockedUntil) && (v.lockedUntil as number) >= 0 ? (v.lockedUntil as number) : 0;
-    return { failures: Math.min(failures, 1000), lockedUntil };
+    const lockedAt = Number.isFinite(v.lockedAt) && (v.lockedAt as number) >= 0 ? (v.lockedAt as number) : undefined;
+    const base = { failures: Math.min(failures, 1000), lockedUntil };
+    return lockedAt === undefined ? base : { ...base, lockedAt };
   } catch {
     return { failures: FREE_ATTEMPTS, lockedUntil: Date.now() + BASE_COOLDOWN_MS };
   }

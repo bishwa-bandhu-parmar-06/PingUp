@@ -1,5 +1,5 @@
 import type { Catalog, MediaRow, RecordingRow } from './catalog';
-import { CATEGORY_OF, FOLDERS, type FolderKey, isInsidePingUp, isLogFile, mediaFileName, relPath, safeFileName } from './paths';
+import { FOLDERS, type FolderKey, isInsidePingUp, isLogFile, mediaFileName, relPath, safeFileName } from './paths';
 
 /** File operations inside the PingUp root (expo-file-system in the app, node:fs in tests). */
 export interface FileStore {
@@ -22,12 +22,8 @@ export interface FileStore {
 export interface MediaRef { id?: string; clientId?: string; url?: string }
 export type Usage = Record<'sent' | 'received' | 'recordings' | 'logs', { bytes: number; count: number }> & { total: number };
 
-/**
- * Chat files on the phone: every photo / video / voice note / document I send is copied into
- * PingUp/Media/Sent, everything I receive is downloaded into PingUp/Media/Received (then ACKed so the
- * server can delete the cloud copy), call recordings live in PingUp/Recordings. The SQLite catalogue
- * knows which message each file belongs to. Nothing is ever written to the public Gallery.
- */
+/** Chat files on the phone (PingUp/Media and PingUp/Recordings), catalogued in SQLite. Never written to the public
+ *  Gallery. */
 /** Longest a single download may take before it's abandoned (retried when the chat is opened again). */
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -41,6 +37,10 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
   // message id / client id / url → file uri, for synchronous rendering
   const byKey = new Map<string, string>();
   const inflight = new Map<string, Promise<string | undefined>>();
+  /** downloads the user stopped (✕): their result is thrown away, nothing is decrypted, saved or ACKed */
+  const cancelled = new WeakSet<object>();
+  /** which download owns `inflight[key]` (a cancelled one finishing late mustn't remove its successor) */
+  const inflightToken = new Map<string, object>();
   const listeners = new Set<() => void>();
   let version = 0;
   const changed = () => { version++; for (const l of listeners) l(); };
@@ -108,10 +108,8 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
       link({ ...row, message_id: messageId, url: url ?? row.url });
     },
 
-    /**
-     * Receiving: download into Media/Received once (concurrent calls share the download), record it,
-     * ACK it. Expired files (the cloud copy is gone) resolve to undefined.
-     */
+    /** Receiving: download into Media/Received once (concurrent calls share the download), record it, ACK it.
+     *  Expired files (the cloud copy is gone) resolve to undefined. */
     ensureReceived(input: { messageId: string; chatId: string; url: string; mimeType: string; fileName?: string; expired?: boolean; decrypt?: (blob: Uint8Array) => Uint8Array }): Promise<string | undefined> {
       const have = byKey.get(`m:${input.messageId}`) ?? byKey.get(`u:${input.url}`);
       if (have) {
@@ -122,11 +120,14 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
       const key = input.messageId;
       const running = inflight.get(key);
       if (running) return running;
+      const token = {};
       const p = (async () => {
         const rel = uniqueRel('received', mediaFileName(input.messageId, input.mimeType));
         try {
           // a stalled download (network switch) must give up so the next attempt can start
           let { size } = await withTimeout(files.download(input.url, rel), DOWNLOAD_TIMEOUT_MS);
+          // ✕ pressed meanwhile (expo's download can't be aborted mid-way): drop the file, keep the ↓
+          if (cancelled.has(token)) throw new Error('cancelled');
           if (input.decrypt) {
             // end-to-end encrypted: verify + decrypt the .enc blob, keep only the plaintext here
             if (!files.readBytes || !files.writeBytes) throw new Error('decrypt_unsupported');
@@ -142,11 +143,22 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
           await files.remove(rel).catch(() => {});
           return undefined;
         } finally {
-          inflight.delete(key);
+          if (inflightToken.get(key) === token) { inflight.delete(key); inflightToken.delete(key); }
         }
       })();
       inflight.set(key, p);
+      inflightToken.set(key, token);
       return p;
+    },
+
+    /** ✕ on a downloading bubble: the running download's result is discarded (not decrypted, saved or ACKed) and a
+     *  later ↓ starts a fresh download straight away. */
+    cancelReceive(messageId: string) {
+      const token = inflightToken.get(messageId);
+      if (!token) return;
+      cancelled.add(token);
+      inflight.delete(messageId);
+      inflightToken.delete(messageId);
     },
 
     /** "Delete for everyone" / "Delete for me": the phone's copy goes too. */
@@ -196,17 +208,6 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
       unlink(row);
       changed();
       return true;
-    },
-    /** Clear a whole folder (files + catalogue rows). */
-    async clearFolder(folder: FolderKey): Promise<number> {
-      const list = files.list(FOLDERS[folder]);
-      for (const f of list) await files.remove(guard(`${FOLDERS[folder]}/${f.name}`)).catch(() => {});
-      if (CATEGORY_OF[folder] === 'media') {
-        for (const r of await catalog.listMedia(folder)) unlink(r);
-        await catalog.removeFolder(folder);
-      } else if (folder === 'recordings') await catalog.clearRecordings();
-      changed();
-      return list.length;
     },
 
     /* ---------------- call recordings ---------------- */

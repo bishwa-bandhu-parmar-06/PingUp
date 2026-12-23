@@ -1,15 +1,4 @@
-/**
- * Settings › Appearance › App icon: PingUp's alternative launcher icons.
- *
- * Each icon in assets/app-icons/icons.json becomes an <activity-alias> of MainActivity with its own
- * adaptive icon (background + recoloured foreground + the shared monochrome layer for themed icons).
- * Exactly one alias is enabled at a time; "classic" (the normal PingUp icon) is enabled in the
- * manifest. The launcher intent filter moves from MainActivity to the aliases, so the home screen
- * shows the chosen one. The app switches aliases with the PingUpAppIcon module
- * (modules/pingup-app-icon) when it goes to the background.
- *
- * Images are made by scripts/gen-app-icons.py. Changing this list needs a new native build.
- */
+/** Settings › Appearance › App icon: PingUp's alternative launcher icons. */
 const fs = require('fs');
 const path = require('path');
 const { AndroidConfig, withAndroidManifest, withDangerousMod } = require('expo/config-plugins');

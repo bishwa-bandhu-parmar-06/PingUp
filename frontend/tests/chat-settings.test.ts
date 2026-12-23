@@ -1,15 +1,10 @@
 /// <reference types="node" />
-/**
- * Settings › Chat settings: saved settings (defaults + defensive parsing), font size, default reactions
- * (6 different single emoji, swap on duplicate), sticker suggestions, big-emoji messages, recent media
- * suggestions, gallery-saving rules (per-chat override, never view-once), Export chat text, and the
- * all-chats actions (archive / clear keeping starred / delete) on the store.
- */
+/** Settings › Chat settings: saved settings, reactions, stickers, gallery saving, export and all-chats actions. */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   cleanReactions, DEFAULT_CHAT_SETTINGS, exportFileName, FONT_SCALE, fontLabel, formatChatExport, isSingleEmoji, jumboEmojiCount,
-  parseChatSettings, recentMediaToSuggest, RECENT_MEDIA_WINDOW_MS, setReaction, shouldSaveToGallery, stickerSuggestionsFor,
+  parseChatSettings, setReaction, shouldSaveToGallery, stickerSuggestionsFor,
 } from '@/lib/chatSettingsCore';
 import { QUICK_REACTIONS } from '@/lib/emoji';
 import { initialState, reducer } from '@/store/reducer';
@@ -22,10 +17,9 @@ describe('chat settings: saved copy', () => {
     assert.equal(DEFAULT_CHAT_SETTINGS.fontSize, 'medium');
     assert.deepEqual(DEFAULT_CHAT_SETTINGS.reactions, QUICK_REACTIONS);
     assert.equal(DEFAULT_CHAT_SETTINGS.stickerSuggestions, true);
-    assert.equal(DEFAULT_CHAT_SETTINGS.recentMediaSuggestions, true);
   });
   it('round-trips every field', () => {
-    const s = { enterIsSend: true, mediaVisibility: false, fontSize: 'large' as const, reactions: ['🔥', '❤️', '😂', '😮', '😢', '🙏'], stickerSuggestions: false, recentMediaSuggestions: false };
+    const s = { enterIsSend: true, mediaVisibility: false, fontSize: 'large' as const, reactions: ['🔥', '❤️', '😂', '😮', '😢', '🙏'], stickerSuggestions: false };
     assert.deepEqual(parseChatSettings(JSON.stringify(s)), s);
   });
   it('bad or tampered data falls back field by field', () => {
@@ -84,16 +78,6 @@ describe('sticker suggestions & big emoji', () => {
     assert.equal(jumboEmojiCount('ok 😂'), 0);
     assert.equal(jumboEmojiCount(''), 0);
     assert.equal(jumboEmojiCount(undefined), 0);
-  });
-});
-
-describe('recent media suggestions', () => {
-  const now = 1_800_000_000_000;
-  const a = (id: string, agoMs: number) => ({ id, creationTime: now - agoMs });
-  it('only the last few minutes, newest first, not dismissed, at most 4', () => {
-    const got = recentMediaToSuggest([a('old', RECENT_MEDIA_WINDOW_MS + 1), a('b', 60_000), a('c', 1000), a('gone', 2000), a('d', 3000), a('e', 4000), a('f', 5000)], now, new Set(['gone']));
-    assert.deepEqual(got.map((x) => x.id), ['c', 'd', 'e', 'f']);
-    assert.deepEqual(recentMediaToSuggest([a('x', -3_600_000)], now, new Set()), [], 'clock-skewed future files are ignored');
   });
 });
 

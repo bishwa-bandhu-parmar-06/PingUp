@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable } from 'react-native';
 import type { VideoPlayer } from 'expo-video';
 import { AppText } from '@/components/AppText';
 import { getVideoKit } from '@/lib/videoKit';
@@ -17,10 +17,8 @@ function playing(p: VideoPlayer, on: boolean) {
   else p.pause();
 }
 
-/**
- * One video in the full-screen viewer: plays while it is the page on screen (pauses when swiped
- * away), with the system controls. A GIF loops silently and a tap shows / hides the viewer's bars.
- */
+/** One video in the full-screen viewer: plays while it is the page on screen (pauses when swiped away), with the
+ *  system controls. A GIF loops silently and a tap shows / hides the viewer's bars. */
 export function VideoPage({ uri, gif, active, width, height, onTap }: { uri: string; gif?: boolean; active: boolean; width: number; height: number; onTap: () => void }) {
   const kit = getVideoKit();
   if (!kit) {
@@ -45,8 +43,9 @@ function Player({ kit, uri, gif, active, width, height, onTap }: { kit: NonNulla
     );
   }
   return (
-    <View style={{ width, height }}>
+    // the strips above / below the video hide or show the viewer's bars (the video itself keeps its own controls)
+    <Pressable onPress={onTap} style={{ width, height }} accessibilityLabel="Video. Tap the edges to show or hide the controls">
       <VideoView player={player} nativeControls contentFit="contain" style={{ width, height: height - 120, marginTop: 60 }} />
-    </View>
+    </Pressable>
   );
 }

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { BackHandler, KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ChevronRight, User } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
@@ -24,6 +24,17 @@ export default function ProfileSetup() {
   const [name, setName] = useState(state.profile.name);
   const [about, setAbout] = useState(state.profile.about);
 
+  // Signup → (verify email) → here: the screens underneath are Log in / Sign up, which a signed-in user must not
+  // land on.
+  useEffect(() => {
+    if (editing) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      BackHandler.exitApp();
+      return true;
+    });
+    return () => sub.remove();
+  }, [editing]);
+
   const save = () => {
     // editing: About is changed on its own screen (and saved there) — keep whatever is current
     setProfile(name.trim() || 'PingUp user', editing ? state.profile.about : about.trim());
@@ -32,10 +43,11 @@ export default function ProfileSetup() {
 
   return (
     <Screen>
-      <Header flat title={editing ? 'Edit profile' : undefined} right={!editing ? <AppText variant="caption" color={colors.textSecondary} style={{ paddingRight: 12 }}>Step 2 of 2</AppText> : undefined} />
+      <Header flat back={editing} title={editing ? 'Edit profile' : undefined} right={!editing ? <AppText variant="caption" color={colors.textSecondary} style={{ paddingRight: 12 }}>Step 2 of 2</AppText> : undefined} />
       {!editing ? (
         <View style={{ marginHorizontal: 24, height: 4, borderRadius: 2, backgroundColor: colors.border }}>
-          <View style={{ width: '100%', height: '100%', borderRadius: 2, backgroundColor: colors.accentText }} />
+          {/* step 1 (the account) is done; step 2 fills in once there's a usable display name */}
+          <View style={{ width: sanitizeName(name) ? '100%' : '50%', height: '100%', borderRadius: 2, backgroundColor: colors.accentText }} />
         </View>
       ) : null}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>

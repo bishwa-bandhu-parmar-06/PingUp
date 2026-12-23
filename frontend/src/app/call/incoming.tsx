@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Animated, Easing, StyleSheet, View, useAnimatedValue } from 'react-native';
+import { Animated, AppState, Easing, StyleSheet, View, useAnimatedValue } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,12 +15,17 @@ import { safeId } from '@/lib/validation';
 import { nativeNotify } from '@/lib/nativeNotify';
 import { consumePendingAnswer } from '@/lib/notifier';
 import { useApp } from '@/store/AppStore';
-import { colors, fonts } from '@/theme';
+import { fonts } from '@/theme';
+import { CallStatusBar, callColors } from '@/lib/callsTheme';
+
+/** Cold-started by a full-screen intent there may be no history to go back to. */
+const leave = () => (router.canGoBack() ? router.back() : router.replace('/chats'));
 
 const QUICK_REPLIES = ['Can’t talk now. What’s up?', 'I’ll call you right back.', 'I’m in a meeting, text me 🙏', 'On my way!'];
 
 /** Incoming call — pulsing avatar, swing-in accept button, decline, or reply with a message. */
 export default function IncomingCall() {
+  const colors = callColors();
   const params = useLocalSearchParams<{ id?: string; media?: string; callId?: string }>();
   const id = safeId(params.id) ?? 'rohan';
   const media: 'voice' | 'video' = params.media === 'video' ? 'video' : 'voice';
@@ -46,57 +51,63 @@ export default function IncomingCall() {
     // the native build rings + vibrates with Settings › Notifications › Calls; elsewhere a haptic buzz
     const buzz = nativeNotify.available ? undefined : setInterval(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {}), 1600);
     // demo: auto-miss after 30 s like a real call (live: the server times the call out)
-    const timeout = callId ? undefined : setTimeout(() => { toast(`Missed ${media} call from ${p.name}`); router.back(); }, 30_000);
+    const timeout = callId ? undefined : setTimeout(() => { toast(`Missed ${media} call from ${p.name}`); leave(); }, 30_000);
     return () => { loop.stop(); clearInterval(buzz); clearTimeout(timeout); };
   }, [bob, media, p.name, toast, callId]);
 
   // live: the caller hung up, it timed out, or I answered on another device → close
   useEffect(() => {
-    if (callId && !ringing && !handled) router.back();
+    if (callId && !ringing && !handled) leave();
   }, [callId, ringing, handled]);
 
   // a blocked or silenced caller never rings
   useEffect(() => {
-    if (state.blocked.includes(id)) { toast('Call from a blocked contact was rejected'); router.back(); }
+    if (state.blocked.includes(id)) { toast('Call from a blocked contact was rejected'); leave(); }
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const accept = async () => {
     if (callId) {
       setHandled(true);
       const ok = await acceptCall(callId);
-      if (!ok) return router.back();
+      if (!ok) return leave();
     }
     router.replace({ pathname: media === 'video' ? '/call/video' : '/call/voice', params: { id } });
   };
   // "Answer" on the call notification opened PingUp: answer as soon as the call is here
   useEffect(() => {
-    if (!callId || !ringing || handled || !consumePendingAnswer(callId)) return;
-    const t = setTimeout(() => void accept(), 0);
-    return () => clearTimeout(t);
-  }, [callId, ringing]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!callId || !ringing || handled) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const answerIfAsked = () => { t = setTimeout(() => { if (consumePendingAnswer(callId)) void accept(); }, 0); };
+    answerIfAsked();
+    // this screen was already open in the background: the notification's Answer brings it to the front
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') answerIfAsked(); });
+    const action = nativeNotify.onCallAction(answerIfAsked);
+    return () => { clearTimeout(t); sub.remove(); action.remove(); };
+  }, [callId, ringing, handled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const decline = () => {
     if (callId) { setHandled(true); declineCall(callId); }
     toast('Call declined');
-    router.back();
+    leave();
   };
   const replyWith = (text: string) => {
     setReplyOpen(false);
     if (callId) { setHandled(true); declineCall(callId); }
     void openChatWith(id).then((chatId) => { if (chatId) sendMessage(chatId, text); });
     toast(`Message sent to ${p.name.split(' ')[0]}`);
-    router.back();
+    leave();
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <CallStatusBar />
       <LinearGradient colors={[p.gradient[0], '#2A0B16', colors.bg]} start={{ x: 0.5, y: 0 }} end={{ x: 0.5, y: 0.8 }} style={StyleSheet.absoluteFill} />
       <View style={{ paddingTop: insets.top + 24, alignItems: 'center', gap: 6 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Lock size={12} color="rgba(255,255,255,0.7)" />
           <AppText variant="caption" color="rgba(255,255,255,0.7)">Encrypted call</AppText>
         </View>
-        <AppText variant="h1" style={{ fontSize: 30, marginTop: 18, paddingHorizontal: 24, textAlign: 'center' }} numberOfLines={2} adjustsFontSizeToFit>{p.name}</AppText>
+        <AppText color={colors.text} variant="h1" style={{ fontSize: 30, marginTop: 18, paddingHorizontal: 24, textAlign: 'center' }} numberOfLines={2} adjustsFontSizeToFit>{p.name}</AppText>
         <AppText color="rgba(255,255,255,0.8)" style={{ fontSize: 16 }}>Incoming PingUp {media} call…</AppText>
       </View>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -136,7 +147,7 @@ export default function IncomingCall() {
       <BottomSheet visible={replyOpen} onClose={() => setReplyOpen(false)} title={`Reply to ${p.name.split(' ')[0]}`}>
         {QUICK_REPLIES.map((r) => (
           <PressableScale key={r} onPress={() => replyWith(r)} scaleTo={0.98} style={{ paddingHorizontal: 20, paddingVertical: 14 }} accessibilityRole="button">
-            <AppText style={{ fontSize: 15, fontFamily: fonts.regular }}>{r}</AppText>
+            <AppText color={colors.text} style={{ fontSize: 15, fontFamily: fonts.regular }}>{r}</AppText>
           </PressableScale>
         ))}
       </BottomSheet>

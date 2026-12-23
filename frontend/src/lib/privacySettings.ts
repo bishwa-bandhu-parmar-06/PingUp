@@ -5,14 +5,11 @@ import { DEFAULT_PRIVACY, parsePrivacy, settingsPatch, type ListKey, type Privac
 
 export * from './privacyCore';
 
-/**
- * Settings › Privacy choices, kept on the account (the server enforces them) with a copy on this phone
- * so the pages open offline. Plus "Allow camera effects", which is a setting of this phone only.
- */
+/** Settings › Privacy choices, kept on the account (the server enforces them) with a copy on this phone so the
+ *  pages open offline. */
 const KEY = 'privacy.v1';
-const EFFECTS_KEY = 'privacy.cameraEffects';
-interface Snapshot { choices: PrivacyChoices; loaded: boolean; cameraEffects: boolean }
-let snap: Snapshot = { choices: DEFAULT_PRIVACY, loaded: false, cameraEffects: true };
+interface Snapshot { choices: PrivacyChoices; loaded: boolean }
+let snap: Snapshot = { choices: DEFAULT_PRIVACY, loaded: false };
 let started = false;
 const subs = new Set<() => void>();
 const set = (patch: Partial<Snapshot>) => {
@@ -25,9 +22,8 @@ function start() {
   started = true;
   void (async () => {
     const cat = getCatalog();
-    const [saved, effects] = await Promise.all([cat?.getPref(KEY).catch(() => null), cat?.getPref(EFFECTS_KEY).catch(() => null)]);
+    const saved = await cat?.getPref(KEY).catch(() => null);
     if (saved) set({ choices: parsePrivacy(JSON.parse(saved)), loaded: true });
-    if (effects != null) set({ cameraEffects: effects !== '0' });
     await privacy.refresh();
   })().catch(() => undefined);
 }
@@ -53,10 +49,8 @@ export const privacy = {
       set({ loaded: true });
     }
   },
-  /**
-   * Change levels and/or "except" lists. Shown at once; undone if the server refuses.
-   * Returns false when it couldn't be saved.
-   */
+  /** Change levels and/or "except" lists. Shown at once; undone if the server refuses. Returns false when it
+   *  couldn't be saved. */
   async save(change: Partial<Omit<PrivacyChoices, 'exceptions'>> & { exceptions?: Partial<Record<ListKey, string[]>> }): Promise<boolean> {
     const before = snap.choices;
     const next: PrivacyChoices = { ...before, ...change, exceptions: { ...before.exceptions, ...(change.exceptions ?? {}) } };
@@ -74,13 +68,9 @@ export const privacy = {
       return false;
     }
   },
-  setCameraEffects(on: boolean) {
-    set({ cameraEffects: on });
-    void getCatalog()?.setPref(EFFECTS_KEY, on ? '1' : '0').catch(() => undefined);
-  },
   /** sign-out: forget this account's copy */
   reset() {
-    snap = { choices: DEFAULT_PRIVACY, loaded: false, cameraEffects: snap.cameraEffects };
+    snap = { choices: DEFAULT_PRIVACY, loaded: false };
     started = false;
     void getCatalog()?.setPref(KEY, '').catch(() => undefined);
     subs.forEach((f) => f());

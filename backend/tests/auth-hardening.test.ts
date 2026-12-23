@@ -1,8 +1,4 @@
-/**
- * Authentication hardening: duplicate accounts, email ↔ Google linking (incl. pre-account takeover),
- * password login edge cases + per-account lockout, email OTP lifecycle, forgot/reset password, and a
- * consistent session (E2EE keys usable) after every sign-in method.
- */
+/** Authentication hardening: duplicate accounts, Google linking, lockout, email OTP and password reset. */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';

@@ -21,10 +21,8 @@ export interface AboutRow { text: string; /** server id when it's from my histor
 
 const key = (t: string) => t.trim().toLocaleLowerCase();
 
-/**
- * My history first (newest first), then the presets I haven't used; no duplicates (case-insensitive,
- * the newest spelling wins); the current About is marked.
- */
+/** My history first (newest first), then the presets I haven't used; no duplicates (case-insensitive, the newest
+ *  spelling wins); the current About is marked. */
 export function aboutRows(history: AboutHistoryItem[], current: string, presets: readonly string[] = ABOUT_PRESETS): AboutRow[] {
   const seen = new Set<string>();
   const rows: AboutRow[] = [];

@@ -1,8 +1,4 @@
-/**
- * Offline-first: screens always open (from this phone's data); only the action that really needs the
- * server — starting a call, downloading a file, retrying an upload, syncing contacts, looking up a
- * number — checks the connection and says so in one friendly message.
- */
+/** Offline-first: screens always open; only actions that need the server check the connection and say so. */
 export const OFFLINE_MESSAGE = 'No internet connection. Please connect to the internet and try again.';
 
 let live = false;

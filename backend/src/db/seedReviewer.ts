@@ -7,11 +7,8 @@ import type { DB } from './index.js';
 
 const PROFILE = { name: 'Play Reviewer', username: 'playreviewer', mobile: '+919999900001' } as const;
 
-/**
- * Creates the Google Play review account, or restores it if it exists (matched by email): verified email,
- * accepted terms, known password. Idempotent. A changed password also signs out whoever is using it.
- * Refuses to touch an account that merely has the same username or mobile number.
- */
+/** Creates the Google Play review account, or restores it if it exists (matched by email): verified email, accepted
+ *  terms, known password. Idempotent. A changed password also signs out whoever is using it. */
 export async function seedReviewer(db: DB, input: { email: string; password: string }): Promise<{ id: string; created: boolean }> {
   const { email, password } = input;
   const now = new Date();

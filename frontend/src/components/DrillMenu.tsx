@@ -17,10 +17,8 @@ export interface DrillItem {
   keepOpen?: boolean;
 }
 
-/**
- * WhatsApp-style ⋮ menu that drills down: "More ▸" slides in its own list with a "← Back" row at the
- * top. Top-right, like Android overflow menus.
- */
+/** WhatsApp-style ⋮ menu that drills down: "More ▸" slides in its own list with a "← Back" row at the top.
+ *  Top-right, like Android overflow menus. */
 export function DrillMenu({ visible, items, onClose, top = 8 }: { visible: boolean; items: DrillItem[]; onClose: () => void; top?: number }) {
   const [path, setPath] = useState<string[]>([]);
   const [shownFor, setShownFor] = useState(visible);
@@ -60,7 +58,7 @@ export function DrillMenu({ visible, items, onClose, top = 8 }: { visible: boole
       >
         {titles.length ? (
           <Pressable onPress={() => setPath(path.slice(0, -1))} accessibilityRole="button" accessibilityLabel={`Back from ${titles.at(-1)}`}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 11, backgroundColor: pressed ? 'rgba(255,255,255,0.06)' : 'transparent', borderBottomWidth: 1, borderBottomColor: colors.border, marginBottom: 4 })}>
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 11, backgroundColor: pressed ? colors.pressed : 'transparent', borderBottomWidth: 1, borderBottomColor: colors.border, marginBottom: 4 })}>
             <ArrowLeft size={18} color={colors.textSecondary} />
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.textSecondary}>{titles.at(-1)}</AppText>
           </Pressable>
@@ -77,7 +75,7 @@ export function DrillMenu({ visible, items, onClose, top = 8 }: { visible: boole
             accessibilityRole="menuitem"
             accessibilityState={{ disabled: !!it.disabled }}
             accessibilityHint={it.sub ? 'Opens more options' : undefined}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 11, backgroundColor: pressed ? 'rgba(255,255,255,0.06)' : 'transparent', opacity: it.disabled ? 0.45 : 1 })}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 11, backgroundColor: pressed ? colors.pressed : 'transparent', opacity: it.disabled ? 0.45 : 1 })}
           >
             <View style={{ flex: 1 }}>
               <AppText style={{ fontSize: 15 }} color={it.danger ? colors.danger : colors.text}>{it.label}</AppText>

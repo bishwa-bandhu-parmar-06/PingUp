@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Link as LinkIcon, Phone, ShieldCheck, Video } from 'lucide-react-native';
+import { Link as LinkIcon, Phone, ShieldCheck, Video, WifiOff } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Controls';
@@ -21,13 +21,21 @@ export default function JoinCallLink() {
   const [found, setInfo] = useState<LinkPreview | null | 'none'>(null);
   const info = valid ? found : 'none';
   const [joining, setJoining] = useState(false);
-  const asked = useRef(false);
+  // offline the preview can't be fetched: say so instead of calling the link unavailable
+  const offline = state.live && !state.online;
+  // back online: fetch the preview again (state adjusted during render, like g/[code])
+  const [wasOffline, setWasOffline] = useState(offline);
+  if (wasOffline !== offline) {
+    setWasOffline(offline);
+    if (!offline) setInfo(null);
+  }
 
   useEffect(() => {
-    if (!state.live || asked.current || !ready || !isCallCode(code)) return;
-    asked.current = true;
-    void groupCall.preview(code).then((p) => setInfo(p ?? 'none'));
-  }, [state.live, ready, code]);
+    if (!state.live || offline || !ready || found !== null || !isCallCode(code)) return;
+    let off = false;
+    void groupCall.preview(code).then((p) => { if (!off) setInfo(p ?? 'none'); });
+    return () => { off = true; };
+  }, [state.live, offline, ready, found, code]);
 
   const join = async () => {
     if (!isCallCode(code) || joining) return;
@@ -40,8 +48,22 @@ export default function JoinCallLink() {
   return (
     <Screen>
       <Header title="Call link" />
-      {info === null ? (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.accentText} /></View>
+      {valid && offline && (info === null || info === 'none') ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 }}>
+          <WifiOff size={40} color={colors.textSecondary} />
+          <AppText style={{ fontFamily: fonts.semibold, fontSize: 17 }}>You’re offline</AppText>
+          <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Connect to the internet to see this call link. It opens by itself once you’re back online.</AppText>
+        </View>
+      ) : valid && !state.live ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 }}>
+          <AppText style={{ fontFamily: fonts.semibold, fontSize: 17 }}>Sign in to join calls</AppText>
+          <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Call links work once you’re signed in to PingUp.</AppText>
+        </View>
+      ) : info === null ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+          <ActivityIndicator color={colors.accentText} />
+          {!ready ? <AppText color={colors.textSecondary}>Connecting…</AppText> : null}
+        </View>
       ) : info === 'none' ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 }}>
           <LinkIcon size={40} color={colors.textTertiary} />

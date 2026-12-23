@@ -4,7 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import {
   Ban, Bell, BellOff, BookUser, CircleMinus, Contact, EllipsisVertical, Flag, Heart, HeartOff, ListPlus, Lock, LogOut, Pencil,
-  QrCode, Search, Settings, Share2, Timer, UserCheck, UserPlus, Users, Video, CircleFadingPlus, Camera, Image as GalleryIcon, Trash2, X, type LucideIcon,
+  QrCode, Search, Settings, Share2, Timer, UserCheck, UserPlus, Users, Video, Phone, Camera, Image as GalleryIcon, Trash2, X, type LucideIcon,
 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
@@ -15,12 +15,16 @@ import { MediaVisibilitySheet, useMediaVisibilityLabel } from '@/components/Medi
 import { ReportSheet, type ReportTarget } from '@/components/ReportSheet';
 import { BottomInset, Screen } from '@/components/Screen';
 import { BottomSheet, ConfirmDialog, PopupMenu } from '@/components/Sheets';
+import { MuteChatDialog } from '@/components/MuteChatDialog';
+import { mutedLabel } from '@/lib/muteUntil';
+import { nowMs } from '@/lib/time';
 import { getPerson } from '@/data/people';
 import { startCall } from '@/lib/calls';
 import { useChatLock } from '@/lib/chatLock';
 import { chatListStore, useChatLists } from '@/lib/chatListStore';
 import { allowed, disappearingLabel, MEMBER_CHANGE } from '@/lib/groupDraft';
 import { nav } from '@/lib/nav';
+import { useChatExport } from '@/lib/useChatExport';
 import { useContacts } from '@/lib/useContacts';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
@@ -41,12 +45,15 @@ const fmtCreated = (ms?: number) => {
 export default function GroupInfo() {
   const id = safeId(useLocalSearchParams<{ id: string }>().id) ?? '';
   const app = useApp();
-  const { state, toast, toggleMuteChat, openChatWith, exitGroup, groupAction, favoriteChats, clearChat, setGroupIcon } = app;
+  const { state, toast, muteChat, muteChats, openChatWith, exitGroup, groupAction, favoriteChats, clearChat, setGroupIcon } = app;
   const contacts = useContacts();
+  const { exportChat, exporting } = useChatExport();
   const lists = useChatLists();
   const [tab, setTab] = useState<'members' | 'settings'>('members');
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirm, setConfirm] = useState<null | 'exit' | 'clear' | { remove: string }>(null);
+  /** Notifications off → 8 hours / 1 week / Always */
+  const [muteAsk, setMuteAsk] = useState(false);
   const [keepStarred, setKeepStarred] = useState(true);
   const [member, setMember] = useState<string | null>(null);
   const [sheet, setSheet] = useState<null | 'icon' | 'changes' | 'contacts' | 'requests' | 'lists' | 'encryption' | 'media'>(null);
@@ -105,11 +112,13 @@ export default function GroupInfo() {
   const openChat = (m: string) => void openChatWith(m).then((cid) => { if (cid) nav.push({ pathname: '/chat/[id]', params: { id: cid } }); });
   const share = () => (canShare ? nav.push({ pathname: '/group-qr', params: { id: chat.id } }) : toast(chat.left ? 'You’re no longer in this group' : 'Only admins can share this group’s invite'));
 
-  const actions: { label: string; icon: LucideIcon; onPress: () => void }[] = [
-    { label: 'Call', icon: Video, onPress: () => startCall(chat.avatarId, 'video') },
-    { label: 'Status', icon: CircleFadingPlus, onPress: () => nav.push('/new-status') },
-    { label: 'Share', icon: Share2, onPress: share },
-    { label: 'Search', icon: Search, onPress: () => nav.push('/search') },
+  // a group I left can't be called; Search looks inside this group's chat (not the global search)
+  const notMember = () => toast('You’re no longer in this group');
+  const actions: { label: string; icon: LucideIcon; onPress: () => void; disabled?: boolean }[] = [
+    { label: 'Audio', icon: Phone, onPress: () => (chat.left ? notMember() : startCall(chat.avatarId, 'voice')), disabled: !!chat.left },
+    { label: 'Video', icon: Video, onPress: () => (chat.left ? notMember() : startCall(chat.avatarId, 'video')), disabled: !!chat.left },
+    { label: 'Share', icon: Share2, onPress: share, disabled: !canShare },
+    { label: 'Search', icon: Search, onPress: () => nav.push({ pathname: '/chat/[id]', params: { id: chat.id, search: '1' } }) },
   ];
 
   const pm = member ? getPerson(member) : null;
@@ -173,7 +182,7 @@ export default function GroupInfo() {
 
         <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 16, marginTop: 20 }}>
           {actions.map((a) => (
-            <Pressable key={a.label} onPress={a.onPress} accessibilityRole="button" accessibilityLabel={a.label} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
+            <Pressable key={a.label} onPress={a.onPress} accessibilityRole="button" accessibilityLabel={a.label} accessibilityState={{ disabled: !!a.disabled }} style={{ flex: 1, alignItems: 'center', gap: 6, opacity: a.disabled ? 0.45 : 1 }}>
               {({ pressed }) => (
                 <>
                   <View style={{ width: '100%', height: 56, borderRadius: 28, backgroundColor: pressed ? colors.raised : colors.surface, alignItems: 'center', justifyContent: 'center' }}>
@@ -225,7 +234,7 @@ export default function GroupInfo() {
                 <Pressable
                   key={m}
                   onPress={me ? () => editField('tag') : () => setMember(m)}
-                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}
+                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? colors.pressed : 'transparent' })}
                   accessibilityRole="button"
                 >
                   <Avatar id={m} size={50} />
@@ -255,13 +264,16 @@ export default function GroupInfo() {
           </View>
         ) : null}
 
-        <View style={{ height: 10, backgroundColor: tab === 'members' ? colors.surface : 'transparent', marginTop: tab === 'members' ? 4 : 0 }} />
+        {tab === 'settings' ? (
+        <>
         <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4, fontSize: 14 }}>Settings</AppText>
         <SetRow icon={Settings} title="Group permissions" onPress={() => nav.push({ pathname: '/group-permissions', params: { id: chat.id } })} />
-        <SetRow icon={chat.muted ? BellOff : Bell} title="Notifications" sub={chat.muted ? 'Muted' : 'All'} right={<Toggle value={!chat.muted} onChange={() => toggleMuteChat(chat.id)} label="Notifications" />} onPress={() => toggleMuteChat(chat.id)} />
+        <SetRow icon={chat.muted ? BellOff : Bell} title="Notifications" sub={mutedLabel(chat, nowMs()) ?? 'All'}
+          right={<Toggle value={!chat.muted} onChange={() => (chat.muted ? muteChats([chat.id], false) : setMuteAsk(true))} label="Notifications" />}
+          onPress={() => (chat.muted ? muteChats([chat.id], false) : setMuteAsk(true))} />
         <SetRow icon={Contact} title="Media visibility" sub={mediaLabel} onPress={() => setSheet('media')} />
         <Divider />
-        <SetRow icon={Lock} title="Encryption" sub="Messages and calls are end-to-end encrypted. Learn more" onPress={() => setSheet('encryption')} />
+        <SetRow icon={Lock} title="Encryption" sub="Messages are end-to-end encrypted. Learn more" onPress={() => setSheet('encryption')} />
         <SetRow icon={Timer} title="Disappearing messages" sub={disappearingLabel(chat.disappearingSeconds)} onPress={() => nav.push({ pathname: '/disappearing', params: { chatId: chat.id } })} />
         <SetRow icon={Lock} title="Chat lock" sub="Lock and hide this chat on this device. Use your phone’s lock (fingerprint / PIN) or your secret code to open it."
           right={<Toggle value={groupLocked} onChange={toggleGroupLock} label="Chat lock" />} onPress={() => toggleGroupLock(!groupLocked)} />
@@ -270,8 +282,10 @@ export default function GroupInfo() {
         <Divider />
         <SetRow icon={chat.favorite ? HeartOff : Heart} title={chat.favorite ? 'Remove from Favourites' : 'Add to Favourites'} onPress={() => { favoriteChats([chat.id], !chat.favorite); toast(chat.favorite ? 'Removed from Favourites' : 'Added to Favourites'); }} />
         <SetRow icon={ListPlus} title="Add to list" onPress={() => (lists.length ? setSheet('lists') : nav.push({ pathname: '/new-list', params: { add: chat.id } }))} />
-        <SetRow icon={Share2} title="Export chat" onPress={() => nav.push({ pathname: '/chat-media', params: { chatId: chat.id } })} />
+        <SetRow icon={Share2} title="Export chat" sub={exporting ? 'Preparing…' : 'Save the messages as a text file (media not included)'} onPress={() => void exportChat(chat)} />
         <SetRow icon={CircleMinus} title="Clear chat" danger onPress={() => setConfirm('clear')} />
+        </>
+        ) : null}
         <Divider />
         {active ? <SetRow icon={LogOut} title="Exit group" danger onPress={() => setConfirm('exit')} /> : <SetRow icon={Ban} title="You’re no longer a member" sub="Delete this group from the chat’s ⋮ menu" />}
         <SetRow icon={Flag} title="Report group" danger onPress={() => setReport({ type: 'group', chatId: chat.id, name: chat.title, messages })} />
@@ -283,6 +297,7 @@ export default function GroupInfo() {
 
       <PopupMenu visible={!!member} onClose={() => setMember(null)} items={memberActions} />
 
+      <MuteChatDialog visible={muteAsk} onPick={(until) => { setMuteAsk(false); muteChat(chat.id, until); }} onCancel={() => setMuteAsk(false)} />
       <ConfirmDialog
         visible={confirm === 'exit'}
         title={`Exit “${chat.title}”?`}
@@ -325,7 +340,7 @@ export default function GroupInfo() {
       <MediaVisibilitySheet chatId={chat.id} visible={sheet === 'media'} onClose={() => setSheet(null)} />
       <BottomSheet visible={sheet === 'encryption'} onClose={() => setSheet(null)} title="Encryption">
         <AppText style={{ paddingHorizontal: 20, paddingBottom: 16, lineHeight: 21 }}>
-          Messages and calls in this group are end-to-end encrypted. Only people in the group can read or listen to them — not even PingUp. Each member’s phone holds the keys, and when someone leaves or is removed, the keys change so they can’t read new messages.
+          Messages in this group are end-to-end encrypted. Only people in the group can read them — not even PingUp. Group calls are encrypted between the phones in the call. Each member’s phone holds the keys, and when someone leaves or is removed, the keys change so they can’t read new messages.
         </AppText>
       </BottomSheet>
 
@@ -395,7 +410,7 @@ export default function GroupInfo() {
 
 function ActionRow({ icon: Icon, label, sub, onPress }: { icon: LucideIcon; label: string; sub?: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
       <View style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
         <Icon size={22} color={colors.white} />
       </View>
@@ -409,7 +424,7 @@ function ActionRow({ icon: Icon, label, sub, onPress }: { icon: LucideIcon; labe
 
 function SetRow({ icon: Icon, title, sub, right, onPress, danger }: { icon: LucideIcon; title: string; sub?: string; right?: React.ReactNode; onPress?: () => void; danger?: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 22, paddingHorizontal: 22, paddingVertical: 13, backgroundColor: pressed ? 'rgba(255,255,255,0.03)' : 'transparent' })}>
+    <Pressable onPress={onPress} disabled={!onPress} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 22, paddingHorizontal: 22, paddingVertical: 13, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
       <Icon size={22} color={danger ? colors.danger : colors.textSecondary} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <AppText style={{ fontSize: 16.5 }} color={danger ? colors.danger : colors.text}>{title}</AppText>

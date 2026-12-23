@@ -1,10 +1,6 @@
 /// <reference types="node" />
-/**
- * End to end: the app's real live-sync layer (src/store/live.ts + reducer + API client + socket
- * manager) for two users against a real PingUp backend (in-memory Postgres), in one process.
- *
- *   npm run test:e2e        (needs ../backend with its dependencies installed)
- */
+/** End to end: the app's real live-sync layer (src/store/live.ts + reducer + API client + socket manager) for two
+ *  users against a real PingUp backend (in-memory Postgres), in one process. */
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';

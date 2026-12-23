@@ -1,8 +1,5 @@
-/**
- * PingUp's private storage layout — everything lives under the app's own document directory
- * (`documentDirectory/PingUp/…`), which Android/iOS never show in the Gallery or other apps.
- * Pure helpers (no native modules) so the rules are unit-tested.
- */
+/** PingUp's private storage layout — everything lives under the app's own document directory
+ *  (`documentDirectory/PingUp/…`), which Android/iOS never show in the Gallery or other apps. */
 export const ROOT_NAME = 'PingUp';
 
 export const FOLDERS = {
@@ -12,8 +9,6 @@ export const FOLDERS = {
   logs: 'Logs',
 } as const;
 export type FolderKey = keyof typeof FOLDERS;
-export type Category = 'media' | 'recordings' | 'logs';
-export const CATEGORY_OF: Record<FolderKey, Category> = { sent: 'media', received: 'media', recordings: 'recordings', logs: 'logs' };
 
 const EXT: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/gif': 'gif',
@@ -26,10 +21,8 @@ const EXT: Record<string, string> = {
 };
 export const extFor = (mime: string) => EXT[mime.toLowerCase()] ?? 'bin';
 
-/**
- * A file name that can't escape its folder or confuse a file system: no separators, no "..", no
- * control or reserved characters, bounded length, extension kept.
- */
+/** A file name that can't escape its folder or confuse a file system: no separators, no "..", no control or
+ *  reserved characters, bounded length, extension kept. */
 export function safeFileName(name: string, fallback = 'file'): string {
   const cleaned = name
     .normalize('NFC')
@@ -56,10 +49,8 @@ export function relPath(folder: FolderKey, name: string): string {
   return `${FOLDERS[folder]}/${safeFileName(name)}`;
 }
 
-/**
- * Is `uri` a file inside the PingUp root (and nowhere else)? Rejects traversal, encoded traversal and
- * look-alike siblings ("…/PingUpEvil/…"). Every delete/share goes through this check.
- */
+/** Is `uri` a file inside the PingUp root (and nowhere else)? Rejects traversal, encoded traversal and look-alike
+ *  siblings ("…/PingUpEvil/…"). Every delete/share goes through this check. */
 export function isInsidePingUp(uri: string, rootUri: string): boolean {
   if (!uri || !rootUri) return false;
   let decoded: string;
@@ -73,11 +64,6 @@ export function isInsidePingUp(uri: string, rootUri: string): boolean {
   const rest = decoded.slice(root.length + 1);
   if (!rest || rest.includes('\\')) return false;
   return rest.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
-}
-
-/** Which folder a relative path belongs to (undefined = not one of ours). */
-export function folderOf(rel: string): FolderKey | undefined {
-  return (Object.keys(FOLDERS) as FolderKey[]).find((k) => rel.startsWith(`${FOLDERS[k]}/`));
 }
 
 /* ---------- logs ---------- */

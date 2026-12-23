@@ -32,10 +32,8 @@ function InfoRow({ icon: Icon, label, value, placeholder, note, onPress }: { ico
   );
 }
 
-/**
- * Photo + Name / About / Username / Phone / Email. Profile shows them; Edit profile details
- * (`editable`) opens a page per field. The photo can be changed from both.
- */
+/** Photo + Name / About / Username / Phone / Email. Profile shows them; Edit profile details (`editable`) opens a
+ *  page per field. The photo can be changed from both. */
 export function ProfileDetails({ editable }: { editable?: boolean }) {
   const { state } = useApp();
   const acc = useMyAccount();

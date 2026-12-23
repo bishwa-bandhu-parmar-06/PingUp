@@ -37,7 +37,7 @@ export function Avatar({ id, size = 48, online, ring, segments = 1, bg = colors.
       <Svg width={outer} height={outer} style={{ position: 'absolute', top: 0, left: 0 }}>
         <Circle
           cx={outer / 2} cy={outer / 2} r={r}
-          stroke={ring === 'seen' ? '#4A4A55' : colors.accentText}
+          stroke={ring === 'seen' ? colors.control : colors.accentText}
           strokeWidth={2.6} fill="none"
           strokeDasharray={segments > 1 ? `${seg} ${gap}` : undefined}
           strokeLinecap="butt"

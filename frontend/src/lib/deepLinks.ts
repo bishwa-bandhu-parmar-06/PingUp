@@ -1,13 +1,5 @@
-/**
- * Filters every deep link (pingup://…, https://pingup.app/…, Expo Go exp://…/--/…) before
- * Expo Router sees it (used by app/+native-intent.tsx).
- *
- * Only an allow-list of routes may be opened from outside the app, and ids must be simple
- * tokens. Anything else (unknown paths, call/lock/profile screens, encoded tricks such as
- * %2e%2e, very long URLs) lands on the splash screen. Query strings are dropped: no screen
- * takes params from outside the app, so a link can't pre-fill or auto-trigger anything.
- * (Parsed by hand — the Hermes URL polyfill doesn't implement every getter.)
- */
+/** Filters every deep link (pingup://…, https://pingup.app/…, Expo Go exp://…/--/…) before Expo Router sees it
+ *  (used by app/+native-intent.tsx). */
 const MAX_LEN = 512;
 const ID = '[A-Za-z0-9_-]{1,64}';
 const ALLOWED: RegExp[] = [
@@ -15,18 +7,16 @@ const ALLOWED: RegExp[] = [
   new RegExp(`^/chat/${ID}$`),
   new RegExp(`^/group-info/${ID}$`),
   new RegExp(`^/status/${ID}$`),
-  /^\/(chats|updates|calls|settings|starred|privacy|appearance|new-chat)$/,
+  // my-status: a status-reaction notification opens who reacted to my status
+  /^\/(chats|updates|calls|settings|starred|privacy|appearance|new-chat|my-status)$/,
   // group invite (QR / pingup://g/<code>): shows the group first, joining needs a tap
   /^\/g\/[A-Za-z0-9]{6,24}$/,
   // call link (pingup://l/<code>): shows who's calling first, joining needs a tap
   /^\/l\/[A-Za-z0-9]{6,24}$/,
 ];
 
-/**
- * Google Sign-In's redirect back into the app (`app.pingup.mobile:/oauthredirect?code=…`, the
- * redirect expo-auth-session's Google provider uses in native builds). expo-web-browser reads it
- * from its own Linking listener; the router must not navigate on it.
- */
+/** Google Sign-In's redirect back into the app. expo-web-browser reads it itself; the router must not navigate on
+ *  it. */
 export function isOAuthRedirect(input: string): boolean {
   return /^app\.pingup\.mobile:\/{1,3}oauthredirect(?:[/?#]|$)/i.test((input ?? '').trim());
 }
@@ -57,4 +47,26 @@ export function toSafeRoute(input: string): string {
   }
   clean = clean.replace(/\/+$/, '') || '/';
   return ALLOWED.some((re) => re.test(clean)) ? clean : '/';
+}
+
+/** Auth gate for links (used by app/+native-intent.tsx). Only the splash screen knows whether this phone has a
+ *  session, so a link must never jump straight past it. */
+let pendingLink: string | null = null;
+
+export function gateRoute(route: string, opts: { initial: boolean; signedIn: boolean }): string {
+  if (route === '/' || !opts.signedIn) return '/';
+  if (opts.initial) {
+    pendingLink = route;
+    return '/';
+  }
+  return route;
+}
+
+/** The screen a cold-start link asked for (re-checked against the allow-list), once. */
+export function takePendingLink(): string | null {
+  const r = pendingLink;
+  pendingLink = null;
+  if (!r) return null;
+  const safe = toSafeRoute(r);
+  return safe === '/' || safe === '/chats' ? null : safe;
 }

@@ -13,10 +13,8 @@ import { colors } from '@/theme';
 
 const KEYS: ListKey[] = ['lastSeen', 'avatar', 'about', 'groups'];
 
-/**
- * Settings › Privacy › Last seen and online / Profile photo / About / Groups: one page each
- * (`?key=`). "My contacts except…" opens the contact picker; the server enforces the choice.
- */
+/** Settings › Privacy › Last seen and online / Profile photo / About / Groups: one page each (`?key=`). "My
+ *  contacts except…" opens the contact picker; the server enforces the choice. */
 export default function PrivacyOption() {
   const raw = useLocalSearchParams<{ key?: string }>().key;
   const key: ListKey = KEYS.includes(raw as ListKey) ? (raw as ListKey) : 'lastSeen';

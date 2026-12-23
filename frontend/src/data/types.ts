@@ -1,7 +1,5 @@
-/**
- * Domain types shared by mock data, the store and (later) the Socket.io / SQLite layer.
- * Keep these stable — the real API should return the same shapes.
- */
+/** Domain types shared by mock data, the store and (later) the Socket.io / SQLite layer. Keep these stable — the
+ *  real API should return the same shapes. */
 export type UserId = string;
 export type ChatId = string;
 export type MessageId = string;
@@ -45,7 +43,10 @@ export interface PollOption {
 export interface Poll {
   question: string;
   options: PollOption[];
+  /** single-answer polls: my pick (multi-answer polls: the options whose voters include 'me') */
   myVote?: string;
+  /** "Allow multiple answers" */
+  multi?: boolean;
 }
 
 export interface QuotedMessage {
@@ -139,6 +140,8 @@ export interface Chat {
   createdAtMs?: number;
   pinned?: boolean;
   muted?: boolean;
+  /** while muted: when the mute ends (epoch ms), or null for "Always" (see lib/muteUntil.ts) */
+  mutedUntil?: number | null;
   archived?: boolean;
   /** "Mark as unread" with no actual unread messages — shows a dot badge */
   markedUnread?: boolean;
@@ -252,8 +255,6 @@ export interface ActiveCall {
   outgoing?: boolean;
   /** live 1-to-1: calling (invite sent) → ringing (their phone is ringing) → connected */
   phase?: 'calling' | 'ringing' | 'connected';
-  /** group calls: video or voice room */
-  groupMedia?: 'voice' | 'video';
   /** consented recording in progress — who's recording (always shown to both sides) */
   recording?: { by: 'me' | 'peer'; mode: 'manual' | 'auto'; startedAt: number };
   /** someone is sharing their screen */
@@ -274,6 +275,8 @@ export interface IncomingCall {
   personId: UserId;
   chatId: ChatId;
   media: 'voice' | 'video';
+  /** decline token: Decline on the call notification works while the app is in the background */
+  dt?: string;
 }
 
 /** In-app notification banner (status reactions, incoming calls, …). */

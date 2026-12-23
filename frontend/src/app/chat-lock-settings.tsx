@@ -11,11 +11,8 @@ import { secretProblem } from '@/lib/chatLockCore';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
 
-/**
- * Locked chats › ⋮ › Chat lock settings: the optional secret code. With a code set, the Locked chats
- * row can be hidden from Chats; typing the exact code in the Chats search opens Locked chats.
- * The code is kept only as a salted hash in this phone's keystore — never in a backup.
- */
+/** Locked chats › ⋮ › Chat lock settings: the optional secret code. The code is kept only as a salted hash in this
+ *  phone's keystore — never in a backup. */
 export default function ChatLockSettings() {
   const { toast } = useApp();
   const { hasSecret, hideRow, locked } = useChatLock();

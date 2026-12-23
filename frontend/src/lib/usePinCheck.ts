@@ -8,10 +8,8 @@ export function incorrectPinMessage(l: LockoutState): string {
   return left > 0 && left <= 2 ? `Incorrect PIN · ${left} attempt${left === 1 ? '' : 's'} left` : 'Incorrect PIN';
 }
 
-/**
- * Wraps an App-lock PIN check with the persisted cooldown: 5 wrong PINs → 30 s with a live countdown
- * (then it doubles each further miss, up to 1 hour). Used by the lock overlay and the settings flows.
- */
+/** Wraps an App-lock PIN check with the persisted cooldown: 5 wrong PINs → 30 s with a live countdown (then it
+ *  doubles each further miss, up to 1 hour). Used by the lock overlay and the settings flows. */
 export function usePinCheck(check: (pin: string) => Promise<VerifyResult>) {
   const [lockout, setLockout] = useState<LockoutState>(initialLockout);
   const [now, setNow] = useState(Date.now);
@@ -44,5 +42,5 @@ export function usePinCheck(check: (pin: string) => Promise<VerifyResult>) {
   };
 
   const cooldown = locked ? `Too many attempts. Try again in ${formatCooldown(remainingMs(lockout, now))}` : undefined;
-  return { locked, attempt, error: cooldown ?? error, clearError: () => setError(undefined) };
+  return { locked, attempt, error: cooldown ?? error };
 }

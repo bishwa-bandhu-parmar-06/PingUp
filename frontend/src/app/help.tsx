@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Linking, ScrollView } from 'react-native';
-import { ChevronRight, FileText, Flag, Gavel, LifeBuoy, ShieldCheck, Stethoscope, Users } from 'lucide-react-native';
+import { ChevronRight, CircleArrowUp, FileText, Flag, Gavel, LifeBuoy, ShieldCheck, Stethoscope, Users } from 'lucide-react-native';
 import { Card, Row } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
+import { appUpdate, useAppUpdate, VERSION_LABEL } from '@/lib/appUpdate';
 import { LEGAL_CONTACT } from '@/lib/legal';
 import { nav } from '@/lib/nav';
 import { isApiConfigured } from '@/services/api';
@@ -12,9 +13,24 @@ import { colors } from '@/theme';
 
 const isEmail = (s: string) => /^[^\s@[\]]+@[^\s@[\]]+\.[^\s@[\]]+$/.test(s);
 
-/** Settings → Help: contact, grievance officer, reports, policies, diagnostics. */
+/** Settings › Help: contact, grievance officer, reports, policies, diagnostics, app version. */
 export default function Help() {
   const { toast } = useApp();
+  const { status, info } = useAppUpdate();
+  const [checking, setChecking] = useState(false);
+  const checkForUpdate = async () => {
+    if (checking) return;
+    setChecking(true);
+    try {
+      if ((await appUpdate.check()) === 'none') toast('You have the latest version');
+      else if (!(await appUpdate.open())) toast('Couldn’t open Google Play. Search for PingUp there to update.');
+    } catch {
+      toast('Couldn’t check for updates. Try again when you’re online.');
+    } finally {
+      setChecking(false);
+    }
+  };
+  const versionNote = checking ? 'Checking for updates…' : status === 'none' ? 'Tap to check for updates' : `${info?.latest ?? 'A new version'} is available. Tap to update`;
   const chevron = <ChevronRight size={18} color={colors.textSecondary} />;
   const mail = (to: string, subject: string) => () => {
     if (!isEmail(to)) { toast('Support email isn’t configured yet'); return; }
@@ -27,7 +43,7 @@ export default function Help() {
       <ScrollView contentContainerStyle={{ paddingTop: 8 }}>
         <Card>
           <Row icon={LifeBuoy} title="Contact support" subtitle={LEGAL_CONTACT.SUPPORT_EMAIL} onPress={mail(LEGAL_CONTACT.SUPPORT_EMAIL, 'PingUp support')} right={chevron} />
-          <Row icon={Gavel} title="Grievance Officer" subtitle="Complaints: acknowledged in 24 h, resolved in 15 days" wrap onPress={doc('grievance')} right={chevron} />
+          <Row icon={Gavel} title="Grievance Officer" subtitle="Complaints: acknowledged in 24 hours, resolved in 7 days" wrap onPress={doc('grievance')} right={chevron} />
           {isApiConfigured ? <Row icon={Flag} title="My reports" subtitle="Reports you’ve sent and their status" onPress={() => nav.push('/my-reports')} right={chevron} /> : null}
         </Card>
         <Card style={{ marginTop: 16 }}>
@@ -37,6 +53,7 @@ export default function Help() {
         </Card>
         <Card style={{ marginTop: 16 }}>
           <Row icon={Stethoscope} title="Diagnostics & error logs" subtitle="View, share or clear (no personal data)" onPress={() => nav.push('/diagnostics')} right={chevron} />
+          {isApiConfigured ? <Row icon={CircleArrowUp} title={`PingUp ${VERSION_LABEL}`} subtitle={versionNote} onPress={() => void checkForUpdate()} right={chevron} /> : null}
         </Card>
         <BottomInset />
       </ScrollView>

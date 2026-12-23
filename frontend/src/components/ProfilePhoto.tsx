@@ -11,12 +11,10 @@ import { AppText } from './AppText';
 import { Avatar } from './Avatar';
 import { BottomSheet } from './Sheets';
 import { IconButton } from './IconButton';
+import { withSystemUi } from '@/lib/appLock';
 
-/**
- * My profile photo with WhatsApp's flow: tap → Camera / Gallery (🗑 when there is a photo) → crop it
- * square (Cancel · ⟳ · Done) → compressed, uploaded and shown everywhere at once. No photo = my
- * initials. A failed upload keeps the picked photo with a Retry.
- */
+/** My profile photo with WhatsApp's flow: tap → Camera / Gallery (🗑 when there is a photo) → crop it square
+ *  (Cancel · ⟳ · Done) → compressed, uploaded and shown everywhere at once. No photo = my initials. */
 /** `trigger`: show this (e.g. a ✎ button) instead of the photo — it opens the same sheet. */
 export function ProfilePhoto({ size = 124, trigger }: { size?: number; trigger?: React.ReactNode }) {
   const { state, setAvatar, removeAvatar, toast } = useApp();
@@ -33,21 +31,21 @@ export function ProfilePhoto({ size = 124, trigger }: { size?: number; trigger?:
   };
   const pick = async (source: 'camera' | 'gallery') => {
     setSheet(false);
-    const perm = source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      const what = source === 'camera' ? 'camera' : 'photos';
+    // the gallery is Android's own photo picker: it needs no permission
+    const perm = source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : null;
+    if (perm && !perm.granted) {
       if (perm.canAskAgain === false) {
-        Alert.alert(`Allow ${what}`, `PingUp needs access to your ${what} to set a profile photo. Turn it on in Settings › Permissions.`, [
+        Alert.alert('Allow camera', 'PingUp needs access to your camera to take a profile photo. Turn it on in Settings › Permissions.', [
           { text: 'Not now', style: 'cancel' },
           { text: 'Open settings', onPress: () => void Linking.openSettings() },
         ]);
-      } else toast(`Allow ${what} access to set a profile photo`);
+      } else toast('Allow camera access to take a profile photo');
       return;
     }
     // our own square cropper (drag, ⟳ rotate, Cancel / Done); builds without the image editor get the system one
     const ownCrop = canEditPhotos();
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: !ownCrop, aspect: [1, 1], quality: 1, exif: false };
-    const r = await (source === 'camera' ? ImagePicker.launchCameraAsync(opts) : ImagePicker.launchImageLibraryAsync(opts)).catch(() => null);
+    const r = await (source === 'camera' ? withSystemUi(() => ImagePicker.launchCameraAsync(opts)) : withSystemUi(() => ImagePicker.launchImageLibraryAsync(opts))).catch(() => null);
     const a = r && !r.canceled ? r.assets[0] : undefined;
     if (!a) return;
     if (ownCrop) {

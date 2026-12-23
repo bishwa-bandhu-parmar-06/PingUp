@@ -7,7 +7,8 @@ import { DEV_BUILD_NOTICE, rtcAvailable, screenShareSupported } from '@/lib/feat
 import { callEngine, useCallEngine } from '@/lib/rtc';
 import { recordingLabel } from '@/lib/rtc/recording';
 import { useApp } from '@/store/AppStore';
-import { colors, fonts } from '@/theme';
+import { fonts } from '@/theme';
+import { callColors } from '@/lib/callsTheme';
 import { AppText } from './AppText';
 
 const Q = {
@@ -20,6 +21,14 @@ const Q = {
 export function QualityPill() {
   const e = useCallEngine();
   if (!e.callId) return null;
+  if (e.reconnecting) {
+    return (
+      <View accessibilityLabel="Reconnecting" accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: 'rgba(15,15,18,0.6)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
+        <SignalLow size={13} color="#FBBF24" />
+        <AppText variant="caption" color="#FBBF24" style={{ fontFamily: fonts.semibold, fontSize: 12 }}>Reconnecting…</AppText>
+      </View>
+    );
+  }
   const q = Q[e.quality];
   const Icon = q.icon;
   return (
@@ -66,11 +75,12 @@ export function RecordingBanner({ call, style }: { call: ActiveCall; style?: Sty
 
 /** "Priya is sharing their screen" / "Video paused to save data" notices. */
 export function CallNotices({ call }: { call: ActiveCall }) {
+  const colors = callColors();
   const name = firstName(call.personId);
   const lines: string[] = [];
   if (call.screenShare === 'peer') lines.push(`${name} is sharing their screen`);
   if (call.screenShare === 'me') lines.push('You’re sharing your screen');
-  if (call.peerVideoPaused && call.media === 'video') lines.push(`${name} paused video to save data`);
+  if (call.peerVideoPaused && call.media === 'video') lines.push(`${name} paused their video`);
   if (call.lowData) lines.push('Low data mode · audio first');
   if (!lines.length) return null;
   return (
@@ -95,6 +105,12 @@ export function useCallActions(call: ActiveCall | null) {
     recording: !!call?.recording,
     lowData: !!call?.lowData,
     sharing: call?.screenShare === 'me',
+    /** Add participant: the picker opens once the call is connected (adding makes it a group call) */
+    canAddPeople() {
+      if (!call) return false;
+      if (!connected) { toast('People can be added once the call connects'); return false; }
+      return true;
+    },
     async toggleRecord() {
       if (!call || busy.current) return;
       if (!connected) return toast('Recording can start once the call connects');
@@ -107,7 +123,7 @@ export function useCallActions(call: ActiveCall | null) {
     async toggleLowData() {
       if (!call) return;
       const next = !call.lowData;
-      callControls.setMediaState(call.media === 'video' && !next, next);
+      callControls.setMediaState(call.media === 'video' && !next && !callEngine.getState().cameraOff, next);
       await callEngine.setLowData(next);
       toast(next ? 'Low data mode on · video paused' : 'Low data mode off');
     },

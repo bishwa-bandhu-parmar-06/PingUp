@@ -52,10 +52,8 @@ export function legalToc(blocks: LegalBlock[]) {
   return blocks.flatMap((b) => (b.type === 'h2' ? [{ id: headingId(b.text), label: plain(b.text) }] : []));
 }
 
-/**
- * Blocks shown on the site: drops reviewer notes ("> DRAFT …" / "> Internal …", which `build.mjs --release`
- * also strips) and the "Effective date" line the page header already shows.
- */
+/** Blocks shown on the site: drops reviewer notes ("> DRAFT …" / "> Internal …", which `build.mjs --release` also
+ *  strips) and the "Effective date" line the page header already shows. */
 export function publicBlocks(blocks: LegalBlock[]) {
   return blocks.filter((b) => {
     if (b.type === 'quote') return !/^(DRAFT|Internal)\b/.test(plain(b.text));

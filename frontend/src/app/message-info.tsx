@@ -3,6 +3,7 @@ import { ScrollView, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Check, CheckCheck } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
+import { Avatar } from '@/components/Avatar';
 import { EmptyState } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { MessageBubble } from '@/components/MessageBubble';
@@ -18,10 +19,7 @@ import { readTickColors } from '@/theme/colors';
 
 const when = (t: number | undefined, now: number) => (t ? `${dayLabelFor(t, now)}, ${clockTime(t)}` : '—');
 
-/**
- * Message info (WhatsApp): the message, then when it was Read, Delivered and Sent. Times are recorded
- * on this phone as the ticks move; in groups each step is "by everyone".
- */
+/** Message info (WhatsApp): the message, then when it was Read, Delivered and Sent. */
 export default function MessageInfo() {
   const { chatId, id } = useLocalSearchParams<{ chatId: string; id: string }>();
   const { state } = useApp();
@@ -73,10 +71,29 @@ export default function MessageInfo() {
             );
           })
         )}
-        {group && m.receipts && !chat.isSelf ? (
-          <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 14, lineHeight: 18 }}>
-            {`Read by ${m.receipts.read.length} of ${others.length}${m.receipts.read.length ? `: ${m.receipts.read.map((u) => getPerson(u).name).join(', ')}` : ''}`}
-          </AppText>
+        {group && !chat.isSelf && m.senderId === 'me' ? (
+          // per member, like WhatsApp: who has read it, who has it, who doesn't yet
+          [
+            { title: 'Read by', icon: CheckCheck, color: readTickColors[state.readTick], ids: others.filter((u) => m.receipts?.read.includes(u)) },
+            { title: 'Delivered to', icon: CheckCheck, color: colors.textSecondary, ids: others.filter((u) => !m.receipts?.read.includes(u) && m.receipts?.delivered.includes(u)) },
+            { title: 'Remaining', icon: Check, color: colors.textSecondary, ids: others.filter((u) => !m.receipts?.read.includes(u) && !m.receipts?.delivered.includes(u)) },
+          ].filter((sec) => sec.ids.length).map((sec) => {
+            const Icon = sec.icon;
+            return (
+              <View key={sec.title} style={{ paddingTop: 14 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingBottom: 6 }}>
+                  <Icon size={16} color={sec.color} />
+                  <AppText variant="caption" color={colors.textSecondary} style={{ fontFamily: fonts.semibold }}>{`${sec.title} · ${sec.ids.length} of ${others.length}`}</AppText>
+                </View>
+                {sec.ids.map((u) => (
+                  <View key={u} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 8 }}>
+                    <Avatar id={u} size={38} />
+                    <AppText style={{ flex: 1, fontSize: 15 }} numberOfLines={1}>{getPerson(u).name}</AppText>
+                  </View>
+                ))}
+              </View>
+            );
+          })
         ) : null}
         <BottomInset extra={8} />
       </ScrollView>

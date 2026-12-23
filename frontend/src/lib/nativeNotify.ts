@@ -2,18 +2,24 @@ import { requireOptionalNativeModule } from 'expo';
 
 /** modules/pingup-notify (Android). Absent in Expo Go / web / tests → every call is a harmless no-op. */
 export interface PickedTone { uri: string; title: string }
-export interface CallAction { action: 'open' | 'answer'; callId: string; chatId: string; media: string; callerId: string }
+export interface CallAction { action: 'open' | 'answer'; callId: string; chatId: string; media: string; callerId: string; /** a group call (callId is the room) */ group?: boolean }
+/** The ringing call notification. A group call: callId is the room, name the group (or the caller), caller who's
+ *  calling. token: the server's one-call decline token, so Decline works without opening PingUp. */
+export interface RingingNotice { callId: string; chatId: string; media: string; callerId: string; name: string; token?: string; group?: boolean; caller?: string }
 
 interface NativeNotify {
   sync(json: string): void;
   showChat(chatId: string, kind: string, group: boolean, title: string, sender: string, text: string): void;
   showSimple(kind: string, title: string, text: string, link: string, tag: string): void;
   showMissedCall(name: string, media: string): void;
+  isRoaming(): boolean;
   showCall(json: string, timeoutMs: number): void;
   cancelCall(callId: string | null): void;
   cancelChat(chatId: string): void;
   cancelMissedCalls(): void;
   cancelAll(): void;
+  consumePendingReads?(): string[];
+  setSecureScreen?(on: boolean): void;
   consumeCallAction(): CallAction | null;
   setShowWhenLocked(on: boolean): void;
   canUseFullScreenIntent(): boolean;
@@ -42,17 +48,25 @@ function call<T>(fn: (m: NativeNotify) => T, fallback: T): T {
 
 export const nativeNotify = {
   available: !!mod,
+  /** this build can tell roaming apart from mobile data (isRoaming) */
+  canDetectRoaming: typeof mod?.isRoaming === 'function',
   sync: (json: string) => call((m) => m.sync(json), undefined),
   showChat: (chatId: string, kind: 'message' | 'reaction', group: boolean, title: string, sender: string, text: string) => call((m) => m.showChat(chatId, kind, group, title, sender, text), undefined),
   showSimple: (kind: string, title: string, text: string, link: string, tag: string) => call((m) => m.showSimple(kind, title, text, link, tag), undefined),
   showMissedCall: (name: string, media: string) => call((m) => m.showMissedCall(name, media), undefined),
-  showCall: (c: { callId: string; chatId: string; media: string; callerId: string; name: string }, timeoutMs: number) => call((m) => m.showCall(JSON.stringify(c), timeoutMs), undefined),
+  showCall: (c: RingingNotice, timeoutMs: number) => call((m) => m.showCall(JSON.stringify(c), timeoutMs), undefined),
   cancelCall: (callId?: string) => call((m) => m.cancelCall(callId ?? null), undefined),
   cancelChat: (chatId: string) => call((m) => m.cancelChat(chatId), undefined),
   cancelMissedCalls: () => call((m) => m.cancelMissedCalls(), undefined),
   cancelAll: () => call((m) => m.cancelAll(), undefined),
+  /** chats the user marked read from a notification's "Mark as read" (read once; [] on older builds) */
+  consumePendingReads: (): string[] => call((m) => (typeof m.consumePendingReads === 'function' ? m.consumePendingReads() ?? [] : []), []),
+  /** App lock: block screenshots / screen recording and blank the Recent-apps preview (FLAG_SECURE) */
+  setSecureScreen: (on: boolean) => call((m) => (typeof m.setSecureScreen === 'function' ? m.setSecureScreen(on) : undefined), undefined),
   consumeCallAction: () => call((m) => m.consumeCallAction(), null),
   onCallAction: (fn: (a: CallAction) => void) => call((m) => m.addListener('onCallAction', fn), { remove() {} }),
+  /** using mobile data on a roaming network right now (false on Wi-Fi, in Expo Go and tests) */
+  isRoaming: () => call((m) => (typeof m.isRoaming === 'function' ? !!m.isRoaming() : false), false),
   setShowWhenLocked: (on: boolean) => call((m) => m.setShowWhenLocked(on), undefined),
   canUseFullScreenIntent: () => call((m) => m.canUseFullScreenIntent(), true),
   openFullScreenIntentSettings: () => call((m) => m.openFullScreenIntentSettings(), undefined),

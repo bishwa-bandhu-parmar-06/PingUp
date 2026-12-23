@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { describe, test } from 'node:test';
 import { clearLivePeople, getPerson, savedNameOf } from '../src/data/people';
 import type { Message } from '../src/data/types';
-import { fold, makeQuery, searchBook, searchMessages, snippet } from '../src/lib/contactSearch';
+import { fold, makeQuery, messageText, searchBook, snippet } from '../src/lib/contactSearch';
 import { INVITE_MESSAGE, inviteText, matchContacts, type MatchedUser } from '../src/lib/contactSync';
 import { createContactsStore, CONTACTS_STALE_MS, type ContactsCache } from '../src/lib/contactsStore';
 
@@ -135,12 +135,12 @@ describe('local search', () => {
     assert.deepEqual(ids('zzz'), []);
   });
 
-  test('messages: newest first, deleted/system skipped; snippet centres the hit', () => {
+  test('messages: deleted/system have no searchable text; snippet centres the hit', () => {
     const m = (id: string, text: string, at: number, extra: Partial<Message> = {}): Message =>
       ({ id, chatId: 'c', senderId: 'me', kind: 'text', text, createdAt: at, ...extra }) as Message;
-    const all = { c: [m('1', 'Cake for Saturday', 1), m('2', 'the CAKE is ready', 2), m('3', 'cake', 3, { deleted: true }), m('4', 'cake joined', 4, { kind: 'system' })] };
-    assert.deepEqual(searchMessages(all, 'cake').map((x) => x.id), ['2', '1']);
-    assert.deepEqual(searchMessages(all, ''), []);
+    assert.equal(messageText(m('1', 'Cake for Saturday', 1)), 'Cake for Saturday');
+    assert.equal(messageText(m('3', 'cake', 3, { deleted: true })), '');
+    assert.equal(messageText(m('4', 'cake joined', 4, { kind: 'system' })), '');
     const s = snippet('We should really order the birthday cake from that bakery near the station tomorrow morning', 'cake', 40);
     assert.ok(s.includes('cake') && s.startsWith('…') && s.length <= 42, s);
     assert.equal(fold('  Ré  NA '), 're na');

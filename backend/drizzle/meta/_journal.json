@@ -162,6 +162,13 @@
       "when": 1800000003000,
       "tag": "0022_search_and_link_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1800000004000,
+      "tag": "0023_call_log_hidden",
+      "breakpoints": true
     }
   ]
 }

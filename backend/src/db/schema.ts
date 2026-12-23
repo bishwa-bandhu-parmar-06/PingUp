@@ -454,6 +454,8 @@ export const callParticipants = pgTable(
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     joinedAt: ts('joined_at'),
     leftAt: ts('left_at'),
+    /** removed from this person's own call log; everyone else keeps the call */
+    hiddenAt: ts('hidden_at'),
   },
   (t) => [primaryKey({ columns: [t.callId, t.userId] }), index('call_participants_user_idx').on(t.userId)],
 );

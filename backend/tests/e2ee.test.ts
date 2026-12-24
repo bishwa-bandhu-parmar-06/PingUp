@@ -157,7 +157,7 @@ describe('ciphertext-only relay', () => {
       // zero plaintext: the stored row has exactly these columns, the body is the opaque envelope
       const rows = await s.ctx.db.select().from(pendingMessages).where(eq(pendingMessages.id, got.id));
       assert.equal(rows.length, 1);
-      assert.deepEqual(Object.keys(rows[0]).sort(), ['body', 'chatId', 'createdAt', 'id', 'messageId', 'recipientId', 'senderId', 'seq', 'type']);
+      assert.deepEqual(Object.keys(rows[0]).sort(), ['body', 'chatId', 'createdAt', 'id', 'messageId', 'pushKind', 'recipientId', 'senderId', 'seq', 'type']);
       assert.ok(isOpaqueEnvelope('prekey', rows[0].body));
 
       // someone else can't ACK it away

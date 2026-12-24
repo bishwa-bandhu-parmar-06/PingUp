@@ -8,12 +8,10 @@ import { getBackupManager } from '@/lib/backup/device';
 import { backupPrompts, type BackupPrompt } from '@/lib/backup/prompts';
 import { log } from '@/lib/storage/expo';
 import { useApp } from '@/store/AppStore';
+import { fmtDate, t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
-export const FOREIGN_BACKUP_NOTICE =
-  'A backup from a previous PingUp account was found on this device. To protect privacy, it cannot be restored into a different account. Would you like to remove it now? Otherwise, it will be automatically deleted in 24 hours.';
-
-const when = (at: number) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const when = (at: number) => fmtDate(at, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 /** Root-level dialogs the backup layer needs after sign-in (restore with passphrase / another account's backup). */
 export function BackupPrompts() {
@@ -46,10 +44,10 @@ function ForeignBackup({ prompt }: { prompt: Extract<BackupPrompt, { kind: 'fore
     setBusy(true);
     try {
       await getBackupManager()?.removeForeign(prompt.owner, prompt.backups.map((b) => b.file));
-      toast('Previous account’s backup removed');
+      toast(t('onboarding.backupRemoved'));
     } catch (e) {
       log.warn('backup_remove_foreign_failed', { err: e });
-      toast('Couldn’t remove it now — it will be deleted automatically');
+      toast(t('onboarding.removeFailed'));
     } finally {
       setBusy(false);
       backupPrompts.done();
@@ -57,17 +55,17 @@ function ForeignBackup({ prompt }: { prompt: Extract<BackupPrompt, { kind: 'fore
   };
   const keep = () => {
     // already scheduled by the sign-in check: deleted at `deleteAt` (checked on every launch)
-    toast(`It will be deleted automatically on ${when(deleteAt)}`);
+    toast(t('onboarding.deletedOn', { date: when(deleteAt) }));
     backupPrompts.done();
   };
   return (
     <>
       <ShieldAlert size={26} color={colors.accentText} />
-      <AppText variant="title" style={{ fontSize: 17.5, marginTop: 12 }}>Backup from another account</AppText>
-      <AppText color={colors.textSecondary} style={{ marginTop: 8, fontSize: 14.5, lineHeight: 21 }}>{FOREIGN_BACKUP_NOTICE}</AppText>
+      <AppText variant="title" style={{ fontSize: 17.5, marginTop: 12 }}>{t('onboarding.backupFromAnother')}</AppText>
+      <AppText color={colors.textSecondary} style={{ marginTop: 8, fontSize: 14.5, lineHeight: 21 }}>{t('onboarding.foreignBackupNotice')}</AppText>
       <View style={{ gap: 10, marginTop: 20 }}>
-        <Button title={busy ? 'Removing…' : 'Remove now'} variant="danger" onPress={() => void removeNow()} disabled={busy} />
-        <Button title="Keep for now" variant="secondary" onPress={keep} disabled={busy} />
+        <Button title={busy ? t('onboarding.removing') : t('onboarding.removeNow')} variant="danger" onPress={() => void removeNow()} disabled={busy} />
+        <Button title={t('onboarding.keepForNow')} variant="secondary" onPress={keep} disabled={busy} />
       </View>
     </>
   );
@@ -87,11 +85,11 @@ function RestoreBackup({ prompt }: { prompt: Extract<BackupPrompt, { kind: 'rest
       const n = await mgr.restore(prompt.owner, { passphrase: pass });
       setPass('');
       await reloadChats();
-      toast(n ? `Restored ${n} messages` : 'Your chats are up to date');
+      toast(n ? t('onboarding.restoredMessages', { count: n }) : t('onboarding.chatsUpToDate'));
       backupPrompts.done();
     } catch (e) {
       const code = (e as Error).message;
-      setError(code === 'wrong_passphrase' ? 'That passphrase doesn’t match this backup' : code === 'foreign_backup' ? 'This backup belongs to a different account' : 'Couldn’t restore this backup');
+      setError(code === 'wrong_passphrase' ? t('onboarding.wrongPassphrase') : code === 'foreign_backup' ? t('onboarding.foreignBackup') : t('onboarding.restoreFailed'));
       if (code !== 'wrong_passphrase') log.warn('backup_restore_failed', { errorCode: code });
     } finally {
       setBusy(false);
@@ -100,23 +98,23 @@ function RestoreBackup({ prompt }: { prompt: Extract<BackupPrompt, { kind: 'rest
   return (
     <>
       <ArchiveRestore size={26} color={colors.accentText} />
-      <AppText variant="title" style={{ fontSize: 17.5, marginTop: 12 }}>Restore your chats</AppText>
+      <AppText variant="title" style={{ fontSize: 17.5, marginTop: 12 }}>{t('onboarding.restoreTitle')}</AppText>
       <AppText color={colors.textSecondary} style={{ marginTop: 8, fontSize: 14.5, lineHeight: 21 }}>
-        An encrypted backup of this account from {when(prompt.backupAt)} is on this phone. Enter your backup passphrase to bring your chats back.
+        {t('onboarding.restoreBody', { date: when(prompt.backupAt) })}
       </AppText>
       <View style={{ marginTop: 16 }}>
-        <Field password placeholder="Backup passphrase" value={pass} onChangeText={(t) => { setPass(t); setError(null); }} autoFocus autoCapitalize="none" autoCorrect={false} editable={!busy} onSubmitEditing={() => void restore()} />
+        <Field password placeholder={t('onboarding.backupPassphrase')} value={pass} onChangeText={(v) => { setPass(v); setError(null); }} autoFocus autoCapitalize="none" autoCorrect={false} editable={!busy} onSubmitEditing={() => void restore()} />
       </View>
       <FormError text={error} />
       <View style={{ gap: 10, marginTop: 16 }}>
-        <Button title={busy ? 'Restoring…' : 'Restore'} onPress={() => void restore()} disabled={busy || !pass} />
+        <Button title={busy ? t('onboarding.restoring') : t('onboarding.restore')} onPress={() => void restore()} disabled={busy || !pass} />
         <Pressable onPress={() => backupPrompts.done()} disabled={busy} accessibilityRole="button" style={{ alignItems: 'center', paddingVertical: 10 }}>
-          <AppText style={{ fontFamily: fonts.semibold }} color={colors.accentText}>Not now</AppText>
+          <AppText style={{ fontFamily: fonts.semibold }} color={colors.accentText}>{t('common.notNow')}</AppText>
         </Pressable>
         {busy ? <ActivityIndicator color={colors.accentText} /> : null}
       </View>
       <AppText variant="caption" color={colors.textTertiary} style={{ marginTop: 6, lineHeight: 17 }}>
-        PingUp can’t reset or recover this passphrase. You can restore later from Settings › Chats › Chat backup.
+        {t('onboarding.passphraseNote')}
       </AppText>
     </>
   );

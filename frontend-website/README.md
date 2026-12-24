@@ -57,3 +57,9 @@ The API must accept requests from the site's origin. Backend `CORS_ORIGIN` is `*
 | Output Directory | leave default (`.next`, managed by Vercel) |
 | Install Command | `npm install` (default) |
 | Environment variables | `NEXT_PUBLIC_API_URL` (optional; defaults to the live API), `NEXT_PUBLIC_SITE_URL` (optional) |
+
+## Digital Asset Links (passkeys and app links)
+
+`public/.well-known/assetlinks.json` tells Android that the PingUp app may use passkeys for this domain (`get_login_creds`) and open its `/g/`, `/l/` and `/u/` links (`handle_all_urls`). `sha256_cert_fingerprints` must list the SHA-256 of every key that signs the app: the **Play app-signing key** (Play Console › Test and release › App integrity), the upload key and, for local builds, the debug key.
+
+Redeploy after changing them. The backend's `PASSKEY_RP_ID` must be this site's domain.

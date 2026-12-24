@@ -350,7 +350,7 @@ async function notifyOffline(ctx: AppContext, me: string, chatId: string, groupT
     // a push never carries message text, even with ALLOW_PLAINTEXT_MESSAGES on: it goes through Google's servers
     const body = dto.kind === 'text' ? 'New message' : dto.kind === 'poll' ? '📊 Poll' : dto.kind === 'image' ? '📷 Photo' : dto.kind === 'video' ? '🎥 Video' : dto.kind === 'audio' ? '🎤 Voice message' : '📄 Document';
     await Promise.all(
-      unmuted.map((u) => ctx.push.sendToUser(u.id, { title: groupTitle ?? sender?.name ?? 'PingUp', body: groupTitle ? `${sender?.name}: ${body}` : body, data: { type: 'message', chatId, senderId: me, group: groupTitle ? '1' : '0', messageId: dto.id }, collapseKey: `chat:${chatId}` })),
+      unmuted.map((u) => ctx.push.sendToUser(u.id, { title: groupTitle ?? sender?.name ?? 'PingUp', body: groupTitle ? `${sender?.name}: ${body}` : body, data: { type: 'message', chatId, senderId: me, group: groupTitle ? '1' : '0', messageId: dto.id, kind: dto.kind } })),
     );
   } catch (err) {
     logger.warn('notifyOffline failed', { err: (err as Error).message });
@@ -513,12 +513,16 @@ export async function editMessage(ctx: AppContext, me: string, messageId: string
   return (await hydrateMessages(ctx, me, [row]))[0];
 }
 
-/** Delete for everyone: the sender (within 60 h) or a group admin. */
+/** Delete for everyone: the sender (within 60 h), a group admin, or a moderator (not an admin's message). */
 export async function deleteForEveryone(ctx: AppContext, me: string, messageId: string) {
   const m = await visibleMessage(ctx, me, messageId);
   if (m.deletedForEveryoneAt) return;
   const { chat, member } = await activeMembership(ctx.db, m.chatId, me);
-  const isAdmin = chat.type === 'group' && member.role === 'admin';
+  let isAdmin = chat.type === 'group' && member.role === 'admin';
+  if (!isAdmin && chat.type === 'group' && member.role === 'moderator' && m.senderId && m.senderId !== me) {
+    const [sender] = await ctx.db.select({ role: chatMembers.role }).from(chatMembers).where(and(eq(chatMembers.chatId, m.chatId), eq(chatMembers.userId, m.senderId)));
+    isAdmin = sender?.role !== 'admin';
+  }
   if (m.senderId !== me && !isAdmin) throw forbidden('not_sender', 'You can only delete your own messages for everyone');
   if (m.senderId === me && Date.now() - m.createdAt.getTime() > DELETE_FOR_EVERYONE_WINDOW_MS) throw forbidden('delete_window_passed', 'It’s too late to delete this for everyone');
   if (m.kind === 'system') throw badRequest('not_deletable', 'System messages can’t be deleted');

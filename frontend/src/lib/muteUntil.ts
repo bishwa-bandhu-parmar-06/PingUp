@@ -1,5 +1,7 @@
 /** Chat mute with a duration, like WhatsApp: 8 hours / 1 week / Always. */
 import type { Chat } from '@/data/types';
+import { t } from '@/i18n/core';
+import { clockTime, fmtDate } from '@/i18n/format';
 
 export interface MuteChoice {
   key: '8h' | '1w' | 'always';
@@ -9,9 +11,9 @@ export interface MuteChoice {
 }
 
 export const MUTE_CHOICES: readonly MuteChoice[] = [
-  { key: '8h', label: '8 hours', seconds: 8 * 3600 },
-  { key: '1w', label: '1 week', seconds: 7 * 24 * 3600 },
-  { key: 'always', label: 'Always', seconds: null },
+  { key: '8h', get label() { return t('chat.hours', { count: 8 }); }, seconds: 8 * 3600 },
+  { key: '1w', get label() { return t('chat.weeks', { count: 1 }); }, seconds: 7 * 24 * 3600 },
+  { key: 'always', get label() { return t('chat.muteAlways'); }, seconds: null },
 ];
 
 /** the longest timed mute the server takes (anything longer is "Always") */
@@ -64,10 +66,10 @@ export function nextMuteEnd(chats: Pick<Chat, 'muted' | 'mutedUntil'>[], now: nu
 /** "Muted until 18:30" / "Muted until Tue 9:00" / "Muted" (Always) — for info screens. */
 export function mutedLabel(c: Pick<Chat, 'muted' | 'mutedUntil'>, now: number): string | null {
   if (!isMutedNow(c, now)) return null;
-  if (c.mutedUntil == null) return 'Muted';
+  if (c.mutedUntil == null) return t('chat.muted');
   const d = new Date(c.mutedUntil);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = clockTime(c.mutedUntil);
   const sameDay = new Date(now).toDateString() === d.toDateString();
-  if (sameDay) return `Muted until ${time}`;
-  return `Muted until ${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
+  if (sameDay) return t('chat.mutedUntil', { time });
+  return t('chat.mutedUntil', { time: t('chat.dayAndTime', { day: fmtDate(d, { weekday: 'short', day: 'numeric', month: 'short' }), time }) });
 }

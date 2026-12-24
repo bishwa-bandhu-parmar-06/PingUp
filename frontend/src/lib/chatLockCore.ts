@@ -1,4 +1,5 @@
 /** Chat lock logic with no native code, so it runs under node tests. */
+import { t } from '@/i18n/core';
 
 /* ---------------- what shows where ---------------- */
 
@@ -22,7 +23,7 @@ export function lockedRowVisible(lockedCount: number, opts: { hasSecretCode: boo
 export interface NotificationContent { title: string; body: string; personId?: string; href?: string }
 /** What a notification for a locked chat says instead: no name, no preview, no photo, no deep link into the chat. */
 export const LOCKED_TITLE = 'PingUp';
-export const lockedBody = (count = 1) => `${count} new message${count === 1 ? '' : 's'}`;
+export const lockedBody = (count = 1) => t('msgScreens.lockedBody', { count });
 
 /** A message notification as it may be shown. For a locked chat the sender, chat name, preview and photo are
  *  replaced, and tapping opens Chats (the Locked chats row then asks for authentication). */
@@ -92,9 +93,9 @@ export const MAX_SECRET_LENGTH = 64;
 export const normalizeSecret = (code: string) => code.trim();
 export function secretProblem(code: string, confirm?: string): string {
   const c = normalizeSecret(code);
-  if (c.length < MIN_SECRET_LENGTH) return `Use at least ${MIN_SECRET_LENGTH} characters`;
-  if (c.length > MAX_SECRET_LENGTH) return `Use at most ${MAX_SECRET_LENGTH} characters`;
-  if (confirm !== undefined && normalizeSecret(confirm) !== c) return 'Codes don’t match';
+  if (c.length < MIN_SECRET_LENGTH) return t('msgScreens.secretTooShort', { count: MIN_SECRET_LENGTH });
+  if (c.length > MAX_SECRET_LENGTH) return t('msgScreens.secretTooLong', { count: MAX_SECRET_LENGTH });
+  if (confirm !== undefined && normalizeSecret(confirm) !== c) return t('msgScreens.secretMismatch');
   return '';
 }
 

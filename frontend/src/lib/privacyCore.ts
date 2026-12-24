@@ -1,3 +1,5 @@
+import { t, type TKey } from '@/i18n/core';
+
 /** Settings › Privacy — pure parts (tested). The server enforces every choice; the app only shows and saves them.
  *  Keys match the server's: lastSeen · avatar (profile photo) · about · groups. */
 export type Level = 'everyone' | 'contacts' | 'except' | 'nobody';
@@ -24,33 +26,38 @@ export const DEFAULT_PRIVACY: PrivacyChoices = {
   exceptions: { lastSeen: [], avatar: [], about: [], groups: [] },
 };
 
-export const LEVEL_LABEL: Record<Level, string> = { everyone: 'Everyone', contacts: 'My contacts', except: 'My contacts except…', nobody: 'Nobody' };
-export const ONLINE_LABEL: Record<OnlineLevel, string> = { everyone: 'Everyone', same: 'Same as last seen' };
+/** Labels read lazily, so a language change shows on the next render. */
+function lazy<K extends string>(keys: Record<K, TKey>): Record<K, string> {
+  const o = {} as Record<K, string>;
+  for (const k of Object.keys(keys) as K[]) Object.defineProperty(o, k, { get: () => t(keys[k]), enumerable: true });
+  return o;
+}
+
+export const LEVEL_LABEL: Record<Level, string> = lazy({
+  everyone: 'privacy.levelEveryone', contacts: 'privacy.levelContacts', except: 'privacy.levelExcept', nobody: 'privacy.levelNobody',
+});
+export const ONLINE_LABEL: Record<OnlineLevel, string> = lazy({ everyone: 'privacy.levelEveryone', same: 'privacy.onlineSame' });
+
+type Page = { title: string; question: string; levels: Level[]; note?: string; pickerTitle: string };
+const page = (levels: Level[], keys: { title: TKey; question: TKey; pickerTitle: TKey; note?: TKey }): Page =>
+  Object.assign(lazy(keys as Record<keyof typeof keys, TKey>) as Omit<Page, 'levels'>, { levels });
 
 /** the page for each setting: its title, question and which choices it offers */
-export const PAGES: Record<ListKey, { title: string; question: string; levels: Level[]; note?: string; pickerTitle: string }> = {
-  lastSeen: {
-    title: 'Last seen and online',
-    question: 'Who can see my last seen',
-    levels: ['everyone', 'contacts', 'except', 'nobody'],
-    note: 'If you don’t share your last seen and online, you won’t be able to see other people’s last seen and online.',
-    pickerTitle: 'Hide last seen from…',
-  },
-  avatar: { title: 'Profile photo', question: 'Who can see my profile photo', levels: ['everyone', 'contacts', 'except', 'nobody'], pickerTitle: 'Hide profile photo from…' },
-  about: { title: 'About', question: 'Who can see my About', levels: ['everyone', 'contacts', 'except', 'nobody'], pickerTitle: 'Hide About from…' },
-  groups: {
-    title: 'Groups',
-    question: 'Who can add me to groups',
-    levels: ['everyone', 'contacts', 'except'],
-    note: 'Admins who can’t add you to a group will have the option of inviting you privately instead.',
-    pickerTitle: 'Who can’t add me…',
-  },
+export const PAGES: Record<ListKey, Page> = {
+  lastSeen: page(['everyone', 'contacts', 'except', 'nobody'], {
+    title: 'privacy.lastSeenTitle', question: 'privacy.lastSeenQuestion', note: 'privacy.lastSeenNote', pickerTitle: 'privacy.lastSeenPicker',
+  }),
+  avatar: page(['everyone', 'contacts', 'except', 'nobody'], { title: 'privacy.avatarTitle', question: 'privacy.avatarQuestion', pickerTitle: 'privacy.avatarPicker' }),
+  about: page(['everyone', 'contacts', 'except', 'nobody'], { title: 'privacy.aboutTitle', question: 'privacy.aboutQuestion', pickerTitle: 'privacy.aboutPicker' }),
+  groups: page(['everyone', 'contacts', 'except'], {
+    title: 'privacy.groupsTitle', question: 'privacy.groupsQuestion', note: 'privacy.groupsNote', pickerTitle: 'privacy.groupsPicker',
+  }),
 };
 
 /** "My contacts except… · 3 excluded" style value for the Privacy list */
 export function levelSummary(level: Level, excluded: number): string {
   if (level !== 'except') return LEVEL_LABEL[level];
-  return excluded ? `${excluded} contact${excluded === 1 ? '' : 's'} excluded` : 'My contacts except…';
+  return excluded ? t('privacy.contactsExcluded', { count: excluded }) : LEVEL_LABEL.except;
 }
 
 const LEVELS: Level[] = ['everyone', 'contacts', 'except', 'nobody'];

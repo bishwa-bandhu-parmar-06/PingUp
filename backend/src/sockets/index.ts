@@ -1,21 +1,25 @@
 import type { Server, Socket } from 'socket.io';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { AppContext } from '../context.js';
 import { deleteCallHistory, type CallManager } from '../services/call.service.js';
 import type { GroupCallManager } from '../services/groupcall.service.js';
 import * as msgs from '../services/message.service.js';
 import { markMediaDownloaded } from '../services/mediaLifecycle.service.js';
-import { ackPending, markRelayMediaDownloaded, relaySend } from '../services/relay.service.js';
+import { ackPending, markRelayMediaDownloaded, pushWaiting, relaySend } from '../services/relay.service.js';
 import { isAccessLive, verifyAccess } from '../services/token.service.js';
 import { broadcastPresence } from '../services/user.service.js';
 import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
-import { addPeopleSchema, callIdSchema, callLogDeleteSchema, iceSchema, inviteSchema, mediaStateSchema, recordingStartSchema, screenShareSchema, sdpSchema, gcallStartSchema, roomSchema, gcallAddSchema, gcallSignalSchema, gcallMediaSchema, linkJoinSchema, admitSchema } from '../validators/calls.js';
+import { addPeopleSchema, callIdSchema, holdSchema, callLogDeleteSchema, iceSchema, inviteSchema, mediaStateSchema, recordingStartSchema, screenShareSchema, sdpSchema, gcallStartSchema, roomSchema, gcallAddSchema, gcallSignalSchema, gcallMediaSchema, linkJoinSchema, admitSchema, gcallReactSchema, gcallHandSchema, gcallHoldSchema, callReactSchema } from '../validators/calls.js';
 import { deliveredSchema, mediaDownloadedSchema, readSchema, relayAckSchema, relayMediaSchema, relaySendSchema, sendMessageSchema, syncSchema, typingSchema } from '../validators/chats.js';
 import { parse } from '../validators/common.js';
 
-interface SocketData { userId: string; deviceId: string }
+interface SocketData { userId: string; deviceId: string; caps?: string[] }
+/** What this app version understands beyond the first release. */
+const capsSchema = z.array(z.string().regex(/^[a-z0-9_]{1,32}$/)).max(16);
 type Ack = (res: { ok: true; data?: unknown } | { ok: false; error: { code: string; message: string; details?: unknown } }) => void;
+
+const PUSH_AFTER_DROP_MS = 2_000;
 
 /** Token bucket per socket: `rate` events/second with bursts up to `burst`. */
 class Bucket {
@@ -44,7 +48,8 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
       if (!token) return next(Object.assign(new Error('unauthorized'), { data: { code: 'unauthorized' } }));
       const claims = verifyAccess(ctx, token);
       if (!(await isAccessLive(ctx, claims))) return next(Object.assign(new Error('session_revoked'), { data: { code: 'session_revoked' } }));
-      (socket.data as SocketData) = { userId: claims.sub, deviceId: claims.did };
+      const caps = capsSchema.safeParse((socket.handshake.auth as { caps?: unknown }).caps);
+      (socket.data as SocketData) = { userId: claims.sub, deviceId: claims.did, caps: caps.success ? caps.data : [] };
       next();
     } catch (err) {
       const code = err instanceof AppError ? err.code : 'unauthorized';
@@ -53,7 +58,7 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
   });
 
   io.on('connection', (socket: Socket) => {
-    const { userId, deviceId } = socket.data as SocketData;
+    const { userId, deviceId, caps } = socket.data as SocketData;
     void socket.join([`user:${userId}`, `session:${deviceId}`]);
     if (ctx.presence.add(userId, socket.id) === 1) void broadcastPresence(ctx, userId, true).catch(() => {});
     // back after a network switch during a live call: it isn't hung up
@@ -113,7 +118,11 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
     }, { bucket: typingBucket });
     on('heartbeat', null, () => ({ serverTime: new Date().toISOString() }));
     /* end-to-end encrypted relay: opaque envelopes in, ACK → deleted from the server */
-    on('relay:send', relaySendSchema, (d) => relaySend(ctx, userId, d));
+    on('relay:send', relaySendSchema, (d) => relaySend(ctx, userId, d).catch((err: unknown) => {
+      // apps that don't know slow_mode delete the message on it; on rate_limited they keep it for a retry
+      if (err instanceof AppError && err.code === 'slow_mode' && !caps?.includes('slow_mode')) throw new AppError(err.status, 'rate_limited', err.message, err.details);
+      throw err;
+    }));
     on('message:ack', relayAckSchema, (d) => ackPending(ctx, userId, d.ids));
     on('relay:media-downloaded', relayMediaSchema, (d) => markRelayMediaDownloaded(ctx, userId, d.keys));
 
@@ -123,6 +132,7 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
     on('call:accept', callIdSchema, (d) => calls.accept(userId, d.callId));
     on('call:decline', callIdSchema, (d) => calls.decline(userId, d.callId));
     on('call:end', callIdSchema, (d) => calls.end(userId, d.callId));
+    on('call:hold', holdSchema, (d) => calls.hold(userId, d.callId, d.held));
     on('call:offer', sdpSchema, (d) => calls.relay(userId, d.callId, 'call:offer', { sdp: d.sdp }));
     on('call:answer', sdpSchema, (d) => calls.relay(userId, d.callId, 'call:answer', { sdp: d.sdp }));
     on('call:ice-candidate', iceSchema, (d) => calls.relay(userId, d.callId, 'call:ice-candidate', { candidate: d.candidate }));
@@ -132,6 +142,7 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
     on('call:recording-stop', screenShareSchema, (d) => calls.recordingStop(userId, d.callId));
     on('call:recording-decline', screenShareSchema, (d) => calls.recordingDecline(userId, d.callId));
     on('call:media-state', mediaStateSchema, (d) => calls.mediaState(userId, d.callId, d));
+    on('call:react', callReactSchema, (d) => calls.react(userId, d.callId, d.emoji));
     on('call:log-delete', callLogDeleteSchema, (d) => deleteCallHistory(ctx, userId, d.callIds));
     on('call:add-people', addPeopleSchema, (d) => {
       if (!groupCalls) throw new AppError(503, 'unavailable', 'Adding people isn’t available right now');
@@ -148,6 +159,9 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
       on('gcall:add', gcallAddSchema, (d) => g.add(userId, d.roomId, d.userIds));
       on('gcall:signal', gcallSignalSchema, (d) => g.signal(userId, d));
       on('gcall:media', gcallMediaSchema, (d) => g.media(userId, d));
+      on('gcall:react', gcallReactSchema, (d) => g.react(userId, d));
+      on('gcall:hand', gcallHandSchema, (d) => g.hand(userId, d));
+      on('gcall:hold', gcallHoldSchema, (d) => g.hold(userId, d.roomId, d.held));
       on('gcall:link-preview', linkJoinSchema, (d) => g.linkPreview(userId, d.code));
       on('gcall:link-join', linkJoinSchema, (d) => g.joinLink(userId, d.code));
       on('gcall:admit', admitSchema, (d) => g.admit(userId, d.roomId, d.userId, d.allow));
@@ -164,6 +178,8 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
         void broadcastPresence(ctx, userId, false).catch(() => {});
         void calls.onUserOffline(userId);
         void groupCalls?.onUserOffline(userId);
+        // messages sent into a connection that was already dead (after a moment: a quick reconnect needs no alert)
+        setTimeout(() => void pushWaiting(ctx, [userId]), PUSH_AFTER_DROP_MS).unref();
       }
     });
   });

@@ -1,6 +1,7 @@
 /** WhatsApp group creation flow state, shared by its screens: pick members (create-group) → New group (name, icon,
  *  disappearing, permissions) → Group permissions. */
 import { useSyncExternalStore } from 'react';
+import { t, type TKey } from '@/i18n';
 
 export type PermKey = 'adminOnlyAdd' | 'adminOnlyInvite' | 'approvalRequired' | 'adminOnlyMessages' | 'adminOnlyEdit';
 export type Perms = Record<PermKey, boolean>;
@@ -32,7 +33,22 @@ export const PERMS: PermDef[] = [
   },
 ];
 
-export const permValue = (def: PermDef, on: boolean) => (def.toggle ? (on ? 'On' : 'Off') : on ? 'Only admins' : 'Everyone');
+export const permValue = (def: PermDef, on: boolean) => (def.toggle ? t(on ? 'common.on' : 'common.off') : t(on ? 'groups.onlyAdmins' : 'groups.everyone'));
+
+const PERM_TEXT: Record<PermKey, { title: TKey; who?: TKey; note?: TKey }> = {
+  adminOnlyAdd: { title: 'groups.permAddTitle', who: 'groups.permAddWho' },
+  adminOnlyInvite: { title: 'groups.permInviteTitle', who: 'groups.permInviteWho' },
+  approvalRequired: { title: 'groups.permApprovalTitle', note: 'groups.permApprovalNote' },
+  adminOnlyMessages: { title: 'groups.permMsgTitle', who: 'groups.permMsgWho' },
+  adminOnlyEdit: { title: 'groups.permEditTitle', who: 'groups.permEditWho', note: 'groups.permEditNote' },
+};
+const SECTION_TEXT: Record<PermDef['section'], TKey> = { 'Joining the group': 'groups.secJoining', Messaging: 'groups.secMessaging', 'Managing the group': 'groups.secManaging' };
+/** A permission's title / "Who can …" / note in the app language. */
+export const permText = (def: PermDef) => {
+  const x = PERM_TEXT[def.key];
+  return { title: t(x.title), who: x.who ? t(x.who) : undefined, note: x.note ? t(x.note) : undefined };
+};
+export const permSection = (s: PermDef['section']) => t(SECTION_TEXT[s]);
 
 /** Can this member do it? (admins always can) */
 export const allowed = (onlyAdmins: boolean | undefined, isAdmin: boolean) => isAdmin || !onlyAdmins;
@@ -43,7 +59,11 @@ export const DISAPPEARING_CHOICES = [
   { seconds: 604_800, label: '7 days' },
   { seconds: 7_776_000, label: '90 days' },
 ] as const;
-export const disappearingLabel = (s: number | undefined) => DISAPPEARING_CHOICES.find((c) => c.seconds === (s ?? 0))?.label ?? 'Off';
+const DISAPPEARING_TEXT: Record<number, TKey> = { 86_400: 'groups.disc24h', 604_800: 'groups.disc7d', 7_776_000: 'groups.disc90d' };
+export const disappearingLabel = (s: number | undefined) => {
+  const k = DISAPPEARING_CHOICES.find((c) => c.seconds === (s ?? 0))?.seconds ?? 0;
+  return k ? t(DISAPPEARING_TEXT[k]) : t('common.off');
+};
 
 /** System messages that are membership changes ("View member changes") */
 export const MEMBER_CHANGE = /\b(added|removed|left|joined|approved .+ to join|created (this )?group)\b/i;

@@ -4,7 +4,8 @@ import type { Q } from '../db/index.js';
 import { chatMembers, chats, messages, starredMessages, users, type Chat, type ChatMember } from '../db/schema.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { hydrateMessages, type MessageDTO } from './message.service.js';
-import { publicProfiles, type PublicUser } from './user.service.js';
+import { blockedBetween, ownersWithContact, publicProfiles, type PublicUser } from './user.service.js';
+import { cancelScheduledForChat } from './scheduled.service.js';
 
 export const MAX_PINNED = 3;
 export const DISAPPEARING_OPTIONS = [0, 86_400, 604_800, 7_776_000] as const; // off, 24 h, 7 d, 90 d
@@ -85,7 +86,8 @@ export async function getOrCreateDirect(ctx: AppContext, me: string, otherId: st
     }
     await tx.insert(chatMembers).values([
       { chatId: created.id, userId: me, joinedAt: now },
-      { chatId: created.id, userId: otherId, joinedAt: now },
+      // a message request until they accept, reply or open it themselves
+      { chatId: created.id, userId: otherId, joinedAt: now, accepted: false },
     ]);
     return created.id;
   });
@@ -96,7 +98,7 @@ export async function getOrCreateDirect(ctx: AppContext, me: string, otherId: st
 async function openExisting(ctx: AppContext, chatId: string, me: string): Promise<string> {
   await ctx.db
     .update(chatMembers)
-    .set({ deletedAt: null, engagedAt: sql`coalesce(${chatMembers.engagedAt}, now())` })
+    .set({ deletedAt: null, accepted: true, engagedAt: sql`coalesce(${chatMembers.engagedAt}, now())` })
     .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, me)));
   return chatId;
 }
@@ -111,7 +113,7 @@ export interface ChatDTO {
   description: string | null;
   peer: PublicUser | null;
   memberCount: number;
-  role: 'member' | 'admin';
+  role: 'member' | 'admin' | 'moderator';
   left: boolean;
   pinned: boolean;
   muted: boolean;
@@ -125,6 +127,11 @@ export interface ChatDTO {
   disappearingSeconds: number;
   adminOnlyMessages: boolean;
   adminOnlyEdit: boolean;
+  /** false = a message request (direct chats a stranger started) */
+  accepted: boolean;
+  /** the community this group is in; announcement = it is that community's announcement group */
+  communityId: string | null;
+  announcement: boolean;
 }
 
 /** My chat list (or a subset): per-user flags, unread count and the last visible message, in WhatsApp order —
@@ -147,6 +154,7 @@ export async function listChats(ctx: AppContext, me: string, only?: string[]): P
         and m.created_at > coalesce("chat_members"."last_read_at", "chat_members"."joined_at"))`.mapWith(Number),
       lastMessageId: sql<string | null>`(select m.id from messages m where ${visible('m')} order by m.created_at desc, m.id desc limit 1)`,
       memberCount: sql<number>`(select count(*) from chat_members x where x.chat_id = "chats"."id" and x.left_at is null)`.mapWith(Number),
+      announcement: sql<boolean>`exists (select 1 from communities c where c.announcement_chat_id = "chats"."id")`,
     })
     .from(chatMembers)
     .innerJoin(chats, eq(chats.id, chatMembers.chatId))
@@ -168,7 +176,7 @@ export async function listChats(ctx: AppContext, me: string, only?: string[]): P
   const lastDtos = new Map((await hydrateMessages(ctx, me, lastRows)).map((m) => [m.id, m]));
   const now = Date.now();
 
-  const out = kept.map(({ chat, member, unread, lastMessageId, memberCount }): ChatDTO => {
+  const out = kept.map(({ chat, member, unread, lastMessageId, memberCount, announcement }): ChatDTO => {
     const peer = chat.type === 'direct' ? (profiles.get(peerOf.get(chat.id)!) ?? null) : null;
     const last = lastMessageId ? (lastDtos.get(lastMessageId) ?? null) : null;
     return {
@@ -195,6 +203,9 @@ export async function listChats(ctx: AppContext, me: string, only?: string[]): P
       disappearingSeconds: chat.disappearingSeconds,
       adminOnlyMessages: chat.adminOnlyMessages,
       adminOnlyEdit: chat.adminOnlyEdit,
+      accepted: member.accepted,
+      communityId: chat.communityId,
+      announcement: !!announcement,
     };
   });
   const pinnedAt = new Map(kept.map((r) => [r.chat.id, r.member.pinnedAt?.getTime() ?? 0]));
@@ -282,6 +293,23 @@ export async function deleteChat(ctx: AppContext, me: string, chatId: string) {
       .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, me)));
   });
   ctx.realtime.toUser(me, 'chat:deleted', { chatId });
+  await cancelScheduledForChat(ctx, me, chatId);
+}
+
+/** Accept a message request: pushes alert normally again and the sender becomes my contact. */
+export async function acceptChat(ctx: AppContext, me: string, chatId: string): Promise<{ accepted: true }> {
+  await membership(ctx.db, chatId, me);
+  await ctx.db.update(chatMembers).set({ accepted: true, engagedAt: sql`coalesce(${chatMembers.engagedAt}, now())` })
+    .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, me)));
+  return { accepted: true };
+}
+
+/** Broadcast lists reach only people who have me as a contact (they opened, wrote in or accepted our chat). */
+export async function broadcastReach(ctx: AppContext, me: string, userIds: string[]): Promise<string[]> {
+  const ids = [...new Set(userIds)].filter((id) => id !== me);
+  if (!ids.length) return [];
+  const [owners, blocked] = await Promise.all([ownersWithContact(ctx.db, me, ids), blockedBetween(ctx.db, me, ids)]);
+  return ids.filter((id) => owners.has(id) && !blocked.has(id));
 }
 
 /** Disappearing-messages timer for one chat (groups: admins only when "edit group info" is admin-only). */
@@ -289,6 +317,11 @@ export async function setDisappearing(ctx: AppContext, me: string, chatId: strin
   if (!(DISAPPEARING_OPTIONS as readonly number[]).includes(seconds)) throw badRequest('invalid_timer', 'Choose off, 24 hours, 7 days or 90 days');
   const { chat, member } = await activeMembership(ctx.db, chatId, me);
   if (chat.type === 'group' && chat.adminOnlyEdit && member.role !== 'admin') throw forbidden('admins_only', 'Only admins can change this');
+  if (chat.type === 'direct' && !chat.isSelf) {
+    // the change writes a line in both people's chat: not across a block (without saying who blocked whom)
+    const others = (await activeMemberIds(ctx.db, chatId)).filter((id) => id !== me);
+    if ((await blockedBetween(ctx.db, me, others)).size) throw forbidden('user_unavailable', 'You can’t change this right now');
+  }
   await ctx.db.update(chats).set({ disappearingSeconds: seconds }).where(eq(chats.id, chatId));
   // the app shows "You …" / "<name> …" in front (system messages carry the actor, never message content)
   const label = seconds === 0

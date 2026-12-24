@@ -4,6 +4,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { ArrowDown, ArrowUp, X } from 'lucide-react-native';
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
+import { t } from '@/i18n';
 
 export type LoaderState =
   | { kind: 'active'; direction: 'up' | 'down'; progress?: number; onCancel?: () => void }
@@ -26,13 +27,13 @@ export function MediaLoader({ state, size = 50 }: { state: LoaderState; size?: n
 
   if (state.kind !== 'active') {
     const Arrow = state.direction === 'up' ? ArrowUp : ArrowDown;
-    const label = state.label ?? (state.kind === 'retry' ? 'Retry' : undefined);
+    const label = state.label ?? (state.kind === 'retry' ? t('common.retry') : undefined);
     return (
       <Pressable
         onPress={state.onPress}
         hitSlop={10}
         accessibilityRole="button"
-        accessibilityLabel={state.kind === 'retry' ? (state.direction === 'up' ? 'Retry sending' : 'Retry download') : state.direction === 'up' ? 'Send' : `Download${label ? ` ${label}` : ''}`}
+        accessibilityLabel={state.kind === 'retry' ? (state.direction === 'up' ? t('bubble.retrySending') : t('bubble.retryDownload')) : state.direction === 'up' ? t('common.send') : label ? t('bubble.downloadSize', { size: label }) : t('common.download')}
         style={({ pressed }) => ({
           flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingLeft: 12, paddingRight: label ? 16 : 12, borderRadius: 20,
           backgroundColor: pressed ? 'rgba(0,0,0,0.75)' : 'rgba(0,0,0,0.6)',
@@ -55,7 +56,7 @@ export function MediaLoader({ state, size = 50 }: { state: LoaderState; size?: n
       disabled={!state.onCancel}
       hitSlop={10}
       accessibilityRole="button"
-      accessibilityLabel={`${state.direction === 'up' ? 'Sending' : 'Downloading'}${state.progress !== undefined ? ` ${Math.round(state.progress * 100)}%` : ''}${state.onCancel ? '. Cancel' : ''}`}
+      accessibilityLabel={`${state.progress !== undefined ? t(state.direction === 'up' ? 'bubble.sendingPct' : 'bubble.downloadingPct', { pct: Math.round(state.progress * 100) }) : t(state.direction === 'up' ? 'bubble.sendingA11y' : 'bubble.downloadingA11y')}${state.onCancel ? `. ${t('common.cancel')}` : ''}`}
       style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}
     >
       <AnimatedSvg width={size} height={size} style={{ position: 'absolute', transform: indeterminate ? [{ rotate }] : [{ rotate: '-90deg' }] }}>

@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { WEB_URL } from '@/lib/webUrl';
 import { callLinkUrl, canJoinEvent, eventWhen, nextHalfHour, parseCallLink, reminderPlan, timeLabel, type CallEvent } from '../src/lib/callLinks';
 import { toSafeRoute } from '../src/lib/deepLinks';
 
@@ -10,8 +11,11 @@ const ev = (over: Partial<CallEvent> = {}): CallEvent => ({
 });
 
 describe('Calls tab', () => {
-  test('call links: pingup://l/<code> round-trips; anything else is refused', () => {
-    assert.equal(callLinkUrl('abcDEF1234'), 'pingup://l/abcDEF1234');
+  test('call links: <website>/l/<code> round-trips, older forms still work; anything else is refused', () => {
+    assert.equal(callLinkUrl('abcDEF1234'), `${WEB_URL}/l/abcDEF1234`);
+    assert.equal(parseCallLink(callLinkUrl('abcDEF1234')), 'abcDEF1234');
+    assert.equal(parseCallLink('pingup.app/l/abcDEF1234'), 'abcDEF1234');
+    assert.equal(toSafeRoute(callLinkUrl('abcDEF1234')), '/l/abcDEF1234');
     assert.equal(parseCallLink('pingup://l/abcDEF1234'), 'abcDEF1234');
     assert.equal(parseCallLink('pingup://l/ab'), null);
     assert.equal(parseCallLink('https://evil.example/l/abcDEF1234'), null);

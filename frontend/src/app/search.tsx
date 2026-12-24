@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MapPin, UserRound } from 'lucide-react-native';
+import { contactLabel, locationLabel } from '@/lib/shareCards';
 import { FlatList, Image, Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
 import {
   ArrowLeft, BarChart3, FileText, Film, Image as ImageIcon, Link2, Mail, Mic, Sparkles, UserCheck, UserX, X,
@@ -27,6 +29,7 @@ import { formatStamp } from '@/services/api/mappers';
 import { useApp } from '@/store/AppStore';
 import { filterChats, isUnread } from '@/store/reducer';
 import { colors, fonts, radii, rgba } from '@/theme';
+import { t } from '@/i18n';
 
 /** Typing pauses this long before the phone's message database is searched. */
 const DEBOUNCE_MS = 200;
@@ -62,11 +65,13 @@ function Hl({ text, term, color = colors.textSecondary, bold }: { text: string; 
 function kindLabel(m: Message): { icon?: LucideIcon; text: string } {
   const body = searchableText(m).trim();
   switch (m.kind) {
-    case 'image': return { icon: ImageIcon, text: m.caption?.trim() || 'Photo' };
-    case 'video': return { icon: m.media?.gif ? Sparkles : Film, text: m.caption?.trim() || (m.media?.gif ? 'GIF' : 'Video') };
-    case 'voice': return { icon: Mic, text: 'Voice message' };
-    case 'document': return { icon: m.media?.mimeType?.startsWith('audio/') ? Mic : FileText, text: m.media?.fileName || body || 'Document' };
-    case 'poll': return { icon: BarChart3, text: m.poll?.question || 'Poll' };
+    case 'image': return { icon: ImageIcon, text: m.caption?.trim() || t('common.photo') };
+    case 'video': return { icon: m.media?.gif ? Sparkles : Film, text: m.caption?.trim() || (m.media?.gif ? 'GIF' : t('common.video')) };
+    case 'voice': return { icon: Mic, text: t('common.voiceMessage') };
+    case 'document': return { icon: m.media?.mimeType?.startsWith('audio/') ? Mic : FileText, text: m.media?.fileName || body || t('common.document') };
+    case 'poll': return { icon: BarChart3, text: m.poll?.question || t('common.poll') };
+    case 'contact': return { icon: UserRound, text: contactLabel(m.contact) };
+    case 'location': return { icon: MapPin, text: locationLabel() };
     default: return { text: body };
   }
 }
@@ -155,7 +160,7 @@ export default function Search() {
         return true;
       });
       if (chats.length) {
-        out.push({ kind: 'label', key: 'l-chats', text: 'Chats' });
+        out.push({ kind: 'label', key: 'l-chats', text: t('common.chats') });
         chats.forEach((c) => out.push({ kind: 'chat', key: `c-${c.id}`, chat: c }));
       }
     }
@@ -164,7 +169,7 @@ export default function Search() {
     if (!msgFilter && peopleFilter !== 'unread' && peopleFilter !== 'nonContacts') {
       const rows = (book?.onPingUp ?? []).filter((r) => (!query || matchOnPingUp(r, query)) && !directWith.has(r.user.id) && (term || peopleFilter === 'contacts'));
       if (rows.length) {
-        out.push({ kind: 'label', key: 'l-contacts', text: 'Contacts' });
+        out.push({ kind: 'label', key: 'l-contacts', text: t('contacts.contacts') });
         rows.forEach((r) => out.push({ kind: 'person', key: `p-${r.user.id}`, id: r.user.id, name: r.contactName.trim() || r.user.name, sub: r.user.about || r.number }));
       }
     }
@@ -173,7 +178,7 @@ export default function Search() {
     if (!msgFilter && term && peopleFilter !== 'unread' && peopleFilter !== 'contacts') {
       const others = people.filter((id) => !inBook.has(id) && !directWith.has(id));
       if (others.length) {
-        out.push({ kind: 'label', key: 'l-others', text: peopleFilter === 'nonContacts' ? 'Non-contacts' : 'Others on PingUp' });
+        out.push({ kind: 'label', key: 'l-others', text: peopleFilter === 'nonContacts' ? t('contacts.filterNonContacts') : t('contacts.othersOnPingUp') });
         others.forEach((id) => {
           const p = getPerson(id);
           out.push({ kind: 'person', key: `o-${id}`, id, name: p.name, sub: p.about || (p.username && p.username !== 'unknown' ? `@${p.username}` : '') });
@@ -185,7 +190,7 @@ export default function Search() {
     if (wantMessages && hits.sig === sig) {
       const rows = hits.messages.flatMap((m) => { const chat = byId.get(m.chatId); return chat ? [{ m, chat }] : []; });
       if (rows.length) {
-        out.push({ kind: 'label', key: 'l-msgs', text: msgFilter ? SEARCH_FILTERS.find((f) => f.key === msgFilter)!.label : 'Messages' });
+        out.push({ kind: 'label', key: 'l-msgs', text: msgFilter ? SEARCH_FILTERS.find((f) => f.key === msgFilter)!.label : t('contacts.messages') });
         rows.forEach(({ m, chat }) => out.push({ kind: 'message', key: `m-${chat.id}-${m.id}`, message: m, chat }));
       }
     }
@@ -207,11 +212,11 @@ export default function Search() {
       {/* search bar: ← · [active pill] · input · clear */}
       <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10 }}>
         <View style={{ height: 52, borderRadius: radii.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingLeft: 4, paddingRight: 6, gap: 4 }}>
-          <Pressable onPress={() => nav.back()} accessibilityRole="button" accessibilityLabel="Back" hitSlop={8} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Pressable onPress={() => nav.back()} accessibilityRole="button" accessibilityLabel={t('common.back')} hitSlop={8} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
             <ArrowLeft size={22} color={colors.text} />
           </Pressable>
           {filter && activeLabel ? (
-            <Pressable onPress={() => setFilter(null)} accessibilityRole="button" accessibilityLabel={`Remove ${activeLabel} filter`}
+            <Pressable onPress={() => setFilter(null)} accessibilityRole="button" accessibilityLabel={t('misc.removeFilterA11y', { name: activeLabel })}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 12, borderRadius: radii.pill, backgroundColor: colors.accent }}>
               {React.createElement(PILL_ICON[filter], { size: 15, color: colors.white })}
               <AppText variant="label" color={colors.white}>{activeLabel}</AppText>
@@ -223,19 +228,19 @@ export default function Search() {
             onChangeText={setQ}
             onSubmitEditing={() => setSubmitted(term)}
             autoFocus
-            placeholder={filter ? 'Search…' : 'Search chats, contacts and messages'}
+            placeholder={filter ? t('common.searchEllipsis') : t('contacts.searchAll')}
             placeholderTextColor={colors.textTertiary}
             returnKeyType="search"
             autoCorrect={false}
             autoCapitalize="none"
             maxLength={LIMITS.search.max}
             selectionColor={colors.accentText}
-            accessibilityLabel="Search"
+            accessibilityLabel={t('common.search')}
             style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 16, paddingVertical: 0, paddingHorizontal: 6 }}
           />
           {/* × clears everything: the typed text and the picked filter pill (keyboard stays up) */}
           {q || filter ? (
-            <Pressable onPress={() => { setQ(''); setFilter(null); inputRef.current?.focus(); }} accessibilityRole="button" accessibilityLabel="Clear search and filter" hitSlop={8} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+            <Pressable onPress={() => { setQ(''); setFilter(null); inputRef.current?.focus(); }} accessibilityRole="button" accessibilityLabel={t('contacts.clearSearchFilter')} hitSlop={8} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
               <X size={19} color={colors.textSecondary} />
             </Pressable>
           ) : null}
@@ -249,7 +254,7 @@ export default function Search() {
             {SEARCH_FILTERS.map((f) => {
               const Icon = PILL_ICON[f.key];
               return (
-                <Pressable key={f.key} onPress={() => setFilter(f.key)} accessibilityRole="button" accessibilityLabel={`Filter: ${f.label}`}
+                <Pressable key={f.key} onPress={() => setFilter(f.key)} accessibilityRole="button" accessibilityLabel={t('misc.filterA11y', { name: f.label })}
                   style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 7, height: 38, paddingHorizontal: 14, borderRadius: radii.pill, backgroundColor: pressed ? colors.raised : colors.surface, borderWidth: 1, borderColor: colors.border })}>
                   <Icon size={17} color={colors.textSecondary} />
                   <AppText style={{ fontFamily: fonts.medium, fontSize: 14.5 }}>{f.label}</AppText>
@@ -269,8 +274,8 @@ export default function Search() {
         contentContainerStyle={{ flexGrow: 1 }}
         ListEmptyComponent={
           !term && !filter ? undefined
-            : busy ? <EmptyState title="Searching…" />
-              : <EmptyState title={term ? `No results for “${term}”` : `No ${activeLabel?.toLowerCase() ?? 'results'} yet`} sub={term ? 'Try a contact’s name, a number or a word from a message.' : 'Nothing on this phone matches this filter.'} />
+            : busy ? <EmptyState title={t('misc.searching')} />
+              : <EmptyState title={term ? t('misc.noResultsFor', { q: term }) : activeLabel ? t('contacts.noFilterYet', { name: activeLabel.toLowerCase() }) : t('contacts.noResultsYet')} sub={term ? t('contacts.trySearch') : t('contacts.nothingMatches')} />
         }
         renderItem={({ item }) => {
           switch (item.kind) {
@@ -278,9 +283,9 @@ export default function Search() {
               return <SectionLabel>{item.text}</SectionLabel>;
             case 'chat': {
               const c = item.chat;
-              const title = c.isSelf ? `${getPerson('me').name} (You)` : c.title;
+              const title = c.isSelf ? t('contacts.nameYou', { name: getPerson('me').name }) : c.title;
               return (
-                <Pressable onPress={() => openChat(c)} accessibilityRole="button" accessibilityLabel={`Open chat ${title}`} style={(s) => [rowStyle, pressBg(s)]}>
+                <Pressable onPress={() => openChat(c)} accessibilityRole="button" accessibilityLabel={t('contacts.openChatName', { name: title })} style={(s) => [rowStyle, pressBg(s)]}>
                   <Avatar id={c.avatarId} size={AVATAR} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -289,7 +294,7 @@ export default function Search() {
                     </View>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <AppText variant="caption" numberOfLines={1} style={{ flex: 1 }}><Hl text={c.preview} term={term} /></AppText>
-                      {c.archived ? <AppText variant="caption" color={colors.textSecondary} style={{ borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 4, paddingHorizontal: 4 }}>Archived</AppText> : null}
+                      {c.archived ? <AppText variant="caption" color={colors.textSecondary} style={{ borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 4, paddingHorizontal: 4 }}>{t('contacts.archived')}</AppText> : null}
                     </View>
                   </View>
                 </Pressable>
@@ -297,7 +302,7 @@ export default function Search() {
             }
             case 'person':
               return (
-                <Pressable onPress={() => openPerson(item.id)} accessibilityRole="button" accessibilityLabel={`Chat with ${item.name}`} style={(s) => [rowStyle, pressBg(s)]}>
+                <Pressable onPress={() => openPerson(item.id)} accessibilityRole="button" accessibilityLabel={t('contacts.chatWith', { name: item.name })} style={(s) => [rowStyle, pressBg(s)]}>
                   <Avatar id={item.id} size={AVATAR} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <AppText style={{ fontSize: 16 }} numberOfLines={1}><Hl text={item.name} term={term} color={colors.text} bold /></AppText>
@@ -307,14 +312,14 @@ export default function Search() {
               );
             case 'message': {
               const { message: m, chat } = item;
-              const who = m.senderId === 'me' ? 'You: ' : chat.type === 'group' ? `${getPerson(m.senderId).name.split(' ')[0]}: ` : '';
+              const who = m.senderId === 'me' ? `${t('common.you')}: ` : chat.type === 'group' ? `${getPerson(m.senderId).name.split(' ')[0]}: ` : '';
               const k = kindLabel(m);
               const link = msgFilter === 'links' ? firstLink(m) : null;
               const line = link ?? (term ? snippet(k.text, term, 80) : k.text);
               const thumb = (m.kind === 'image' && (m.media?.localUri || (!m.media?.enc && m.media?.url))) || (m.kind === 'video' && m.media?.thumb) || undefined;
-              const title = chat.isSelf ? `${getPerson('me').name} (You)` : chat.title;
+              const title = chat.isSelf ? t('contacts.nameYou', { name: getPerson('me').name }) : chat.title;
               return (
-                <Pressable onPress={() => openMessage(m, chat)} accessibilityRole="button" accessibilityLabel={`Message in ${title}: ${k.text}`} style={(s) => [rowStyle, pressBg(s)]}>
+                <Pressable onPress={() => openMessage(m, chat)} accessibilityRole="button" accessibilityLabel={t('contacts.messageIn', { chat: title, text: k.text })} style={(s) => [rowStyle, pressBg(s)]}>
                   <Avatar id={chat.avatarId} size={AVATAR} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

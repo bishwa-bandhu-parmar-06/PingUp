@@ -1,14 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { contactLabel, locationLabel, type SharedContact, type SharedLocation } from '@/lib/shareCards';
 import { Image as RNImage, AppState as RNAppState } from 'react-native';
 import { envIce } from '@/lib/rtc/ice';
 import type { UploadQuality } from '@/lib/dataSettingsCore';
-import { OFFLINE_MESSAGE, isOffline, requireOnline, setConnectivity } from '@/lib/connectivity';
+import { offlineMessage, isOffline, requireOnline, setConnectivity } from '@/lib/connectivity';
 import { contactIds, firstName, getPerson, savedNameOf } from '@/data/people';
-import type { ActiveCall, Banner, Chat, ChatId, Message, MessageId, MessageStatus, PrivacyKey, PrivacyLevel, QuotedMessage, UserId } from '@/data/types';
+import { noteRequestChats } from '@/lib/messageRequests';
+import type { ActiveCall, Banner, Chat, ChatId, LinkPreview, Message, MessageId, MessageStatus, PrivacyKey, PrivacyLevel, QuotedMessage, UserId } from '@/data/types';
 import { cancelChatDeliveries, cancelDeliveries, flightKey } from '@/lib/deliveries';
 import { createRateLimiter } from '@/lib/rateLimit';
 import { LIMITS, sanitizeAbout, sanitizeGroupName, sanitizeMessage, sanitizeName, sanitizeText } from '@/lib/validation';
 import { api as apiClient, isApiConfigured } from '@/services/api';
+import { t } from '@/i18n';
+// status archive + scheduled list hooks for live.ts
+import '@/lib/statusWire';
+import '@/lib/scheduledStore';
 import { sockets } from '@/services/socket';
 import { clockTime, formatStamp } from '@/services/api/mappers';
 import { contactsStore } from '@/lib/contactsStore';
@@ -22,21 +28,35 @@ import { ApiError } from '@/services/api/client';
 import { transfers, withTimeout } from '@/lib/transfers';
 
 import { mockTransport, type MessageTransport } from '@/services/transport';
+import { linksIn } from '@/lib/chatMedia';
 import { nowMs } from '@/lib/time';
 import { defaultToSeconds, lastShown, nextExpiry, timerLabel, timerNoticeText, visibleMessages } from '@/lib/disappearing';
 import { createLiveSync, type ChatActionName, type IceServer, type LiveSync, type NewGroupOptions, type NumberLookup, type StatusAudience, type StatusPost } from './live';
 import { getCatalog, getMediaStore, log, setMediaAck, storageSupported } from '@/lib/storage/expo';
 import { deviceSecureDeps, getMessageDb } from '@/lib/e2ee/device';
+import { chatListStore } from '@/lib/chatListStore';
+import { chatFocus } from '@/lib/chatExtras';
 import { chatLock } from '@/lib/chatLock';
 import { notificationFor } from '@/lib/chatLockCore';
 import { createPersister } from './persist';
 import { saveReceivedToGallery } from '@/lib/gallery';
+import { cancelMessageReminders } from '@/lib/messageReminders';
+import { reminderHooks } from '@/lib/reminderHooks';
 import { onBackgroundEvent, onCallCleared, onIncoming, onIncomingCall, playOutgoingTone, registerPush, startNotifier, unregisterPush } from '@/lib/notifier';
 import { nativeNotify } from '@/lib/nativeNotify';
+import { groupCall } from '@/lib/groupCall';
+import { waitingChoice } from '@/lib/callWaiting';
 import { appLockSession } from '@/lib/appLock';
 import { messagePreview } from '@/lib/notifySettingsCore';
+import { appUpdate } from '@/lib/appUpdate';
+import { peersCanRead } from '@/lib/appUpdateCore';
+import { groupInviteUrl } from '@/lib/profileLink';
 import { isMutedNow, muteSecondsLeft, nextMuteEnd } from '@/lib/muteUntil';
 import { buildPoll } from '@/lib/polls';
+import { countdown, slowModeWait } from '@/lib/messageExtras';
+import { setSessionOwner } from '@/lib/sessionOwner';
+import { slowMode } from '@/lib/slowModeStore';
+import { mentionsEveryone, plainPreview } from '@/lib/textFormat';
 import type { ReadTickColor } from '@/theme';
 import { MAX_PINNED, canPin, chatFlagsSnapshot, initialState, pendingMessages, reducer, type Action, type AppState, type CallPrefs, type ChatFlags, type DisappearingTimer, type SettingKey } from './reducer';
 
@@ -53,9 +73,14 @@ export type { AppState, DisappearingTimer, SettingKey } from './reducer';
 export interface Api {
   state: AppState;
   /** Returns false (and toasts why) if the message was rejected: empty, blocked or rate-limited. */
-  sendMessage: (chatId: ChatId, text: string, replyTo?: QuotedMessage) => boolean;
+  sendMessage: (chatId: ChatId, text: string, replyTo?: QuotedMessage, extras?: TextExtras) => boolean;
+  /** Message request › Accept */
+  acceptRequest: (chatId: ChatId) => Promise<boolean>;
   /** Attach › Poll: a question with 2–12 options, end-to-end encrypted like any message. False (and why) if not sent. */
   sendPoll: (chatId: ChatId, question: string, options: string[], multi: boolean) => boolean;
+  /** a phone-book card / a one-time location pin, end-to-end encrypted like text */
+  sendContact: (chatId: ChatId, contact: SharedContact) => boolean;
+  sendLocation: (chatId: ChatId, location: SharedLocation) => boolean;
   /** Send a photo or voice note (uploads first in live mode; works offline — queued like text). */
   sendMedia: (chatId: ChatId, input: MediaInput) => boolean;
   /** Several photos at once (the multi-select preview): shown at once, compressed + sent in order. */
@@ -75,11 +100,16 @@ export interface Api {
   clearAbouts: () => Promise<void>;
   react: (chatId: ChatId, id: MessageId, emoji: string) => void;
   toggleStar: (chatId: ChatId, id: MessageId) => void;
+  /** voice note transcript made on this phone (undefined removes it) */
+  setTranscript: (chatId: ChatId, id: MessageId, transcript: Message['transcript']) => void;
   editMessage: (chatId: ChatId, id: MessageId, text: string) => void;
+  /** Keep in chat / un-keep a disappearing message (synced to everyone in the chat) */
+  keepMessage: (chatId: ChatId, id: MessageId, keep: boolean) => Promise<boolean>;
   deleteMessage: (chatId: ChatId, id: MessageId, forEveryone: boolean) => void;
   /** a view-once photo was looked at: mark it opened and remove the file from this phone */
   markViewOnceOpened: (chatId: ChatId, id: MessageId) => void;
   vote: (chatId: ChatId, id: MessageId, optionId: string) => void;
+  /** Everything unread in this chat is read, also what isn't loaded yet. Safe to call again and again. */
   markRead: (chatId: ChatId) => void;
   markAllRead: () => void;
   /** Resolves to the new group's id (null if the server refused — the reason is toasted). */
@@ -94,6 +124,12 @@ export interface Api {
   openChat: (chatId: ChatId) => void;
   /** Scrolled to the top of a chat: load the previous page (live mode). */
   loadOlder: (chatId: ChatId) => void;
+  /** Search in this chat: its whole history on this phone, newest first (at most 200) */
+  searchChat: (chatId: ChatId, query: string) => Promise<Message[]>;
+  /** Every photo, video, voice note, file and link of this chat on this phone, newest first */
+  chatMedia: (chatId: ChatId) => Promise<Message[]>;
+  /** Load history until this message is in `state` (false: it isn't on this phone) */
+  loadUntil: (chatId: ChatId, messageId: MessageId) => Promise<boolean>;
   /** I'm typing in this chat (throttled; live mode only). */
   typing: (chatId: ChatId) => void;
   /** Find people on PingUp by name / @username (live mode; demo searches the mock contacts). */
@@ -114,7 +150,8 @@ export interface Api {
   viewStatus: (id: string) => void;
   /** Like/react to someone's status (null removes it). A reaction is also delivered to their chat. */
   reactStatus: (statusId: string, emoji: string | null) => void;
-  replyStatus: (statusId: string, text: string) => boolean;
+  /** True when the reply is really on its way (sent, or queued offline); else the reason is toasted */
+  replyStatus: (statusId: string, text: string) => Promise<boolean>;
   toggleMuteStatus: (personId: UserId) => void;
   /** live: post a text or photo status (resolves false if it failed — the reason is toasted) */
   postStatus: (input: StatusInput) => Promise<boolean>;
@@ -124,7 +161,8 @@ export interface Api {
   /** my close friends list (live only; null = couldn't load / demo) */
   getCloseFriends: () => Promise<UserId[] | null>;
   setCloseFriends: (userIds: UserId[]) => Promise<UserId[] | null>;
-  deleteStatus: (id: string) => void;
+  /** True when it's deleted (or queued offline); else the reason is toasted and it's shown again */
+  deleteStatus: (id: string) => Promise<boolean>;
   /** live: refresh the Updates feed / load who viewed one of my statuses */
   refreshStatuses: () => void;
   loadViewers: (statusId: string) => void;
@@ -145,14 +183,18 @@ export interface Api {
   callControls: {
     /** changes each time the live connection is created (0: none yet): effects that use the ports below depend on it */
     ready: number;
-    /** my user id, once signed in ('' before) */
+    /** my user id, once signed in ('' before); from the stored session at start, so it works offline */
     myId: string;
+    /** the stored session has been read (until then '' myId doesn't mean signed out) */
+    sessionChecked: boolean;
     shareScreen: (active: boolean) => Promise<boolean>;
     startRecording: (mode: 'manual' | 'auto') => Promise<boolean>;
     stopRecording: () => void;
     declineRecording: () => void;
     setMediaState: (video: boolean, lowData: boolean) => void;
     iceServers: () => Promise<IceServer[]>;
+    /** the server offers a TURN relay (null: couldn't ask, e.g. offline) */
+    hasRelay: () => Promise<boolean | null>;
     signal: Pick<LiveSync, 'sendSignal' | 'onSignal'> | null;
     /** group calls, call links, scheduled calls (null offline / demo) */
     group: LiveSync['groupPort'] | null;
@@ -160,6 +202,15 @@ export interface Api {
     addPeople: (userIds: UserId[]) => Promise<boolean>;
     /** the media host moves a call that became a group call into its room (null in demo) */
     onCallMoved: LiveSync['onCallMoved'] | null;
+    /** call waiting: answer the waiting call (current one on hold, or ended); hold / resume; swap; end the held call */
+    answerWaiting: (callId: string, how: 'hold' | 'end') => Promise<boolean>;
+    hold: (held: boolean) => Promise<boolean>;
+    swap: () => Promise<boolean>;
+    endHeld: () => void;
+    /** "Hold & accept" during a group call: the room keeps my place on hold while I answer */
+    holdGroupAndAnswer: (callId: string) => Promise<boolean>;
+    /** back to the held group call; my live 1-to-1 call goes on hold */
+    returnToGroup: () => Promise<boolean>;
   };
   /** live calls (resolve false when the call couldn't start / be answered — the reason is toasted) */
   placeCall: (personId: UserId, media: 'voice' | 'video', group?: { chatId: ChatId }) => Promise<boolean>;
@@ -215,7 +266,14 @@ export interface MediaInput {
   thumb?: string;
   /** video sent as a GIF (no sound, loops) */
   gif?: boolean;
+  /** a sticker (already 512 px WebP / GIF): sent as it is, shown without a bubble */
+  sticker?: { pack?: string };
+  /** sent from a broadcast list */
+  broadcastId?: string;
 }
+
+/** Extras a text message can carry */
+export interface TextExtras { linkPreview?: LinkPreview; broadcastId?: string }
 
 /** Most photos one send can carry (the server allows 30 uploads a minute). */
 export const MAX_BATCH_PHOTOS = 30;
@@ -227,7 +285,6 @@ export interface ToastAction {
   onPress: () => void;
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** List flag → the /chats/actions verbs that set it on / off (used to sync an Undo to the server). */
 const FLAG_ACTIONS = {
@@ -257,7 +314,7 @@ async function checkBackups(myId: string, reloadChats: () => Promise<void>, toas
     if (r.own === 'restored') {
       log.event('backup_restored');
       await reloadChats().catch(() => {});
-      if (r.restoredCount) toast(`Restored ${r.restoredCount} messages from your chat backup`);
+      if (r.restoredCount) toast(t('store.restoredBackup', { count: r.restoredCount }));
     } else if (r.own === 'needs_passphrase' && r.backupAt) {
       backupPrompts.push({ kind: 'restore', owner: myId, backupAt: r.backupAt });
     }
@@ -285,20 +342,23 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     reactDispatch(a);
   }, [persister]);
   useEffect(() => { stateRef.current = state; }, [state]);
+  useEffect(() => noteRequestChats(state.chats, (id) => !!savedNameOf(id)), [state.chats]);
   /** Live mode (EXPO_PUBLIC_API_URL set): sync with the PingUp API; null = offline demo */
   const liveRef = useRef<LiveSync | null>(null);
   const [liveReady, setLiveReady] = useState(0);
   const [myId, setMyId] = useState('');
+  const [sessionChecked, setSessionChecked] = useState(false);
   const toastRef = useRef<(t: string) => void>(() => {});
   const bannerRef = useRef<(b: Omit<Banner, 'id'>) => void>(() => {});
   useEffect(() => {
     if (!state.live) return;
     const live = createLiveSync({
-      api: apiClient, sockets, dispatch, getState: () => stateRef.current, toast: (t) => toastRef.current(t),
+      api: apiClient, sockets, dispatch, getState: () => shadow.current, toast: (t) => toastRef.current(t),
+      peersCanRead: () => peersCanRead(appUpdate.get().info ?? { minimum: appUpdate.lastMinimum() }),
       // in the background a missed call / status reaction becomes a phone notification instead of a banner
       notify: (b) => {
         const kind = b.href === '/calls' ? 'missed_call' : b.href === '/my-status' ? 'status_reaction' : null;
-        if (kind && onBackgroundEvent(kind, b.title, b.body, b.href!.slice(1), `${kind}:${b.personId}`, /video/i.test(b.body) ? 'video' : 'voice')) return;
+        if (kind && onBackgroundEvent(kind, b.title, b.body, b.href!.slice(1), `${kind}:${b.personId}`, b.media === 'video' || (!b.media && /video/i.test(b.body)) ? 'video' : 'voice')) return;
         bannerRef.current(b);
       },
       // a new message / reaction: conversation tone + banner in the open app, a notification in the background
@@ -310,9 +370,10 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const sender = getPerson(e.from).name;
         const title = group ? chat.title : sender;
         const text = e.kind === 'reaction'
-          ? `Reacted ${e.emoji} to “${messagePreview(e.message.kind, e.message.text, e.message.caption).slice(0, 40)}”`
-          : messagePreview(e.message.kind, e.message.kind === 'poll' ? e.message.poll?.question : e.message.text, e.message.caption, e.message.viewOnce);
-        const banner = onIncoming({ chatId: e.chatId, kind: e.kind, group, title, sender, text, muted: isMutedNow(chat, nowMs()) });
+          ? t('store.reactedToMessage', { emoji: e.emoji ?? '', text: messagePreview(e.message.kind, e.message.text, e.message.caption).slice(0, 40) })
+          : messagePreview(e.message.kind, e.message.kind === 'poll' ? e.message.poll?.question : e.message.kind === 'contact' ? contactLabel(e.message.contact) : e.message.text, e.message.caption, e.message.viewOnce);
+        // an admin's @everyone gets through a muted group, like a mention
+        const banner = onIncoming({ chatId: e.chatId, kind: e.kind, group, title, sender, text, muted: isMutedNow(chat, nowMs()) && !e.mention });
         if (banner) bannerRef.current({ personId: e.from, chatId: e.chatId, title: group ? `${sender} · ${chat.title}` : sender, body: text, href: `/chat/${e.chatId}` });
       },
       media: getMediaStore(), log,
@@ -321,6 +382,8 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       // contacts: cached copy at once, quiet refresh if allowed and old
       onSignedIn: (myId) => {
         setMyId(myId);
+        setSessionOwner(myId);
+        void chatListStore.setOwner(myId);
         void bootContacts().catch(() => {});
         // push notifications (FCM): permission + this phone's token → server
         void registerPush((path, opts) => apiClient.request(path, opts as never));
@@ -328,9 +391,17 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         void live.aboutHistory().then((items) => getCatalog().setPref(aboutCacheKey(getPerson('me').username), JSON.stringify(items))).catch(() => {});
         void checkBackups(myId, () => live.reloadChats(), (t) => toastRef.current(t));
       },
-      onSignedOut: () => { setMyId(''); contactsStore.reset(); backupPrompts.clear(); unregisterPush(); },
+      onSignedOut: () => { setMyId(''); void chatListStore.setOwner(undefined); contactsStore.reset(); backupPrompts.clear(); unregisterPush(); void cancelMessageReminders(); },
       // Settings › Chats › Media visibility: new photos / videos into the gallery's PingUp album
       onMediaReceived: (m, uri) => { void saveReceivedToGallery(m, uri); },
+      // a phone that can't resize in time sends the original — with its location / camera details cut out
+      prepareMedia: async (m) => {
+        const media = m.media!;
+        const pick = { uri: media.localUri!, width: media.width, height: media.height, mimeType: media.mimeType };
+        const p = await withTimeout(prepareImage(pick, m.prepare ?? 'standard'), PREPARE_TIMEOUT_MS)
+          .catch(() => fallbackImage({ ...pick, width: pick.width ?? 0, height: pick.height ?? 0 }));
+        return { ...media, localUri: p.uri, width: p.width || media.width, height: p.height || media.height, mimeType: p.mimeType };
+      },
       // changes made offline (chat flags, block, settings, profile, statuses) survive a restart
       pendingStore: storageSupported
         ? { load: (id) => getCatalog().getPref(`pendingOps:${id}`), save: (id, json) => getCatalog().setPref(`pendingOps:${id}`, json) }
@@ -341,7 +412,16 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     setLiveReady((n) => n + 1); // eslint-disable-line react-hooks/set-state-in-effect
     setMediaAck(live.ackDownloaded);
     const unbind = live.bind();
-    return () => { unbind(); setMediaAck(() => {}); liveRef.current = null; };
+    // already signed in at start (even offline / server asleep): hosts start now, lists belong to this account
+    void apiClient.currentUserId().then((id) => {
+      if (!id) return;
+      setMyId((cur) => cur || id);
+      setSessionOwner(id);
+      return chatListStore.setOwner(id, true);
+    }).catch(() => {}).finally(() => setSessionChecked(true));
+    // back in front: reconnect and send what waited at once
+    const front = RNAppState.addEventListener('change', (s) => { if (s === 'active') live.wake(); });
+    return () => { front.remove(); unbind(); setMediaAck(() => {}); liveRef.current = null; };
   }, [state.live, dispatch]);
   // 1-to-1 chats show the name I saved in my phonebook (like WhatsApp), as soon as contacts load
   useEffect(() => {
@@ -470,6 +550,38 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     };
   }, []);
 
+  /** These load something for a screen and never change, so an effect that depends on one doesn't run on every update. */
+  const loaders = useMemo<Pick<Api, 'loadOlder' | 'searchChat' | 'chatMedia' | 'loadUntil' | 'getStatusAudience' | 'getCloseFriends' | 'refreshStatuses' | 'loadViewers'>>(() => {
+    const live = () => liveRef.current;
+    return {
+      loadOlder: (chatId) => { void live()?.loadOlder(chatId); },
+      searchChat: async (chatId, query) => {
+        const l = live();
+        if (l) return visibleMessages(await l.searchChat(chatId, query), nowMs());
+        const t = query.trim().toLowerCase();
+        return t ? (stateRef.current.messages[chatId] ?? []).filter((m) => !m.deleted && m.kind !== 'system' && [m.text, m.caption, m.poll?.question].some((x) => x?.toLowerCase().includes(t))).reverse() : [];
+      },
+      chatMedia: async (chatId) => {
+        const l = live();
+        if (l) return visibleMessages(await l.chatMedia(chatId), nowMs());
+        return (stateRef.current.messages[chatId] ?? []).filter((m) => !m.deleted && (m.media || linksIn(m.text).length || linksIn(m.caption).length)).reverse();
+      },
+      loadUntil: async (chatId, messageId) => {
+        const l = live();
+        if (!l) return !!stateRef.current.messages[chatId]?.some((m) => m.id === messageId);
+        const r = await l.loadUntil(chatId, messageId);
+        if (r !== 'too_far') return r;
+        chatFocus.take(chatId); // the screen stops waiting for it
+        toastRef.current(t('store.tooFarBack'));
+        return false;
+      },
+      getStatusAudience: async () => (await live()?.getStatusAudience()) ?? null,
+      getCloseFriends: async () => (await live()?.getCloseFriends()) ?? null,
+      refreshStatuses: () => { void live()?.loadStatuses(); },
+      loadViewers: (id) => { void live()?.loadViewers(id); },
+    };
+  }, []);
+
   const api = useMemo<Api>(() => {
     const toast = (text: string, action?: ToastAction) => {
       toastActionFn.current = action?.onPress ?? null;
@@ -490,9 +602,8 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     /** Toast with an Undo that restores the chats' list flags as they were. */
     const live = () => liveRef.current;
     /** an account change made offline: applied here now, sent by the sync layer's queue on reconnect */
-    const SYNC_LATER = ' · syncs when you’re back online';
-    const syncNote = () => (live() && isOffline() ? SYNC_LATER : '');
-    const offlineSaved = () => { if (live() && isOffline()) toast('Saved on this phone — it will sync when you’re back online'); };
+    const syncNote = () => (live() && isOffline() ? t('store.syncLater') : '');
+    const offlineSaved = () => { if (live() && isOffline()) toast(t('store.savedOffline')); };
     /** Live: send the list flags in `keys` back to how the snapshot had them. */
     const restoreRemote = (snapshot: ChatFlags[], keys: (keyof typeof FLAG_ACTIONS)[]) => {
       const l = live();
@@ -510,7 +621,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     };
     const undoable = (text: string, ids: ChatId[], keys: (keyof typeof FLAG_ACTIONS)[]) => {
       const snapshot = chatFlagsSnapshot(stateRef.current, ids);
-      toast(text, { label: 'Undo', onPress: () => { dispatch({ type: 'RESTORE_CHAT_FLAGS', snapshot }); restoreRemote(snapshot, keys); } });
+      toast(text, { label: t('store.undo'), onPress: () => { dispatch({ type: 'RESTORE_CHAT_FLAGS', snapshot }); restoreRemote(snapshot, keys); } });
     };
     const showBanner = (raw: Omit<Banner, 'id'>) => {
       // Chat lock: a locked chat's notification never shows who wrote or what ("PingUp · 1 new message")
@@ -539,23 +650,37 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       return id;
     };
 
-    const sendMessage = (chatId: ChatId, raw: string, replyTo?: QuotedMessage): boolean => {
+    const sendMessage = (chatId: ChatId, raw: string, replyTo?: QuotedMessage, extras?: TextExtras): boolean => {
       const text = sanitizeMessage(raw);
       if (!text) return false;
       const partner = chatPartner(chatId);
       if (partner && stateRef.current.blocked.includes(partner)) {
-        toast(`Unblock ${firstName(partner)} to send a message`);
+        toast(t('store.unblockToSend', { name: firstName(partner) }));
         return false;
+      }
+      const group = stateRef.current.chats.find((c) => c.id === chatId && c.type === 'group');
+      const admin = !!group?.adminIds?.includes('me');
+      // group slow mode (the server enforces it too)
+      if (group?.slowModeSeconds && !admin) {
+        const wait = slowModeWait(group.slowModeSeconds, slowMode.lastSent(chatId), Date.now());
+        if (wait) {
+          toast(t('store.slowModeWait', { time: countdown(wait) }));
+          return false;
+        }
       }
       if (!sendLimiter.tryAcquire(chatId)) {
-        toast('Slow down a little ✋');
+        toast(t('store.slowDown'));
         return false;
       }
+      if (group?.slowModeSeconds && !admin) slowMode.sent(chatId);
       const id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
       const m: Message = {
         id, clientId: id,
         chatId, senderId: 'me', kind: 'text', text,
         replyTo: replyTo ? { ...replyTo, text: sanitizeText(replyTo.text, 200) } : undefined,
+        everyone: (admin && mentionsEveryone(text)) || undefined,
+        linkPreview: extras?.linkPreview && text.includes(extras.linkPreview.url) ? extras.linkPreview : undefined,
+        broadcastId: extras?.broadcastId,
         createdAt: Date.now(), status: 'pending', local: true,
       };
       dispatch({ type: 'ADD_MESSAGE', message: m });
@@ -577,17 +702,17 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     const sendPoll = (chatId: ChatId, question: string, options: string[], multi: boolean): boolean => {
       const partner = chatPartner(chatId);
       if (partner && stateRef.current.blocked.includes(partner)) {
-        toast(`Unblock ${firstName(partner)} to send a message`);
+        toast(t('store.unblockToSend', { name: firstName(partner) }));
         return false;
       }
       let n = 0;
       const built = buildPoll(question, options, multi, () => `o${Date.now().toString(36)}${(n++).toString(36)}${Math.random().toString(36).slice(2, 6)}`);
       if ('error' in built) {
-        toast(built.error === 'question' ? 'Type a question' : built.error === 'options' ? 'Add at least 2 options' : 'Each option must be different');
+        toast(t(built.error === 'question' ? 'store.pollNeedsQuestion' : built.error === 'options' ? 'store.pollNeedsOptions' : 'store.pollOptionsDiffer'));
         return false;
       }
       if (!sendLimiter.tryAcquire(chatId)) {
-        toast('Slow down a little ✋');
+        toast(t('store.slowDown'));
         return false;
       }
       const id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
@@ -606,14 +731,43 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       return true;
     };
 
+    // contact card / location pin: tiny encrypted messages, sent exactly like a poll
+    const sendCard = (chatId: ChatId, card: Pick<Message, 'kind' | 'contact' | 'location'>): boolean => {
+      const partner = chatPartner(chatId);
+      if (partner && stateRef.current.blocked.includes(partner)) {
+        toast(t('store.unblockToSend', { name: firstName(partner) }));
+        return false;
+      }
+      if (!sendLimiter.tryAcquire(chatId)) {
+        toast(t('store.slowDown'));
+        return false;
+      }
+      const id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
+      const m: Message = { id, clientId: id, chatId, senderId: 'me', ...card, createdAt: Date.now(), status: 'pending', local: true };
+      dispatch({ type: 'ADD_MESSAGE', message: m });
+      playOutgoingTone();
+      const l = live();
+      if (l) {
+        l.send(m);
+        return true;
+      }
+      setTimeout(() => {
+        const s = stateRef.current;
+        if (s.online && s.messages[chatId]?.some((x) => x.id === m.id)) deliver(m);
+      }, 450);
+      return true;
+    };
+    const sendContact = (chatId: ChatId, contact: SharedContact) => sendCard(chatId, { kind: 'contact', contact });
+    const sendLocation = (chatId: ChatId, location: SharedLocation) => sendCard(chatId, { kind: 'location', location });
+
     const sendMedia = (chatId: ChatId, input: MediaInput, opts: { batch?: boolean } = {}): boolean => {
       const partner = chatPartner(chatId);
       if (partner && stateRef.current.blocked.includes(partner)) {
-        toast(`Unblock ${firstName(partner)} to send a message`);
+        toast(t('store.unblockToSend', { name: firstName(partner) }));
         return false;
       }
       if (!opts.batch && !sendLimiter.tryAcquire(chatId)) {
-        toast('Slow down a little ✋');
+        toast(t('store.slowDown'));
         return false;
       }
       const id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
@@ -624,6 +778,9 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         durationSec,
         viewOnce: ((input.kind === 'image' || input.kind === 'video') && input.viewOnce) || undefined,
         media: { localUri: input.uri, mimeType: input.mimeType, width: input.width, height: input.height, durationSec: input.durationSec, fileName: input.fileName ? sanitizeText(input.fileName, 120) : undefined, thumb: input.kind === 'video' ? input.thumb : undefined, gif: (input.kind === 'video' && input.gif) || undefined },
+        prepare: input.kind === 'image' && !input.sticker && live() ? input.quality ?? (input.hd ? 'hd' : 'standard') : undefined,
+        sticker: input.kind === 'image' && input.sticker ? input.sticker : undefined,
+        broadcastId: input.broadcastId,
         createdAt: Date.now(), status: 'pending', local: true,
       };
       // the bubble shows the picked photo right away; it is resized/compressed in the background,
@@ -634,7 +791,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         if (l) l.send(msg);
         else setTimeout(() => { if (stateRef.current.online) deliver(msg); }, 450);
       };
-      if (input.kind !== 'image') {
+      if (input.kind !== 'image' || m.prepare || m.sticker) {
         go(m);
         return true;
       }
@@ -650,6 +807,11 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const media = { ...m.media!, localUri: p.uri, width: p.width || m.media!.width, height: p.height || m.media!.height, mimeType: p.mimeType };
         dispatch({ type: 'PATCH_MESSAGE', chatId, id, patch: { media } });
         go({ ...m, media });
+      }, (e: unknown) => {
+        // no copy without location could be made: it stays here, failed
+        transfers.end(id);
+        dispatch({ type: 'PATCH_MESSAGE', chatId, id, patch: { failed: true } });
+        toast((e as Error).message);
       });
       return true;
     };
@@ -657,11 +819,11 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     const sendMediaBatch = (chatId: ChatId, inputs: MediaInput[]): boolean => {
       if (!inputs.length) return false;
       if (!sendLimiter.tryAcquire(chatId)) {
-        toast('Slow down a little ✋');
+        toast(t('store.slowDown'));
         return false;
       }
       const list = inputs.slice(0, MAX_BATCH_PHOTOS);
-      if (inputs.length > list.length) toast(`You can send up to ${MAX_BATCH_PHOTOS} photos at once`);
+      if (inputs.length > list.length) toast(t('store.maxBatchPhotos', { count: MAX_BATCH_PHOTOS }));
       let ok = false;
       for (const input of list) ok = sendMedia(chatId, input, { batch: true }) || ok;
       return ok;
@@ -673,7 +835,10 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       state,
       sendMessage,
       sendPoll,
+      sendContact,
+      sendLocation,
       sendMedia: (chatId, input) => sendMedia(chatId, input),
+      acceptRequest: async (chatId) => (await live()?.acceptChat(chatId)) ?? true,
       sendMediaBatch,
       retrySend: (chatId, id) => {
         const m = stateRef.current.messages[chatId]?.find((x) => x.id === id);
@@ -690,7 +855,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       setGroupIcon: async (chatId, uri, size) => {
         const l = live();
         if (!l) {
-          toast('Group icons need the PingUp server');
+          toast(t('store.groupIconsNeedServer'));
           return false;
         }
         try {
@@ -699,14 +864,14 @@ export function AppProvider({ children, transport = mockTransport }: { children:
           return true;
         } catch (e) {
           log.warn('group_icon_failed', { err: e });
-          toast(e instanceof ApiError && e.status === 403 ? e.message : 'Couldn’t set the group icon — try again');
+          toast(e instanceof ApiError && e.status === 403 ? e.message : t('store.groupIconFailed'));
           return false;
         }
       },
       setAvatar: async (uri, size) => {
         const l = live();
         if (!l) {
-          toast('Profile photos need the PingUp server');
+          toast(t('store.avatarNeedsServer'));
           return false;
         }
         try {
@@ -715,7 +880,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
           return true;
         } catch (e) {
           log.warn('avatar_upload_failed', { err: e });
-          toast('Couldn’t upload your photo — check your connection and try again');
+          toast(t('store.avatarFailed'));
           return false;
         }
       },
@@ -741,6 +906,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         dispatch({ type: 'REACTION_EVENT', chatId, id, userId: 'me', emoji: mine === emoji ? null : emoji });
         void l.react(chatId, id, emoji, mine);
       },
+      setTranscript: (chatId, id, transcript) => dispatch({ type: 'PATCH_MESSAGE', chatId, id, patch: { transcript } }),
       toggleStar: (chatId, id) => {
         const m = stateRef.current.messages[chatId]?.find((x) => x.id === id);
         dispatch({ type: 'STAR', chatId, id });
@@ -749,13 +915,20 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       editMessage: (chatId, id, raw) => {
         const text = sanitizeMessage(raw);
         if (!text) return;
-        dispatch({ type: 'EDIT', chatId, id, text });
+        // first: it remembers the message as it is now, for when the server refuses the edit
         void live()?.edit(chatId, id, text);
+        dispatch({ type: 'EDIT', chatId, id, text, at: Date.now() });
       },
+      keepMessage: async (chatId, id, keep) => {
+        const l = live();
+        return l ? l.keep(chatId, id, keep) : false;
+      },
+
       markViewOnceOpened: (chatId, id) => {
         const m = stateRef.current.messages[chatId]?.find((x) => x.id === id);
         if (!m || !m.viewOnce || m.senderId === 'me' || m.opened) return;
-        dispatch({ type: 'PATCH_MESSAGE', chatId, id, patch: { opened: true } });
+        // the link and key go too: nothing can download it again
+        dispatch({ type: 'PATCH_MESSAGE', chatId, id, patch: { opened: true, media: m.media && { mimeType: m.media.mimeType, width: m.media.width, height: m.media.height } } });
         void getMediaStore()?.removeForMessage(id).catch(() => {});
       },
       deleteMessage: (chatId, id, forEveryone) => {
@@ -770,6 +943,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
           inFlight.current.delete(key);
         }
         dispatch({ type: 'DELETE', chatId, id, forEveryone });
+        reminderHooks.gone(chatId, [id]);
       },
       vote: (chatId, id, optionId) => {
         void live()?.vote(chatId, id, optionId); // reads the vote before this one
@@ -788,13 +962,13 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       groupAction: async (run, failMsg) => {
         const l = live();
         if (!l) {
-          toast('Groups need the PingUp server');
+          toast(t('store.groupsNeedServer'));
           return null;
         }
         try {
           return await run(l);
         } catch (e) {
-          toast(e instanceof ApiError && !e.isNetwork ? e.message : e instanceof ApiError ? OFFLINE_MESSAGE : failMsg ?? 'Something went wrong — try again');
+          toast(e instanceof ApiError && !e.isNetwork ? e.message : e instanceof ApiError ? offlineMessage() : failMsg ?? t('store.somethingWrong'));
           return null;
         }
       },
@@ -811,7 +985,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
               const p = await prepareImage({ uri: opts.iconUri, ...opts.iconSize }, 'avatar');
               await l.setGroupIcon(made, p.uri);
             } catch {
-              toast('Group created — the icon couldn’t be uploaded');
+              toast(t('store.groupIconNotUploaded'));
             }
           }
           return made;
@@ -819,7 +993,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const chat: Chat = {
           id, type: 'group', avatarId: 'core', title: title || members.map(firstName).join(' & ') || 'New group', description, named: !!title,
           memberIds: ['me', ...members], adminIds: ['me'], createdBy: 'me', createdOn: 'Today',
-          inviteLink: `pingup.app/g/${id.slice(-6)}`, unread: 0, preview: 'You created this group', time: 'Now', lastActivity: Date.now(),
+          inviteLink: groupInviteUrl(id.slice(-6)), unread: 0, preview: 'You created this group', time: 'Now', lastActivity: Date.now(),
         };
         const sys: Message = {
           id: `${id}-sys`, chatId: id, senderId: 'system', kind: 'system', dayLabel: 'Today',
@@ -844,7 +1018,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const l = live();
         if (l) {
           if (sources.some((m) => !m.server)) {
-            toast('Wait until the message is sent, then forward it');
+            toast(t('store.forwardWaitSent'));
             return false;
           }
           return l.forward(sources, toChatIds.slice(0, 5));
@@ -854,7 +1028,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
             const id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
             const copy: Message = {
               id, clientId: id, chatId, senderId: 'me', kind: s.kind, text: s.text, caption: s.caption, durationSec: s.durationSec,
-              media: s.media, forwarded: true, createdAt: Date.now(), status: 'pending', local: true,
+              media: s.media, contact: s.contact, location: s.location, forwarded: true, createdAt: Date.now(), status: 'pending', local: true,
             };
             dispatch({ type: 'ADD_MESSAGE', message: copy });
             setTimeout(() => { if (stateRef.current.online) deliver(copy); }, 450);
@@ -870,6 +1044,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       callControls: {
         ready: liveReady,
         myId,
+        sessionChecked: sessionChecked || !state.live,
         shareScreen: async (active) => {
           const l = live();
           if (l) return l.shareScreen(active);
@@ -893,6 +1068,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
           if (l) void l.setCallMediaState(video, lowData);
           else dispatch({ type: 'PATCH_CALL', callId: stateRef.current.activeCall?.callId ?? '', patch: { lowData } });
         },
+        hasRelay: async () => (await live()?.hasRelay()) ?? null,
         iceServers: async () => {
           const fromServer = live() ? await live()!.iceServers() : [];
           return fromServer.length ? fromServer : envIce();
@@ -907,12 +1083,44 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         addPeople: async (userIds) => {
           const l = live();
           if (l) return l.addPeopleToCall(userIds);
-          toast(OFFLINE_MESSAGE);
+          toast(offlineMessage());
           return false;
         },
         get onCallMoved() {
           const l = live();
           return l ? l.onCallMoved : null;
+        },
+        answerWaiting: async (callId, how) => {
+          const l = live();
+          if (l) return l.answerWaiting(callId, how);
+          toast(offlineMessage());
+          return false;
+        },
+        hold: async (held) => (await live()?.holdCall(held)) ?? false,
+        swap: async () => (await live()?.swapCalls()) ?? false,
+        endHeld: () => { void live()?.endHeldCall(); },
+        holdGroupAndAnswer: async (callId) => {
+          if (!live()) return false;
+          groupCall.markAnswering(true);
+          try {
+            if (!(await groupCall.hold(true)).ok) return false;
+            const ok = await live()!.acceptCall(callId);
+            // not answered (the caller gave up): back to the room
+            if (!ok && groupCall.held) {
+              const r = await groupCall.hold(false);
+              const c = stateRef.current.activeCall;
+              if (r.ok && r.swapped && c?.callId === r.swapped) dispatch({ type: 'HOLD_CALL', callId: c.callId });
+            }
+            return ok;
+          } finally {
+            groupCall.markAnswering(false);
+          }
+        },
+        returnToGroup: async () => {
+          const r = await groupCall.hold(false);
+          const c = stateRef.current.activeCall;
+          if (r.ok && r.swapped && c?.callId === r.swapped) dispatch({ type: 'HOLD_CALL', callId: c.callId });
+          return r.ok;
         },
       },
       openChatWith: async (personId) => {
@@ -928,7 +1136,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         // opening a chat purges what disappeared first, so its history loads without it
         void l.purgeExpired().catch(() => 0).then(() => l.loadMessages(chatId));
       },
-      loadOlder: (chatId) => { void live()?.loadOlder(chatId); },
+      ...loaders,
       typing: (chatId) => live()?.typing(chatId),
       lookupNumber: async (raw) => (await live()?.lookupNumber(raw)) ?? null,
       searchUsers: async (q) => {
@@ -942,13 +1150,13 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         if (!c) return;
         dispatch({ type: 'MUTE_CHATS', ids: [chatId], muted: true, until });
         void live()?.chatAction([chatId], 'mute', muteSecondsLeft(until, nowMs()), until);
-        toast(`${c.title} muted 🔕${syncNote()}`);
+        toast(t('store.chatMuted', { name: c.title }) + syncNote());
       },
       toggleBlock: (personId) => {
         const was = stateRef.current.blocked.includes(personId);
         dispatch({ type: 'TOGGLE_BLOCK', personId });
         // offline: queued and sent on reconnect (a refusal puts the server's list back and says why)
-        toast(`${getPerson(personId).name} ${was ? 'unblocked' : 'blocked'}${syncNote()}`);
+        toast(t(was ? 'store.personUnblocked' : 'store.personBlocked', { name: getPerson(personId).name }) + syncNote());
         void live()?.setBlocked(personId, !was);
       },
       setOnline: (online) => {
@@ -979,10 +1187,10 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         if (!requireOnline()) return false;
         try {
           await l.setChatTimer(chatId, seconds);
-          toastRef.current(seconds ? `Disappearing messages: ${timerLabel(seconds)}` : 'Disappearing messages off');
+          toastRef.current(seconds ? t('store.timerSet', { timer: timerLabel(seconds) }) : t('store.timerOff'));
           return true;
         } catch (e) {
-          toastRef.current(e instanceof ApiError ? e.message : 'Couldn’t change the timer');
+          toastRef.current(e instanceof ApiError ? e.message : t('store.timerFailed'));
           return false;
         }
       },
@@ -1028,13 +1236,12 @@ export function AppProvider({ children, transport = mockTransport }: { children:
           sendMessage(chatId, emoji, { id: `status-${st.id}`, senderId: st.personId, text: `Status · ${st.caption}`, kind: 'text' });
         }
       },
-      replyStatus: (statusId, text) => {
+      replyStatus: async (statusId, text) => {
         const l = live();
         if (l) {
           const clean = sanitizeText(text, LIMITS.statusReply.max, { multiline: true });
           if (!clean) return false;
-          void l.replyStatus(statusId, clean);
-          return true;
+          return l.replyStatus(statusId, clean);
         }
         const st = statusById(statusId);
         if (!st) return false;
@@ -1047,17 +1254,17 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const was = stateRef.current.mutedStatus.includes(personId);
         dispatch({ type: 'TOGGLE_MUTE_STATUS', personId });
         void live()?.setStatusMute(personId, !was);
-        toast(was ? `${firstName(personId)}’s updates unmuted` : `${firstName(personId)}’s updates muted`);
+        toast(t(was ? 'store.updatesUnmuted' : 'store.updatesMuted', { name: firstName(personId) }));
       },
       simulateStatusReaction: (personId, emoji) => {
         dispatch({ type: 'INCOMING_STATUS_REACTION', personId, emoji, time: 'Just now' });
-        showBanner({ personId, title: getPerson(personId).name, body: `Reacted ${emoji} to your status`, href: '/my-status' });
+        showBanner({ personId, title: getPerson(personId).name, body: t('store.reactedToStatus', { emoji }), href: '/my-status' });
       },
       seenStatusReactions: () => dispatch({ type: 'SEEN_STATUS_REACTIONS' }),
       postStatus: async (input) => {
         const l = live();
         if (!l) {
-          toast('Posting statuses needs the PingUp server (see README → Connect to the backend)');
+          toast(t('store.statusNeedsServer'));
           return false;
         }
         // a photo straight from the camera / gallery is resized + re-encoded like a chat photo (full-size
@@ -1073,27 +1280,23 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         }
         return l.postStatus(input);
       },
-      getStatusAudience: async () => (live() ? live()!.getStatusAudience() : null),
       setStatusAudience: async (next) => {
         const l = live();
         if (!l) {
-          toast('Status privacy needs the PingUp server');
+          toast(t('store.statusPrivacyNeedsServer'));
           return null;
         }
         return l.setStatusAudience(next);
       },
-      getCloseFriends: async () => (live() ? live()!.getCloseFriends() : null),
       setCloseFriends: async (ids) => {
         const l = live();
         if (!l) {
-          toast('Close friends needs the PingUp server');
+          toast(t('store.closeFriendsNeedsServer'));
           return null;
         }
         return l.setCloseFriends(ids);
       },
-      deleteStatus: (id) => { void live()?.deleteStatus(id); },
-      refreshStatuses: () => { void live()?.loadStatuses(); },
-      loadViewers: (id) => { void live()?.loadViewers(id); },
+      deleteStatus: async (id) => (await live()?.deleteStatus(id)) ?? false,
       setCall: (call) => dispatch({ type: 'SET_CALL', call }),
       setNeedsMobileSetup: (value) => dispatch({ type: 'SET_NEEDS_MOBILE', value }),
       setNeedsConsent: (value) => dispatch({ type: 'SET_NEEDS_CONSENT', value }),
@@ -1117,24 +1320,24 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       runToastAction,
       archiveChats: (ids, archived) => {
         if (!ids.length) return;
-        undoable(`${plural(ids.length, 'chat')} ${archived ? 'archived' : 'unarchived'}`, ids, ['archived', 'pinned']);
+        undoable(t(archived ? 'store.chatsArchived' : 'store.chatsUnarchived', { count: ids.length }), ids, ['archived', 'pinned']);
         dispatch({ type: 'ARCHIVE_CHATS', ids, archived });
         void live()?.chatAction(ids, archived ? 'archive' : 'unarchive');
       },
       pinChats: (ids, pinned) => {
         if (!ids.length) return true;
         if (pinned && !canPin(stateRef.current.chats, ids)) {
-          toast(`You can only pin up to ${MAX_PINNED} chats`);
+          toast(t('store.maxPinned', { count: MAX_PINNED }));
           return false;
         }
-        undoable(`${plural(ids.length, 'chat')} ${pinned ? 'pinned' : 'unpinned'}`, ids, ['pinned']);
+        undoable(t(pinned ? 'store.chatsPinned' : 'store.chatsUnpinned', { count: ids.length }), ids, ['pinned']);
         dispatch({ type: 'PIN_CHATS', ids, pinned });
         void live()?.chatAction(ids.filter((id) => !stateRef.current.chats.find((c) => c.id === id)?.archived), pinned ? 'pin' : 'unpin');
         return true;
       },
       muteChats: (ids, muted) => {
         if (!ids.length) return;
-        undoable(`${plural(ids.length, 'chat')} ${muted ? 'muted 🔕' : 'unmuted 🔔'}`, ids, ['muted']);
+        undoable(t(muted ? 'store.chatsMuted' : 'store.chatsUnmuted', { count: ids.length }), ids, ['muted']);
         dispatch({ type: 'MUTE_CHATS', ids, muted });
         void live()?.chatAction(ids, muted ? 'mute' : 'unmute');
       },
@@ -1147,22 +1350,27 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         if (!ids.length) return;
         dispatch({ type: 'FAVORITE_CHATS', ids, favorite });
         void live()?.chatAction(ids, favorite ? 'favorite' : 'unfavorite');
-        toast(favorite ? 'Added to Favorites ⭐' : 'Removed from Favorites');
+        toast(t(favorite ? 'store.addedFavorites' : 'store.removedFavorites'));
       },
       deleteChats: (ids) => {
         if (!ids.length) return;
         // stop anything still queued/in flight for these chats before their messages disappear
         cancelChatDeliveries(inFlight.current, ids);
+        for (const id of ids) live()?.emptyChat(id, false);
         dispatch({ type: 'DELETE_CHATS', ids });
+        for (const id of ids) reminderHooks.gone(id);
         void live()?.deleteChats(ids);
-        toast(`${plural(ids.length, 'chat')} deleted`);
+        toast(t('store.chatsDeleted', { count: ids.length }));
       },
       clearChat: (chatId, keepStarred) => {
         const kept = new Set((stateRef.current.messages[chatId] ?? []).filter((m) => keepStarred && m.starred && !m.deleted).map((m) => m.id));
         cancelDeliveries(inFlight.current, (c, id) => c === chatId && !kept.has(id));
+        // the whole chat's reminders (older, unloaded messages too), except the starred ones kept
+        reminderHooks.gone(chatId, undefined, [...kept]);
+        live()?.emptyChat(chatId, keepStarred);
         dispatch({ type: 'CLEAR_CHAT', chatId, keepStarred });
         void live()?.clearChat(chatId, keepStarred);
-        toast('Chat cleared');
+        toast(t('store.chatCleared'));
       },
       clearChats: (ids, keepStarred) => {
         if (!ids.length) return;
@@ -1170,10 +1378,12 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const kept = new Set(ids.flatMap((c) => (stateRef.current.messages[c] ?? []).filter((m) => keepStarred && m.starred && !m.deleted).map((m) => m.id)));
         cancelDeliveries(inFlight.current, (c, id) => want.has(c) && !kept.has(id));
         for (const chatId of ids) {
+          reminderHooks.gone(chatId, undefined, (stateRef.current.messages[chatId] ?? []).filter((m) => kept.has(m.id)).map((m) => m.id));
+          live()?.emptyChat(chatId, keepStarred);
           dispatch({ type: 'CLEAR_CHAT', chatId, keepStarred });
           void live()?.clearChat(chatId, keepStarred);
         }
-        toast(`${plural(ids.length, 'chat')} cleared`);
+        toast(t('store.chatsCleared', { count: ids.length }));
       },
       chatHistory: async (chatId) => {
         const l = live();
@@ -1184,7 +1394,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const c = stateRef.current.chats.find((x) => x.id === chatId);
         if (!c || c.type !== 'group' || c.left) return;
         dispatch({ type: 'EXIT_GROUP', chatId, at: Date.now() });
-        toast(`You left “${c.title}”${syncNote()}`);
+        toast(t('store.youLeftGroup', { name: c.title }) + syncNote());
         void live()?.exitGroup(chatId);
       },
       setKeepArchived: (value) => {
@@ -1194,7 +1404,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       },
       get security() { return live()?.security ?? null; },
     };
-  }, [state, deliver, dispatch, liveReady, myId]);
+  }, [state, deliver, dispatch, liveReady, myId, sessionChecked, loaders]);
 
   useEffect(() => { toastRef.current = api.toast; bannerRef.current = api.showBanner; }, [api]);
   // App lock on → FLAG_SECURE: no screenshots / screen recording and a blank Recent-apps preview (the
@@ -1251,7 +1461,10 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       return id ? onCallCleared(id) : undefined;
     }
     ringingCallId.current = incoming.callId;
-    onIncomingCall({ callId: incoming.callId, chatId: incoming.chatId ?? '', media: incoming.media, callerId: incoming.personId, name: getPerson(incoming.personId).name, token: incoming.dt });
+    // call waiting (already on a call): the waiting sheet beeps softly instead of the ringtone
+    const s = stateRef.current;
+    const waiting = waitingChoice(incoming, s.activeCall, s.heldCall, !!groupCall.getState().room).waiting;
+    onIncomingCall({ callId: incoming.callId, chatId: incoming.chatId ?? '', media: incoming.media, callerId: incoming.personId, name: getPerson(incoming.personId).name, token: incoming.dt, ...(waiting ? { waiting } : {}) });
   }, [incoming?.callId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const readTick = state.readTick;
@@ -1284,30 +1497,34 @@ export const formatTime = (ts: number) => clockTime(ts);
 
 export interface ChatPreview {
   text: string;
-  kind: 'text' | 'photo' | 'video' | 'voice' | 'poll';
+  kind: 'text' | 'photo' | 'video' | 'voice' | 'poll' | 'contact' | 'location';
   fromMe: boolean;
   status?: MessageStatus;
   sender?: string;
   time: string;
 }
 
+const voiceLength = (sec = 0) => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}`;
+
 /** Preview line for the chat list — derived from the latest message, falling back to seed text. */
 export function chatPreview(chat: Chat, messages: Message[] | undefined): ChatPreview {
-  const t = nowMs();
-  const last = lastShown(messages, t);
+  const last = lastShown(messages, nowMs());
   if (!last) return { text: chat.preview, kind: 'text', fromMe: false, time: chat.time };
   const fromMe = last.senderId === 'me';
-  const kind = last.kind === 'image' ? 'photo' : last.kind === 'video' ? 'video' : last.kind === 'voice' ? 'voice' : last.kind === 'poll' ? 'poll' : 'text';
+  const kind = last.kind === 'image' ? 'photo' : last.kind === 'video' ? 'video' : last.kind === 'voice' ? 'voice' : last.kind === 'poll' ? 'poll' : last.kind === 'contact' ? 'contact' : last.kind === 'location' ? 'location' : 'text';
   const text = last.deleted
-    ? 'This message was deleted'
-    : last.kind === 'image' ? (last.viewOnce ? 'Photo · View once' : last.caption || 'Photo')
-      : last.kind === 'video' ? (last.viewOnce ? 'Video · View once' : last.media?.gif ? last.caption || 'GIF' : last.caption || 'Video')
-      : last.kind === 'voice' ? `0:${String(last.durationSec ?? 0).padStart(2, '0')}`
-        : last.kind === 'poll' ? last.poll?.question ?? 'Poll'
-          : last.kind === 'document' ? `📄 ${last.media?.fileName ?? 'Document'}`
-            : last.kind === 'viewOnce' ? 'Photo · View once' : last.text ?? '';
+    ? t('store.deletedMessage')
+    : last.kind === 'image' ? (last.viewOnce ? t('store.photoViewOnce') : last.caption || t('common.photo'))
+      : last.kind === 'video' ? (last.viewOnce ? t('store.videoViewOnce') : last.media?.gif ? last.caption || 'GIF' : last.caption || t('common.video'))
+      : last.kind === 'voice' ? voiceLength(last.durationSec)
+        : last.kind === 'poll' ? last.poll?.question ?? t('common.poll')
+          : last.kind === 'contact' ? contactLabel(last.contact)
+          : last.kind === 'location' ? locationLabel()
+          : last.kind === 'document' ? `📄 ${last.media?.fileName ?? t('common.document')}`
+            : last.kind === 'viewOnce' ? t('store.photoViewOnce') : last.text ?? '';
   return {
-    text: text.replace(/\s+/g, ' '), kind, fromMe, status: fromMe ? last.status : undefined,
+    // formatting markers stripped, spoilers hidden
+    text: plainPreview(text).replace(/\s+/g, ' '), kind, fromMe, status: fromMe ? last.status : undefined,
     sender: chat.type === 'group' && !fromMe ? firstName(last.senderId) : undefined,
     time: last.server ? formatStamp(last.createdAt, nowMs()) : last.local ? formatTime(last.createdAt) : chat.time,
   };

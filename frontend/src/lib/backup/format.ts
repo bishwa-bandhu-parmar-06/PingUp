@@ -1,6 +1,7 @@
 /** Encrypted chat backup file: the key comes from a passphrase only the user knows, so nobody else can read it. */
 import { scryptAsync } from '@noble/hashes/scrypt.js';
 import type { ChatId, Message } from '@/data/types';
+import { t } from '@/i18n/core';
 import { concat, fromB64, fromUtf8, randomBytes, toB64, toHex, u32, utf8, type Bytes } from '@/lib/e2ee/bytes';
 import { hash256, open, seal } from '@/lib/e2ee/primitives';
 
@@ -29,6 +30,8 @@ export interface BackupPayload {
   unread: Record<ChatId, number>;
   /** Chat lock flags (ids only). Older backups don't have it. The secret code is never backed up. */
   locked?: ChatId[];
+  /** broadcast lists and small sticker packs (storage/messageDb BACKUP_EXTRAS); older backups don't have it */
+  extras?: Record<string, string>;
 }
 
 /** Salted hash of a user id: the same id always gives the same tag; the tag doesn't reveal the id. */
@@ -41,9 +44,9 @@ export const tagOfFileName = (name: string) => (isBackupFileName(name) ? name.sl
 
 export const MIN_PASSPHRASE = 8;
 export function passphraseProblem(pass: string, confirm?: string): string {
-  if (pass.length < MIN_PASSPHRASE) return `Use at least ${MIN_PASSPHRASE} characters`;
-  if (pass.length > 128) return 'Use at most 128 characters';
-  if (confirm !== undefined && confirm !== pass) return 'Passphrases don’t match';
+  if (pass.length < MIN_PASSPHRASE) return t('storage.passTooShort', { min: MIN_PASSPHRASE });
+  if (pass.length > 128) return t('storage.passTooLong', { max: 128 });
+  if (confirm !== undefined && confirm !== pass) return t('storage.passMismatch');
   return '';
 }
 

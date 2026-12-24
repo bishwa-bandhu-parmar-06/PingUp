@@ -90,8 +90,25 @@ Local development can keep using Gmail (`smtp.gmail.com`, port 465, an App Passw
 
 The app calls `POST /api/v1/media/upload-url`, then uploads the file straight to Cloudinary with the returned signed fields (the server fixes the public id). It then sends the message with `media.url = publicUrl`. Allowed types are images, videos, audio and documents (no executables or SVG). Size caps: 16 MB images and audio, 64 MB video, 100 MB documents, 5 MB avatars.
 
-### 5. Google Sign-In (Android)
+### 5. GIF and sticker search (optional)
+The app's GIF tab is hidden until a key is set. Requests go through `/api/v1/gifs/*`, so the provider sees the server, never a phone's IP; results are cached for 10 minutes and filtered to G/PG.
+- `GIF_PROVIDER`: `giphy` (default) or `klipy`
+- `GIF_API_KEY`: the provider's API key (GIPHY: developers.giphy.com; Klipy: klipy.com/api). Tenor's public API closed on 30 June 2026.
+
+### 6. Google Sign-In (Android)
 Google Cloud Console → APIs & Services → Credentials. Create a **Web application** client and an **Android** client (package `app.pingup.mobile` plus your signing SHA-1). Set `GOOGLE_CLIENT_ID` to both ids, comma-separated.
+
+### 7. Passkeys (optional)
+Passkey sign-in (Settings › Account › Sign-in methods) is hidden until `PASSKEY_RP_ID` is set.
+- `PASSKEY_RP_ID`: the website domain that serves `/.well-known/assetlinks.json`, e.g. `ping-up-five-psi.vercel.app` (no scheme, no path).
+- `PASSKEY_RP_NAME`: the name shown in the passkey prompt (default `PingUp`).
+- `ANDROID_CERT_SHA256`: the SHA-256 fingerprints of every key that signs the app, comma-separated (`AA:BB:…`): the Play app-signing key, the upload key and the debug key. Each becomes an accepted `android:apk-key-hash:` origin.
+- `PASSKEY_ORIGINS`: optional extra origins, comma-separated (`https://<PASSKEY_RP_ID>` is always accepted).
+
+The website must list the same fingerprints in its `ANDROID_CERT_SHA256` (see frontend-website/README.md), so Android trusts the app for that domain.
+
+### Two-step verification
+No setup. The PIN is stored as an argon2id hash. Wrong PINs are counted per account in the database (5 tries, then 5 min, 30 min, 1 h, 4 h, 12 h and 24 h waits), and the owner is emailed on changes and lockouts.
 
 ### Not set up yet
 - **Push notifications (FCM):** switched off until before the Play Store launch. `ctx.push` is a silent no-op; the app's device tokens are still saved via `PUT /api/v1/users/me/push-token`.
@@ -126,7 +143,7 @@ Errors always have the shape `{ "error": { "code", "message", "details?" } }`. A
 - `GET /auth/availability?username=&email=&mobile=`
 - `POST /auth/login {identifier, password}`, where identifier is a username, email or mobile number
 - `POST /auth/otp/request {identifier}`, then `POST /auth/otp/verify {identifier, code}`
-- `POST /auth/password/forgot {identifier}`, then `POST /auth/password/verify {identifier, code}` (returns `{resetToken}`), then `POST /auth/password/reset {resetToken, newPassword}`
+- `POST /auth/password/forgot {identifier}`, then `POST /auth/password/verify {identifier, code}` (returns `{resetToken}`), then `POST /auth/password/reset {resetToken, newPassword}`. With a two-step PIN on, nothing changes until `POST /auth/two-step/verify {challengeToken, pin, newPassword}` (the same holds for a code login or Google link)
 - `POST /auth/refresh {refreshToken}`
 - `POST /auth/logout {refreshToken}`, `POST /auth/logout-all`
 - `GET /auth/devices`, `DELETE /auth/devices/:deviceId`

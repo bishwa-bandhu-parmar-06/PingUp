@@ -53,18 +53,46 @@ export function createMailer(config: Config): Mailer {
 
 const PURPOSE_COPY = {
   login: { subject: 'Your PingUp login code', lead: 'Use this code to log in to PingUp.' },
-  reset: { subject: 'Reset your PingUp password', lead: 'Use this code to reset your PingUp password.' },
+  reset: { subject: 'Reset your PingUp password', lead: 'Use this code to reset your PingUp password. A reset signs out every device and removes the passkeys saved for your account; you can add them again afterwards.' },
   delete: { subject: 'Confirm deleting your PingUp account', lead: 'Use this code to permanently delete your PingUp account. If you didn’t ask for this, change your password.' },
   verify_email: { subject: 'Verify your PingUp email', lead: 'Use this code to confirm this is your email address.' },
   password: { subject: 'Your PingUp password code', lead: 'Use this code to set or change your PingUp password. If you didn’t ask for this, someone may be using your account — log out other devices.' },
   email_proof: { subject: 'Confirm it’s you to change your PingUp email', lead: 'Use this code to confirm you want to change the email of your PingUp account. If you didn’t ask for this, someone may be using your account. Don’t share this code, and log out other devices.' },
   change_email: { subject: 'Confirm your new PingUp email', lead: 'Use this code to make this your PingUp email address.' },
+  two_step_email: { subject: 'Confirm your PingUp recovery email', lead: 'Use this code to make this the recovery email for your PingUp two-step verification PIN.' },
+  reauth: { subject: 'Confirm it’s you on PingUp', lead: 'Use this code to confirm it’s you before changing a security setting of your PingUp account (two-step PIN, recovery email or passkeys). If you didn’t ask for this, someone may be using your account: log out other devices and change your password.' },
+  two_step_reset: { subject: 'Reset your PingUp two-step PIN', lead: 'Use this code to turn off the two-step verification PIN of your PingUp account. If you didn’t ask for this, someone may know your password: change it now.' },
 } as const;
 
+export type TwoStepEvent = 'enabled' | 'pin_changed' | 'disabled' | 'lockout' | 'reset_requested' | 'reset_done' | 'passkey_added';
+const TWO_STEP_COPY: Record<TwoStepEvent, { subject: string; body: string }> = {
+  enabled: { subject: 'Two-step verification is on', body: 'Two-step verification was turned on for your PingUp account. From now on, signing in on a phone asks for your 6-digit PIN.' },
+  pin_changed: { subject: 'Your PingUp two-step PIN was changed', body: 'The two-step verification PIN of your PingUp account was changed.' },
+  disabled: { subject: 'Two-step verification was turned off', body: 'Two-step verification was turned off for your PingUp account.' },
+  lockout: { subject: 'Too many wrong PINs on your PingUp account', body: 'Someone typed a wrong two-step verification PIN for your PingUp account too many times, so PIN entry is paused for a while. If it wasn’t you, someone may know your password or be able to read your email: change both.' },
+  reset_requested: { subject: 'Someone asked to reset your PingUp two-step PIN', body: 'Someone signed in to your PingUp account and tapped "Forgot PIN". If nothing stops it, the PIN will be removed in 7 days. If this wasn’t you, open PingUp on your phone and go to Settings › Account › Two-step verification to cancel it, then change your password. Typing the right PIN anywhere also cancels it.' },
+  passkey_added: { subject: 'A passkey was added to your PingUp account', body: 'A new passkey was added to your PingUp account, so it can now sign in with that passkey. If this wasn’t you, remove it in Settings › Account › Sign-in methods.' },
+  reset_done: { subject: 'Your PingUp two-step PIN was removed', body: 'The two-step verification PIN of your PingUp account was removed after "Forgot PIN", and the account was signed in on a phone.' },
+};
+
+/** Two-step verification changes and lockouts (no link, no code). */
+export function twoStepNotice(to: string, name: string, event: TwoStepEvent): MailMessage {
+  const c = TWO_STEP_COPY[event];
+  const tail = event === 'reset_requested' || event === 'lockout' || event === 'passkey_added' ? '' : event === 'enabled' ? '\n\nIf this wasn’t you, change your password now.' : '\n\nIf this wasn’t you, change your password and turn two-step verification back on in Settings › Account.';
+  const text = `Hi ${name},\n\n${c.body}${tail}\n\n— PingUp`;
+  return { to, subject: c.subject, text, html: `<p>${text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`).replace(/\n/g, '<br>')}</p>` };
+}
+
 /** Sent to the old address after the account's email was changed (no link, no code). */
-export function emailChangedNotice(to: string, name: string, newMasked: string): MailMessage {
-  const text = `Hi ${name},\n\nYour PingUp email was changed to ${newMasked}. If this was you, there's nothing to do.\n\nIf it wasn't you, reset your password from the PingUp app and log out of other devices (Settings › Account).\n\n— PingUp`;
+export function emailChangedNotice(to: string, name: string, newMasked: string, contact?: string): MailMessage {
+  const text = `Hi ${name},\n\nYour PingUp email was changed to ${newMasked}. If this was you, there's nothing to do.\n\nIf it wasn't you, log in with your username or mobile number and your password, then set a new password and change the email back. A "Forgot password" code won't help: it now goes to the new address.${contact ? ` If you can't log in, write to ${contact}.` : ''}\n\n— PingUp`;
   return { to, subject: 'Your PingUp email was changed', text, html: `<p>${text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`).replace(/\n/g, '<br>')}</p>` };
+}
+
+/** Sent when the first login by emailed code removed a password chosen before the email was proven (no link, no code). */
+export function passwordRemovedNotice(to: string, name: string): MailMessage {
+  const text = `Hi ${name},\n\nYou just logged in to PingUp with a code we emailed you. That was the first proof that this email is yours, and the account's password was chosen before it, so we removed that password and logged out other devices.\n\nYou can keep logging in with a code. To use a password too, set a new one in Settings › Account › Sign-in methods.\n\nIf you didn't just log in, someone may be reading your email: change your email account's password first, then log in to PingUp with a new code.\n\n— PingUp`;
+  return { to, subject: 'Your PingUp password was removed', text, html: `<p>${text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`).replace(/\n/g, '<br>')}</p>` };
 }
 
 /** OTP email in the PingUp dark-maroon style. */

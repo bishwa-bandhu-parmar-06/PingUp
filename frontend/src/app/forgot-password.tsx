@@ -13,10 +13,12 @@ import { useCooldown } from '@/lib/useCooldown';
 import { identifierKind, isOtpCode, LIMITS, passwordStrength, validatePassword } from '@/lib/validation';
 import { ApiError, auth, isApiConfigured } from '@/services/api';
 import { connectSocket } from '@/services/socket';
+import { openTwoStepIfRequired } from '@/lib/twoStep';
 import { useApp } from '@/store/AppStore';
+import { t, type TKey } from '@/i18n';
 import { colors } from '@/theme';
 
-const LABELS = ['Too short', 'Weak', 'Okay', 'Good', 'Strong'];
+const LABELS: TKey[] = ['auth.strengthTooShort', 'auth.strengthWeak', 'auth.strengthOkay', 'auth.strengthGood', 'auth.strengthStrong'];
 type Step = 'identify' | 'code' | 'password';
 
 /** Forgot password: identifier → 6-digit code by email → new password. Resetting signs out every other device and
@@ -35,13 +37,13 @@ export default function ForgotPassword() {
   const lock = useFlightLock();
   const [error, setError] = useState<string | null>(null);
   const [sentNote, setSentNote] = useState('');
-  const cooldown = useCooldown();
+  const cooldown = useCooldown('forgot-password', identifier);
   const s = passwordStrength(pw);
   const pwCheck = validatePassword(pw);
 
   const fail = (e: unknown, fallback: string) => {
     if (e instanceof ApiError && e.isNetwork) toast(e.message);
-    else if (e instanceof ApiError && e.status === 429) setError('Too many attempts — wait a few minutes and try again.');
+    else if (e instanceof ApiError && e.status === 429) setError(t('auth.tooManyAttempts'));
     else setError(e instanceof ApiError ? e.message : fallback);
   };
 
@@ -57,11 +59,11 @@ export default function ForgotPassword() {
     setBusy(true);
     try {
       const r = await auth.requestResetCode(identifier.trim());
-      setSentNote(`${r.message} It expires in ${r.expiresInMinutes} minutes.`);
+      setSentNote(t('auth.codeSentNote', { message: r.message, count: r.expiresInMinutes }));
       setStep('code');
       cooldown.start(r.resendAfterSeconds);
     } catch (e) {
-      fail(e, 'Couldn’t send the code — try again.');
+      fail(e, t('auth.couldntSendCode'));
     } finally {
       setBusy(false);
     }
@@ -83,8 +85,8 @@ export default function ForgotPassword() {
       setCode('');
       if (e instanceof ApiError && e.code === 'invalid_code') {
         const left = Number(e.details?.attemptsLeft);
-        setError(Number.isFinite(left) && left > 0 ? `Wrong code — ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'That code didn’t work. Request a new one.');
-      } else fail(e, 'Couldn’t verify — try again.');
+        setError(Number.isFinite(left) && left > 0 ? t('auth.wrongCodeTriesLeft', { count: left }) : t('auth.codeDidntWork'));
+      } else fail(e, t('auth.couldntVerify'));
     } finally {
       setBusy(false);
     }
@@ -94,7 +96,7 @@ export default function ForgotPassword() {
     if (!pwCheck.ok || pw !== pw2 || busy) return;
     setError(null);
     if (!isApiConfigured) {
-      toast('Password updated');
+      toast(t('auth.passwordUpdated'));
       nav.replace('/chats');
       return;
     }
@@ -105,13 +107,15 @@ export default function ForgotPassword() {
       setPw2('');
       setProfile(r.user.name, r.user.about);
       connectSocket();
-      toast('Password updated — other devices were logged out');
+      toast(t('auth.passwordUpdatedOthersOut'));
       nav.replace('/chats');
     } catch (e) {
+      // two-step on: nothing changed yet; the PIN screen sends the new password with the PIN
+      if (openTwoStepIfRequired(e, { newPassword: pw })) { setPw(''); setPw2(''); return; }
       if (e instanceof ApiError && e.status === 401) {
-        setError('This reset link expired. Request a new code.');
+        setError(t('auth.resetLinkExpired'));
         setStep('identify');
-      } else fail(e, 'Couldn’t update your password — try again.');
+      } else fail(e, t('auth.couldntUpdatePassword'));
     } finally {
       setBusy(false);
     }
@@ -138,59 +142,59 @@ export default function ForgotPassword() {
       <Header flat back={back} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 16 }} keyboardShouldPersistTaps="handled">
-          <AppText variant="h1">{step === 'identify' ? 'Reset your password' : step === 'code' ? 'Check your email' : 'Choose a new password'}</AppText>
+          <AppText variant="h1">{step === 'identify' ? t('auth.resetTitle') : step === 'code' ? t('auth.checkEmailTitle') : t('auth.chooseNewPasswordTitle')}</AppText>
           <AppText color={colors.textSecondary} style={{ marginTop: 8 }}>
             {step === 'identify'
-              ? 'Enter your username, email or mobile number. We’ll email a 6-digit code to the address on your account.'
+              ? t('auth.resetIntro')
               : step === 'code'
                 ? sentNote
-                : 'You’ll stay logged in here. Every other device will be logged out.'}
+                : t('auth.resetStayLoggedIn')}
           </AppText>
 
           {step === 'identify' ? (
             <View style={{ marginTop: 28 }}>
               <Field
-                label="Username, email or mobile" icon={AtSign} value={identifier} onChangeText={(t) => { setIdentifier(t); setError(null); }}
+                label={t('auth.identifierLabelReset')} icon={AtSign} value={identifier} onChangeText={(v) => { setIdentifier(v); setError(null); }}
                 placeholder="aditya.v · you@email.com · +91 98765 43210" autoCapitalize="none" autoCorrect={false} autoComplete="username"
                 maxLength={LIMITS.email.max} returnKeyType="send" onSubmitEditing={requestCode} autoFocus
               />
               <FormError text={error} />
-              <Button title={busy ? 'Sending…' : 'Email me a code'} disabled={!identifierKind(identifier) || busy || cooldown.left > 0} onPress={requestCode} style={{ marginTop: 24 }} />
-              {cooldown.left > 0 ? <DemoNote text={`You can request another code in ${cooldown.left}s.`} /> : null}
+              <Button title={busy ? t('auth.sending') : t('auth.emailMeCode')} disabled={!identifierKind(identifier) || busy || cooldown.left > 0} onPress={requestCode} style={{ marginTop: 24 }} />
+              {cooldown.left > 0 ? <DemoNote text={t('auth.requestAnotherIn', { seconds: cooldown.left })} /> : null}
             </View>
           ) : step === 'code' ? (
             <View style={{ marginTop: 28 }}>
               <Field
-                label="6-digit code" icon={KeyRound} value={code} onChangeText={(t) => { setCode(t.replace(/\D/g, '').slice(0, 6)); setError(null); }}
+                label={t('auth.codeLabel')} icon={KeyRound} value={code} onChangeText={(v) => { setCode(v.replace(/\D/g, '').slice(0, 6)); setError(null); }}
                 placeholder="••••••" keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" maxLength={6}
                 returnKeyType="go" onSubmitEditing={verifyCode} autoFocus style={{ letterSpacing: 6, fontSize: 18 }}
               />
               <FormError text={error} />
-              <Button title={busy ? 'Verifying…' : 'Continue'} disabled={!isOtpCode(code) || busy} onPress={verifyCode} style={{ marginTop: 24 }} />
+              <Button title={busy ? t('auth.verifying') : t('common.continue')} disabled={!isOtpCode(code) || busy} onPress={verifyCode} style={{ marginTop: 24 }} />
               <ResendRow secondsLeft={cooldown.left} busy={busy} onResend={requestCode} />
             </View>
           ) : (
             <View style={{ marginTop: 28, gap: 16 }}>
               <Field
-                label="New password" icon={Lock} value={pw} onChangeText={(t) => { setPw(t); setError(null); }} password placeholder="At least 8 characters"
+                label={t('auth.newPassword')} icon={Lock} value={pw} onChangeText={(v) => { setPw(v); setError(null); }} password placeholder={t('auth.atLeastChars', { count: LIMITS.password.min })}
                 autoComplete="new-password" textContentType="newPassword" autoCorrect={false} autoCapitalize="none" maxLength={LIMITS.password.max} autoFocus
                 hint={
                   <View style={{ marginTop: 10 }}>
                     <View style={{ flexDirection: 'row', gap: 6 }}>
                       {[0, 1, 2, 3].map((i) => <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i < s ? colors.accentText : colors.border }} />)}
                     </View>
-                    <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 6 }}>{pw.length > 0 && !pwCheck.ok ? pwCheck.reason : `${LABELS[s]} · 12+ characters with a symbol is strongest`}</AppText>
+                    <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 6 }}>{pw.length > 0 && !pwCheck.ok ? pwCheck.reason : t('auth.strengthHint', { strength: t(LABELS[s]) })}</AppText>
                   </View>
                 }
               />
               <Field
-                label="Confirm new password" icon={Lock} value={pw2} onChangeText={(t) => { setPw2(t); setError(null); }} password placeholder="Type it again"
+                label={t('auth.confirmNewPassword')} icon={Lock} value={pw2} onChangeText={(v) => { setPw2(v); setError(null); }} password placeholder={t('auth.typeItAgain')}
                 autoComplete="new-password" textContentType="newPassword" autoCorrect={false} autoCapitalize="none" maxLength={LIMITS.password.max}
                 returnKeyType="go" onSubmitEditing={save}
-                hint={pw2.length > 0 && pw !== pw2 ? <FormError text="Passwords don’t match" /> : null}
+                hint={pw2.length > 0 && pw !== pw2 ? <FormError text={t('auth.passwordsDontMatch')} /> : null}
               />
               <FormError text={error} />
-              <Button title={busy ? 'Saving…' : 'Save and log in'} disabled={!pwCheck.ok || pw !== pw2 || busy} onPress={save} style={{ marginTop: 8 }} />
+              <Button title={busy ? t('auth.saving') : t('auth.saveAndLogIn')} disabled={!pwCheck.ok || pw !== pw2 || busy} onPress={save} style={{ marginTop: 8 }} />
             </View>
           )}
           <BottomInset />

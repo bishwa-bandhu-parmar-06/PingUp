@@ -40,7 +40,7 @@ export interface SelectionActions {
 export const EDIT_WINDOW_MS = 15 * 60_000;
 
 /** Which buttons the top action bar shows for these selected messages. */
-export function selectionActions(selected: readonly Message[], now: number, opts: { canSend?: boolean } = {}): SelectionActions {
+export function selectionActions(selected: readonly Message[], now: number, opts: { canSend?: boolean; moderate?: (m: Message) => boolean } = {}): SelectionActions {
   const live = selected.filter((m) => isSelectable(m));
   const alive = live.filter((m) => !m.deleted);
   const count = live.length;
@@ -51,7 +51,8 @@ export function selectionActions(selected: readonly Message[], now: number, opts
     copy: alive.length > 0 && alive.length === count && alive.every((m) => !!(m.text || m.caption)),
     star: alive.length === 0 ? null : alive.every((m) => m.starred) ? 'unstar' : 'star',
     forward: alive.length > 0 && alive.length === count && count <= MAX_FORWARD && alive.every((m) => !m.viewOnce),
-    deleteForEveryone: count > 0 && live.every((m) => m.senderId === 'me' && !m.deleted && now - m.createdAt <= DELETE_FOR_EVERYONE_MS),
+    // my own within the window; a group admin / moderator also someone else's (`moderate`)
+    deleteForEveryone: count > 0 && live.every((m) => !m.deleted && (m.senderId === 'me' ? now - m.createdAt <= DELETE_FOR_EVERYONE_MS : !!opts.moderate?.(m))),
     info: count === 1 && alive.length === 1 && alive[0].senderId === 'me',
     // ⋮ items (Info, Edit, Share, Pin) are single-message only, so the ⋮ menu disappears at 2+
     share: count === 1 && alive.length === 1 && !alive[0].viewOnce && (!!alive[0].media || !!alive[0].text),

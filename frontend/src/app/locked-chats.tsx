@@ -15,6 +15,7 @@ import { onlyLocked } from '@/lib/chatLockCore';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
+import { t } from '@/i18n';
 
 /** Chats › Locked chats (after fingerprint / screen lock / secret code): the chats hidden from the main list on
  *  this phone. Leaving this screen — or putting PingUp in the background — locks them again. */
@@ -40,14 +41,14 @@ export default function LockedChats() {
   if (!allowed) {
     return (
       <Screen>
-        <Header title="Locked chats" />
-        <EmptyState icon={Lock} title="Locked chats are locked" sub="Go back to Chats and tap Locked chats to open them." />
+        <Header title={t('msgScreens.lockedChats')} />
+        <EmptyState icon={Lock} title={t('msgScreens.lockedChatsLocked')} sub={t('msgScreens.lockedChatsLockedSub')} />
       </Screen>
     );
   }
   return (
     <Screen>
-      <Header title="Locked chats" right={<IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenu(true)} />} />
+      <Header title={t('msgScreens.lockedChats')} right={<IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenu(true)} />} />
       <FlatList
         data={chats}
         keyExtractor={(c) => c.id}
@@ -56,13 +57,13 @@ export default function LockedChats() {
           <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14 }}>
             <Lock size={18} color={colors.accentText} />
             <AppText variant="caption" color={colors.textSecondary} style={{ flex: 1, lineHeight: 18 }}>
-              These chats are hidden from Chats and search on this phone. Their notifications don’t show who wrote or what. To unlock one, open it › tap the name › Chat lock.
+              {t('misc.lockedChatsInfo')}
             </AppText>
           </View>
         }
-        ListEmptyComponent={<EmptyState icon={Lock} title="No locked chats" sub="Open a chat, tap its name and turn on Chat lock." />}
+        ListEmptyComponent={<EmptyState icon={Lock} title={t('msgScreens.noLocked')} sub={t('msgScreens.noLockedSub')} />}
       />
-      <PopupMenu visible={menu} onClose={() => setMenu(false)} items={[{ label: 'Chat lock settings', onPress: () => nav.push('/chat-lock-settings') }]} />
+      <PopupMenu visible={menu} onClose={() => setMenu(false)} items={[{ label: t('msgScreens.chatLockSettings'), onPress: () => nav.push('/chat-lock-settings') }]} />
       {peek}
     </Screen>
   );

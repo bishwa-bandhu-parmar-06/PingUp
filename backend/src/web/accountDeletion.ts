@@ -1,6 +1,6 @@
 import express, { Router, type Request, type Response } from 'express';
 import type { AppContext } from '../context.js';
-import type { Limiters } from '../middleware/rateLimit.js';
+import { clientIp, type Limiters } from '../middleware/rateLimit.js';
 import { deleteAccountByEmailCode } from '../services/account.service.js';
 import { requestOtp } from '../services/auth.service.js';
 import { AppError } from '../utils/errors.js';
@@ -29,7 +29,7 @@ button{margin-top:14px;width:100%;padding:13px;border:0;border-radius:12px;backg
 
 const WHAT = `<div class="card"><h2>What gets deleted</h2><ul>
 <li>Your profile: name, username, email, mobile number, profile photo and About</li>
-<li>Your password, Google sign-in link and every signed-in device</li>
+<li>Your password, Google sign-in link, passkeys, two-step verification PIN and recovery email, and every signed-in device</li>
 <li>Your public encryption keys and any encrypted messages or files still waiting for delivery</li>
 <li>Your status updates, call history, blocked list and settings</li></ul>
 <h2>What we can't delete</h2><ul>
@@ -53,11 +53,11 @@ export function accountDeletionRouter(ctx: AppContext, limit: Limiters) {
 
   r.get('/', (_req, res) => send(res, 200, 'Delete your account', WHAT + form('/account/delete/request', emailField(), 'Email me a confirmation code')));
 
-  r.post('/request', limit.otpSend, urlencoded, async (req: Request, res: Response) => {
+  r.post('/request', urlencoded, limit.otpSend, async (req: Request, res: Response) => {
     const parsed = webDeleteRequestSchema.safeParse(req.body);
     if (!parsed.success) return send(res, 400, 'Delete your account', WHAT + form('/account/delete/request', emailField(String(req.body?.email ?? '')), 'Email me a confirmation code', 'Enter a valid email address'));
     // identical response whether or not an account exists (no account enumeration)
-    await requestOtp(ctx, parsed.data.email, 'delete').catch((e: unknown) => logger.warn('web delete: code request failed', { err: (e as Error).message }));
+    await requestOtp(ctx, parsed.data.email, 'delete', clientIp(req)).catch((e: unknown) => logger.warn('web delete: code request failed', { err: (e as Error).message }));
     send(res, 200, 'Check your email', `<div class="card"><p>If a PingUp account uses <b>${esc(parsed.data.email)}</b>, we've emailed it a 6-digit code. It expires in ${ctx.config.otp.ttlMinutes} minutes.</p></div>` +
       form('/account/delete/confirm', `<input type="hidden" name="email" value="${esc(parsed.data.email)}"><label for="code">6-digit code</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>`, 'Permanently delete my account'));
   });
@@ -69,7 +69,7 @@ export function accountDeletionRouter(ctx: AppContext, limit: Limiters) {
         `<p class="muted"><a href="/account/delete">Start again</a></p>`);
     if (!parsed.success) return retry('Enter the 6-digit code from the email');
     try {
-      await deleteAccountByEmailCode(ctx, parsed.data.email, parsed.data.code);
+      await deleteAccountByEmailCode(ctx, parsed.data.email, parsed.data.code, clientIp(req));
       send(res, 200, 'Account deleted', `<div class="card"><h2>Your PingUp account has been deleted</h2><p>Your profile, sign-ins, keys and pending messages are gone. To remove chats from your phone, uninstall PingUp or clear its data.</p></div>`);
     } catch (e) {
       if (e instanceof AppError && e.status < 500) return retry(e.message, e.status);

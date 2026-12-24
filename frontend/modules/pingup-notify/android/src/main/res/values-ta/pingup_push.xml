@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pingup_push_new_message">புதிய செய்தி</string>
+  <string name="pingup_push_photo">📷 படம்</string>
+  <string name="pingup_push_video">🎥 வீடியோ</string>
+  <string name="pingup_push_voice">🎤 குரல் செய்தி</string>
+  <string name="pingup_push_document">📄 ஆவணம்</string>
+  <string name="pingup_push_poll">📊 கருத்துக்கணிப்பு</string>
+  <string name="pingup_push_reacted_message">உங்கள் செய்திக்கு ரியாக்ட் செய்தார்</string>
+  <string name="pingup_push_summary" formatted="true">%2$d அரட்டைகளிலிருந்து %1$d செய்திகள்</string>
+  <string name="pingup_push_reply">பதிலளி</string>
+  <string name="pingup_push_mark_read">படித்ததாகக் குறி</string>
+  <string name="pingup_push_you">நீங்கள்</string>
+  <string name="pingup_push_event_invited">உங்களை அழைப்புக்கு அழைத்தார்</string>
+  <string name="pingup_push_event_updated">திட்டமிட்ட அழைப்பை மாற்றினார்</string>
+  <string name="pingup_push_event_cancelled">திட்டமிட்ட அழைப்பை ரத்து செய்தார்</string>
+  <string name="pingup_push_event_removed">திட்டமிட்ட அழைப்பிலிருந்து உங்களை நீக்கினார்</string>
+  <string name="pingup_push_status_mention">தங்கள் ஸ்டேட்டஸில் உங்களைக் குறிப்பிட்டார்</string>
+  <string name="pingup_push_status_reaction" formatted="true">உங்கள் ஸ்டேட்டஸுக்கு %1$s ரியாக்ட் செய்தார்</string>
+  <string name="pingup_push_requests_title">மெசேஜ் கோரிக்கைகள்</string>
+  <string name="pingup_push_request_body">உங்களுக்கு ஒரு புதிய மெசேஜ் கோரிக்கை உள்ளது</string>
+  <string name="pingup_push_sched_failed_title">திட்டமிட்ட செய்தி அனுப்பப்படவில்லை</string>
+  <string name="pingup_push_sched_failed_body">திட்டமிட்ட ஒரு செய்தியை அனுப்ப முடியவில்லை</string>
+  <string name="pingup_push_sched_failed_to" formatted="true">%1$s-க்கு திட்டமிட்ட உங்கள் செய்தியை அனுப்ப முடியவில்லை</string>
+  <string name="pingup_push_status_failed_title">திட்டமிட்ட ஸ்டேட்டஸ் பதிவிடப்படவில்லை</string>
+  <string name="pingup_push_status_failed_body">உங்கள் திட்டமிட்ட ஸ்டேட்டஸைப் பதிவிட முடியவில்லை</string>
+  <string name="pingup_push_ch_messages">செய்திகள்</string>
+  <string name="pingup_push_ch_groups">குழுச் செய்திகள்</string>
+  <string name="pingup_push_ch_status">ஸ்டேட்டஸ் புதுப்பிப்புகள்</string>
+  <string name="pingup_push_ch_other">தவறிய அழைப்புகள் &amp; நினைவூட்டல்கள்</string>
+  <plurals name="pingup_push_new_messages">
+    <item quantity="one">%d புதிய செய்தி</item>
+    <item quantity="other">%d புதிய செய்திகள்</item>
+  </plurals>
+</resources>

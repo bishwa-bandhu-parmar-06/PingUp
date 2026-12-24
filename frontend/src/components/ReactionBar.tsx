@@ -7,6 +7,7 @@ import type { BubbleAnchor } from './MessageBubble';
 import { ALL_REACTIONS } from '@/lib/emoji';
 import { useChatSettings } from '@/lib/chatSettings';
 import { BottomSheet } from './Sheets';
+import { t } from '@/i18n';
 
 const BAR_H = 52;
 const BAR_W = 7 * 44 + 12;
@@ -36,7 +37,7 @@ export function ReactionBar({ anchor, current, topLimit, onReact, onMore }: {
   return (
     <Animated.View
       accessibilityRole="toolbar"
-      accessibilityLabel="React to message"
+      accessibilityLabel={t('bubble.reactToMessage')}
       style={{
         position: 'absolute', top, left, width: w, height: BAR_H, borderRadius: BAR_H / 2, zIndex: 20,
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 6,
@@ -46,12 +47,12 @@ export function ReactionBar({ anchor, current, topLimit, onReact, onMore }: {
       }}
     >
       {reactions.map((e) => (
-        <Pressable key={e} onPress={() => onReact(e)} hitSlop={4} accessibilityRole="button" accessibilityLabel={`React ${e}`} accessibilityState={{ selected: current === e }}
+        <Pressable key={e} onPress={() => onReact(e)} hitSlop={4} accessibilityRole="button" accessibilityLabel={t('bubble.reactWith', { emoji: e })} accessibilityState={{ selected: current === e }}
           style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: current === e ? colors.pressedStrong : pressed ? colors.pressed : 'transparent', transform: [{ scale: pressed ? 1.2 : 1 }] })}>
           <AppText style={{ fontSize: 25, lineHeight: 32 }}>{e}</AppText>
         </Pressable>
       ))}
-      <Pressable onPress={onMore} hitSlop={4} accessibilityRole="button" accessibilityLabel="More reactions"
+      <Pressable onPress={onMore} hitSlop={4} accessibilityRole="button" accessibilityLabel={t('bubble.moreReactions')}
         style={({ pressed }) => ({ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.pressedStrong : colors.pressed })}>
         <Plus size={20} color={colors.textSecondary} />
       </Pressable>
@@ -64,10 +65,10 @@ export { ALL_REACTIONS };
 
 export function EmojiPickerSheet({ visible, current, onPick, onClose }: { visible: boolean; current?: string; onPick: (emoji: string) => void; onClose: () => void }) {
   return (
-    <BottomSheet visible={visible} onClose={onClose} title="Reactions">
+    <BottomSheet visible={visible} onClose={onClose} title={t('bubble.reactions')}>
       <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12, paddingBottom: 8 }}>
         {ALL_REACTIONS.map((e) => (
-          <Pressable key={e} onPress={() => onPick(e)} accessibilityRole="button" accessibilityLabel={`React ${e}`} accessibilityState={{ selected: current === e }}
+          <Pressable key={e} onPress={() => onPick(e)} accessibilityRole="button" accessibilityLabel={t('bubble.reactWith', { emoji: e })} accessibilityState={{ selected: current === e }}
             style={({ pressed }) => ({ width: '12.5%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: current === e ? colors.pressedStrong : pressed ? colors.pressed : 'transparent' })}>
             <AppText style={{ fontSize: 27, lineHeight: 34 }}>{e}</AppText>
           </Pressable>

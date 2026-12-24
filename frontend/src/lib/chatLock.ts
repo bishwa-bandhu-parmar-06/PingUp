@@ -4,6 +4,7 @@ import * as Crypto from 'expo-crypto';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import { appLockSession } from '@/lib/appLock';
+import { t } from '@/i18n';
 import { getMessageDb } from '@/lib/e2ee/device';
 import { getCatalog, storageSupported } from '@/lib/storage/expo';
 import {
@@ -132,6 +133,14 @@ export const chatLock = {
     ensureLoaded();
     return lockedReady;
   },
+  /** ready() for this account: its database is open, so an empty list really means nothing locked */
+  readyFor(id: string) {
+    return chatLock.ready() && !!id && (!storageSupported || currentOwner() === id);
+  },
+  /** this account's locked list is known (live: its database is open; demo: always) */
+  known(myId: string, live: boolean) {
+    return live ? chatLock.readyFor(myId) : chatLock.ready();
+  },
   /** any change (locked chats, unlock state…) */
   subscribe(f: () => void) {
     subs.add(f);
@@ -218,7 +227,7 @@ export async function authenticateWithDevice(promptMessage: string): Promise<'ok
   // the phone's PIN / pattern screen pauses PingUp: App lock ("Immediately") mustn't count that as leaving
   const systemUiDone = appLockSession.expectSystemUi();
   try {
-    const r = await LocalAuthentication.authenticateAsync({ promptMessage, disableDeviceFallback: false, cancelLabel: 'Cancel' });
+    const r = await LocalAuthentication.authenticateAsync({ promptMessage, disableDeviceFallback: false, cancelLabel: t('common.cancel') });
     if (r.success) return 'ok';
     return r.error === 'not_enrolled' || r.error === 'not_available' || r.error === 'passcode_not_set' ? 'unavailable' : 'cancel';
   } catch {

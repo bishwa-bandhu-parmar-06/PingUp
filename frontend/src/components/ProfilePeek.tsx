@@ -14,13 +14,14 @@ import { AppText } from './AppText';
 import { IconButton } from './IconButton';
 import { motionOff } from './Motion';
 import { LightStatusBar } from './Screen';
+import { t, type TKey } from '@/i18n';
 
 const ACTIONS_H = 56;
-const ACTIONS: Record<PeekAction, { icon: LucideIcon; label: string }> = {
-  message: { icon: MessageCircle, label: 'Message' },
-  voice: { icon: Phone, label: 'Voice call' },
-  video: { icon: Video, label: 'Video call' },
-  info: { icon: Info, label: 'Info' },
+const ACTIONS: Record<PeekAction, { icon: LucideIcon; label: TKey }> = {
+  message: { icon: MessageCircle, label: 'common.message' },
+  voice: { icon: Phone, label: 'contacts.voiceCall' },
+  video: { icon: Video, label: 'contacts.videoCall' },
+  info: { icon: Info, label: 'common.info' },
 };
 
 /** The photo as a square; initials (or the group's emoji) when there's none or it can't load. */
@@ -49,7 +50,7 @@ function ProfilePeek({ chat, onClose }: { chat: Chat; onClose: () => void }) {
   const at = peekLayout(width, height, ACTIONS_H);
 
   const personId = chat.isSelf ? 'me' : chat.avatarId;
-  const name = chat.isSelf ? `${state.profile.name} (You)` : chat.title;
+  const name = chat.isSelf ? t('contacts.nameYou', { name: state.profile.name }) : chat.title;
   const url = chat.isSelf ? state.profile.avatarUrl ?? getPerson('me').avatarUrl : getPerson(personId).avatarUrl;
 
   useEffect(() => {
@@ -86,7 +87,7 @@ function ProfilePeek({ chat, onClose }: { chat: Chat; onClose: () => void }) {
       {full ? <LightStatusBar /> : null}
       <View style={{ flex: 1 }} accessibilityViewIsModal>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.6)', opacity: shown }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={close} disabled={full} accessibilityLabel="Close" />
+          <Pressable accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={close} disabled={full} accessibilityLabel={t('common.close')} />
         </Animated.View>
         <Animated.View pointerEvents={full ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: Animated.multiply(shown, grow) }]} />
 
@@ -100,7 +101,7 @@ function ProfilePeek({ chat, onClose }: { chat: Chat; onClose: () => void }) {
           }}
         >
           {peekActions(chat).map((a) => (
-            <IconButton key={a} icon={ACTIONS[a].icon} label={`${ACTIONS[a].label}, ${name}`} color={colors.accentText} size={24} box={48} onPress={() => run(a)} />
+            <IconButton key={a} icon={ACTIONS[a].icon} label={`${t(ACTIONS[a].label)}, ${name}`} color={colors.accentText} size={24} box={48} onPress={() => run(a)} />
           ))}
         </Animated.View>
 
@@ -113,7 +114,7 @@ function ProfilePeek({ chat, onClose }: { chat: Chat; onClose: () => void }) {
             ],
           }}
         >
-          <Pressable onPress={expand} disabled={full} accessibilityRole="imagebutton" accessibilityLabel={`${name}, profile picture`} accessibilityHint={full ? undefined : 'Opens full screen'}>
+          <Pressable onPress={expand} disabled={full} accessibilityRole="imagebutton" accessibilityLabel={t('contacts.namePicture', { name })} accessibilityHint={full ? undefined : t('contacts.opensFull')}>
             <SquarePhoto id={personId} size={at.big} url={url} />
           </Pressable>
         </Animated.View>
@@ -129,7 +130,7 @@ function ProfilePeek({ chat, onClose }: { chat: Chat; onClose: () => void }) {
         {/* full screen: just the back arrow and the name */}
         {full ? (
           <Animated.View style={{ position: 'absolute', left: 0, right: 0, top: insets.top, height: 58, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 6, opacity: Animated.multiply(shown, grow) }}>
-            <IconButton icon={ArrowLeft} label="Back" color="#fff" onPress={close} />
+            <IconButton icon={ArrowLeft} label={t('common.back')} color="#fff" onPress={close} />
             <AppText numberOfLines={1} color="#fff" style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 18 }}>{name}</AppText>
           </Animated.View>
         ) : null}

@@ -15,6 +15,7 @@ import { useChatWallpaper } from '@/lib/useChatWallpaper';
 import { DEFAULT_WALLPAPER, MAX_DIM, PHOTO_DIM, dimApplies, wallpaperLabel, type WallpaperChoice } from '@/lib/wallpaper';
 import { wallpaperStore } from '@/lib/wallpaperStore';
 import { WallpaperPicker } from '@/components/WallpaperPicker';
+import { t } from '@/i18n';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts, radii, readTickColors, type ReadTickColor } from '@/theme';
 
@@ -34,33 +35,33 @@ export default function ChatTheme() {
   const pickWallpaper = async (choice: WallpaperChoice) => {
     const kindChanged = (choice.kind === 'photo') !== (wall.choice.kind === 'photo');
     const ok = await wallpaperStore.setGlobal({ choice, dim: kindChanged ? (choice.kind === 'photo' ? PHOTO_DIM : 0) : wall.dim });
-    if (!ok) toast('Couldn’t set the wallpaper');
+    if (!ok) toast(t('prefs.wpSetFailed'));
   };
   const reset = async () => {
     setMenu(false);
     if (tab === 'bubble') {
       bubbleTheme.reset();
-      toast('Chat bubbles reset to default');
-    } else if (await wallpaperStore.setGlobal(DEFAULT_WALLPAPER)) toast('Wallpaper reset to default');
+      toast(t('prefs.ctBubblesReset'));
+    } else if (await wallpaperStore.setGlobal(DEFAULT_WALLPAPER)) toast(t('prefs.ctWallpaperReset'));
   };
 
   return (
     <Screen>
-      <Header title="Default chat theme" right={<IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenu(true)} />} />
+      <Header title={t('prefs.apChatTheme')} right={<IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenu(true)} />} />
       <ScrollView contentContainerStyle={{ paddingBottom: 8 }} stickyHeaderIndices={[1]}>
         <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
           <ChatThemePreview wallpaper={wall} scheme={scheme} bubbles={bubbles} height={230} />
           <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 8, textAlign: 'center' }}>
-            {tab === 'bubble' ? `${BUBBLE_THEMES.find((t) => t.id === bubbleId)?.label ?? 'Default'} bubbles` : wallpaperLabel(wall.choice)}
+            {tab === 'bubble' ? t('prefs.ctBubbles', { name: BUBBLE_THEMES.find((b) => b.id === bubbleId)?.label ?? t('prefs.nameDefault') }) : wallpaperLabel(wall.choice)}
           </AppText>
         </View>
 
         <View style={{ backgroundColor: colors.bg, paddingHorizontal: 16, paddingVertical: 10 }}>
           <View style={{ flexDirection: 'row', backgroundColor: colors.surface, borderRadius: radii.pill, padding: 4, borderWidth: 1, borderColor: colors.border }}>
-            {(['bubble', 'wallpaper'] as const).map((t) => (
-              <Pressable key={t} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}
-                style={{ flex: 1, paddingVertical: 9, borderRadius: radii.pill, alignItems: 'center', backgroundColor: tab === t ? colors.accent : 'transparent' }}>
-                <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={tab === t ? '#FFFFFF' : colors.textSecondary}>{t === 'bubble' ? 'Chat bubble' : 'Wallpaper'}</AppText>
+            {(['bubble', 'wallpaper'] as const).map((k) => (
+              <Pressable key={k} onPress={() => setTab(k)} accessibilityRole="tab" accessibilityState={{ selected: tab === k }}
+                style={{ flex: 1, paddingVertical: 9, borderRadius: radii.pill, alignItems: 'center', backgroundColor: tab === k ? colors.accent : 'transparent' }}>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={tab === k ? '#FFFFFF' : colors.textSecondary}>{k === 'bubble' ? t('prefs.ctTabBubble') : t('prefs.ctTabWallpaper')}</AppText>
               </Pressable>
             ))}
           </View>
@@ -69,11 +70,11 @@ export default function ChatTheme() {
         {tab === 'bubble' ? (
           <View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingHorizontal: 16, paddingTop: 4 }}>
-              {[DEFAULT_BUBBLE, ...BUBBLE_THEMES.map((t) => t.id)].map((id) => {
+              {[DEFAULT_BUBBLE, ...BUBBLE_THEMES.map((b) => b.id)].map((id) => {
                 const selected = bubbleId === id;
-                const label = id === DEFAULT_BUBBLE ? 'Default' : BUBBLE_THEMES.find((t) => t.id === id)!.label;
+                const label = id === DEFAULT_BUBBLE ? t('prefs.nameDefault') : BUBBLE_THEMES.find((b) => b.id === id)!.label;
                 return (
-                  <Pressable key={id} onPress={() => bubbleTheme.set(id)} accessibilityRole="button" accessibilityLabel={`${label} chat bubbles`} accessibilityState={{ selected }} style={{ width: '48%' }}>
+                  <Pressable key={id} onPress={() => bubbleTheme.set(id)} accessibilityRole="button" accessibilityLabel={t('prefs.ctBubbleA11y', { name: label })} accessibilityState={{ selected }} style={{ width: '48%' }}>
                     <View style={{ borderRadius: 14, borderWidth: 2, borderColor: selected ? colors.accentText : 'transparent' }}>
                       <ChatThemePreview compact height={92} wallpaper={{ choice: { kind: 'solid', color: mode === 'dark' ? '#121216' : '#EFEAE7' }, dim: 0 }} scheme={scheme} bubbles={resolveBubbles(id, mode, colors)} />
                       {selected ? (
@@ -87,13 +88,13 @@ export default function ChatTheme() {
                 );
               })}
             </View>
-            <SectionLabel>Read receipt colour</SectionLabel>
+            <SectionLabel>{t('prefs.ctReadColour')}</SectionLabel>
             <Card>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}>
                 <CheckCheck size={22} color={readTickColors[state.readTick]} strokeWidth={2.4} />
                 <View style={{ flex: 1, flexDirection: 'row', gap: 8 }}>
                   {(Object.keys(readTickColors) as ReadTickColor[]).map((k) => (
-                    <Chip key={k} label={k === 'cyan' ? 'Cyan (default)' : 'Rose'} active={state.readTick === k} onPress={() => setReadTick(k)} />
+                    <Chip key={k} label={k === 'cyan' ? t('prefs.ctCyan') : t('prefs.nameRose')} active={state.readTick === k} onPress={() => setReadTick(k)} />
                   ))}
                 </View>
               </View>
@@ -105,10 +106,10 @@ export default function ChatTheme() {
               <Card style={{ marginBottom: 12 }}>
                 <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <AppText variant="label" color={colors.textSecondary}>Wallpaper dimming</AppText>
+                    <AppText variant="label" color={colors.textSecondary}>{t('prefs.wpDimming')}</AppText>
                     <AppText variant="label">{Math.round((wall.dim / MAX_DIM) * 100)}%</AppText>
                   </View>
-                  <DimSlider label="Wallpaper dimming" value={wall.dim} max={MAX_DIM} onChange={(dim) => void wallpaperStore.setGlobal({ ...wall, dim })} />
+                  <DimSlider label={t('prefs.wpDimming')} value={wall.dim} max={MAX_DIM} onChange={(dim) => void wallpaperStore.setGlobal({ ...wall, dim })} />
                 </View>
               </Card>
             ) : null}
@@ -120,8 +121,8 @@ export default function ChatTheme() {
 
       <PopupMenu visible={menu} onClose={() => setMenu(false)} items={[
         tab === 'bubble'
-          ? { label: 'Reset chat bubble theme', icon: RotateCcw, onPress: () => void reset() }
-          : { label: 'Reset wallpaper', icon: RotateCcw, onPress: () => void reset() },
+          ? { label: t('prefs.ctResetBubble'), icon: RotateCcw, onPress: () => void reset() }
+          : { label: t('prefs.ctResetWallpaper'), icon: RotateCcw, onPress: () => void reset() },
       ]} />
     </Screen>
   );

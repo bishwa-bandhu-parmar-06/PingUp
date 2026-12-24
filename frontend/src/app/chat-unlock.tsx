@@ -12,6 +12,7 @@ import { FREE_ATTEMPTS } from '@/lib/pinLockout';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 /** wrong secret codes: 5 tries, then a pause that doubles each time (kept in the keystore — see chatLock.checkSecret) */
 const formatWait = (ms: number) => (ms >= 60_000 ? `${Math.ceil(ms / 60_000)} min` : `${Math.ceil(ms / 1000)} s`);
@@ -33,14 +34,14 @@ export default function ChatUnlock() {
   const [busy, setBusy] = useState(false);
   const done = useRef(false);
 
-  const title = lock ? 'Lock this chat' : unlock ? 'Unlock this chat' : then === 'settings' ? 'Chat lock settings' : 'Locked chats';
+  const title = t(lock ? 'msgScreens.lockThisChat' : unlock ? 'msgScreens.unlockThisChat' : then === 'settings' ? 'msgScreens.chatLockSettings' : 'msgScreens.lockedChats');
 
   const success = useCallback(() => {
     if (done.current) return;
     done.current = true;
     lockSession.markUnlocked();
-    if (lock) { chatLock.setLocked(lock, true); toast('Chat locked — find it in Locked chats at the top of your chats'); }
-    if (unlock) { chatLock.setLocked(unlock, false); toast('Chat unlocked — it’s back in your chat list'); }
+    if (lock) { chatLock.setLocked(lock, true); toast(t('msgScreens.chatLockedToast')); }
+    if (unlock) { chatLock.setLocked(unlock, false); toast(t('msgScreens.chatUnlockedToast')); }
     // nothing locked is about to show (a chat screen still open under this one takes its own hold)
     if (!then || then === 'settings') setTimeout(() => lockSession.relockIfIdle(), 1000);
     if (then === 'locked') return router.replace('/locked-chats');
@@ -50,7 +51,7 @@ export default function ChatUnlock() {
   }, [lock, unlock, then, toast]);
 
   const askDevice = useCallback(async () => {
-    const r = await authenticateWithDevice(lock ? 'Lock this chat' : unlock ? 'Unlock this chat' : 'Open locked chats');
+    const r = await authenticateWithDevice(t(lock ? 'msgScreens.lockThisChat' : unlock ? 'msgScreens.unlockThisChat' : 'msgScreens.openLockedChats'));
     if (r === 'ok') success();
     else if (r === 'unavailable') setDevice(false);
   }, [lock, unlock, success]);
@@ -85,7 +86,7 @@ export default function ChatUnlock() {
         setCode(''); setConfirm('');
         success();
       } catch {
-        setError('Couldn’t save the code — try again');
+        setError(t('msgScreens.saveCodeFailed'));
       } finally {
         setBusy(false);
       }
@@ -97,10 +98,10 @@ export default function ChatUnlock() {
       setCode('');
       if (r.ok) { success(); return; }
       const wait = r.lockout.lockedUntil - Date.now();
-      if (wait > 0) setError(`Too many tries — wait ${formatWait(wait)}`);
+      if (wait > 0) setError(t('msgScreens.tooManyTries', { wait: formatWait(wait) }));
       else {
         const left = FREE_ATTEMPTS - r.lockout.failures;
-        setError(`Wrong code · ${left} ${left === 1 ? 'try' : 'tries'} left`);
+        setError(t('msgScreens.wrongCode', { count: left }));
       }
     } finally {
       setBusy(false);
@@ -116,34 +117,34 @@ export default function ChatUnlock() {
             <LockKeyhole size={32} color={colors.accentText} />
           </View>
           <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>
-            {creating ? 'Create a secret code' : showCode ? 'Enter your secret code' : 'Confirm it’s you'}
+            {t(creating ? 'msgScreens.createSecret' : showCode ? 'msgScreens.enterSecret' : 'msgScreens.confirmItsYou')}
           </AppText>
           <AppText color={colors.textSecondary} style={{ textAlign: 'center', lineHeight: 20 }}>
-            {device === null ? 'Checking this phone’s lock…'
-              : creating ? 'This phone has no screen lock. Create a secret code to lock chats — you’ll type it to open them. It stays on this phone and isn’t backed up.'
-                : showCode ? 'Type the secret code you set for locked chats.'
-                  : 'Use your fingerprint, face or your phone’s screen lock.'}
+            {t(device === null ? 'msgScreens.checkingLock'
+              : creating ? 'msgScreens.noScreenLock'
+                : showCode ? 'msgScreens.typeSecret'
+                  : 'msgScreens.useBiometric')}
           </AppText>
         </View>
 
         {showCode ? (
           <View style={{ gap: 10, marginTop: 8 }}>
-            <Field password icon={KeyRound} placeholder={creating ? 'Secret code (4+ characters)' : 'Secret code'} value={code}
-              onChangeText={(t) => { setCode(t); setError(''); }} autoCapitalize="none" autoCorrect={false} autoFocus editable={!busy}
+            <Field password icon={KeyRound} placeholder={t(creating ? 'msgScreens.secretCodeMin' : 'msgScreens.secretCode')} value={code}
+              onChangeText={(v) => { setCode(v); setError(''); }} autoCapitalize="none" autoCorrect={false} autoFocus editable={!busy}
               onSubmitEditing={creating ? undefined : () => void submitCode()} />
             {creating ? (
-              <Field password icon={KeyRound} placeholder="Confirm secret code" value={confirm}
-                onChangeText={(t) => { setConfirm(t); setError(''); }} autoCapitalize="none" autoCorrect={false} editable={!busy}
+              <Field password icon={KeyRound} placeholder={t('msgScreens.confirmSecret')} value={confirm}
+                onChangeText={(v) => { setConfirm(v); setError(''); }} autoCapitalize="none" autoCorrect={false} editable={!busy}
                 onSubmitEditing={() => void submitCode()} />
             ) : null}
             {error ? <AppText color={colors.danger} style={{ fontSize: 13.5 }} accessibilityLiveRegion="polite">{error}</AppText> : null}
-            <Button title={creating ? 'Save and continue' : busy ? 'Checking…' : 'Unlock'} disabled={busy || !code.trim()} onPress={() => void submitCode()} />
-            {device ? <Button title="Use fingerprint or screen lock" variant="text" icon={Fingerprint} onPress={() => { setUseCode(false); void askDevice(); }} /> : null}
+            <Button title={t(creating ? 'msgScreens.saveAndContinue' : busy ? 'msgScreens.checking' : 'msgScreens.unlock')} disabled={busy || !code.trim()} onPress={() => void submitCode()} />
+            {device ? <Button title={t('msgScreens.useDeviceLock')} variant="text" icon={Fingerprint} onPress={() => { setUseCode(false); void askDevice(); }} /> : null}
           </View>
         ) : device ? (
           <View style={{ gap: 8, marginTop: 8 }}>
-            <Button title="Unlock" icon={Fingerprint} onPress={() => void askDevice()} />
-            {hasSecret ? <Button title="Use secret code" variant="text" onPress={() => setUseCode(true)} /> : null}
+            <Button title={t('msgScreens.unlock')} icon={Fingerprint} onPress={() => void askDevice()} />
+            {hasSecret ? <Button title={t('msgScreens.useSecret')} variant="text" onPress={() => setUseCode(true)} /> : null}
           </View>
         ) : null}
       </ScrollView>

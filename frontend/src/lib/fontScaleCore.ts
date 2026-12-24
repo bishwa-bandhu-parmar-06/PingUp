@@ -4,6 +4,13 @@ export interface FontMetrics { fontSize?: number; lineHeight?: number }
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
+/** A bigger `fontSize` on a type style keeps that style's small line height, which cuts letters off on Android and
+ *  overlaps wrapped lines. Returns a line height that fits, or the given one when it already does. */
+export function fitLineHeight(fontSize: number | undefined, lineHeight: number | undefined): number | undefined {
+  if (!fontSize || !lineHeight || lineHeight >= fontSize * 1.2) return lineHeight;
+  return Math.ceil(fontSize * 1.25);
+}
+
 /** Multiplies fontSize and lineHeight by `k`; everything else in the style is kept as is. */
 export function scaleFont<T extends FontMetrics>(style: T, k: number): T;
 export function scaleFont<T extends FontMetrics>(style: T | null | undefined, k: number): T | null | undefined;

@@ -6,13 +6,20 @@ import { createAudioPlayer, RecordingPresets, requestRecordingPermissionsAsync, 
 import type { ActiveCall } from '@/data/types';
 import { getPerson } from '@/data/people';
 import { contactsStore } from '@/lib/contactsStore';
+import { nav } from '@/lib/nav';
 import { rtcAvailable } from '@/lib/features';
 import { groupCall, useGroupCall, type AdoptedRoom } from '@/lib/groupCall';
 import { callEngine, useCallEngine } from '@/lib/rtc';
+import '@/lib/rtc/callTask';
+import { noteDirectCall } from '@/lib/rtc/crashEnd';
+import { buildRtcConfig } from '@/lib/rtc/ice';
+import { protectIpNow } from '@/lib/rtc/ipProtectCore';
+import '@/lib/ipProtect';
 import { nativeCall, type CallRoute } from '@/lib/rtc/nativeCall';
 import { recordingTransition, shouldAutoRecord } from '@/lib/rtc/recording';
 import { getMediaStore, log } from '@/lib/storage/expo';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 
 /** a call whose media path is down this long (no network at all) is hung up on this phone */
 const RECONNECT_GIVE_UP_MS = 45_000;
@@ -47,26 +54,38 @@ export function CallMediaHost() {
   // the media path stayed down too long (no network at all): hang up here, like the server does for the other side
   useEffect(() => {
     if (!engine.reconnecting || !engine.callId) return;
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       if (!callEngine.getState().reconnecting) return;
       log.event('call_dropped', { errorCode: 'reconnect_timeout' });
       endCall();
-      toast('Call dropped · connection lost');
+      toast(t('callScreen.dropped'));
     }, RECONNECT_GIVE_UP_MS);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [engine.reconnecting, engine.callId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // call waiting: which engine is the active call's, and who has each call on hold (runs before the effects below)
+  const held = state.heldCall;
+  useEffect(() => {
+    callEngine.sync({
+      active: call?.callId ? { callId: call.callId, me: !!call.heldByMe, peer: !!call.heldByPeer } : null,
+      held: held?.callId ? { callId: held.callId, me: true, peer: !!held.heldByPeer } : null,
+    });
+  }, [call?.callId, call?.heldByMe, call?.heldByPeer, held?.callId, held?.heldByPeer]);
 
   // a new 1-to-1 call starts with fresh controls: unmuted, front camera, speaker only for video
   const callKey = call ? (call.callId ?? `demo:${call.personId}`) : null;
   useEffect(() => {
-    if (callKey && call) callEngine.resetControls(call.media === 'video' ? 'video' : 'voice');
+    if (callKey && call) callEngine.resetControls(call.media === 'video' ? 'video' : 'voice', call.callId);
   }, [callKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const directCallId = call && call.media !== 'group' ? call.callId ?? null : null;
+  useEffect(() => { noteDirectCall(directCallId); }, [directCallId]);
 
   // Foreground service that keeps the mic / camera alive in the background (Android 14+).
   // Started while dialling, because Android refuses the mic to a service started later; a repeat only updates it.
   const serviceKey = call && call.media !== 'group'
-    ? `${callKey}:${call.media}:${call.phase === 'connected'}:${engine.micOn}`
-    : room && !room.waiting ? `room:${room.roomId}:${room.media}:${room.micOn}` : null;
+    ? `${callKey}:${call.media}:${call.phase === 'connected'}:${engine.micOn}:${!!engine.localUrl}`
+    : room && !room.waiting ? `room:${room.roomId}:${room.media}:${room.micOn}:${!!room.localUrl}` : null;
   const serviceOn = useRef(false);
   useEffect(() => {
     if (!serviceKey) {
@@ -76,13 +95,13 @@ export function CallMediaHost() {
     }
     serviceOn.current = true;
     if (call && call.media !== 'group') nativeCall.startService(getPerson(call.personId).name, call.media === 'video');
-    else if (room) nativeCall.startService(room.media === 'video' ? 'Group video call' : 'Group voice call', room.media === 'video');
+    else if (room) nativeCall.startService(room.media === 'video' ? t('callScreen.groupVideo') : t('callScreen.groupVoice'), room.media === 'video');
   }, [serviceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the camera was refused (call start or voice → video): the call goes on audio-only — say why, and how to fix it
   useEffect(() => {
     if (engine.mediaError !== 'camera') return;
-    toast('Camera unavailable · allow PingUp to use the camera in Settings', { label: 'Settings', onPress: () => void Linking.openSettings().catch(() => {}) });
+    toast(t('callScreen.camUnavailable'), { label: t('common.settings'), onPress: () => void Linking.openSettings().catch(() => {}) });
   }, [engine.mediaError]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the phone's in-call audio: loudspeaker or earpiece / headset, and back to normal after the call
@@ -129,11 +148,14 @@ export function CallMediaHost() {
     return callControls.onCallMoved?.((m) => {
       const c = callRef.current;
       const e = callEngine.getState();
-      if (e.callId === m.callId) callEngine.beginHandover();
+      const mine = e.callId === m.callId;
+      // only a camera I really had on goes to the room (never the call's media type); asked before the handover frees it
+      const camera = mine && callEngine.cameraLive() && (m.room as AdoptedRoom).video?.[groupCall.myId] !== false;
+      if (mine) callEngine.beginHandover();
       groupCall.adopt(m.room as AdoptedRoom, {
         startedAt: c?.callId === m.callId ? c.startedAt : Date.now(),
         muted: e.muted,
-        video: m.room.media === 'video' && !e.cameraOff,
+        video: m.room.media === 'video' && camera,
         speaker: e.speaker || m.room.media === 'video',
         speakerPicked: e.speaker && e.speakerPicked,
       });
@@ -142,8 +164,9 @@ export function CallMediaHost() {
   const roomStreams = room ? Object.keys(room.streams).length : 0;
   useEffect(() => {
     if (!engine.handover) return;
-    if (call || !room || roomStreams > 0) { callEngine.stop(); return; }
-    const t = setTimeout(() => callEngine.stop(), HANDOVER_MAX_MS);
+    // only the moved call's engine: never a call on hold or a new active call
+    if (call || !room || roomStreams > 0) { callEngine.stopHandover(); return; }
+    const t = setTimeout(() => callEngine.stopHandover(), HANDOVER_MAX_MS);
     return () => clearTimeout(t);
   }, [engine.handover, !!call, !!room, roomStreams]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -170,14 +193,27 @@ export function CallMediaHost() {
     }
     if (!rtcAvailable) return;
     let cancelled = false;
-    void callControls.iceServers().then((ice) => {
+    /** before an ICE restart: fresh TURN passwords, same Protect IP rule */
+    const refreshIce = async () => {
+      const fresh = buildRtcConfig(await callControls.iceServers(), await protectIpNow());
+      return fresh.ok ? fresh.config : null;
+    };
+    void Promise.all([callControls.iceServers(), protectIpNow()]).then(([ice, protectIp]) => {
       if (cancelled) return;
-      return callEngine.start({ callId, media, outgoing: !!call?.outgoing, lowData: call?.lowData ?? state.callPrefs.lowData, iceServers: ice }).then((ok) => {
+      const cfg = buildRtcConfig(ice, protectIp);
+      if (!cfg.ok) {
+        // Protect IP is on and there's no relay: hang up rather than reveal this phone's IP
+        log.event('call_dropped', { errorCode: 'no_relay' });
+        endCall();
+        toast(t('callScreen.noRelay'), { label: t('common.settings'), onPress: () => nav.push('/privacy-calls') });
+        return;
+      }
+      return callEngine.start({ callId, media, outgoing: !!call?.outgoing, lowData: call?.lowData ?? state.callPrefs.lowData, iceServers: cfg.config.iceServers, iceTransportPolicy: cfg.config.iceTransportPolicy, refreshIce }).then((ok) => {
         if (ok || cancelled) return;
         // no microphone: a call nobody can hear is no call — hang up and point to the permission
         log.event('call_dropped', { errorCode: 'mic_unavailable' });
         endCall();
-        toast('Couldn’t use the microphone · allow PingUp to use it in Settings', { label: 'Settings', onPress: () => void Linking.openSettings().catch(() => {}) });
+        toast(t('callScreen.micFail'), { label: t('common.settings'), onPress: () => void Linking.openSettings().catch(() => {}) });
       });
     });
     return () => { cancelled = true; };
@@ -201,7 +237,8 @@ export function CallMediaHost() {
       recMeta.current = { callId: c.callId, startedAt: Date.now(), peer: getPerson(c.personId).name, media: c.media === 'video' ? 'video' : 'voice' };
     } catch (err) {
       log.warn('recording_failed', { errorCode: 'start', err });
-      toast('Couldn’t start recording on this phone');
+      await recorder.stop().catch(() => {}); // else it can't be prepared again
+      toast(t('callScreen.recStartFail'));
       callControls.stopRecording(); // the other side's red pill goes away too
     }
   }
@@ -228,13 +265,13 @@ export function CallMediaHost() {
     }
     try {
       await store.saveRecording({
-        tempUri: uri, callId: meta.callId, title: `Call with ${meta.peer}`, peerName: meta.peer, media: meta.media,
+        tempUri: uri, callId: meta.callId, title: t('misc.recordingTitle', { name: meta.peer }), peerName: meta.peer, media: meta.media,
         durationSec: (Date.now() - meta.startedAt) / 1000, mimeType: 'audio/mp4',
       });
-      toast('Recording saved privately · Settings → Calls → Call recordings');
+      toast(t('callScreen.recSaved'));
     } catch (err) {
       log.warn('recording_failed', { errorCode: 'save', err });
-      toast('Couldn’t save the recording');
+      toast(t('callScreen.recSaveFail'));
     }
   }
 

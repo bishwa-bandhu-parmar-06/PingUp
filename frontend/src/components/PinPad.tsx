@@ -4,6 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { Delete } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { PIN_LENGTH } from '@/lib/appLockCore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'] as const;
@@ -70,7 +71,7 @@ export function PinPad({ title, message, error, disabled, onComplete, resetKey }
       </AppText>
       <Animated.View
         style={{ flexDirection: 'row', gap: 20, marginTop: 26, transform: [{ translateX: shake }] }}
-        accessibilityLabel={`${pin.length} of ${PIN_LENGTH} digits entered`}
+        accessibilityLabel={t('auth.pinDigitsEntered', { count: pin.length, total: PIN_LENGTH })}
       >
         {Array.from({ length: PIN_LENGTH }, (_, i) => {
           const filled = i < pin.length;
@@ -87,7 +88,7 @@ export function PinPad({ title, message, error, disabled, onComplete, resetKey }
                 disabled={disabled}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: !!disabled }}
-                accessibilityLabel={k === 'del' ? 'Delete digit' : k}
+                accessibilityLabel={k === 'del' ? t('auth.deleteDigit') : k}
                 style={({ pressed }) => ({ width: 72, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed && !disabled ? colors.raised : 'transparent' })}
               >
                 {k === 'del' ? <Delete size={24} color={colors.textSecondary} /> : (

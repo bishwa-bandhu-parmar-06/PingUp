@@ -5,6 +5,7 @@ import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Controls';
 import { BottomSheet } from '@/components/Sheets';
 import { useContacts } from '@/lib/useContacts';
+import { t } from '@/i18n';
 import { colors } from '@/theme';
 
 /** Contacts permission flow: PingUp explains first, asks Android only after the user agrees, then falls back to
@@ -32,29 +33,29 @@ export function useContactsAccess(opts: { onDeclined?: () => void } = {}) {
 
   const sheets = (
     <>
-      <BottomSheet visible={!!disclosure} onClose={() => void answer(false)} title="Find friends on PingUp">
+      <BottomSheet visible={!!disclosure} onClose={() => void answer(false)} title={t('onboarding.findFriendsTitle')}>
         <View style={{ paddingHorizontal: 20, paddingBottom: 8, gap: 14 }}>
           <View style={{ flexDirection: 'row', gap: 12 }}>
             <ShieldCheck size={22} color={colors.accentText} />
             <AppText style={{ flex: 1, fontSize: 15, lineHeight: 21 }}>
-              PingUp reads your contacts only to find friends already on PingUp. Your address book is never stored on our servers.
+              {t('onboarding.contactsReadBody')}
             </AppText>
           </View>
           <AppText variant="caption" color={colors.textSecondary} style={{ lineHeight: 18 }}>
-            Phone numbers are turned into scrambled codes (SHA-256 hashes) on your phone, and only those are sent to our server to look for matches. Codes that don’t match anyone aren’t stored. Names, emails and photos never leave your phone. You can turn off access anytime in your phone’s settings.
+            {t('onboarding.contactsHashBody')}
           </AppText>
-          <Button title="Continue" onPress={() => void answer(true)} />
-          <Button title="Not now" variant="text" onPress={() => void answer(false)} />
+          <Button title={t('common.continue')} onPress={() => void answer(true)} />
+          <Button title={t('common.notNow')} variant="text" onPress={() => void answer(false)} />
         </View>
       </BottomSheet>
 
-      <BottomSheet visible={settingsPrompt} onClose={() => setSettingsPrompt(false)} title="Allow contacts in Settings">
+      <BottomSheet visible={settingsPrompt} onClose={() => setSettingsPrompt(false)} title={t('onboarding.allowContactsTitle')}>
         <View style={{ paddingHorizontal: 20, paddingBottom: 8, gap: 14 }}>
           <AppText style={{ fontSize: 15, lineHeight: 21 }}>
-            Android won’t ask again. To find friends on PingUp, open Settings › Permissions › Contacts and choose Allow.
+            {t('onboarding.androidWontAsk')}
           </AppText>
-          <Button title="Open settings" icon={SettingsIcon} onPress={() => { setSettingsPrompt(false); contacts.openSettings(); }} />
-          <Button title="Not now" variant="text" onPress={() => setSettingsPrompt(false)} />
+          <Button title={t('onboarding.openSettings')} icon={SettingsIcon} onPress={() => { setSettingsPrompt(false); contacts.openSettings(); }} />
+          <Button title={t('common.notNow')} variant="text" onPress={() => setSettingsPrompt(false)} />
         </View>
       </BottomSheet>
     </>

@@ -78,9 +78,9 @@ export async function signup(s: TestServer, over: Partial<{ name: string; userna
 
 export const auth = (u: { accessToken: string }) => ({ Authorization: `Bearer ${u.accessToken}` });
 
-export function connect(s: TestServer, u: { accessToken: string }): Promise<Socket> {
+export function connect(s: TestServer, u: { accessToken: string }, extra: object = {}): Promise<Socket> {
   return new Promise((resolve, reject) => {
-    const socket = ioClient(s.url, { auth: { token: u.accessToken }, transports: ['websocket'], reconnection: false, forceNew: true });
+    const socket = ioClient(s.url, { auth: { token: u.accessToken, ...extra }, transports: ['websocket'], reconnection: false, forceNew: true });
     socket.once('connect', () => resolve(socket));
     socket.once('connect_error', (e) => reject(e));
   });

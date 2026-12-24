@@ -5,8 +5,12 @@ import { isGroupId } from '@/lib/calls';
 import { groupCall } from '@/lib/groupCall';
 import { nowMs } from '@/lib/time';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 
 const leave = () => (router.canGoBack() ? router.back() : router.replace('/calls'));
+/** a call's own screen */
+export const callScreen = (c: Pick<ActiveCall, 'personId' | 'media'>) =>
+  ({ pathname: c.media === 'group' ? '/call/group' : c.media === 'video' ? '/call/video' : '/call/voice', params: { id: c.personId } }) as const;
 
 /** The screen's call, as the app's active call (minimising shows the "Tap to return" banner and the timer keeps
  *  counting), and `end()`. */
@@ -16,6 +20,12 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
   const [seedStart] = useState(() => existing?.startedAt ?? nowMs() - seedSeconds * 1000);
   const requested = useRef(false);
   const hadCall = useRef(false);
+  /** this screen is still open: a call that couldn't start closes it, never the screen under it */
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
 
   useEffect(() => {
     if (!state.live) {
@@ -26,7 +36,7 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
     requested.current = true;
     const group = media === 'group' || isGroupId(personId);
     const m = media === 'group' ? 'video' : media;
-    void placeCall(personId, m, group ? { chatId: personId } : undefined).then((ok) => { if (!ok) leave(); });
+    void placeCall(personId, m, group ? { chatId: personId } : undefined).then((ok) => { if (!ok && open.current) leave(); });
   }, [personId, media]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // live: the call ended on the other side (declined / no answer / hung up / dropped) → close the screen;
@@ -41,19 +51,26 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
     if (active) hadCall.current = true;
     else if (hadCall.current) {
       if (lastCallId.current && groupCall.getState().room?.roomId === lastCallId.current) router.replace('/call/group');
+      // a group call held for this one: back to it (ended, or Return)
+      else if (groupCall.getState().room && !state.activeCall) router.replace('/call/group');
+      // call waiting: the other call (swapped in, or the one on hold) takes over the screen
+      else if (state.activeCall && state.activeCall.personId !== personId) router.replace(callScreen(state.activeCall));
       else leave();
     }
-  }, [live, active]);
+  }, [live, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const end = () => {
     if (live) {
+      open.current = false;
+      const held = state.heldCall;
       endCall();
-      leave();
+      // the call on hold stays on hold: the effect above shows its screen (Resume there)
+      if ((!held || held.personId === personId) && !groupCall.getState().room) leave();
       return;
     }
     const secs = Math.max(0, Math.floor((nowMs() - seedStart) / 1000));
     setCall(null);
-    toast(`Call ended · ${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`);
+    toast(t('callScreen.endedTime', { time: `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}` }));
     leave();
   };
 
@@ -64,7 +81,7 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
     /** calling → ringing → connected (demo: always connected) */
     phase,
     /** "Calling…" / "Ringing…" until answered */
-    label: phase === 'calling' ? 'Calling…' : phase === 'ringing' ? 'Ringing…' : null,
+    label: phase === 'calling' ? t('callScreen.calling') : phase === 'ringing' ? t('callScreen.ringing') : null,
     call: existing,
   };
 }

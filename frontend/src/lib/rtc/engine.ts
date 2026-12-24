@@ -12,6 +12,21 @@ export interface SignalPort {
   onSignal: (cb: (event: Signal, data: SignalData) => void) => () => void;
 }
 export interface IceServerConfig { urls: string | string[]; username?: string; credential?: string }
+/** fresh ICE servers (TURN passwords expire): asked again before each ICE restart */
+export type IceRefresh = () => Promise<{ iceServers: IceServerConfig[]; iceTransportPolicy?: 'all' | 'relay' } | null>;
+/** an "Add participant" handover never keeps this call's microphone longer than this */
+export const HANDOVER_LIMIT_MS = 15_000;
+/** early signals kept for this many calls at once (call waiting: two can be setting up) */
+const PENDING_CALLS = 4;
+
+/** Keep early signals per call: one call's signals never push out another call's offer (pure). */
+export function keepPending<S extends { data: { callId: string } }>(pending: Map<string, S[]>, sig: S, max = PENDING_CALLS): Map<string, S[]> {
+  const next = new Map(pending);
+  const id = sig.data.callId;
+  next.set(id, [...(next.get(id) ?? []), sig].slice(-50));
+  while (next.size > max) next.delete(next.keys().next().value as string);
+  return next;
+}
 
 export interface EngineState {
   callId: string | null;
@@ -39,15 +54,21 @@ export interface EngineState {
   remoteRev: number;
   /** the call moved into a group call room (Add participant): only this call's audio runs until the room's is up */
   handover: boolean;
+  /** call waiting: I put this call on hold / the other person did (audio and video paused both ways) */
+  held: boolean;
+  peerHeld: boolean;
 }
 
 type Controls = Pick<EngineState, 'muted' | 'cameraOff' | 'frontCamera' | 'speaker' | 'speakerPicked'>;
 const controlsOf = (s: EngineState): Controls => ({ muted: s.muted, cameraOff: s.cameraOff, frontCamera: s.frontCamera, speaker: s.speaker, speakerPicked: s.speakerPicked });
-const IDLE: EngineState = { callId: null, localUrl: null, remoteUrl: null, quality: 'good', sharing: false, error: null, muted: false, cameraOff: false, frontCamera: true, speaker: false, speakerPicked: false, micOn: false, reconnecting: false, mediaError: null, remoteVideo: false, remoteRev: 0, handover: false };
+const IDLE: EngineState = { callId: null, localUrl: null, remoteUrl: null, quality: 'good', sharing: false, error: null, muted: false, cameraOff: false, frontCamera: true, speaker: false, speakerPicked: false, micOn: false, reconnecting: false, mediaError: null, remoteVideo: false, remoteRev: 0, handover: false, held: false, peerHeld: false };
 /** while the media path is down: the caller restarts ICE this often (each try finds new network routes) */
 const ICE_RESTART_EVERY_MS = 4000;
 /** 'disconnected' often heals by itself; wait this long before restarting */
 const DISCONNECTED_GRACE_MS = 2000;
+/** live captions ride a pre-agreed data channel (DTLS-encrypted, phone to phone; the server never sees the text) */
+export const CAPTION_CHANNEL = { label: 'pingup-cc', id: 7 } as const;
+type DataChannel = { readyState?: string; send(data: string): void; close(): void; addEventListener(ev: 'message', cb: (e: { data?: unknown }) => void): void };
 
 type RTCModule = typeof import('react-native-webrtc');
 let mod: RTCModule | null = null;
@@ -79,8 +100,10 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
   let lowData = false;
   let signal: SignalPort | null = null;
   let unsubscribe: (() => void) | null = null;
-  /** signals that arrived before start() (the offer can beat the screen) or before the remote description */
-  let pending: { event: Signal; data: SignalData }[] = [];
+  /** signals that arrived before start() (the offer can beat the screen), per call */
+  let pending = new Map<string, { event: Signal; data: SignalData }[]>();
+  let refreshIce: IceRefresh | undefined;
+  let handoverTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingIce: unknown[] = [];
   let remoteSet = false;
   let offered = false;
@@ -92,12 +115,29 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
   /** changes on every stop(): a start still waiting for the microphone sees that its call is over */
   let run = 0;
   let starting: Promise<boolean> | null = null;
+  let channel: DataChannel | null = null;
+  const dataListeners = new Set<(msg: unknown) => void>();
   const clearRestart = () => { if (restartTimer) clearTimeout(restartTimer); restartTimer = null; };
+  /** on hold (either side): nothing is sent and nothing is played; otherwise the person's own choices */
+  const paused = () => state.held || state.peerHeld;
+  const applyTracks = () => {
+    for (const t of local?.getAudioTracks() ?? []) t.enabled = !paused() && !state.muted;
+    if (cameraTrack && !screen) cameraTrack.enabled = !paused() && !lowData && !state.cameraOff;
+    // a shared screen pauses on hold too
+    for (const t of screen?.getVideoTracks() ?? []) t.enabled = !paused();
+    for (const r of (pc as unknown as { getReceivers?: () => { track?: { enabled: boolean } | null }[] } | null)?.getReceivers?.() ?? []) {
+      if (r.track) r.track.enabled = !paused();
+    }
+  };
 
   /** New ICE credentials → fresh candidates on whatever network the phone is on now. */
   const restartIce = async () => {
     if (!pc || !state.callId || !offerer) return;
     try {
+      // long calls: the TURN password may have expired since the call started
+      const cfg = await refreshIce?.().catch(() => null);
+      if (cfg && pc) (pc as unknown as { setConfiguration?: (c: object) => void }).setConfiguration?.({ iceServers: cfg.iceServers, iceTransportPolicy: cfg.iceTransportPolicy ?? 'all', bundlePolicy: 'max-bundle' });
+      if (!pc) return;
       const offer = await pc.createOffer({ iceRestart: true } as never);
       const sdp = preferOpus(offer.sdp ?? '', { maxAverageBitrate: lowData ? 16_000 : 24_000 });
       await pc.setLocalDescription({ type: 'offer', sdp });
@@ -226,11 +266,11 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       signal = port;
       unsubscribe = port?.onSignal((event, data) => {
         if (pc && data.callId === state.callId) void handle(event, data);
-        else pending = [...pending.filter((p) => p.data.callId === data.callId), { event, data }].slice(-50);
+        else pending = keepPending(pending, { event, data });
       }) ?? null;
     },
 
-    async start(opts: { callId: string; media: 'voice' | 'video'; outgoing: boolean; lowData: boolean; iceServers: IceServerConfig[] }) {
+    async start(opts: { callId: string; media: 'voice' | 'video'; outgoing: boolean; lowData: boolean; iceServers: IceServerConfig[]; iceTransportPolicy?: 'all' | 'relay'; refreshIce?: IceRefresh }) {
       const R = rtc();
       if (!R || !signal) return false;
       if (state.callId === opts.callId) return starting ?? true;
@@ -243,7 +283,7 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
     },
 
     /** start()'s work. true when the call ended meanwhile: whatever opened is closed and nothing failed. */
-    async open(R: RTCModule, opts: { callId: string; media: 'voice' | 'video'; outgoing: boolean; lowData: boolean; iceServers: IceServerConfig[] }, mine: number): Promise<boolean> {
+    async open(R: RTCModule, opts: { callId: string; media: 'voice' | 'video'; outgoing: boolean; lowData: boolean; iceServers: IceServerConfig[]; iceTransportPolicy?: 'all' | 'relay'; refreshIce?: IceRefresh }, mine: number): Promise<boolean> {
       const over = () => run !== mine;
       const capture = async (video: unknown) => {
         const s = await R.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } as never, video: video as never });
@@ -251,6 +291,7 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
         return s;
       };
       lowData = opts.lowData;
+      refreshIce = opts.refreshIce;
       tracker = new QualityTracker();
       // mute / camera choices made while it was still ringing carry into the media
       set({ ...IDLE, ...controlsOf(state), callId: opts.callId });
@@ -275,11 +316,25 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
           deps.log?.warn('call_camera_failed', { err });
           set({ mediaError: 'camera', cameraOff: true });
         }
-        pc = new R.RTCPeerConnection({ iceServers: opts.iceServers, bundlePolicy: 'max-bundle', iceCandidatePoolSize: 2 } as never);
+        // when only one of the two was allowed, the capture succeeds without the other
+        if (!local.getAudioTracks().length) { set({ mediaError: 'mic' }); throw new Error('no_microphone'); }
+        if (opts.media === 'video' && !local.getVideoTracks().length) set({ mediaError: 'camera', cameraOff: true });
+        pc = new R.RTCPeerConnection({ iceServers: opts.iceServers, iceTransportPolicy: opts.iceTransportPolicy ?? 'all', bundlePolicy: 'max-bundle', iceCandidatePoolSize: 2 } as never);
         for (const t of local.getTracks()) {
           const sender = pc.addTrack(t, local);
-          if (t.kind === 'audio') { audioSender = sender; t.enabled = !state.muted; }
-          else { videoSender = sender; cameraTrack = t; t.enabled = !lowData && !state.cameraOff; }
+          if (t.kind === 'audio') { audioSender = sender; t.enabled = !paused() && !state.muted; }
+          else { videoSender = sender; cameraTrack = t; t.enabled = !paused() && !lowData && !state.cameraOff; }
+        }
+        // negotiated on both phones before the first offer, so no extra signalling round
+        try {
+          const dc = (pc as unknown as { createDataChannel: (l: string, o: object) => DataChannel }).createDataChannel(CAPTION_CHANNEL.label, { negotiated: true, id: CAPTION_CHANNEL.id, ordered: true });
+          dc.addEventListener('message', (e) => {
+            if (typeof e.data !== 'string' || e.data.length > 4096) return;
+            try { const msg: unknown = JSON.parse(e.data); for (const l of dataListeners) l(msg); } catch { /* not ours */ }
+          });
+          channel = dc;
+        } catch (err) {
+          deps.log?.warn('rtc_data_channel_failed', { err });
         }
         const p = pc as unknown as { addEventListener: (ev: string, cb: (e: { candidate?: unknown; streams?: RTCMediaStream[] }) => void) => void; connectionState?: string };
         p.addEventListener('icecandidate', (e) => {
@@ -287,7 +342,9 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
         });
         p.addEventListener('track', (e) => {
           const s = e.streams?.[0];
-          const video = (e as { track?: { kind?: string } }).track?.kind === 'video';
+          const track = (e as { track?: { kind?: string; enabled: boolean } }).track;
+          const video = track?.kind === 'video';
+          if (track && paused()) track.enabled = false;
           if (s) set({ remoteUrl: s.toURL(), ...(video ? { remoteVideo: true, remoteRev: state.remoteRev + 1 } : {}) });
         });
         p.addEventListener('connectionstatechange', () => {
@@ -309,15 +366,17 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
         statsTimer = setInterval(() => void pollStats(), 2000);
 
         // replay signals that arrived early (the offer, candidates)
-        const early = pending.filter((x) => x.data.callId === opts.callId);
-        pending = [];
+        const early = pending.get(opts.callId) ?? [];
+        pending = new Map(pending);
+        pending.delete(opts.callId);
         for (const x of early) await handle(x.event, x.data);
         if (over()) return true;
 
         offerer = opts.outgoing;
         if (opts.outgoing && !offered) {
           offered = true;
-          const offer = await pc.createOffer({} as never);
+          // without a camera of my own, still ask for theirs
+          const offer = await pc.createOffer((opts.media === 'video' && !cameraTrack ? { offerToReceiveVideo: true } : {}) as never);
           const sdp = preferOpus(offer.sdp ?? '', { maxAverageBitrate: lowData ? 16_000 : 24_000 });
           await pc.setLocalDescription({ type: 'offer', sdp });
           await signal?.sendSignal('call:offer', { callId: opts.callId, sdp: { type: 'offer', sdp } });
@@ -342,21 +401,24 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
         engine.setCamera(true);
         return 'ok';
       }
+      const mine = run;
       try {
         const cam = await R.mediaDevices.getUserMedia({ audio: false, video: cameraConstraints() });
         const track = cam.getVideoTracks()[0];
         if (!track) throw new Error('no_track');
         // the call ended / moved meanwhile, or a second tap already opened the camera
-        if (!pc || !local || cameraTrack || state.handover) { track.stop(); return cameraTrack ? 'ok' : 'unavailable'; }
+        if (run !== mine || !pc || !local || cameraTrack || state.handover) { track.stop(); return run === mine && cameraTrack ? 'ok' : 'unavailable'; }
         local.addTrack(track);
         cameraTrack = track;
-        track.enabled = !lowData;
+        // switched to video while on hold: the camera stays dark until Resume
+        track.enabled = !lowData && !paused();
         videoSender = pc.addTrack(track, local);
         set({ localUrl: local.toURL(), cameraOff: false, mediaError: null });
         await renegotiate();
         await tune();
         return 'ok';
       } catch (err) {
+        if (run !== mine) return 'unavailable';
         deps.log?.warn('call_camera_failed', { err, upgrade: true });
         set({ mediaError: 'camera' });
         return 'camera';
@@ -364,28 +426,42 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
     },
 
     setMuted(muted: boolean) {
-      for (const t of local?.getAudioTracks() ?? []) t.enabled = !muted;
       set({ muted });
+      applyTracks();
     },
     setCamera(on: boolean) {
       // no camera yet (the camera was refused at the start, or a voice call): open it now
       if (on && !cameraTrack && pc && !state.handover) { void engine.upgradeToVideo(); return; }
-      if (cameraTrack) cameraTrack.enabled = on && !lowData;
       set({ cameraOff: !on });
+      applyTracks();
     },
+    /** call waiting: on hold by me or by the other person pauses audio and video both ways */
+    setHold(who: 'me' | 'peer', on: boolean) {
+      if ((who === 'me' ? state.held : state.peerHeld) === on) return;
+      set(who === 'me' ? { held: on } : { peerHeld: on });
+      applyTracks();
+    },
+    /** live captions: a small JSON message to the other phone over the call's data channel */
+    sendData(msg: unknown): boolean {
+      if (channel?.readyState !== 'open') return false;
+      try { channel.send(JSON.stringify(msg)); return true; } catch { return false; }
+    },
+    onData(cb: (msg: unknown) => void) { dataListeners.add(cb); return () => void dataListeners.delete(cb); },
     switchCamera() {
       (cameraTrack as unknown as { _switchCamera?: () => void } | null)?._switchCamera?.();
       set({ frontCamera: !state.frontCamera });
     },
     /** the call's audio route (the phone applies it — see CallMediaHost) */
     setSpeaker(speaker: boolean, picked = true) { set({ speaker, speakerPicked: picked }); },
-    /** a new call: unmuted, camera on (front), speaker for video calls, earpiece for voice */
+    /** a new call: unmuted, front camera (off in a voice call: no camera is open), speaker for video calls */
     resetControls(media: 'voice' | 'video') {
-      set({ muted: false, cameraOff: false, frontCamera: true, speaker: media === 'video', speakerPicked: false });
+      set({ muted: false, cameraOff: media !== 'video', frontCamera: true, speaker: media === 'video', speakerPicked: false });
     },
+    /** my camera is really sending: a track is open and I didn't turn it off */
+    cameraLive: () => !!cameraTrack && !state.cameraOff && cameraTrack.readyState !== 'ended',
     async setLowData(on: boolean) {
       lowData = on;
-      if (cameraTrack && !screen) cameraTrack.enabled = !on && !state.cameraOff;
+      applyTracks();
       await tune();
     },
 
@@ -433,18 +509,26 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
         void videoSender?.replaceTrack(null).catch(() => {});
         cameraTrack = null;
       }
-      set({ handover: true, sharing: false, localUrl: null });
+      set({ handover: true, sharing: false, localUrl: null, cameraOff: true });
+      // the room never came up (or nobody stopped this engine): free the microphone anyway
+      if (handoverTimer) clearTimeout(handoverTimer);
+      handoverTimer = setTimeout(() => { handoverTimer = null; if (state.handover) engine.stop(); }, HANDOVER_LIMIT_MS);
     },
 
     stop() {
       run += 1;
       starting = null;
       clearRestart();
+      if (handoverTimer) clearTimeout(handoverTimer);
+      handoverTimer = null;
+      refreshIce = undefined;
       offerer = false;
       if (statsTimer) clearInterval(statsTimer);
       statsTimer = null;
       for (const t of screen?.getTracks() ?? []) t.stop();
       for (const t of local?.getTracks() ?? []) t.stop();
+      try { channel?.close(); } catch { /* already closed */ }
+      channel = null;
       try { pc?.close(); } catch { /* already closed */ }
       pc = null; local = null; screen = null; cameraTrack = null; audioSender = null; videoSender = null;
       counters = undefined; wire = { sent: 0, received: 0 }; pendingIce = []; remoteSet = false; offered = false; needOffer = false;

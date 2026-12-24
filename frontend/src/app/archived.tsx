@@ -17,6 +17,7 @@ import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { filterChats } from '@/store/reducer';
 import { colors, fonts, rgba } from '@/theme';
+import { t } from '@/i18n';
 
 /** Archived chats — long-press multi-select with Unarchive / Delete / Mute / Mark read-unread. */
 export default function Archived() {
@@ -32,15 +33,15 @@ export default function Archived() {
   const keep = state.keepArchived;
 
   const note = keep
-    ? 'These chats stay archived when new messages are received.'
-    : 'Archived chats move back to your Chats list when a new message arrives.';
+    ? t('msgScreens.archiveNoteKeep')
+    : t('msgScreens.archiveNoteMove');
 
   return (
     <Screen>
       {sel.bar ?? (
         <Header
-          title="Archived"
-          right={<IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenuOpen(true)} />}
+          title={t('msgScreens.archived')}
+          right={<IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenuOpen(true)} />}
         />
       )}
       <FlatList
@@ -52,12 +53,12 @@ export default function Archived() {
             <Pressable
               onPress={() => setSettingsOpen(true)}
               accessibilityRole="button"
-              accessibilityHint="Opens archive settings"
+              accessibilityHint={t('msgScreens.opensArchiveSettings')}
               style={{ paddingHorizontal: 24, paddingVertical: 14, alignItems: 'center' }}
             >
               <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', lineHeight: 18 }}>
                 {note}{' '}
-                <AppText variant="caption" color={colors.accentText} style={{ fontFamily: fonts.semibold }}>Archive settings</AppText>
+                <AppText variant="caption" color={colors.accentText} style={{ fontFamily: fonts.semibold }}>{t('msgScreens.archiveSettings')}</AppText>
               </AppText>
             </Pressable>
           ) : undefined
@@ -74,11 +75,11 @@ export default function Archived() {
           />
         )}
         ListEmptyComponent={
-          <EmptyState icon={Archive} title="No archived chats" sub="Long-press a chat in Chats and tap Archive to tuck it away here." />
+          <EmptyState icon={Archive} title={t('msgScreens.noArchived')} sub={t('msgScreens.noArchivedSub')} />
         }
         ListFooterComponent={
           list.length ? (
-            <FooterNotice icon={Lock} text="Personal messages are end-to-end encrypted" style={{ paddingTop: 20 }} />
+            <FooterNotice icon={Lock} text={t('msgScreens.e2eeFooter')} style={{ paddingTop: 20 }} />
           ) : undefined
         }
         ListFooterComponentStyle={{ paddingBottom: 24 }}
@@ -89,11 +90,11 @@ export default function Archived() {
         visible={menuOpen}
         onClose={() => setMenuOpen(false)}
         items={[
-          { label: 'Archive settings', icon: Archive, onPress: () => setSettingsOpen(true) },
-          ...(list.length ? [{ label: 'Select chats', icon: ListChecks, onPress: sel.begin }] : []),
+          { label: t('msgScreens.archiveSettings'), icon: Archive, onPress: () => setSettingsOpen(true) },
+          ...(list.length ? [{ label: t('msgScreens.selectChats'), icon: ListChecks, onPress: sel.begin }] : []),
         ]}
       />
-      <BottomSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} title="Archive settings">
+      <BottomSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} title={t('msgScreens.archiveSettings')}>
         <Pressable
           onPress={() => setKeepArchived(!keep)}
           accessibilityRole="switch"
@@ -101,12 +102,12 @@ export default function Archived() {
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? rgba(colors.text, 0.04) : 'transparent' })}
         >
           <View style={{ flex: 1 }}>
-            <AppText style={{ fontFamily: fonts.medium, fontSize: 15.5 }}>Keep chats archived</AppText>
+            <AppText style={{ fontFamily: fonts.medium, fontSize: 15.5 }}>{t('msgScreens.keepArchived')}</AppText>
             <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 4, lineHeight: 18 }}>
-              Archived chats will remain archived when you receive a new message.
+              {t('msgScreens.keepArchivedSub')}
             </AppText>
           </View>
-          <Toggle value={keep} onChange={setKeepArchived} label="Keep chats archived" />
+          <Toggle value={keep} onChange={setKeepArchived} label={t('msgScreens.keepArchived')} />
         </Pressable>
       </BottomSheet>
       {sel.overlays}

@@ -382,18 +382,19 @@ describe('email OTP', { timeout: 60_000 }, () => {
     assert.equal(r.body.error.code, 'invalid_code');
   });
 
-  test('requesting a new code invalidates the previous one', async () => {
+  test('a new code ends all but the one before it (a stranger can ask for codes too)', async () => {
     const u = await signup(s);
     await post('/auth/otp/request', { identifier: u.email });
     const first = s.mailer.lastCode(u.email)!;
     await post('/auth/otp/request', { identifier: u.email });
-    const second = s.mailer.lastCode(u.email)!;
-    if (first !== second) assert.equal((await post('/auth/otp/verify', { identifier: u.email, code: first })).status, 401);
+    await post('/auth/otp/request', { identifier: u.email });
+    const last = s.mailer.lastCode(u.email)!;
+    if (first !== last) assert.equal((await post('/auth/otp/verify', { identifier: u.email, code: first })).status, 401);
     const live = await s.ctx.db.select({ id: otps.id }).from(otps).where(and(eq(otps.userId, u.id), eq(otps.purpose, 'login')));
     const unconsumed = (await s.ctx.db.select().from(otps).where(and(eq(otps.userId, u.id), eq(otps.purpose, 'login')))).filter((o) => !o.consumedAt);
-    assert.equal(live.length, 2);
-    assert.equal(unconsumed.length, 1, 'only the newest code is usable');
-    assert.equal((await post('/auth/otp/verify', { identifier: u.email, code: second })).status, 200);
+    assert.equal(live.length, 3);
+    assert.equal(unconsumed.length, 2, 'only the newest two are usable');
+    assert.equal((await post('/auth/otp/verify', { identifier: u.email, code: last })).status, 200);
   });
 
   test('a login code can’t be used for a password reset (and vice versa)', async () => {
@@ -438,8 +439,9 @@ describe('email OTP', { timeout: 60_000 }, () => {
     }
   });
 
-  test('an OTP login proves the email: a later Google link keeps the password', async () => {
+  test('an email verified in the app: OTP login and a later Google link keep the password', async () => {
     const u = await signup(s);
+    assert.equal((await api().post('/api/v1/auth/email/verify').set(auth(u)).send({ code: s.mailer.lastCode(u.email) })).status, 200);
     assert.equal((await otpLogin(s, u.mobile, u.email)).status, 200, 'OTP by mobile goes to the registered email');
     const [row] = await s.ctx.db.select({ v: users.emailVerifiedAt }).from(users).where(eq(users.id, u.id));
     assert.ok(row.v);
@@ -555,7 +557,8 @@ describe('every sign-in method leaves a usable, consistent session', { timeout: 
 
   test('password (email + mobile), OTP, Google and reset all reach /users/me and the E2EE key endpoints', async () => {
     const u = await signup(s);
-    // the owner proves their email first so the Google link keeps the password
+    // the owner proves their email in the app first, so code and Google sign-ins keep the password
+    assert.equal((await api().post('/api/v1/auth/email/verify').set(auth(u)).send({ code: s.mailer.lastCode(u.email) })).status, 200);
     const otp = await otpLogin(s, u.email, u.email);
     const identityKey = b64(32);
     const up = await api().post('/api/v1/keys/bundle').set(auth(otp.body)).send(bundle(identityKey));

@@ -4,18 +4,20 @@ import { ArrowDownLeft, ArrowUpRight, PhoneIncoming, PhoneMissed, PhoneOutgoing,
 import type { Message } from '@/data/types';
 import { callEventText } from '@/lib/callEvents';
 import { formatTime } from '@/store/AppStore';
-import { colors, fonts, radii } from '@/theme';
+import { colors, fonts, radii, rgba } from '@/theme';
 import { AppText } from './AppText';
-import { BubbleInkProvider, useBubbles } from '@/lib/bubbleTheme';
+import { BubbleInkProvider, useBubbleInk, useBubbles } from '@/lib/bubbleTheme';
+import { t } from '@/i18n';
 
 /** soft red behind a missed call's icon (the danger token at ~16 %) */
 const missedTint = () => `${colors.danger}29`;
 
 function CallIcon({ media, outgoing, missed }: { media: 'voice' | 'video'; outgoing: boolean; missed: boolean }) {
-  const tint = missed ? colors.danger : colors.text;
+  const text = useBubbleInk()?.text ?? colors.text;
+  const tint = missed ? colors.danger : text;
   const Arrow = outgoing ? ArrowUpRight : ArrowDownLeft;
   return (
-    <View style={{ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: missed ? missedTint() : 'rgba(255,255,255,0.09)' }}>
+    <View style={{ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: missed ? missedTint() : rgba(text, 0.09) }}>
       {media === 'video' ? (
         <View>
           <Video size={21} color={tint} />
@@ -49,7 +51,7 @@ export function CallBubble({ m, onCall, first }: { m: Message; onCall: (personId
         onPress={() => onCall(c.callbackId, c.media)}
         accessibilityRole="button"
         accessibilityLabel={`${title}, ${subtitle}, ${formatTime(m.createdAt)}`}
-        accessibilityHint={`Starts a ${c.media} call`}
+        accessibilityHint={c.media === 'video' ? t('bubble.startsVideoCall') : t('bubble.startsVoiceCall')}
         style={({ pressed }) => ({
           flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 210, maxWidth: '82%',
           paddingLeft: 10, paddingRight: 10, paddingVertical: 9, borderRadius: radii.bubble,
@@ -63,7 +65,7 @@ export function CallBubble({ m, onCall, first }: { m: Message; onCall: (personId
           <AppText style={{ fontFamily: fonts.semibold, fontSize: 15.5 }} numberOfLines={1}>{title}</AppText>
           <AppText style={{ fontSize: 14 }} color={colors.textSecondary} numberOfLines={1}>{subtitle}</AppText>
         </View>
-        <AppText style={{ fontSize: 11, alignSelf: 'flex-end', marginLeft: 'auto', paddingLeft: 6, marginBottom: -2 }} color="rgba(242,242,245,0.55)">{formatTime(m.createdAt)}</AppText>
+        <AppText style={{ fontSize: 11, alignSelf: 'flex-end', marginLeft: 'auto', paddingLeft: 6, marginBottom: -2 }} color={colors.textSecondary}>{formatTime(m.createdAt)}</AppText>
       </Pressable>
     </View>
     </BubbleInkProvider>

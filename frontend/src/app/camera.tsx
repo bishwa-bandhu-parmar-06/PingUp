@@ -16,6 +16,7 @@ import { getCameraKit } from '@/lib/videoKit';
 import { clipTime, MAX_VIDEO_BYTES } from '@/lib/videoMath';
 import { dataSettings } from '@/lib/dataSettings';
 import { MAX_BATCH_PHOTOS, useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 import { withSystemUi } from '@/lib/appLock';
 import { useStatusBarStyle } from '@/components/Screen';
@@ -27,6 +28,7 @@ const MAX_RECORD_SEC = 5 * 60;
 const HD_RECORD = { quality: '1080p', bitrate: 6_000_000 } as const;
 type Flash = 'off' | 'on' | 'auto';
 const NEXT_FLASH: Record<Flash, Flash> = { off: 'auto', auto: 'on', on: 'off' };
+const FLASH_LABEL = { off: 'msgScreens.flashOff', on: 'msgScreens.flashOn', auto: 'msgScreens.flashAuto' } as const;
 
 const CIRCLE = 'rgba(22,22,26,0.62)';
 
@@ -53,8 +55,8 @@ export default function CameraScreen() {
 function NoCamera() {
   return (
     <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32 }}>
-      <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>The camera needs the latest version of PingUp. Update the app to take photos and videos here.</AppText>
-      <Pressable onPress={nav.back} accessibilityRole="button"><AppText color={colors.accentText} style={{ fontFamily: fonts.semibold }}>Back</AppText></Pressable>
+      <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('msgScreens.cameraNeedsUpdate')}</AppText>
+      <Pressable onPress={nav.back} accessibilityRole="button"><AppText color={colors.accentText} style={{ fontFamily: fonts.semibold }}>{t('common.back')}</AppText></Pressable>
     </View>
   );
 }
@@ -84,6 +86,12 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
   const hold = useRef({ want: false, active: false });
   /** mirrors hold.want for rendering (the shutter stays enabled while video mode starts) */
   const [holdWant, setHoldWant] = useState(false);
+  /** closed (×, Back) while recording: the unfinished video is dropped */
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => { closed.current = true; };
+  }, []);
 
   useEffect(() => {
     if (camPerm && !camPerm.granted && camPerm.canAskAgain) void askCam();
@@ -146,9 +154,9 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
     setBusy(true);
     try {
       const p = await cam.current.takePictureAsync({ quality: 1, exif: false, shutterSound: true });
-      if (p?.uri) toPhoto([{ uri: p.uri, width: p.width, height: p.height, mimeType: 'image/jpeg' }]);
+      if (p?.uri && !closed.current) toPhoto([{ uri: p.uri, width: p.width, height: p.height, mimeType: 'image/jpeg' }]);
     } catch {
-      toast('Couldn’t take the photo');
+      toast(t('msgScreens.takePhotoFailed'));
     } finally {
       setBusy(false);
     }
@@ -163,21 +171,22 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
     let mic = micPerm?.granted ?? false;
     if (!mic && (micPerm?.canAskAgain ?? true)) mic = (await askMic()).granted;
     // "Don't allow" chosen for good: the system won't ask again, so point to Settings
-    if (!mic) toast(micPerm && !micPerm.canAskAgain ? 'Recording without sound — turn on the microphone in Settings › Apps › PingUp › Permissions' : 'Recording without sound — allow the microphone to record audio');
+    if (!mic) toast(t(micPerm && !micPerm.canAskAgain ? 'msgScreens.noSoundSettings' : 'msgScreens.noSoundAllow'));
     const began = nowMs();
     setRecStart(began);
     setNow(began);
     try {
       const r = await cam.current.recordAsync(hdCapture ? { maxDuration: MAX_RECORD_SEC, maxFileSize: MAX_VIDEO_BYTES } : { maxDuration: MAX_RECORD_SEC });
+      if (closed.current) return;
       const secs = (nowMs() - began) / 1000;
       setRecStart(null);
       hold.current.active = false;
       if (r?.uri && secs >= 0.5) toVideo({ uri: r.uri, durationSec: secs });
-      else if (r?.uri) toast('Hold on a little longer to record a video');
+      else if (r?.uri) toast(t('msgScreens.holdLongerVideo'));
     } catch {
       setRecStart(null);
       hold.current.active = false;
-      toast('Couldn’t record the video');
+      if (!closed.current) toast(t('msgScreens.recordVideoFailed'));
     }
   }
 
@@ -214,11 +223,11 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
     if (!r || r.canceled || !r.assets.length) return;
     const first = r.assets[0];
     if (first.type === 'video') {
-      if (r.assets.length > 1) toast('Videos are sent one at a time');
+      if (r.assets.length > 1) toast(t('msgScreens.videosOneAtATime'));
       return toVideo({ uri: first.uri, durationSec: first.duration ? first.duration / 1000 : undefined, width: first.width, height: first.height });
     }
     const photos = r.assets.filter((a) => a.type !== 'video');
-    if (photos.length < r.assets.length) toast('Videos are sent one at a time — sending the photos');
+    if (photos.length < r.assets.length) toast(t('msgScreens.videosOneSendingPhotos'));
     toPhoto(photos);
   }
 
@@ -232,12 +241,12 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
     return (
       <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}>
         <AppText color="#fff" style={{ textAlign: 'center' }}>
-          {blocked ? 'Camera access is turned off for PingUp. Open Settings › Permissions › Camera and choose Allow.' : 'Allow PingUp to use the camera to take photos and videos.'}
+          {t(blocked ? 'msgScreens.cameraBlocked' : 'msgScreens.cameraAsk')}
         </AppText>
         <Pressable onPress={() => (blocked ? openAppSettings() : void askCam())} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, minHeight: 44, justifyContent: 'center' }}>
-          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{blocked ? 'Open settings' : 'Allow camera'}</AppText>
+          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{t(blocked ? 'msgScreens.openSettings' : 'msgScreens.allowCamera')}</AppText>
         </Pressable>
-        <Pressable onPress={nav.back} accessibilityRole="button"><AppText color={colors.textSecondary}>Not now</AppText></Pressable>
+        <Pressable onPress={nav.back} accessibilityRole="button"><AppText color={colors.textSecondary}>{t('common.notNow')}</AppText></Pressable>
       </View>
     );
   }
@@ -259,34 +268,34 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
         videoQuality={hdCapture ? HD_RECORD.quality : '720p'}
         videoBitrate={hdCapture ? HD_RECORD.bitrate : undefined}
         onCameraReady={() => setReady(true)}
-        onMountError={() => toast('Couldn’t start the camera')}
+        onMountError={() => toast(t('msgScreens.cameraStartFailed'))}
       />
       {/* two-finger pinch anywhere on the preview zooms (the buttons sit on top and keep their taps) */}
       <View {...pinchResponder.panHandlers} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
       {zoom > 0.01 ? (
-        <Pressable onPress={() => setZoom(0)} accessibilityRole="button" accessibilityLabel="Reset zoom"
+        <Pressable onPress={() => setZoom(0)} accessibilityRole="button" accessibilityLabel={t('msgScreens.resetZoom')}
           style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 70, backgroundColor: CIRCLE, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 }}>
-          <AppText style={{ fontFamily: fonts.semibold, fontSize: 13 }} color={colors.white}>{`Zoom ${Math.round(zoom * 100)}%`}</AppText>
+          <AppText style={{ fontFamily: fonts.semibold, fontSize: 13 }} color={colors.white}>{t('msgScreens.zoomPercent', { n: Math.round(zoom * 100) })}</AppText>
         </Pressable>
       ) : null}
 
       {/* top bar */}
       <View style={{ position: 'absolute', top: insets.top + 12, left: 14, right: 14, flexDirection: 'row', alignItems: 'center' }}>
-        <RoundButton label="Close camera" onPress={() => { if (recording) cam.current?.stopRecording(); nav.back(); }}><X size={24} color={colors.white} /></RoundButton>
+        <RoundButton label={t('msgScreens.closeCamera')} onPress={() => { closed.current = true; if (recording) cam.current?.stopRecording(); nav.back(); }}><X size={24} color={colors.white} /></RoundButton>
         <View style={{ flex: 1, alignItems: 'center' }}>
           {video ? (
-            <View accessibilityLabel={`Recording time ${clipTime(elapsed)}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: recording ? colors.danger : CIRCLE, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 6 }}>
+            <View accessibilityLabel={t('msgScreens.recordingTime', { time: clipTime(elapsed) })} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: recording ? colors.danger : CIRCLE, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 6 }}>
               {recording ? <Animated.View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.white, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 0.3] }) }} /> : null}
               <AppText style={{ fontFamily: fonts.semibold, fontSize: 15, letterSpacing: 1 }} color={colors.white}>{`${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(Math.floor(elapsed % 60)).padStart(2, '0')}`}</AppText>
             </View>
           ) : null}
         </View>
         {video ? (
-          <RoundButton label={torch ? 'Torch on' : 'Torch off'} onPress={() => setTorch((t) => !t)} disabled={front}>
+          <RoundButton label={t(torch ? 'msgScreens.torchOn' : 'msgScreens.torchOff')} onPress={() => setTorch((v) => !v)} disabled={front}>
             {torch ? <Zap size={20} color={colors.white} fill={colors.white} /> : <ZapOff size={20} color={colors.white} />}
           </RoundButton>
         ) : (
-          <RoundButton label={`Flash ${flash}`} onPress={() => { const n = NEXT_FLASH[flash]; setFlash(n); toast(`Flash ${n}`); }}>
+          <RoundButton label={t(FLASH_LABEL[flash])} onPress={() => { const n = NEXT_FLASH[flash]; setFlash(n); toast(t(FLASH_LABEL[n])); }}>
             <View>
               {flashIcon}
               {flash === 'auto' ? <AppText style={{ position: 'absolute', right: -7, bottom: -4, fontSize: 9, fontFamily: fonts.bold }} color={colors.white}>A</AppText> : null}
@@ -303,14 +312,14 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
               onTouchStart={(e) => { swipe.current.y = e.nativeEvent.pageY; }}
               onTouchEnd={(e) => { if (swipe.current.y - e.nativeEvent.pageY > 30) void openGallery(); }}
               style={{ alignItems: 'center', paddingVertical: 6 }}>
-              <Pressable onPress={() => void openGallery()} accessibilityRole="button" accessibilityLabel="Open gallery" hitSlop={10}>
+              <Pressable onPress={() => void openGallery()} accessibilityRole="button" accessibilityLabel={t('msgScreens.openGallery')} hitSlop={10}>
                 <View style={{ width: 26, height: 3, borderRadius: 2, backgroundColor: colors.white, opacity: 0.85 }} />
               </Pressable>
             </View>
           </View>
         ) : (
           <View style={{ alignItems: 'center', paddingVertical: 6, opacity: recording ? 0 : 1 }}>
-            <Pressable onPress={() => void openGallery()} disabled={recording} accessibilityRole="button" accessibilityLabel="Open gallery" hitSlop={10}>
+            <Pressable onPress={() => void openGallery()} disabled={recording} accessibilityRole="button" accessibilityLabel={t('msgScreens.openGallery')} hitSlop={10}>
               <ChevronUp size={22} color={colors.white} />
             </Pressable>
           </View>
@@ -318,7 +327,7 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
 
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, marginTop: 14 }}>
           <View style={{ flexDirection: 'row', gap: 14, opacity: recording ? 0 : 1 }}>
-            <RoundButton label="Gallery" onPress={() => void openGallery()} size={50} disabled={recording}><GalleryIcon size={22} color={colors.white} /></RoundButton>
+            <RoundButton label={t('msgScreens.gallery')} onPress={() => void openGallery()} size={50} disabled={recording}><GalleryIcon size={22} color={colors.white} /></RoundButton>
             <View style={{ width: 50 }} />
           </View>
           {/* one shutter for both modes, so a held press survives the switch to video mode */}
@@ -329,8 +338,8 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
             onPressOut={endHold}
             disabled={video ? !ready && !holdWant : !ready || busy}
             accessibilityRole="button"
-            accessibilityLabel={video ? (recording ? 'Stop recording' : 'Record video') : 'Take photo'}
-            accessibilityHint={video ? undefined : 'Hold to record a video'}
+            accessibilityLabel={t(video ? (recording ? 'msgScreens.stopRecording' : 'msgScreens.recordVideo') : 'msgScreens.takePhoto')}
+            accessibilityHint={video ? undefined : t('msgScreens.holdToRecord')}
             style={{ width: 80, height: 80, borderRadius: 40, borderWidth: 4, borderColor: colors.white, alignItems: 'center', justifyContent: 'center' }}>
             {({ pressed }) => (video ? (
               recording ? (
@@ -341,20 +350,20 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
             ) : <View style={{ width: pressed ? 58 : 64, height: pressed ? 58 : 64, borderRadius: 32, backgroundColor: colors.white }} />)}
           </Pressable>
           <View style={{ width: 114, alignItems: 'flex-end' }}>
-            <RoundButton label={front ? 'Switch to back camera' : 'Switch to front camera'} onPress={() => { setFront((f) => !f); setTorch(false); setZoom(0); }} size={50} disabled={recording}>
+            <RoundButton label={t(front ? 'msgScreens.switchToBack' : 'msgScreens.switchToFront')} onPress={() => { setFront((f) => !f); setTorch(false); setZoom(0); }} size={50} disabled={recording}>
               <RefreshCcw size={22} color={colors.white} />
             </RoundButton>
           </View>
         </View>
 
-        {!video && !recording ? <AppText variant="caption" color="rgba(255,255,255,0.8)" style={{ textAlign: 'center', marginTop: 10 }}>Hold for video, tap for photo</AppText> : null}
+        {!video && !recording ? <AppText variant="caption" color="rgba(255,255,255,0.8)" style={{ textAlign: 'center', marginTop: 10 }}>{t('msgScreens.holdForVideo')}</AppText> : null}
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, marginTop: video ? 22 : 10, opacity: recording ? 0 : 1 }}>
           {(['video', 'photo'] as const).map((k) => {
             const on = (k === 'video') === video;
             return (
               <Pressable key={k} disabled={recording} onPress={() => { setVideo(k === 'video'); setReady(false); }} accessibilityRole="tab" accessibilityState={{ selected: on }}
                 style={{ paddingHorizontal: 22, paddingVertical: 9, borderRadius: 20, backgroundColor: on ? 'rgba(60,60,66,0.85)' : 'transparent' }}>
-                <AppText style={{ fontFamily: on ? fonts.semibold : fonts.medium, fontSize: 16 }} color={on ? colors.white : colors.textSecondary}>{k === 'video' ? 'Video' : 'Photo'}</AppText>
+                <AppText style={{ fontFamily: on ? fonts.semibold : fonts.medium, fontSize: 16 }} color={on ? colors.white : colors.textSecondary}>{k === 'video' ? t('common.video') : t('common.photo')}</AppText>
               </Pressable>
             );
           })}

@@ -7,19 +7,20 @@ import { getPerson } from '@/data/people';
 import type { Chat } from '@/data/types';
 import { allowed } from '@/lib/groupDraft';
 import { nav } from '@/lib/nav';
+import { groupSizeText } from './screenLogic';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 /** The card at the top of a group chat; each button shows only when this member is allowed to use it. */
 export function GroupIntro({ chat }: { chat: Chat }) {
   const iAmAdmin = !!chat.adminIds?.includes('me') && !chat.left;
   const canEdit = !chat.left && allowed(chat.adminOnlyEdit, iAmAdmin);
   const canAdd = !chat.left && allowed(chat.adminOnlyAdd, iAmAdmin);
-  const who = chat.createdBy === 'me' ? 'You' : chat.createdBy ? getPerson(chat.createdBy).name : 'Someone';
-  const n = chat.memberIds.length;
+  const created = chat.createdBy === 'me' ? t('chat.youCreatedGroup') : chat.createdBy ? t('chat.createdGroup', { name: getPerson(chat.createdBy).name }) : t('chat.someoneCreatedGroup');
   const info = () => nav.push({ pathname: '/group-info/[id]', params: { id: chat.id } });
   return (
     <View style={{ alignSelf: 'center', width: '86%', maxWidth: 380, marginVertical: 12, paddingVertical: 20, paddingHorizontal: 18, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center' }}>
-      <Pressable onPress={info} accessibilityRole="button" accessibilityLabel={canEdit ? 'Change group icon' : 'Group info'}>
+      <Pressable onPress={info} accessibilityRole="button" accessibilityLabel={canEdit ? t('chat.changeGroupIcon') : t('chat.groupInfo')}>
         <Avatar id={chat.avatarId} size={88} />
         {canEdit && !getPerson(chat.avatarId).avatarUrl ? (
           <View style={{ position: 'absolute', right: 0, bottom: 0, width: 28, height: 28, borderRadius: 14, backgroundColor: colors.accent, borderWidth: 2, borderColor: colors.surface, alignItems: 'center', justifyContent: 'center' }}>
@@ -27,20 +28,20 @@ export function GroupIntro({ chat }: { chat: Chat }) {
           </View>
         ) : null}
       </Pressable>
-      <AppText style={{ fontFamily: fonts.semibold, fontSize: 17, marginTop: 12, textAlign: 'center' }}>{who} created this group</AppText>
-      <AppText color={colors.textSecondary} style={{ marginTop: 2 }}>Group · {n} member{n === 1 ? '' : 's'}</AppText>
+      <AppText style={{ fontFamily: fonts.semibold, fontSize: 17, marginTop: 12, textAlign: 'center' }}>{created}</AppText>
+      <AppText color={colors.textSecondary} style={{ marginTop: 2 }}>{groupSizeText(chat)}</AppText>
       {chat.description ? (
         <AppText style={{ marginTop: 8, textAlign: 'center' }} numberOfLines={3}>{chat.description}</AppText>
       ) : canEdit ? (
         <Pressable onPress={() => nav.push({ pathname: '/group-edit', params: { id: chat.id, field: 'description' } })} style={{ marginTop: 8 }} accessibilityRole="button">
-          <AppText color={colors.accentText} style={{ fontFamily: fonts.semibold }}>Add description…</AppText>
+          <AppText color={colors.accentText} style={{ fontFamily: fonts.semibold }}>{t('chat.addDescription')}</AppText>
         </Pressable>
       ) : null}
       {canEdit && chat.named === false ? (
-        <IntroButton icon={<Pencil size={17} color={colors.accentText} />} label="Name this group" onPress={() => nav.push({ pathname: '/group-edit', params: { id: chat.id, field: 'name' } })} />
+        <IntroButton icon={<Pencil size={17} color={colors.accentText} />} label={t('chat.nameThisGroup')} onPress={() => nav.push({ pathname: '/group-edit', params: { id: chat.id, field: 'name' } })} />
       ) : null}
       {canAdd ? (
-        <IntroButton icon={<UserPlus size={17} color={colors.accentText} />} label="Add members" onPress={() => nav.push({ pathname: '/create-group', params: { add: chat.id } })} />
+        <IntroButton icon={<UserPlus size={17} color={colors.accentText} />} label={t('chat.addMembers')} onPress={() => nav.push({ pathname: '/create-group', params: { add: chat.id } })} />
       ) : null}
     </View>
   );

@@ -23,6 +23,7 @@ import { useNumberLookup } from '@/lib/useNumberLookup';
 import { usePeople } from '@/lib/usePeople';
 import { LIMITS } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts, radii } from '@/theme';
 
 type Row =
@@ -82,10 +83,10 @@ export default function NewCall() {
   };
 
   const toggle = (id: UserId) => {
-    if (state.blocked.includes(id)) return toast(`Unblock ${firstOf(id)} to call`);
-    if (inCall.has(id)) return toast(`${firstOf(id)} is already in this call`);
+    if (state.blocked.includes(id)) return toast(t('calls.unblockToCall', { name: firstOf(id) }));
+    if (inCall.has(id)) return toast(t('calls.alreadyInCall', { name: firstOf(id) }));
     if (!picked.includes(id) && picked.length >= max) {
-      return toast(max ? `You can add up to ${max} ${max === 1 ? 'person' : 'people'}` : `Calls can have up to ${MAX_CALL_PEOPLE} people`);
+      return toast(max ? t('calls.youCanAdd', { count: max }) : t('calls.callsMax', { max: MAX_CALL_PEOPLE }));
     }
     animate();
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
@@ -94,11 +95,11 @@ export default function NewCall() {
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
     if (!term && !adding && !picked.length) {
-      out.push({ kind: 'action', key: 'a-link', label: 'New call link', icon: LinkIcon, onPress: () => nav.push('/call-link') });
-      out.push({ kind: 'action', key: 'a-number', label: 'Call a number', icon: Grid3x3, onPress: () => nav.push('/keypad') });
-      out.push({ kind: 'action', key: 'a-contact', label: 'New contact', icon: UserPlus, onPress: () => nav.push('/new-contact'),
-        trailing: { icon: QrCode, label: 'Share or scan a PingUp QR code', onPress: () => nav.push('/profile-qr') } });
-      out.push({ kind: 'action', key: 'a-schedule', label: 'Schedule call', icon: CalendarDays, onPress: () => nav.push('/schedule-call') });
+      out.push({ kind: 'action', key: 'a-link', label: t('calls.newCallLink'), icon: LinkIcon, onPress: () => nav.push('/call-link') });
+      out.push({ kind: 'action', key: 'a-number', label: t('calls.callNumber'), icon: Grid3x3, onPress: () => nav.push('/keypad') });
+      out.push({ kind: 'action', key: 'a-contact', label: t('calls.newContact'), icon: UserPlus, onPress: () => nav.push('/new-contact'),
+        trailing: { icon: QrCode, label: t('calls.shareQr'), onPress: () => nav.push('/profile-qr') } });
+      out.push({ kind: 'action', key: 'a-schedule', label: t('calls.scheduleCall'), icon: CalendarDays, onPress: () => nav.push('/schedule-call') });
     }
     const seen = new Set<string>();
     const push = (id: UserId, sub?: string) => {
@@ -115,7 +116,7 @@ export default function NewCall() {
       for (const c of state.chats) if (freq.length < FREQUENT * 2 && c.type === 'direct' && !c.isSelf && !c.archived && !freq.includes(c.avatarId)) freq.push(c.avatarId);
       const top = freq.filter((id) => id !== 'me' && !state.blocked.includes(id)).slice(0, FREQUENT);
       if (top.length) {
-        out.push({ kind: 'label', key: 'l-freq', text: 'Frequently contacted' });
+        out.push({ kind: 'label', key: 'l-freq', text: t('calls.frequent') });
         top.forEach((id) => push(id));
       }
     }
@@ -124,19 +125,19 @@ export default function NewCall() {
     const inBook = new Set(found.onPingUp.map((r) => r.user.id));
     const others = people.filter((id) => !seen.has(id) && !inBook.has(id));
     if (contactRows.length) {
-      out.push({ kind: 'label', key: 'l-all', text: 'Contacts on PingUp' });
+      out.push({ kind: 'label', key: 'l-all', text: t('calls.onPingUp') });
       contactRows.forEach((r) => push(r.user.id));
     }
     if (others.length) {
-      out.push({ kind: 'label', key: 'l-others', text: book ? 'Others on PingUp' : 'People you chat with' });
+      out.push({ kind: 'label', key: 'l-others', text: book ? t('calls.othersOnPingUp') : t('calls.peopleYouChat') });
       others.forEach((id) => push(id));
     }
     if (lookup?.state === 'found') push(lookup.userId, prettyE164(lookup.number));
-    else if (lookup?.state === 'searching') out.push({ kind: 'note', key: 'n-busy', text: `Checking ${prettyE164(lookup.number)}…` });
-    else if (lookup?.state === 'self') out.push({ kind: 'note', key: 'n-self', text: `${prettyE164(lookup.number)} is your own number` });
+    else if (lookup?.state === 'searching') out.push({ kind: 'note', key: 'n-busy', text: t('calls.checking', { number: prettyE164(lookup.number) }) });
+    else if (lookup?.state === 'self') out.push({ kind: 'note', key: 'n-self', text: t('calls.ownNumber', { number: prettyE164(lookup.number) }) });
     else if (lookup?.state === 'error') out.push({ kind: 'note', key: 'n-err', text: lookup.message });
-    else if (lookup?.state === 'invite') out.push({ kind: 'note', key: 'n-inv', text: `${prettyE164(lookup.number)} isn’t on PingUp` });
-    if (term && !out.some((r) => r.kind === 'person') && !lookup) out.push({ kind: 'note', key: 'n-none', text: `No results for “${term}”` });
+    else if (lookup?.state === 'invite') out.push({ kind: 'note', key: 'n-inv', text: t('calls.notOnPingUp', { number: prettyE164(lookup.number) }) });
+    if (term && !out.some((r) => r.kind === 'person') && !lookup) out.push({ kind: 'note', key: 'n-none', text: t('calls.noResults', { q: term }) });
     return out;
     // nameOf only reads current values
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,7 +159,7 @@ export default function NewCall() {
     <Screen>
       {/* search: ← · input · keypad ⇄ keyboard (× clears) */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginHorizontal: 12, marginTop: 8, paddingLeft: 4, paddingRight: 4, height: 54, borderRadius: radii.pill, backgroundColor: colors.raised }}>
-        <IconButton icon={ArrowLeft} label="Back" onPress={() => nav.back()} />
+        <IconButton icon={ArrowLeft} label={t('common.back')} onPress={() => nav.back()} />
         <TextInput
           ref={input}
           value={q}
@@ -168,15 +169,15 @@ export default function NewCall() {
           autoCorrect={false}
           autoCapitalize="none"
           maxLength={LIMITS.search.max}
-          placeholder="Name, number, @username"
+          placeholder={t('calls.searchPlaceholder')}
           placeholderTextColor={colors.textTertiary}
           selectionColor={colors.accentText}
           style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 16, paddingVertical: 0, paddingHorizontal: 4 }}
-          accessibilityLabel="Search people to call"
+          accessibilityLabel={t('calls.searchToCall')}
           returnKeyType="search"
         />
-        {q ? <IconButton icon={X} label="Clear" onPress={() => setQ('')} /> : null}
-        <IconButton icon={dialpad ? KeyboardIcon : Grid3x3} label={dialpad ? 'Use keyboard' : 'Use number keypad'} onPress={() => setPad(!dialpad)} />
+        {q ? <IconButton icon={X} label={t('calls.clear')} onPress={() => setQ('')} /> : null}
+        <IconButton icon={dialpad ? KeyboardIcon : Grid3x3} label={dialpad ? t('calls.useKeyboard') : t('calls.useKeypad')} onPress={() => setPad(!dialpad)} />
       </View>
 
       {/* 0 picked: the limit · 1+ picked: chips + round video / voice buttons */}
@@ -185,7 +186,7 @@ export default function NewCall() {
           <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingRight: 12 }}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, gap: 14 }}>
               {picked.map((id) => (
-                <Pressable key={id} onPress={() => toggle(id)} accessibilityRole="button" accessibilityLabel={`Remove ${firstOf(id)}`} style={{ alignItems: 'center', width: 60 }}>
+                <Pressable key={id} onPress={() => toggle(id)} accessibilityRole="button" accessibilityLabel={t('calls.removeName', { name: firstOf(id) })} style={{ alignItems: 'center', width: 60 }}>
                   <View>
                     <Avatar id={id} size={52} />
                     <View style={{ position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.borderStrong, borderWidth: 2, borderColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
@@ -198,18 +199,18 @@ export default function NewCall() {
             </ScrollView>
             <View style={{ flexDirection: 'row', gap: 12, paddingLeft: 8 }}>
               {adding ? (
-                <RoundCall icon={UserPlus} label="Add to call" onPress={() => go('voice')} />
+                <RoundCall icon={UserPlus} label={t('calls.addToCall')} onPress={() => go('voice')} />
               ) : (
                 <>
-                  <RoundCall icon={Video} label="Video call" onPress={() => go('video')} />
-                  <RoundCall icon={Phone} label="Voice call" onPress={() => go('voice')} />
+                  <RoundCall icon={Video} label={t('calls.videoCall')} onPress={() => go('video')} />
+                  <RoundCall icon={Phone} label={t('calls.voiceCall')} onPress={() => go('voice')} />
                 </>
               )}
             </View>
           </View>
         ) : (
           <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', paddingVertical: 12 }}>
-            {max ? `Add up to ${max} ${max === 1 ? 'person' : 'people'}` : 'This call is full'}
+            {max ? t('calls.addUpTo', { count: max }) : t('calls.callFull')}
           </AppText>
         )}
       </View>
@@ -241,7 +242,7 @@ export default function NewCall() {
           const p = getPerson(item.id);
           const on = picked.includes(item.id);
           const already = inCall.has(item.id);
-          const sub = already ? 'Already in this call' : item.sub ?? p.about;
+          const sub = already ? t('calls.alreadyIn') : item.sub ?? p.about;
           return (
             <Pressable
               onPress={() => toggle(item.id)}

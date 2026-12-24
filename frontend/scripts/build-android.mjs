@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { saveBuild } from './save-build.mjs';
+import { pickNewCmake } from './windows-cmake.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const kind = process.argv[2];
@@ -13,6 +14,11 @@ if (kind !== 'apk' && kind !== 'aab') stop('Use: npm run apk | npm run aab');
 
 const signed = existsSync(path.join(root, 'credentials.json'));
 if (kind === 'aab' && !signed) stop('credentials.json is missing, and Google Play refuses an .aab without your upload key. See "Get your signing key" in README.md.');
+
+// the privacy policy and terms inside the app must be complete before Google Play or its users see them
+if (kind === 'aab' && !dryRun && /LEGAL_HAS_PLACEHOLDERS(?:: boolean)? = true/.test(readFileSync(path.join(root, 'src/lib/legalDocs.generated.ts'), 'utf8'))) {
+  stop('The legal pages still have blanks. Fill in PingUp-Docs/legal/legal.config.json, then run: node build.mjs --release (in that folder).');
+}
 
 const appFile = path.join(root, 'app.json');
 const text = readFileSync(appFile, 'utf8');
@@ -34,11 +40,15 @@ const run = (command, cwd) => {
 };
 const android = path.join(root, 'android');
 const gradlew = process.platform === 'win32' ? '.\\gradlew.bat' : './gradlew';
+// 32-bit too: phones like the Redmi 9A run 32-bit Android and refuse a 64-bit-only APK
 const task = kind === 'apk'
-  ? ':app:assembleRelease -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true'
+  ? ':app:assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a -Pexpo.useLegacyPackaging=true'
   : ':app:bundleRelease';
 run('npx expo prebuild --platform android --no-clean', root);
-run(`${gradlew} ${task} --max-workers=2${dryRun ? ' --dry-run' : ''}`, android);
+if (process.platform === 'win32' && !pickNewCmake(android, process.env)) {
+  stop('Windows needs CMake 4.0.2 or newer for this build. Install it in Android Studio > SDK Manager > SDK Tools > CMake, then run this again.');
+}
+run(`${gradlew} ${task} --max-workers=1${dryRun ? ' --dry-run' : ''}`, android);
 if (dryRun) process.exit(0);
 
 try {

@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Copy, Link as LinkIcon, Phone, Share2, ShieldCheck, Trash2, Video, type LucideIcon } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
+import { withSystemUi } from '@/lib/appLock';
 import { Button, Toggle } from '@/components/Controls';
 import { Radio } from '@/components/GroupBits';
 import { Header } from '@/components/Header';
@@ -13,6 +14,7 @@ import { callInviteText, callLinkUrl } from '@/lib/callLinks';
 import { requireOnline } from '@/lib/connectivity';
 import { groupCall } from '@/lib/groupCall';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 interface Link { code: string; media: 'voice' | 'video'; requireApproval: boolean }
@@ -43,12 +45,12 @@ export default function CallLinkScreen() {
     if (made.current) return;
     made.current = true;
     const port = callControls.group;
-    if (!state.live || !port) { toast('Call links need the PingUp server'); router.back(); return; }
+    if (!state.live || !port) { toast(t('calls.needServer')); router.back(); return; }
     // making a link needs the server: offline, say so once (same message as every other network action)
     if (!requireOnline()) { router.back(); return; }
     port.request<Link>('/calls/links', { method: 'POST', body: { media: 'video', requireApproval: false } })
       .then(setLink)
-      .catch(() => { toast('Couldn’t create a call link — check your connection'); router.back(); });
+      .catch(() => { toast(t('calls.createFail')); router.back(); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** true once the server has it */
@@ -61,7 +63,7 @@ export default function CallLinkScreen() {
       return true;
     } catch {
       setLink(before);
-      toast(p.revoke ? 'Couldn’t delete the link — check your connection' : 'Couldn’t update the link');
+      toast(p.revoke ? t('calls.deleteFail') : t('calls.updateFail'));
       return false;
     }
   };
@@ -69,7 +71,7 @@ export default function CallLinkScreen() {
   if (!link) {
     return (
       <Screen>
-        <Header title="New call link" />
+        <Header title={t('calls.newCallLink')} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.accentText} /></View>
       </Screen>
     );
@@ -78,42 +80,42 @@ export default function CallLinkScreen() {
 
   return (
     <Screen>
-      <Header title="New call link" />
+      <Header title={t('calls.newCallLink')} />
       <View style={{ alignItems: 'center', paddingTop: 24, paddingHorizontal: 24, gap: 14 }}>
         <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
-          <LinkIcon size={38} color={colors.accentText} style={{ transform: [{ rotate: '-45deg' }] }} />
+          <LinkIcon size={38} color={colors.white} style={{ transform: [{ rotate: '-45deg' }] }} />
         </View>
         <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} selectable>{url}</AppText>
         <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center' }}>
-          Anyone with PingUp who has this link can join your call. Only share it with people you trust.
+          {t('calls.linkInfo')}
         </AppText>
       </View>
       <View style={{ marginTop: 18 }}>
-        <Row icon={link.media === 'video' ? Video : Phone} label="Call type" sub={link.media === 'video' ? 'Video' : 'Voice'} onPress={() => { setPending(link.media); setTypeOpen(true); }} />
-        <Row icon={ShieldCheck} label="Require approval to join call" sub="You let each person in" right={<Toggle value={link.requireApproval} onChange={(v) => void patch({ requireApproval: v })} label="Require approval to join call" />} />
-        <Row icon={Share2} label="Share link" onPress={() => void Share.share({ message: callInviteText(link.media, link.code) }).catch(() => {})} />
-        <Row icon={Copy} label="Copy link" onPress={() => void Clipboard.setStringAsync(url).then(() => toast('Link copied'))} />
-        <Row icon={Trash2} label="Delete link" danger onPress={() => setConfirmDelete(true)} />
+        <Row icon={link.media === 'video' ? Video : Phone} label={t('calls.callType')} sub={link.media === 'video' ? t('common.video') : t('calls.voice')} onPress={() => { setPending(link.media); setTypeOpen(true); }} />
+        <Row icon={ShieldCheck} label={t('calls.requireApproval')} sub={t('calls.youLetIn')} right={<Toggle value={link.requireApproval} onChange={(v) => void patch({ requireApproval: v })} label={t('calls.requireApproval')} />} />
+        <Row icon={Share2} label={t('calls.shareLink')} onPress={() => void withSystemUi(() => Share.share({ message: callInviteText(link.media, link.code) })).catch(() => {})} />
+        <Row icon={Copy} label={t('calls.copyLink')} onPress={() => void Clipboard.setStringAsync(url).then(() => toast(t('calls.linkCopied')))} />
+        <Row icon={Trash2} label={t('calls.deleteLink')} danger onPress={() => setConfirmDelete(true)} />
       </View>
       <View style={{ flex: 1 }} />
       <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
-        <Button title="Join call" onPress={() => void groupCall.joinLink(link.code).then((ok) => { if (ok) router.replace('/call/group'); })} />
+        <Button title={t('calls.joinCall')} onPress={() => void groupCall.joinLink(link.code).then((ok) => { if (ok) router.replace('/call/group'); })} />
       </View>
       <BottomInset />
 
-      <BottomSheet visible={typeOpen} onClose={() => setTypeOpen(false)} title="Select a call type">
-        <Radio label="Video" on={pending === 'video'} onPress={() => setPending('video')} />
-        <Radio label="Voice" on={pending === 'voice'} onPress={() => setPending('voice')} />
+      <BottomSheet visible={typeOpen} onClose={() => setTypeOpen(false)} title={t('calls.selectType')}>
+        <Radio label={t('common.video')} on={pending === 'video'} onPress={() => setPending('video')} />
+        <Radio label={t('calls.voice')} on={pending === 'voice'} onPress={() => setPending('voice')} />
         <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 12 }}>
-          <Button title="OK" onPress={() => { setTypeOpen(false); if (pending !== link.media) void patch({ media: pending }); }} />
+          <Button title={t('common.ok')} onPress={() => { setTypeOpen(false); if (pending !== link.media) void patch({ media: pending }); }} />
         </View>
       </BottomSheet>
       <ConfirmDialog
         visible={confirmDelete}
-        title="Delete call link?"
-        message="Anyone with this link won’t be able to join with it any more."
-        confirmLabel="Delete"
-        onConfirm={() => { setConfirmDelete(false); void patch({ revoke: true }).then((ok) => { if (ok) { toast('Call link deleted'); router.back(); } }); }}
+        title={t('calls.deleteLinkTitle')}
+        message={t('calls.deleteLinkMsg')}
+        confirmLabel={t('common.delete')}
+        onConfirm={() => { setConfirmDelete(false); void patch({ revoke: true }).then((ok) => { if (ok) { toast(t('calls.linkDeleted')); router.back(); } }); }}
         onCancel={() => setConfirmDelete(false)}
       />
     </Screen>

@@ -5,6 +5,7 @@ import { prettyE164 } from '@/lib/phone';
 import { useMyAccount } from '@/lib/myAccount';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 import { ProfilePhoto } from './ProfilePhoto';
@@ -23,9 +24,9 @@ function InfoRow({ icon: Icon, label, value, placeholder, note, onPress }: { ico
     </>
   );
   const row = { flexDirection: 'row' as const, gap: 24, paddingHorizontal: 24, paddingVertical: 16 };
-  if (!onPress) return <View style={row} accessible accessibilityLabel={`${label}: ${value || 'not set'}`}>{body}</View>;
+  if (!onPress) return <View style={row} accessible accessibilityLabel={t('prefs.profileRowA11y', { label, value: value || t('prefs.profileNotSet') })}>{body}</View>;
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${label}: ${value || 'not set'}. Edit`}
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={t('prefs.profileRowEditA11y', { label, value: value || t('prefs.profileNotSet') })}
       style={({ pressed }) => [row, { backgroundColor: pressed ? colors.raised : 'transparent' }]}>
       {body}
     </Pressable>
@@ -38,21 +39,21 @@ export function ProfileDetails({ editable }: { editable?: boolean }) {
   const { state } = useApp();
   const acc = useMyAccount();
   const field = (f: string) => () => nav.push({ pathname: '/edit-field', params: { field: f } });
-  const loading = acc ? undefined : 'Loading…';
+  const loading = acc ? undefined : t('common.loading');
   return (
     <ScrollView contentContainerStyle={{ paddingTop: 28 }}>
       <ProfilePhoto size={150} />
       <View style={{ marginTop: 28 }}>
-        <InfoRow icon={User} label="Name" value={state.profile.name} placeholder="Add your name" onPress={editable ? field('name') : undefined} />
-        <InfoRow icon={Info} label="About" value={state.profile.about} placeholder="Add an About" onPress={editable ? () => nav.push('/about') : undefined} />
-        <InfoRow icon={AtSign} label="Username" value={acc ? `@${acc.username}` : loading} placeholder="Add a username" onPress={editable ? field('username') : undefined} />
-        <InfoRow icon={Phone} label="Phone" value={acc ? (acc.mobile ? prettyE164(acc.mobile) : null) : loading} placeholder="Add your phone number" onPress={editable ? field('mobile') : undefined} />
-        <InfoRow icon={Mail} label="Email" value={acc ? acc.email : loading} placeholder="Add your email"
-          note={acc?.email && !acc.emailVerified ? 'Not verified' : undefined} onPress={editable ? field('email') : undefined} />
+        <InfoRow icon={User} label={t('prefs.profileName')} value={state.profile.name} placeholder={t('prefs.profileAddName')} onPress={editable ? field('name') : undefined} />
+        <InfoRow icon={Info} label={t('prefs.profileAbout')} value={state.profile.about} placeholder={t('prefs.profileAddAbout')} onPress={editable ? () => nav.push('/about') : undefined} />
+        <InfoRow icon={AtSign} label={t('prefs.profileUsername')} value={acc ? `@${acc.username}` : loading} placeholder={t('prefs.profileAddUsername')} onPress={editable ? field('username') : undefined} />
+        <InfoRow icon={Phone} label={t('prefs.profilePhone')} value={acc ? (acc.mobile ? prettyE164(acc.mobile) : null) : loading} placeholder={t('prefs.profileAddPhone')} onPress={editable ? field('mobile') : undefined} />
+        <InfoRow icon={Mail} label={t('prefs.profileEmail')} value={acc ? acc.email : loading} placeholder={t('prefs.profileAddEmail')}
+          note={acc?.email && !acc.emailVerified ? t('prefs.profileNotVerified') : undefined} onPress={editable ? field('email') : undefined} />
       </View>
       {!editable ? (
         <AppText variant="caption" color={colors.textTertiary} style={{ paddingHorizontal: 24, marginTop: 8, lineHeight: 18 }}>
-          Your photo, name and About are visible to people you chat with. Tap ✎ to change your details.
+          {t('prefs.profileVisibleNote')}
         </AppText>
       ) : null}
       <BottomInset extra={16} />

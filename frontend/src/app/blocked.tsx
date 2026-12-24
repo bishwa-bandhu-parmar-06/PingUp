@@ -12,6 +12,7 @@ import { getPerson } from '@/data/people';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 /** Contact settings › Blocked accounts (WhatsApp's list): tap someone → "Unblock <name>"; the user+ icon opens a
  *  contact picker to block one more account. */
@@ -24,9 +25,9 @@ export default function Blocked() {
   return (
     <Screen>
       <Header
-        title="Blocked accounts"
-        subtitle={count ? `${count} blocked` : undefined}
-        right={<IconButton icon={UserPlus} label="Block an account" onPress={() => nav.push('/block-contact')} />}
+        title={t('privacy.blockedTitle')}
+        subtitle={count ? t('privacy.blockedCount', { count }) : undefined}
+        right={<IconButton icon={UserPlus} label={t('privacy.blockAnAccount')} onPress={() => nav.push('/block-contact')} />}
       />
       <ScrollView contentContainerStyle={{ paddingTop: 8, flexGrow: 1 }}>
         {count ? (
@@ -45,12 +46,12 @@ export default function Blocked() {
             })}
           </Card>
         ) : (
-          <EmptyState icon={Ban} title="No blocked accounts" sub="Tap the add icon above to block someone." />
+          <EmptyState icon={Ban} title={t('privacy.noBlocked')} sub={t('privacy.noBlockedSub')} />
         )}
         <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 24, paddingTop: 16 }}>
           <Info size={14} color={colors.textSecondary} style={{ marginTop: 2 }} />
           <AppText variant="caption" color={colors.textSecondary} style={{ flex: 1, lineHeight: 18 }}>
-            Blocked accounts can no longer call you or send you messages, and won’t see your last seen, online status or profile updates.
+            {t('privacy.blockedNote')}
           </AppText>
         </View>
         <BottomInset extra={24} />
@@ -61,10 +62,10 @@ export default function Blocked() {
         <Pressable
           onPress={() => { if (picked) toggleBlock(picked); setPicked(null); }}
           accessibilityRole="button"
-          accessibilityLabel={`Unblock ${name}`}
+          accessibilityLabel={t('privacy.unblockName', { name })}
           style={({ pressed }) => ({ paddingHorizontal: 24, paddingVertical: 18, backgroundColor: pressed ? colors.pressed : 'transparent' })}
         >
-          <AppText style={{ fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>Unblock {name}</AppText>
+          <AppText style={{ fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>{t('privacy.unblockName', { name })}</AppText>
         </Pressable>
       </BottomSheet>
     </Screen>

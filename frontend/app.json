@@ -4,7 +4,7 @@
     "slug": "pingup",
     "version": "1.0.0",
     "scheme": "pingup",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#0F0F12",
@@ -25,28 +25,23 @@
           "data": [
             {
               "scheme": "https",
-              "host": "pingup.app",
+              "host": "ping-up-five-psi.vercel.app",
               "pathPrefix": "/g/"
             },
             {
               "scheme": "https",
-              "host": "pingup.app",
+              "host": "ping-up-five-psi.vercel.app",
+              "pathPrefix": "/c/"
+            },
+            {
+              "scheme": "https",
+              "host": "ping-up-five-psi.vercel.app",
               "pathPrefix": "/l/"
             },
             {
               "scheme": "https",
-              "host": "pingup.app",
-              "pathPrefix": "/chat/"
-            },
-            {
-              "scheme": "https",
-              "host": "pingup.app",
-              "pathPrefix": "/status/"
-            },
-            {
-              "scheme": "https",
-              "host": "pingup.app",
-              "pathPrefix": "/group-info/"
+              "host": "ping-up-five-psi.vercel.app",
+              "pathPrefix": "/u/"
             }
           ],
           "category": [
@@ -81,6 +76,8 @@
         "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
         "android.permission.ACCESS_MEDIA_LOCATION",
         "android.permission.WRITE_CONTACTS",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
     },
@@ -100,6 +97,14 @@
         }
       ],
       "expo-font",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "PingUp uses your location only when you choose to send it in a chat.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
+        }
+      ],
       [
         "expo-secure-store",
         {
@@ -162,12 +167,16 @@
           "screenShare": true
         }
       ],
+      "./plugins/withPingUpPip",
       "./plugins/withGoogleAuthRedirect",
       "./plugins/withPingUpBackupRules",
       "./plugins/withLegacyStoragePermissions",
       "expo-asset",
       "expo-video",
       "@react-native-community/datetimepicker",
+      "./plugins/withAppShortcuts",
+      "./plugins/withShareIntents",
+      "./plugins/withAnimatedWebp",
       "./plugins/withAppIcons",
       [
         "expo-notifications",
@@ -191,8 +200,26 @@
         }
       ],
       "./plugins/withPushNotifications",
+      [
+        "./plugins/withLocaleConfig",
+        {
+          "locales": [
+            "en",
+            "hi",
+            "bn",
+            "mr",
+            "te",
+            "ta",
+            "gu",
+            "kn",
+            "ml",
+            "pa"
+          ]
+        }
+      ],
       "./plugins/withReleaseSigning",
-      "./plugins/withReleaseGuard"
+      "./plugins/withReleaseGuard",
+      "expo-background-task"
     ],
     "experiments": {
       "typedRoutes": false

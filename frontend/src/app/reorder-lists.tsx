@@ -11,6 +11,7 @@ import { ConfirmDialog } from '@/components/Sheets';
 import { closeSheet } from '@/lib/closeSheet';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 const ROW = 72;
 
@@ -79,7 +80,7 @@ export default function ReorderLists() {
   });
   const save = () => {
     chatListStore.apply(draft);
-    toast('Lists updated');
+    toast(t('contacts.listsUpdated'));
     closeSheet();
   };
 
@@ -91,13 +92,13 @@ export default function ReorderLists() {
         </View>
         {/* above the list (zIndex/elevation): nothing scrolled or dragged can sit over ✕ / ✓ */}
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, height: 64, zIndex: 10, elevation: 10, backgroundColor: colors.surface }}>
-          <IconButton icon={X} size={26} box={48} label="Discard changes" onPress={closeSheet} />
-          <AppText style={{ flex: 1, textAlign: 'center', fontFamily: fonts.semibold, fontSize: 20 }} pointerEvents="none">Reorder lists</AppText>
-          <IconButton icon={Check} size={26} box={48} label="Save order" onPress={save} />
+          <IconButton icon={X} size={26} box={48} label={t('misc.discardChanges')} onPress={closeSheet} />
+          <AppText style={{ flex: 1, textAlign: 'center', fontFamily: fonts.semibold, fontSize: 20 }} pointerEvents="none">{t('contacts.reorderLists')}</AppText>
+          <IconButton icon={Check} size={26} box={48} label={t('contacts.saveOrder')} onPress={save} />
         </View>
 
         <ScrollView scrollEnabled={!drag} contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
-          <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4, fontSize: 14 }}>Your lists</AppText>
+          <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4, fontSize: 14 }}>{t('contacts.yourLists')}</AppText>
           {order.map((k) => {
             const dragging = drag?.key === k;
             const removable = !isPreset(k) || (REMOVABLE as string[]).includes(k);
@@ -111,15 +112,15 @@ export default function ReorderLists() {
                 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <AppText style={{ fontFamily: fonts.medium, fontSize: 17 }} numberOfLines={1}>{labelOf(k)}</AppText>
-                  {preset ? <AppText variant="caption" color={colors.textSecondary}>Preset</AppText> : null}
+                  {preset ? <AppText variant="caption" color={colors.textSecondary}>{t('contacts.preset')}</AppText> : null}
                 </View>
                 {removable ? (
-                  <Pressable onPress={() => (isPreset(k) ? remove(k) : setConfirmDelete(k))} hitSlop={8} accessibilityRole="button" accessibilityLabel={`${isPreset(k) ? 'Remove' : 'Delete'} ${labelOf(k)}`}
+                  <Pressable onPress={() => (isPreset(k) ? remove(k) : setConfirmDelete(k))} hitSlop={8} accessibilityRole="button" accessibilityLabel={isPreset(k) ? `${t('common.remove')} ${labelOf(k)}` : t('contacts.deleteName', { name: labelOf(k) })}
                     style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                     <Trash2 size={22} color={colors.textSecondary} />
                   </Pressable>
                 ) : null}
-                <View {...responders.get(k)?.panHandlers} accessibilityLabel={`Drag to move ${labelOf(k)}`}
+                <View {...responders.get(k)?.panHandlers} accessibilityLabel={t('contacts.dragMove', { name: labelOf(k) })}
                   style={{ width: 48, height: ROW, alignItems: 'center', justifyContent: 'center' }}>
                   <Equal size={24} color={dragging ? colors.accentText : colors.textSecondary} />
                 </View>
@@ -129,16 +130,16 @@ export default function ReorderLists() {
 
           {draft.hidden.length ? (
             <>
-              <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 28, paddingBottom: 4, fontSize: 14 }}>Available presets</AppText>
+              <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 28, paddingBottom: 4, fontSize: 14 }}>{t('contacts.availablePresets')}</AppText>
               {draft.hidden.map((k) => (
                 <View key={k} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 }}>
                   <View style={{ flex: 1 }}>
                     <AppText style={{ fontFamily: fonts.medium, fontSize: 17 }}>{labelOf(k)}</AppText>
-                    <AppText variant="caption" color={colors.textSecondary}>Preset</AppText>
+                    <AppText variant="caption" color={colors.textSecondary}>{t('contacts.preset')}</AppText>
                   </View>
-                  <Pressable onPress={() => add(k)} accessibilityRole="button" accessibilityLabel={`Add ${labelOf(k)}`}
+                  <Pressable onPress={() => add(k)} accessibilityRole="button" accessibilityLabel={t('contacts.addThing', { name: labelOf(k) })}
                     style={({ pressed }) => ({ paddingHorizontal: 24, paddingVertical: 9, borderRadius: 20, backgroundColor: pressed ? colors.accentHover : colors.accentTint })}>
-                    <AppText style={{ fontFamily: fonts.semibold }} color={colors.accentText}>Add</AppText>
+                    <AppText style={{ fontFamily: fonts.semibold }} color={colors.accentText}>{t('common.add')}</AppText>
                   </Pressable>
                 </View>
               ))}
@@ -148,9 +149,9 @@ export default function ReorderLists() {
       </View>
       <ConfirmDialog
         visible={!!confirmDelete}
-        title={`Delete “${confirmDelete ? labelOf(confirmDelete) || 'list' : 'list'}”?`}
-        message="The list is removed from your Chats tab when you save. The chats in it aren’t deleted."
-        confirmLabel="Delete"
+        title={t('contacts.deleteListTitle', { name: (confirmDelete && labelOf(confirmDelete)) || t('contacts.listWord') })}
+        message={t('contacts.deleteOnSaveMsg')}
+        confirmLabel={t('common.delete')}
         onCancel={() => setConfirmDelete(null)}
         onConfirm={() => {
           if (confirmDelete) remove(confirmDelete);

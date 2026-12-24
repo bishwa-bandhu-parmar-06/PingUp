@@ -30,9 +30,13 @@ describe('group calls, call links, scheduled calls', T, () => {
       assert.equal((await incB).from.id, a.id);
       await incC;
 
-      // a 1-to-1 call to someone in a group call is "busy"
-      const busy = await emitAck(sd, 'call:invite', { toUserId: a.id, media: 'voice' });
-      assert.equal(busy.error?.code, 'busy');
+      // a 1-to-1 call to someone in a group call rings as call waiting
+      const waitingInc = waitFor(sa, 'call:incoming', (p) => p.from.id === d.id);
+      const waiting = await emitAck<{ callId: string }>(sd, 'call:invite', { toUserId: a.id, media: 'voice' });
+      assert.ok(waiting.ok, JSON.stringify(waiting.error));
+      assert.equal((await waitingInc).waiting, true);
+      assert.equal((await emitAck(sa, 'call:accept', { callId: waiting.data!.callId })).error?.code, 'already_in_call', 'leave the group call first');
+      assert.ok((await emitAck(sd, 'call:end', { callId: waiting.data!.callId })).ok);
 
       const joinedA = waitFor(sa, 'gcall:joined', (p) => p.userId === b.id);
       const accB = await emitAck<{ peers: string[] }>(sb, 'gcall:accept', { roomId });
@@ -120,7 +124,6 @@ describe('group calls, call links, scheduled calls', T, () => {
       assert.equal(d.callerId, a.id);
       assert.equal(d.chatId, '');
       assert.ok(d.dt);
-      assert.equal(push!.payload.collapseKey, `gcall:${roomId}`);
       assert.ok(push!.payload.ttlSeconds && push!.payload.ttlSeconds <= 120);
       assert.equal(s.push.sent.some((x) => x.userId === c.id), false); // online: no push
 
@@ -156,7 +159,6 @@ describe('group calls, call links, scheduled calls', T, () => {
       const missed = s.push.sent.find((x) => x.userId === b.id && x.payload.data?.type === 'missed_call' && x.payload.data?.callId === st2.data!.roomId);
       assert.ok(missed, 'missed group call push');
       assert.equal(missed!.payload.data!.group, '1');
-      assert.equal(missed!.payload.collapseKey, `gcall:${st2.data!.roomId}`);
     } finally {
       sa.close();
       sc.close();

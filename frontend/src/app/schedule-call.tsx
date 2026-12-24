@@ -20,6 +20,8 @@ import type { UserId } from '@/data/types';
 import {
   COVERS, dayLabel, nextHalfHour, REMINDERS, reminderLabel, timeLabel, type CallEvent, type Reminder,
 } from '@/lib/callLinks';
+import { callEventChangedByMe } from '@/lib/callEventReminders';
+import { withSystemUi } from '@/lib/appLock';
 import { isGroupId } from '@/lib/calls';
 import { seenOnce } from '@/lib/callPrefs';
 import { MAX_CALL_PEOPLE } from '@/lib/groupCall';
@@ -31,8 +33,13 @@ import { useContacts } from '@/lib/useContacts';
 import { usePeople } from '@/lib/usePeople';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 const MAX_GUESTS = MAX_CALL_PEOPLE - 1;
+const COVER_NAME = {
+  party: 'events.coverParty', newyear: 'events.coverNewyear', love: 'events.coverLove', birthday: 'events.coverBirthday',
+  work: 'events.coverWork', study: 'events.coverStudy', music: 'events.coverMusic', family: 'events.coverFamily',
+} as const;
 
 function Line({ icon: Icon, children, onPress, right }: { icon: LucideIcon; children: React.ReactNode; onPress?: () => void; right?: React.ReactNode }) {
   return (
@@ -53,7 +60,7 @@ export default function ScheduleCall() {
   const editing = !!id;
   const [loading, setLoading] = useState(editing);
   const [intro, setIntro] = useState(false);
-  const [title, setTitle] = useState(`${state.profile.name || 'My'}’s call`);
+  const [title, setTitle] = useState(state.profile.name ? t('misc.defaultCallTitle', { name: state.profile.name }) : t('misc.defaultCallTitleMine'));
   const [desc, setDesc] = useState('');
   const [cover, setCover] = useState<string | null>(null);
   const [localCover, setLocalCover] = useState<string | null>(null);
@@ -77,12 +84,12 @@ export default function ScheduleCall() {
       void seenOnce('schedule-call-intro').then((seen) => { if (!seen) setIntro(true); });
       return;
     }
-    if (!port) { toast('Scheduling needs the PingUp server'); router.back(); return; }
+    if (!port) { toast(t('events.needServer')); router.back(); return; }
     void port.request<CallEvent>(`/calls/events/${id}`).then((ev) => {
       setTitle(ev.title); setDesc(ev.description ?? ''); setCover(ev.cover); setStart(new Date(ev.startsAt)); setEnd(new Date(ev.endsAt));
       setMedia(ev.media); setApproval(ev.requireApproval); setReminder(ev.reminderMinutes); setGuests(ev.guests.map((g) => g.user.id));
       setLoading(false);
-    }).catch(() => { toast('Couldn’t load this event'); router.back(); });
+    }).catch(() => { toast(t('events.loadEventFail')); router.back(); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** apply a picked date or time; moving the start keeps the length of the call */
@@ -108,21 +115,22 @@ export default function ScheduleCall() {
   const pickPhoto = async (from: 'camera' | 'gallery') => {
     setSheet(null);
     const perm = from === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : null; // the gallery is Android's own photo picker
-    if (perm && !perm.granted) return toast('Allow camera access to take a cover photo');
+    if (perm && !perm.granted) return toast(t('events.allowCamera'));
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.9 };
-    const r = from === 'camera' ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
+    const r = await withSystemUi(() => (from === 'camera' ? ImagePicker.launchCameraAsync(opts) : ImagePicker.launchImageLibraryAsync(opts))).catch(() => null);
+    if (!r) return toast(from === 'camera' ? t('events.cameraFail') : t('events.galleryFail'));
     const a = r.canceled ? null : r.assets[0];
     if (a) { setLocalCover(a.uri); setCover(a.uri); }
   };
 
-  const problem = !title.trim() ? 'Give your call a name'
-    : end.getTime() <= start.getTime() ? 'The end time must be after the start time'
-      : end.getTime() < nowMs() ? 'This time has already passed'
-        : end.getTime() - start.getTime() > 24 * 3600_000 ? 'Calls can be scheduled for up to 24 hours' : null;
+  const problem = !title.trim() ? t('events.needName')
+    : end.getTime() <= start.getTime() ? t('events.endAfterStart')
+      : end.getTime() < nowMs() ? t('events.passed')
+        : end.getTime() - start.getTime() > 24 * 3600_000 ? t('events.max24') : null;
 
   const save = async () => {
     if (problem) return toast(problem);
-    if (!port) return toast('Scheduling needs the PingUp server');
+    if (!port) return toast(t('events.needServer'));
     setSaving(true);
     try {
       let coverUrl = cover;
@@ -135,11 +143,12 @@ export default function ScheduleCall() {
         media, requireApproval: approval, reminderMinutes: reminder, guestIds: guests,
       };
       const ev = await port.request<CallEvent>(editing ? `/calls/events/${id}` : '/calls/events', { method: editing ? 'PUT' : 'POST', body });
-      toast(editing ? 'Event updated' : 'Call scheduled');
+      callEventChangedByMe(ev.id);
+      toast(editing ? t('events.updated') : t('events.scheduledToast'));
       router.dismiss();
       if (!editing) nav.push({ pathname: '/event/[id]', params: { id: ev.id } });
     } catch (e) {
-      toast((e as Error).message || 'Couldn’t save — check your connection');
+      toast((e as Error).message || t('events.saveFail'));
       setSaving(false);
     }
   };
@@ -147,7 +156,7 @@ export default function ScheduleCall() {
   if (loading) {
     return (
       <Screen>
-        <Header title="Edit event" />
+        <Header title={t('events.editEvent')} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.accentText} /></View>
       </Screen>
     );
@@ -155,10 +164,10 @@ export default function ScheduleCall() {
 
   return (
     <Screen>
-      <Header title={editing ? 'Edit event' : 'Create event'} />
+      <Header title={editing ? t('events.editEvent') : t('events.createEvent')} />
       <ScrollView contentContainerStyle={{ paddingBottom: 120 }} keyboardShouldPersistTaps="handled">
         <View style={{ paddingHorizontal: 20, paddingTop: 8 }}>
-          <Pressable onPress={() => setSheet('cover')} accessibilityRole="button" accessibilityLabel="Cover picture" style={{ alignSelf: 'flex-start' }}>
+          <Pressable onPress={() => setSheet('cover')} accessibilityRole="button" accessibilityLabel={t('events.coverPicture')} style={{ alignSelf: 'flex-start' }}>
             {cover ? <EventCover cover={cover} size={64} /> : (
               <View style={{ width: 64, height: 64, borderRadius: 12, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' }}>
                 <ImagePlus size={26} color={colors.textSecondary} />
@@ -170,22 +179,22 @@ export default function ScheduleCall() {
               value={title}
               onChangeText={setTitle}
               maxLength={100}
-              placeholder="Event name"
+              placeholder={t('events.eventName')}
               placeholderTextColor={colors.textTertiary}
               style={{ flex: 1, color: colors.text, fontFamily: fonts.medium, fontSize: 26, paddingVertical: 4 }}
-              accessibilityLabel="Event name"
+              accessibilityLabel={t('events.eventName')}
             />
-            {title ? <IconButton icon={X} label="Clear name" onPress={() => setTitle('')} /> : null}
+            {title ? <IconButton icon={X} label={t('events.clearName')} onPress={() => setTitle('')} /> : null}
           </View>
           <TextInput
             value={desc}
             onChangeText={setDesc}
             maxLength={1024}
             multiline
-            placeholder="Description (optional)"
+            placeholder={t('events.descPlaceholder')}
             placeholderTextColor={colors.textTertiary}
             style={{ color: colors.text, fontFamily: fonts.regular, fontSize: 16, paddingVertical: 8 }}
-            accessibilityLabel="Description"
+            accessibilityLabel={t('events.description')}
           />
         </View>
         <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 8 }} />
@@ -195,44 +204,44 @@ export default function ScheduleCall() {
           return (
             <View key={w} style={{ flexDirection: 'row', alignItems: 'center', gap: 20, paddingHorizontal: 20, paddingVertical: 6 }}>
               <CalendarDays size={22} color={colors.textSecondary} />
-              <Pressable onPress={() => pick(w, 'date')} accessibilityRole="button" accessibilityLabel={`${w === 'start' ? 'Start' : 'End'} date, ${dayLabel(d)}`} style={{ flex: 1, paddingVertical: 12 }}>
+              <Pressable onPress={() => pick(w, 'date')} accessibilityRole="button" accessibilityLabel={w === 'start' ? t('events.startDate', { date: dayLabel(d) }) : t('events.endDate', { date: dayLabel(d) })} style={{ flex: 1, paddingVertical: 12 }}>
                 <AppText style={{ fontSize: 16 }}>{dayLabel(d)}</AppText>
               </Pressable>
-              <Pressable onPress={() => pick(w, 'time')} accessibilityRole="button" accessibilityLabel={`${w === 'start' ? 'Start' : 'End'} time, ${timeLabel(d)}`} style={{ paddingVertical: 12, paddingLeft: 12 }}>
+              <Pressable onPress={() => pick(w, 'time')} accessibilityRole="button" accessibilityLabel={w === 'start' ? t('events.startTime', { time: timeLabel(d) }) : t('events.endTime', { time: timeLabel(d) })} style={{ paddingVertical: 12, paddingLeft: 12 }}>
                 <AppText style={{ fontSize: 16 }}>{timeLabel(d)}</AppText>
               </Pressable>
             </View>
           );
         })}
         <Line icon={media === 'video' ? Video : Phone} onPress={() => { setPendingType(media); setSheet('type'); }}>
-          <AppText style={{ fontSize: 16 }}>Call type</AppText>
-          <AppText variant="caption" color={colors.textSecondary}>{media === 'video' ? 'Video' : 'Voice'}</AppText>
+          <AppText style={{ fontSize: 16 }}>{t('events.callType')}</AppText>
+          <AppText variant="caption" color={colors.textSecondary}>{media === 'video' ? t('common.video') : t('events.voice')}</AppText>
         </Line>
-        <Line icon={ShieldCheck} right={<Toggle value={approval} onChange={setApproval} label="Require approval to join call" />}>
-          <AppText style={{ fontSize: 16 }}>Require approval to join call</AppText>
+        <Line icon={ShieldCheck} right={<Toggle value={approval} onChange={setApproval} label={t('events.requireApproval')} />}>
+          <AppText style={{ fontSize: 16 }}>{t('events.requireApproval')}</AppText>
         </Line>
         <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 8 }} />
         <Line icon={Bell} onPress={() => setSheet('reminder')}>
-          <AppText style={{ fontSize: 16 }}>Reminder</AppText>
+          <AppText style={{ fontSize: 16 }}>{t('events.reminder')}</AppText>
           <AppText variant="caption" color={colors.textSecondary}>{reminderLabel(reminder)}</AppText>
         </Line>
         <Line icon={UserRoundCheck} onPress={() => setSheet('guests')}>
-          <AppText style={{ fontSize: 16 }}>Invite people</AppText>
-          <AppText variant="caption" color={colors.textSecondary}>{guests.length ? guests.map((g) => getPerson(g).name).join(', ') : `Up to ${MAX_GUESTS} people · or share the call link`}</AppText>
+          <AppText style={{ fontSize: 16 }}>{t('events.invitePeople')}</AppText>
+          <AppText variant="caption" color={colors.textSecondary}>{guests.length ? guests.map((g) => getPerson(g).name).join(', ') : t('events.upToGuests', { count: MAX_GUESTS })}</AppText>
         </Line>
         <Line icon={User}>
-          <AppText style={{ fontSize: 16 }}>Hosted by</AppText>
+          <AppText style={{ fontSize: 16 }}>{t('events.hostedByLabel')}</AppText>
           <AppText variant="caption" color={colors.textSecondary}>{state.profile.name}</AppText>
           <AppText variant="caption" color={colors.textSecondary}>
-            Your name on PingUp. Edit in{' '}
-            <AppText variant="caption" style={{ fontFamily: fonts.semibold }} color={colors.accentText} onPress={() => nav.push('/profile-setup')}>Settings</AppText>.
+            {t('events.nameOnPingUp')}{' '}
+            <AppText variant="caption" style={{ fontFamily: fonts.semibold }} color={colors.accentText} onPress={() => nav.push('/profile-setup')}>{t('events.editInSettings')}</AppText>
           </AppText>
         </Line>
         <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 8 }} />
         <Line icon={LinkIcon}>
           <AppText variant="caption" color={colors.textSecondary}>
-            Scheduling details will be visible to guests and the PingUp server.{' '}
-            <AppText variant="caption" style={{ fontFamily: fonts.semibold }} color={colors.accentText} onPress={() => nav.push('/event-privacy')}>Learn more</AppText>
+            {t('events.visibleLearn')}{' '}
+            <AppText variant="caption" style={{ fontFamily: fonts.semibold }} color={colors.accentText} onPress={() => nav.push('/event-privacy')}>{t('common.learnMore')}</AppText>
           </AppText>
         </Line>
       </ScrollView>
@@ -241,10 +250,10 @@ export default function ScheduleCall() {
         onPress={() => void save()}
         disabled={saving}
         accessibilityRole="button"
-        accessibilityLabel={editing ? 'Save event' : 'Create event'}
+        accessibilityLabel={editing ? t('events.saveEvent') : t('events.createEvent')}
         style={{ position: 'absolute', right: 16, bottom: 24, width: 60, height: 60, borderRadius: 18, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: problem ? 0.6 : 1 }}
       >
-        {saving ? <ActivityIndicator color={colors.accentText} /> : editing ? <Check size={26} color={colors.accentText} /> : <ArrowRight size={26} color={colors.accentText} />}
+        {saving ? <ActivityIndicator color={colors.white} /> : editing ? <Check size={26} color={colors.white} /> : <ArrowRight size={26} color={colors.white} />}
       </Pressable>
 
       {/* first time: what scheduled calls are */}
@@ -253,49 +262,49 @@ export default function ScheduleCall() {
           <View style={{ width: 96, height: 96, borderRadius: 28, backgroundColor: colors.accentTint, alignItems: 'center', justifyContent: 'center' }}>
             <CalendarDays size={48} color={colors.accentText} />
           </View>
-          <AppText style={{ fontFamily: fonts.semibold, fontSize: 22, textAlign: 'center', marginTop: 18 }}>Calls you can schedule with anyone</AppText>
+          <AppText style={{ fontFamily: fonts.semibold, fontSize: 22, textAlign: 'center', marginTop: 18 }}>{t('events.introTitle')}</AppText>
         </View>
         <View style={{ paddingHorizontal: 24, paddingTop: 18, gap: 16 }}>
           <View style={{ flexDirection: 'row', gap: 16 }}>
             <LinkIcon size={22} color={colors.textSecondary} />
             <View style={{ flex: 1 }}>
-              <AppText style={{ fontFamily: fonts.semibold }}>Get a link you can share</AppText>
-              <AppText variant="caption" color={colors.textSecondary}>Send guests an invite link to join from PingUp.</AppText>
+              <AppText style={{ fontFamily: fonts.semibold }}>{t('events.introLinkTitle')}</AppText>
+              <AppText variant="caption" color={colors.textSecondary}>{t('events.introLinkSub')}</AppText>
             </View>
           </View>
           <View style={{ flexDirection: 'row', gap: 16 }}>
             <CalendarDays size={22} color={colors.textSecondary} />
             <View style={{ flex: 1 }}>
-              <AppText style={{ fontFamily: fonts.semibold }}>Do everything in one place</AppText>
-              <AppText variant="caption" color={colors.textSecondary}>Find calls you’re hosting or invited to in Events.</AppText>
+              <AppText style={{ fontFamily: fonts.semibold }}>{t('events.introPlaceTitle')}</AppText>
+              <AppText variant="caption" color={colors.textSecondary}>{t('events.introPlaceSub')}</AppText>
             </View>
           </View>
           <AppText variant="micro" color={colors.textSecondary} style={{ textAlign: 'center' }}>
-            Scheduling details are visible to guests and the PingUp server. Your messages and calls stay private.
+            {t('events.introFoot')}
           </AppText>
         </View>
-        <View style={{ padding: 20 }}><Button title="Continue" onPress={() => setIntro(false)} /></View>
+        <View style={{ padding: 20 }}><Button title={t('common.continue')} onPress={() => setIntro(false)} /></View>
       </BottomSheet>
 
       {/* Cover picture: camera, gallery, none, built-in drawings */}
-      <BottomSheet visible={sheet === 'cover'} onClose={() => setSheet(null)} title="Cover picture">
+      <BottomSheet visible={sheet === 'cover'} onClose={() => setSheet(null)} title={t('events.coverPicture')}>
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 28, paddingVertical: 8 }}>
-          {([['camera', Camera, 'Camera'], ['gallery', Images, 'Gallery']] as const).map(([k, Icon, label]) => (
+          {([['camera', Camera, 'events.camera'], ['gallery', Images, 'events.gallery']] as const).map(([k, Icon, label]) => (
             <Pressable key={k} onPress={() => void pickPhoto(k)} accessibilityRole="button" style={{ alignItems: 'center', gap: 6 }}>
               <View style={{ width: 64, height: 52, borderRadius: 26, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' }}><Icon size={22} color={colors.text} /></View>
-              <AppText variant="caption">{label}</AppText>
+              <AppText variant="caption">{t(label)}</AppText>
             </Pressable>
           ))}
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingHorizontal: 16, paddingBottom: 16 }}>
-          <Pressable onPress={() => { setCover(null); setLocalCover(null); setSheet(null); }} accessibilityRole="button" accessibilityLabel="No cover"
+          <Pressable onPress={() => { setCover(null); setLocalCover(null); setSheet(null); }} accessibilityRole="button" accessibilityLabel={t('events.noCover')}
             style={{ width: '48%', aspectRatio: 1.6, borderRadius: 14, backgroundColor: colors.raised, borderWidth: cover ? 0 : 2, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' }}>
-            <AppText style={{ fontFamily: fonts.semibold }}>None</AppText>
+            <AppText style={{ fontFamily: fonts.semibold }}>{t('events.none')}</AppText>
           </Pressable>
           {COVERS.map((c) => {
             const on = cover === `preset:${c.key}`;
             return (
-              <Pressable key={c.key} onPress={() => { setCover(`preset:${c.key}`); setLocalCover(null); setSheet(null); }} accessibilityRole="button" accessibilityLabel={`Cover ${c.key}`} style={{ width: '48%', aspectRatio: 1.6 }}>
+              <Pressable key={c.key} onPress={() => { setCover(`preset:${c.key}`); setLocalCover(null); setSheet(null); }} accessibilityRole="button" accessibilityLabel={t('events.coverName', { name: t(COVER_NAME[c.key]) })} style={{ width: '48%', aspectRatio: 1.6 }}>
                 <LinearGradient colors={[...c.colors]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: on ? 2 : 0, borderColor: colors.text }}>
                   <AppText style={{ fontSize: 40 }}>{c.emoji}</AppText>
                 </LinearGradient>
@@ -305,19 +314,19 @@ export default function ScheduleCall() {
         </View>
       </BottomSheet>
 
-      <BottomSheet visible={sheet === 'type'} onClose={() => setSheet(null)} title="Select a call type">
-        <Radio label="Video" on={pendingType === 'video'} onPress={() => setPendingType('video')} />
-        <Radio label="Voice" on={pendingType === 'voice'} onPress={() => setPendingType('voice')} />
-        <View style={{ padding: 20 }}><Button title="OK" onPress={() => { setMedia(pendingType); setSheet(null); }} /></View>
+      <BottomSheet visible={sheet === 'type'} onClose={() => setSheet(null)} title={t('events.selectType')}>
+        <Radio label={t('common.video')} on={pendingType === 'video'} onPress={() => setPendingType('video')} />
+        <Radio label={t('events.voice')} on={pendingType === 'voice'} onPress={() => setPendingType('voice')} />
+        <View style={{ padding: 20 }}><Button title={t('common.ok')} onPress={() => { setMedia(pendingType); setSheet(null); }} /></View>
       </BottomSheet>
 
-      <BottomSheet visible={sheet === 'reminder'} onClose={() => setSheet(null)} title="Reminder">
-        <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', paddingBottom: 6 }}>Guests also get notified at the time of the call.</AppText>
+      <BottomSheet visible={sheet === 'reminder'} onClose={() => setSheet(null)} title={t('events.reminder')}>
+        <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', paddingBottom: 6 }}>{t('events.guestsNotified')}</AppText>
         {REMINDERS.map((r) => <Radio key={String(r.value)} label={r.label} on={reminder === r.value} onPress={() => { setReminder(r.value); setSheet(null); }} />)}
         <View style={{ height: 16 }} />
       </BottomSheet>
 
-      <BottomSheet visible={!!fallback} onClose={() => setFallback(null)} title={fallback?.mode === 'time' ? 'Pick a time' : 'Pick a date'}>
+      <BottomSheet visible={!!fallback} onClose={() => setFallback(null)} title={fallback?.mode === 'time' ? t('events.pickTime') : t('events.pickDate')}>
         <FlatList
           style={{ maxHeight: 420 }}
           data={fallback?.mode === 'time'
@@ -354,16 +363,16 @@ function GuestSheet({ visible, onClose, picked, onChange }: { visible: boolean; 
   }, [book, people]);
   const toggle = (id: UserId) => {
     if (picked.includes(id)) return onChange(picked.filter((x) => x !== id));
-    if (picked.length >= MAX_GUESTS) return toast(`You can invite up to ${MAX_GUESTS} people`);
+    if (picked.length >= MAX_GUESTS) return toast(t('events.inviteMax', { count: MAX_GUESTS }));
     onChange([...picked, id]);
   };
   return (
-    <BottomSheet visible={visible} onClose={onClose} title={`Invite people (${picked.length}/${MAX_GUESTS})`}>
+    <BottomSheet visible={visible} onClose={onClose} title={t('events.invitePeopleCount', { count: picked.length, max: MAX_GUESTS })}>
       <FlatList
         style={{ maxHeight: 420 }}
         data={list}
         keyExtractor={(id) => id}
-        ListEmptyComponent={<AppText color={colors.textSecondary} style={{ padding: 20, textAlign: 'center' }}>No contacts on PingUp yet — you can share the call link instead.</AppText>}
+        ListEmptyComponent={<AppText color={colors.textSecondary} style={{ padding: 20, textAlign: 'center' }}>{t('events.noContacts')}</AppText>}
         renderItem={({ item }) => {
           const on = picked.includes(item);
           return (
@@ -377,7 +386,7 @@ function GuestSheet({ visible, onClose, picked, onChange }: { visible: boolean; 
           );
         }}
       />
-      <View style={{ padding: 20 }}><Button title="Done" onPress={onClose} /></View>
+      <View style={{ padding: 20 }}><Button title={t('common.done')} onPress={onClose} /></View>
     </BottomSheet>
   );
 }

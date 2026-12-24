@@ -1,0 +1,135 @@
+package app.pingup.notify
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
+
+/** Where a call's sound goes: loudspeaker, earpiece or a headset, also one connected during the call.
+ *  Everything runs on the main thread. */
+@Suppress("DEPRECATION")
+internal object CallAudio {
+  /** Android 7-11 open the Bluetooth call channel in about a second; after this the phone's own sound is used */
+  private const val BLUETOOTH_WAIT_MS = 5_000L
+  private val WIRED = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
+  private val HEADSETS = WIRED + setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
+
+  private enum class Bluetooth { OFF, OPENING, ON, FAILED }
+
+  private val main = Handler(Looper.getMainLooper())
+  private var am: AudioManager? = null
+  private var route = "off"
+  private var bluetooth = Bluetooth.OFF
+
+  private val devices: AudioDeviceCallback = object : AudioDeviceCallback() {
+    override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) { changed(added) }
+    override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) { changed(removed) }
+  }
+
+  private val giveUp: Runnable = Runnable { if (bluetooth == Bluetooth.OPENING) bluetoothFailed() }
+
+  private val bluetoothState: BroadcastReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      when (intent.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, AudioManager.SCO_AUDIO_STATE_ERROR)) {
+        AudioManager.SCO_AUDIO_STATE_CONNECTED -> if (bluetooth == Bluetooth.OPENING) {
+          main.removeCallbacks(giveUp)
+          bluetooth = Bluetooth.ON
+          am?.isBluetoothScoOn = true
+        }
+        // closed by the headset: use the phone's own sound instead of silence
+        AudioManager.SCO_AUDIO_STATE_DISCONNECTED -> if (bluetooth == Bluetooth.ON) bluetoothFailed()
+      }
+    }
+  }
+
+  /** "speaker", "auto" (speaker unless a headset is connected), "earpiece" (a headset wins) or
+   *  "off" once no call is left. */
+  fun set(context: Context, next: String) {
+    val ctx = context.applicationContext
+    main.post {
+      val a = am ?: ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@post
+      am = a
+      val was = route
+      route = next
+      if (next == "off") {
+        if (was != "off") {
+          a.unregisterAudioDeviceCallback(devices)
+          if (Build.VERSION.SDK_INT < 31) ctx.unregisterReceiver(bluetoothState)
+        }
+        if (Build.VERSION.SDK_INT >= 31) a.clearCommunicationDevice() else closeBluetooth(a)
+        a.isSpeakerphoneOn = false
+        a.mode = AudioManager.MODE_NORMAL
+        return@post
+      }
+      a.mode = AudioManager.MODE_IN_COMMUNICATION
+      if (was == "off") {
+        a.registerAudioDeviceCallback(devices, main)
+        if (Build.VERSION.SDK_INT < 31) {
+          val filter = IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+          ContextCompat.registerReceiver(ctx, bluetoothState, filter, ContextCompat.RECEIVER_EXPORTED)
+        }
+      }
+      applyRoute(a)
+    }
+  }
+
+  private fun changed(list: Array<out AudioDeviceInfo>?) {
+    val a = am ?: return
+    if (route == "off" || list == null || list.none { it.type in HEADSETS }) return
+    if (bluetooth == Bluetooth.FAILED) bluetooth = Bluetooth.OFF // a headset was reconnected: try again
+    applyRoute(a)
+  }
+
+  private fun applyRoute(a: AudioManager) {
+    try {
+      if (Build.VERSION.SDK_INT >= 31) {
+        val list = a.availableCommunicationDevices
+        val builtIn = if (route == "earpiece") AudioDeviceInfo.TYPE_BUILTIN_EARPIECE else AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        val headset = if (route == "speaker") null else list.firstOrNull { it.type in HEADSETS }
+        val pick = headset ?: list.firstOrNull { it.type == builtIn }
+        if (pick != null) a.setCommunicationDevice(pick) else a.clearCommunicationDevice()
+        return
+      }
+      val outputs = a.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+      val wired = outputs.any { it.type in WIRED }
+      val headset = a.isBluetoothScoAvailableOffCall && outputs.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+      if (route != "speaker" && !wired && headset) openBluetooth(a) else closeBluetooth(a)
+      val onHeadset = wired || bluetooth == Bluetooth.OPENING || bluetooth == Bluetooth.ON
+      a.isSpeakerphoneOn = route == "speaker" || (route == "auto" && !onHeadset)
+    } catch (_: Exception) {
+      // the device went away while it was being picked: its removal is reported next
+    }
+  }
+
+  /* Android 7-11: a Bluetooth headset carries a call only over a channel the app opens itself */
+
+  private fun openBluetooth(a: AudioManager) {
+    if (bluetooth != Bluetooth.OFF) return
+    bluetooth = Bluetooth.OPENING
+    main.postDelayed(giveUp, BLUETOOTH_WAIT_MS)
+    a.startBluetoothSco()
+  }
+
+  private fun closeBluetooth(a: AudioManager) {
+    main.removeCallbacks(giveUp)
+    if (bluetooth == Bluetooth.OPENING || bluetooth == Bluetooth.ON) {
+      a.isBluetoothScoOn = false
+      a.stopBluetoothSco()
+    }
+    bluetooth = Bluetooth.OFF
+  }
+
+  private fun bluetoothFailed() {
+    val a = am ?: return
+    closeBluetooth(a)
+    bluetooth = Bluetooth.FAILED
+    applyRoute(a)
+  }
+}

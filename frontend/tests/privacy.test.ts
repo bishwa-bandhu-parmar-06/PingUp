@@ -53,9 +53,9 @@ test('the call handler uses it: no ring screen, quiet notice, silenced in Calls'
   const live = readFileSync('src/store/live.ts', 'utf8');
   const handler = live.slice(live.indexOf("listen('call:incoming'"), live.indexOf("listen('call:ringing'"));
   assert.ok(handler.indexOf('silenceIncoming(') > 0 && handler.indexOf('silenceIncoming(') < handler.indexOf("type: 'SET_INCOMING_CALL'"), 'decided before the call screen');
-  assert.match(handler, /Silenced \$\{p\.media\} call/);
+  assert.match(handler, /store\.silencedVideoCall' : 'store\.silencedVoiceCall'/);
   assert.match(live, /silenced: !c\.isGroup && c\.direction === 'incoming' && wasSilenced\(c\.id\)/);
-  assert.match(readFileSync('src/app/(tabs)/calls.tsx', 'utf8'), /Silenced · \$\{c\.when\}/);
+  assert.match(readFileSync('src/app/(tabs)/calls.tsx', 'utf8'), /t\('calls\.silencedWhen', \{ when: c\.when \}\)/);
   assert.match(readFileSync('src/store/reducer.ts', 'utf8'), /silenceUnknown: false/, 'off by default (WhatsApp)');
 });
 

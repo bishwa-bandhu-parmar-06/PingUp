@@ -9,6 +9,7 @@ import { nav } from '@/lib/nav';
 import type { GroupInvitePreview } from '@/store/live';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 /** A scanned group QR / opened invite: shows the group (name, icon, size — never its members) and joins only when
  *  you tap Join. With "Require admin approval" it sends a request instead. */
@@ -34,7 +35,7 @@ export default function JoinGroup() {
   useEffect(() => {
     if (!code || offline) return;
     let off = false;
-    void act.current((l) => l.invitePreview(code), 'This invite isn’t valid anymore').then((r) => { if (!off) setInfo(r ?? 'error'); });
+    void act.current((l) => l.invitePreview(code), t('groups.inviteNotValidAnymore')).then((r) => { if (!off) setInfo(r ?? 'error'); });
     return () => { off = true; };
     // back online (or Try again): fetch it again
   }, [code, offline, attempt]);
@@ -43,11 +44,11 @@ export default function JoinGroup() {
     if (busy || typeof info !== 'object' || !info) return;
     if (info.alreadyMember && info.chatId) return nav.replace({ pathname: '/chat/[id]', params: { id: info.chatId } });
     setBusy(true);
-    const r = await groupAction((l) => l.joinGroup(code), 'Couldn’t join the group');
+    const r = await groupAction((l) => l.joinGroup(code), t('groups.couldntJoin'));
     setBusy(false);
     if (!r) return;
     if (r.pending) {
-      toast('Request sent — an admin needs to approve it');
+      toast(t('groups.requestSentToast'));
       setInfo({ ...info, requested: true });
       return;
     }
@@ -56,28 +57,28 @@ export default function JoinGroup() {
 
   return (
     <Screen>
-      <Header title="Group invite" />
+      <Header title={t('groups.groupInvite')} />
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 }}>
         {code && offline && (info === 'loading' || info === 'error') ? (
           <>
             <WifiOff size={44} color={colors.textSecondary} />
-            <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>You’re offline</AppText>
-            <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Connect to the internet to see this group invite. It opens by itself once you’re back online.</AppText>
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>{t('groups.youreOffline')}</AppText>
+            <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('groups.offlineInviteBody')}</AppText>
           </>
         ) : !state.live && code ? (
           <>
-            <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>Sign in to join groups</AppText>
-            <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Group invites work once you’re signed in to PingUp.</AppText>
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>{t('groups.signInToJoin')}</AppText>
+            <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('groups.signInBody')}</AppText>
           </>
         ) : info === 'loading' ? (
           <ActivityIndicator color={colors.accentText} size="large" />
         ) : info === 'error' || !info ? (
           <>
-            <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>This invite isn’t valid</AppText>
-            <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>The QR code may have been reset by a group admin. Ask them for a new one.</AppText>
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 18, textAlign: 'center' }}>{t('groups.inviteNotValid')}</AppText>
+            <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('groups.inviteNotValidBody')}</AppText>
             {code ? (
               <Pressable onPress={() => { setInfo('loading'); setAttempt((n) => n + 1); }} accessibilityRole="button" hitSlop={8} style={{ padding: 8 }}>
-                <AppText style={{ fontFamily: fonts.semibold }} color={colors.accentText}>Try again</AppText>
+                <AppText style={{ fontFamily: fonts.semibold }} color={colors.accentText}>{t('common.tryAgain')}</AppText>
               </Pressable>
             ) : null}
           </>
@@ -91,10 +92,10 @@ export default function JoinGroup() {
               </View>
             )}
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 22, textAlign: 'center' }} numberOfLines={2}>{info.title}</AppText>
-            <AppText color={colors.textSecondary}>Group · {info.memberCount} member{info.memberCount === 1 ? '' : 's'}</AppText>
+            <AppText color={colors.textSecondary}>{t('groups.groupMembers', { count: info.memberCount })}</AppText>
             {info.description ? <AppText style={{ textAlign: 'center' }} numberOfLines={4}>{info.description}</AppText> : null}
             {info.approvalRequired && !info.alreadyMember ? (
-              <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center' }}>An admin must approve your request to join.</AppText>
+              <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('groups.approvalNeeded')}</AppText>
             ) : null}
             {!state.live ? null : (
               <Pressable
@@ -104,7 +105,7 @@ export default function JoinGroup() {
                 style={{ marginTop: 12, minWidth: 200, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 24, backgroundColor: info.requested && !info.alreadyMember ? colors.raised : colors.accent }}
               >
                 <AppText color={colors.white} style={{ fontFamily: fonts.semibold, fontSize: 16 }}>
-                  {busy ? 'Joining…' : info.alreadyMember ? 'Open group' : info.requested ? 'Request sent' : info.approvalRequired ? 'Request to join' : 'Join group'}
+                  {busy ? t('groups.joining') : info.alreadyMember ? t('groups.openGroup') : info.requested ? t('groups.requestSent') : info.approvalRequired ? t('groups.requestToJoin') : t('groups.joinGroup')}
                 </AppText>
               </Pressable>
             )}

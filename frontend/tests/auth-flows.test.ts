@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { authApi } from '../src/services/api/auth';
 import { ApiError, createApiClient, type StoredSession, type TokenStorage } from '../src/services/api/client';
-import { GOOGLE_PASSWORD_REMOVED_MESSAGE, LOGIN_MISMATCH_MESSAGE, loginLockedMessage } from '../src/lib/authMessages';
+import { LOGIN_MISMATCH_MESSAGE, loginLockedMessage } from '../src/lib/authMessages';
 import { createFlightLock } from '../src/lib/flightLock';
 import { normalizeE164 } from '../src/lib/phone';
 import { identifierKind, validateEmail, validateMobile, validatePassword } from '../src/lib/validation';
@@ -120,7 +120,6 @@ describe('every sign-in method stores the session; failures store nothing', () =
     const f = fakeServer(() => json(200, payload('g1', { needsMobileSetup: false, isNewUser: false, passwordRemoved: true })));
     const r = await authApi(createApiClient({ baseUrl: 'http://api.test', storage, fetch: f })).google('h.p.s');
     assert.equal(r.passwordRemoved, true);
-    assert.match(GOOGLE_PASSWORD_REMOVED_MESSAGE, /Sign-in methods/);
   });
 
   test('logout clears the stored session even when the server is unreachable', async () => {

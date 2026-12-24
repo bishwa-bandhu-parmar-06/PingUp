@@ -3,13 +3,14 @@ import { AppText } from '@/components/AppText';
 import { RadioRow } from '@/components/Controls';
 import { BottomSheet } from '@/components/Sheets';
 import { chatSettings, FONT_SCALE, FONT_SIZES, useChatSettings } from '@/lib/chatSettings';
+import { t } from '@/i18n';
 import { colors } from '@/theme';
 
 /** Font size picker (Small · Medium · Large). The choice resizes text across the whole app at once. */
 export function FontSizeSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { fontSize } = useChatSettings();
   return (
-    <BottomSheet visible={visible} onClose={onClose} title="Font size">
+    <BottomSheet visible={visible} onClose={onClose} title={t('prefs.csFontSize')}>
       {FONT_SIZES.map((f) => (
         <RadioRow
           key={f.key}

@@ -1,3 +1,4 @@
+import { t } from '@/i18n/core';
 import { stripIndianPrefix } from './phone';
 
 /** Client-side input limits & sanitisation. */
@@ -41,11 +42,11 @@ const fail = (reason: string): Check => ({ ok: false, reason });
 const USERNAME = /^[a-z0-9](?:[a-z0-9._]*[a-z0-9])?$/;
 export function validateUsername(raw: string): Check {
   const u = raw.trim().toLowerCase();
-  if (u.length < LIMITS.username.min) return fail(`At least ${LIMITS.username.min} characters`);
-  if (u.length > LIMITS.username.max) return fail(`At most ${LIMITS.username.max} characters`);
-  if (!USERNAME.test(u)) return fail('Use a–z, 0–9, dots and underscores; start and end with a letter or number');
-  if (/[._]{2}/.test(u)) return fail('No consecutive dots or underscores');
-  if (isReservedUsername(u)) return fail('That username isn’t available');
+  if (u.length < LIMITS.username.min) return fail(t('auth.atLeastChars', { count: LIMITS.username.min }));
+  if (u.length > LIMITS.username.max) return fail(t('auth.atMostChars', { count: LIMITS.username.max }));
+  if (!USERNAME.test(u)) return fail(t('auth.usernameChars'));
+  if (/[._]{2}/.test(u)) return fail(t('auth.usernameConsecutive'));
+  if (isReservedUsername(u)) return fail(t('auth.usernameUnavailable'));
   return ok;
 }
 
@@ -64,8 +65,8 @@ export function isReservedUsername(u: string) {
 const EMAIL = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 export function validateEmail(raw: string): Check {
   const e = raw.trim();
-  if (!e) return fail('Enter your email');
-  if (e.length > LIMITS.email.max || !EMAIL.test(e)) return fail('Enter a valid email address');
+  if (!e) return fail(t('auth.enterEmail'));
+  if (e.length > LIMITS.email.max || !EMAIL.test(e)) return fail(t('auth.enterValidEmail'));
   return ok;
 }
 
@@ -79,9 +80,9 @@ export function passwordStrength(pw: string): number {
   return Math.min(s, 4);
 }
 export function validatePassword(pw: string): Check {
-  if (pw.length < LIMITS.password.min) return fail(`At least ${LIMITS.password.min} characters`);
-  if (pw.length > LIMITS.password.max) return fail(`At most ${LIMITS.password.max} characters`);
-  if (passwordStrength(pw) < 2) return fail('Mix upper & lower case, numbers or symbols');
+  if (pw.length < LIMITS.password.min) return fail(t('auth.atLeastChars', { count: LIMITS.password.min }));
+  if (pw.length > LIMITS.password.max) return fail(t('auth.atMostChars', { count: LIMITS.password.max }));
+  if (passwordStrength(pw) < 2) return fail(t('auth.passwordMix'));
   return ok;
 }
 
@@ -97,10 +98,10 @@ export function safeId(param: string | string[] | undefined): string | undefined
 /** Account mobile numbers are Indian only for now (the +91 is fixed): the 10 digits, or any way of writing them. */
 export function validateMobile(raw: string): Check {
   const d = stripIndianPrefix(raw);
-  if (d.length > 10) return fail('Enter a valid Indian mobile number');
-  if (!d) return fail('Enter your mobile number');
-  if (d.length < 10) return fail('Enter all 10 digits');
-  if (!/^[6-9]\d{9}$/.test(d)) return fail('Enter a valid Indian mobile number');
+  if (d.length > 10) return fail(t('auth.enterValidMobile'));
+  if (!d) return fail(t('auth.enterMobile'));
+  if (d.length < 10) return fail(t('auth.enterAllDigits', { count: 10 }));
+  if (!/^[6-9]\d{9}$/.test(d)) return fail(t('auth.enterValidMobile'));
   return ok;
 }
 

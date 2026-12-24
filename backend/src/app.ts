@@ -26,7 +26,9 @@ export function createApp(ctx: AppContext, extra: { health?: () => Record<string
   // relay:send (REST fallback) carries one small envelope per group member (≤256): allow 1 MB there
   const jsonSmall = express.json({ limit: '100kb' });
   const jsonRelay = express.json({ limit: '1mb' });
-  app.use((req, res, next) => (req.path === '/api/v1/relay/send' ? jsonRelay : jsonSmall)(req, res, next));
+  // a report may carry 10 long messages; Hindi and similar scripts take 3 bytes a letter
+  const jsonReport = express.json({ limit: '300kb' });
+  app.use((req, res, next) => (req.path === '/api/v1/relay/send' || req.path === '/api/v1/scheduled-messages' ? jsonRelay : req.path === '/api/v1/reports' ? jsonReport : jsonSmall)(req, res, next));
 
   const limit = createLimiters(ctx.config);
 

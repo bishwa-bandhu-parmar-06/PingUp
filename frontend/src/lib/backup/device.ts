@@ -3,6 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SecureStore from 'expo-secure-store';
 import * as Sharing from 'expo-sharing';
+import { withSystemUi } from '@/lib/appLock';
 import type { SecureStoreLike } from '@/lib/e2ee/store';
 import { getMessageDb } from '@/lib/e2ee/device';
 import { getCatalog, storageSupported } from '@/lib/storage/expo';
@@ -63,13 +64,13 @@ export function getBackupManager(): BackupManager | undefined {
 export async function exportBackup(owner: string): Promise<boolean> {
   const f = new File(dir(), backupFileName(owner));
   if (!f.exists || !(await Sharing.isAvailableAsync())) return false;
-  await Sharing.shareAsync(f.uri, { mimeType: 'application/octet-stream', dialogTitle: 'Save your encrypted PingUp backup' });
+  await withSystemUi(() => Sharing.shareAsync(f.uri, { mimeType: 'application/octet-stream', dialogTitle: 'Save your encrypted PingUp backup' }));
   return true;
 }
 
 /** Let the user pick a backup file; returns its bytes (null if cancelled). */
 export async function pickBackupFile(): Promise<Uint8Array | null> {
-  const r = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
+  const r = await withSystemUi(() => DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false }));
   if (r.canceled || !r.assets?.[0]) return null;
   const f = new File(r.assets[0].uri);
   try {

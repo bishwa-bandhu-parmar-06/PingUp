@@ -11,10 +11,19 @@ import { nav } from '@/lib/nav';
 import { api, ApiError, isApiConfigured } from '@/services/api';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t, type TKey } from '@/i18n';
 
 const legal = complianceApi(api);
 /** "Include recent messages" attaches this many (what the reporter sees on screen, newest last). */
 const RECENT = 5;
+/** REPORT_REASONS in the app language: [label, sub] */
+const REASON_KEYS: Record<ReportReason, [TKey, TKey]> = {
+  spam: ['chat.reasonSpam', 'chat.reasonSpamSub'], scam: ['chat.reasonScam', 'chat.reasonScamSub'],
+  harassment: ['chat.reasonHarassment', 'chat.reasonHarassmentSub'], hate: ['chat.reasonHate', 'chat.reasonHateSub'],
+  violence: ['chat.reasonViolence', 'chat.reasonViolenceSub'], sexual: ['chat.reasonSexual', 'chat.reasonSexualSub'],
+  child_safety: ['chat.reasonChild', 'chat.reasonChildSub'], impersonation: ['chat.reasonImpersonation', 'chat.reasonImpersonationSub'],
+  illegal: ['chat.reasonIllegal', 'chat.reasonIllegalSub'], other: ['chat.reasonOther', 'chat.reasonOtherSub'],
+};
 
 export interface ReportTarget {
   type: 'user' | 'message' | 'group';
@@ -53,7 +62,7 @@ function ReportForm({ target, onClose }: { target: ReportTarget; onClose: () => 
   const isMessage = target.type === 'message';
   const isStatus = !!target.statusId;
   const attached = isMessage || isStatus ? target.messages ?? [] : includeRecent ? (target.messages ?? []).slice(-RECENT) : [];
-  const title = isMessage ? `Report ${attached.length === 1 ? 'message' : `${attached.length} messages`}` : isStatus ? `Report ${target.name}’s status` : `Report ${target.name}`;
+  const title = isMessage ? t('chat.reportMessages', { count: attached.length }) : isStatus ? t('chat.reportStatusOf', { name: target.name }) : t('chat.reportName', { name: target.name });
   const canBlock = target.type !== 'group' && !!target.userId && !app.state.blocked.includes(target.userId);
 
   const submit = () => lock.run(async () => {
@@ -78,10 +87,10 @@ function ReportForm({ target, onClose }: { target: ReportTarget; onClose: () => 
       // follow-ups go through the app store so this phone's state matches the server
       if (alsoBlock && canBlock && target.userId) app.toggleBlock(target.userId);
       if (alsoExit && target.type === 'group' && target.chatId) app.exitGroup(target.chatId);
-      app.toast(reference ? `Report ${reference} sent. We’ll acknowledge it within 24 hours.` : 'Report sent. Thanks for keeping PingUp safe.');
+      app.toast(reference ? t('chat.reportSentRef', { ref: reference }) : t('chat.reportSent'));
       onClose();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Couldn’t send the report — try again.');
+      setError(e instanceof ApiError ? e.message : t('chat.reportFailed'));
     } finally {
       setBusy(false);
     }
@@ -94,42 +103,42 @@ function ReportForm({ target, onClose }: { target: ReportTarget; onClose: () => 
           <ShieldAlert size={18} color={colors.accentText} />
           <AppText variant="caption" color={colors.textSecondary} style={{ flex: 1, lineHeight: 18 }}>
             {isMessage
-              ? 'The selected messages are sent to PingUp from your phone so we can review them. Your chats stay end-to-end encrypted.'
+              ? t('chat.reportInfoMessage')
               : isStatus
-                ? 'This status update is sent to PingUp with your report. The person isn’t told who reported them.'
-                : 'PingUp can’t read your chats. We only see what you send in this report. The person isn’t told who reported them.'}
+                ? t('chat.reportInfoStatus')
+                : t('chat.reportInfoUser')}
           </AppText>
         </View>
 
-        <AppText variant="overline" color={colors.textSecondary} style={{ marginHorizontal: 20, marginTop: 8 }}>Why are you reporting?</AppText>
+        <AppText variant="overline" color={colors.textSecondary} style={{ marginHorizontal: 20, marginTop: 8 }}>{t('chat.reportWhy')}</AppText>
         {REPORT_REASONS.map((r) => (
-          <RadioRow key={r.value} label={r.label} sub={r.sub} selected={reason === r.value} onPress={() => setReason(r.value)} />
+          <RadioRow key={r.value} label={REASON_KEYS[r.value] ? t(REASON_KEYS[r.value][0]) : r.label} sub={REASON_KEYS[r.value] ? t(REASON_KEYS[r.value][1]) : r.sub} selected={reason === r.value} onPress={() => setReason(r.value)} />
         ))}
 
         <View style={{ marginHorizontal: 20, marginTop: 10 }}>
           <TextInput
             value={details}
-            onChangeText={(t) => setDetails(t.slice(0, 1000))}
-            placeholder="Add details (optional)"
+            onChangeText={(v) => setDetails(v.slice(0, 1000))}
+            placeholder={t('chat.reportDetailsPlaceholder')}
             placeholderTextColor={colors.textTertiary}
             multiline
             maxLength={1000}
-            accessibilityLabel="Report details"
+            accessibilityLabel={t('chat.reportDetailsA11y')}
             style={{ minHeight: 72, maxHeight: 140, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.text, fontFamily: fonts.regular, fontSize: 15, textAlignVertical: 'top' }}
           />
         </View>
 
         {!isMessage && !isStatus && (target.messages?.length ?? 0) > 0 ? (
-          <OptionRow label={`Include the last ${Math.min(RECENT, target.messages!.length)} messages`} sub="Sent from your phone so we can see what happened" value={includeRecent} onChange={setIncludeRecent} />
+          <OptionRow label={t('chat.reportIncludeLast', { count: Math.min(RECENT, target.messages!.length) })} sub={t('chat.reportIncludeSub')} value={includeRecent} onChange={setIncludeRecent} />
         ) : null}
-        {canBlock ? <OptionRow label={`Also block ${target.name}`} sub="They won’t be able to message or call you" value={alsoBlock} onChange={setAlsoBlock} /> : null}
-        {target.type === 'group' ? <OptionRow label="Also exit the group" value={alsoExit} onChange={setAlsoExit} /> : null}
+        {canBlock ? <OptionRow label={t('chat.reportAlsoBlock', { name: target.name })} sub={t('chat.reportAlsoBlockSub')} value={alsoBlock} onChange={setAlsoBlock} /> : null}
+        {target.type === 'group' ? <OptionRow label={t('chat.reportAlsoExit')} value={alsoExit} onChange={setAlsoExit} /> : null}
 
         {error ? <AppText variant="caption" color={colors.danger} style={{ marginHorizontal: 20, marginTop: 8 }} accessibilityRole="alert">{error}</AppText> : null}
         <View style={{ marginHorizontal: 20, marginTop: 16, gap: 4 }}>
-          <Button title={busy ? 'Sending…' : 'Send report'} variant="danger" disabled={!reason || busy || (isMessage && !attached.length)} onPress={submit} />
+          <Button title={busy ? t('bubble.sending') : t('chat.sendReport')} variant="danger" disabled={!reason || busy || (isMessage && !attached.length)} onPress={submit} />
           <Pressable onPress={() => { onClose(); nav.push({ pathname: '/legal', params: { doc: 'guidelines' } }); }} hitSlop={6} accessibilityRole="link" style={{ alignSelf: 'center', paddingVertical: 10 }}>
-            <AppText variant="label" color={colors.accentText}>Community guidelines</AppText>
+            <AppText variant="label" color={colors.accentText}>{t('chat.communityGuidelines')}</AppText>
           </Pressable>
         </View>
       </ScrollView>

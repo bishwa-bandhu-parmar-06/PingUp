@@ -136,7 +136,7 @@ npm run build
 | The app can't reach the server | Phone and PC on the same Wi-Fi, `npm run dev` running in `backend`, and Node.js allowed through Windows Firewall |
 | Connected by USB with a `localhost` address | `adb reverse tcp:4000 tcp:4000`, each time you connect the phone |
 | The phone isn't found | `adb devices`, then accept the prompt on the phone |
-| Windows build fails: path longer than 260 characters | Keep the project in a short folder such as `D:\PingUp`. In Android Studio › SDK Manager › SDK Tools, install CMake 4.0.2 or newer, then add `cmake.dir=C\:\\Users\\<you>\\AppData\\Local\\Android\\Sdk\\cmake\\4.0.2` to `frontend\android\local.properties` |
+| Windows build fails: path longer than 260 characters | Keep the project in a short folder such as `D:\PingUp`, and install CMake 4.0.2 or newer (Android Studio › SDK Manager › SDK Tools). `npm run apk` and `npm run aab` then use it by themselves |
 | Packages don't match the Expo version | In `frontend`: `npx expo install --fix` |
 
 ## Connect to the backend

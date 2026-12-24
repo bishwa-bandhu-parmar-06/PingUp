@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pingup_call_incoming_voice">உள்வரும் குரல் அழைப்பு</string>
+  <string name="pingup_call_incoming_group_voice">உள்வரும் குழு குரல் அழைப்பு</string>
+  <string name="pingup_call_missed_voice">தவறிய குரல் அழைப்பு</string>
+  <string name="pingup_call_missed_group_voice">தவறிய குழு குரல் அழைப்பு</string>
+  <string name="pingup_call_ongoing_voice">குரல் அழைப்பு நடக்கிறது · திரும்பத் தட்டவும்</string>
+  <string name="pingup_call_incoming_video">உள்வரும் வீடியோ அழைப்பு</string>
+  <string name="pingup_call_incoming_group_video">உள்வரும் குழு வீடியோ அழைப்பு</string>
+  <string name="pingup_call_missed_video">தவறிய வீடியோ அழைப்பு</string>
+  <string name="pingup_call_missed_group_video">தவறிய குழு வீடியோ அழைப்பு</string>
+  <string name="pingup_call_ongoing_video">வீடியோ அழைப்பு நடக்கிறது · திரும்பத் தட்டவும்</string>
+  <string name="pingup_call_decline">நிராகரி</string>
+  <string name="pingup_call_answer">பதிலளி</string>
+  <string name="pingup_call_missed_many" formatted="true">%1$d தவறிய அழைப்புகள்</string>
+  <string name="pingup_call_channel_incoming">உள்வரும் அழைப்புகள்</string>
+  <string name="pingup_call_channel_ongoing">நடைபெறும் அழைப்புகள்</string>
+  <string name="pingup_call_connecting">அழைப்பு இணைகிறது…</string>
+</resources>

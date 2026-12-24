@@ -125,11 +125,17 @@ describe('1-to-1 calls: switch to video, add participant', T, () => {
       const offer = waitFor(sb, 'gcall:signal', (p) => p.kind === 'offer');
       assert.ok((await emitAck(sa, 'gcall:signal', { roomId: callId, to: b.id, kind: 'offer', sdp: { type: 'offer', sdp: 'v=0' } })).ok);
       assert.equal((await offer).from, a.id);
-      // a and b are busy for other calls
+      // a and b are in a group call: a 1-to-1 call rings as call waiting, a second one is busy
       const d = await signup(s);
       const sd = await connect(s, d);
-      assert.equal((await emitAck(sd, 'call:invite', { toUserId: b.id, media: 'voice' })).error?.code, 'busy');
+      const w = await emitAck<{ callId: string }>(sd, 'call:invite', { toUserId: b.id, media: 'voice' });
+      assert.ok(w.ok, JSON.stringify(w.error));
+      const e2 = await signup(s);
+      const se2 = await connect(s, e2);
+      assert.equal((await emitAck(se2, 'call:invite', { toUserId: b.id, media: 'voice' })).error?.code, 'busy');
+      await emitAck(sd, 'call:end', { callId: w.data!.callId });
       sd.close();
+      se2.close();
 
       const acc = await emitAck<{ peers: string[] }>(sc, 'gcall:accept', { roomId: callId });
       assert.ok(acc.ok, JSON.stringify(acc.error));

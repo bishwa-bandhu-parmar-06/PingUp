@@ -16,6 +16,7 @@ import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts, rgba } from '@/theme';
 import { defaultToSeconds } from '@/lib/disappearing';
+import { compareText, t } from '@/i18n';
 
 type Row = { kind: 'label'; key: string; text: string } | { kind: 'person'; key: string; id: string };
 
@@ -46,19 +47,19 @@ export default function PickGroupMembers() {
   const already = useMemo(() => new Set(group?.memberIds ?? []), [group]);
   const room = MAX_GROUP_MEMBERS - 1 - (addTo ? (group?.memberIds.length ?? 1) - 1 : 0);
   const toggle = (id: string) => {
-    if (already.has(id)) return toast('Already added to the group');
+    if (already.has(id)) return toast(t('groups.alreadyAdded'));
     if (selected.includes(id)) return setSelected(selected.filter((x) => x !== id));
-    if (selected.length >= room) return toast(`Groups can have up to ${MAX_GROUP_MEMBERS} members`);
+    if (selected.length >= room) return toast(t('groups.maxMembers', { max: MAX_GROUP_MEMBERS }));
     setSelected([...selected, id]);
   };
 
   const { book } = useContacts();
   const { ids: found } = usePeople(q);
-  const t = q.trim().toLowerCase().replace(/^@/, '');
+  const term = q.trim().toLowerCase().replace(/^@/, '');
   const match = (id: string) => {
-    if (!t) return true;
+    if (!term) return true;
     const p = getPerson(id);
-    return p.name.toLowerCase().includes(t) || (p.username ?? '').toLowerCase().includes(t);
+    return p.name.toLowerCase().includes(term) || (p.username ?? '').toLowerCase().includes(term);
   };
   const rows = useMemo<Row[]>(() => {
     const blocked = new Set(state.blocked);
@@ -70,23 +71,23 @@ export default function PickGroupMembers() {
       .map((c) => c.avatarId)
       .filter(ok)
       // while searching: every chat partner that matches (they may be in neither the phonebook nor the server's results)
-      .slice(0, t ? undefined : 5);
+      .slice(0, term ? undefined : 5);
     const contacts = [...new Set([...(book?.onPingUp ?? []).map((r) => r.user.id), ...found])]
       .filter((id) => ok(id) && !frequent.includes(id))
-      .sort((a, b) => getPerson(a).name.localeCompare(getPerson(b).name));
+      .sort((a, b) => compareText(getPerson(a).name, getPerson(b).name));
     const out: Row[] = [];
     if (frequent.length) {
-      out.push({ kind: 'label', key: 'l-f', text: t ? 'Chats' : 'Frequently contacted' });
+      out.push({ kind: 'label', key: 'l-f', text: term ? t('common.chats') : t('groups.frequentlyContacted') });
       frequent.forEach((id) => out.push({ kind: 'person', key: `f-${id}`, id }));
     }
     if (contacts.length) {
-      out.push({ kind: 'label', key: 'l-c', text: 'Contacts on PingUp' });
+      out.push({ kind: 'label', key: 'l-c', text: t('groups.contactsOnPingUp') });
       contacts.forEach((id) => out.push({ kind: 'person', key: `c-${id}`, id }));
     }
     return out;
-    // match reads t
+    // match reads term
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.chats, state.blocked, book, found, t]);
+  }, [state.chats, state.blocked, book, found, term]);
 
   // hardware back clears the search first
   useEffect(() => {
@@ -96,7 +97,7 @@ export default function PickGroupMembers() {
   }, [q]);
 
   const next = () => {
-    if (!selected.length) return toast(addTo ? 'Select at least one contact' : 'At least 1 contact must be selected');
+    if (!selected.length) return toast(addTo ? t('groups.selectAtLeastOne') : t('groups.atLeastOneMust'));
     if (addTo) return setConfirm(true);
     nav.push('/new-group');
   };
@@ -104,11 +105,11 @@ export default function PickGroupMembers() {
     setConfirm(false);
     if (busy || !group) return;
     setBusy(true);
-    const r = await groupAction((l) => l.addGroupMembers(group.id, selected), 'Couldn’t add members');
+    const r = await groupAction((l) => l.addGroupMembers(group.id, selected), t('groups.couldntAddMembers'));
     setBusy(false);
     if (!r) return;
-    if (r.skipped) toast(`${r.skipped} couldn’t be added`);
-    if (r.needsInvite) toast(`${r.needsInvite} can only be invited (their privacy settings) — share the group’s invite link with them`);
+    if (r.skipped) toast(t('groups.skipped', { count: r.skipped }));
+    if (r.needsInvite) toast(t('groups.needsInvite', { count: r.needsInvite }));
     nav.back();
   };
 
@@ -116,26 +117,26 @@ export default function PickGroupMembers() {
     <Screen>
       <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 }}>
         <View style={{ height: 50, borderRadius: 25, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 6 }}>
-          <Pressable onPress={() => nav.back()} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back" style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+          <Pressable onPress={() => nav.back()} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('common.back')} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
             <ArrowLeft size={22} color={colors.text} />
           </Pressable>
           <TextInput
             value={q}
             onChangeText={setQ}
-            placeholder="Name, number, @username, or search"
+            placeholder={t('groups.pickPlaceholder')}
             placeholderTextColor={colors.textTertiary}
             style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 15.5 }}
-            accessibilityLabel="Search contacts"
+            accessibilityLabel={t('misc.searchContacts')}
             autoCorrect={false}
           />
           {q ? (
-            <Pressable onPress={() => setQ('')} hitSlop={8} accessibilityLabel="Clear search" style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+            <Pressable accessibilityRole="button" onPress={() => setQ('')} hitSlop={8} accessibilityLabel={t('misc.clearSearch')} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
               <X size={18} color={colors.textSecondary} />
             </Pressable>
           ) : null}
         </View>
         <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 12, paddingTop: 6 }}>
-          {addTo ? `Add members · ${selected.length} selected` : `New group · ${selected.length} of ${MAX_GROUP_MEMBERS - 1} selected`}
+          {addTo ? t('groups.addMembersCount', { count: selected.length }) : t('groups.newGroupCount', { count: selected.length, max: MAX_GROUP_MEMBERS - 1 })}
         </AppText>
       </View>
 
@@ -143,7 +144,7 @@ export default function PickGroupMembers() {
         <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, gap: 12, paddingVertical: 10 }}>
             {selected.map((id) => (
-              <Pressable key={id} onPress={() => toggle(id)} style={{ width: 64, alignItems: 'center', gap: 4 }} accessibilityLabel={`Remove ${firstName(id)}`}>
+              <Pressable accessibilityRole="button" key={id} onPress={() => toggle(id)} style={{ width: 64, alignItems: 'center', gap: 4 }} accessibilityLabel={t('groups.removeName', { name: firstName(id) })}>
                 <View>
                   <Avatar id={id} size={54} />
                   <View style={{ position: 'absolute', right: -2, bottom: -2, width: 22, height: 22, borderRadius: 11, backgroundColor: colors.textTertiary, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.bg }}>
@@ -163,7 +164,7 @@ export default function PickGroupMembers() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingBottom: 120, flexGrow: 1 }}
-        ListEmptyComponent={<EmptyState title={t ? `No results for “${q.trim()}”` : 'No contacts on PingUp yet'} sub={t ? undefined : 'Sync your contacts or search by @username'} />}
+        ListEmptyComponent={<EmptyState title={term ? t('misc.noResultsFor', { q: q.trim() }) : t('groups.noContactsYet')} sub={term ? undefined : t('groups.syncOrSearch')} />}
         renderItem={({ item }) => {
           if (item.kind === 'label') return <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 6, fontSize: 14 }}>{item.text}</AppText>;
           const p = getPerson(item.id);
@@ -176,24 +177,24 @@ export default function PickGroupMembers() {
               <View style={{ flex: 1, minWidth: 0 }}>
                 <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} numberOfLines={1}>{p.name}</AppText>
                 {isIn ? (
-                  <AppText variant="caption" color={colors.textSecondary}>Already added to the group</AppText>
+                  <AppText variant="caption" color={colors.textSecondary}>{t('groups.alreadyAdded')}</AppText>
                 ) : p.about ? (
                   <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{p.about}</AppText>
                 ) : null}
               </View>
-              <Checkbox round value={on} onChange={() => toggle(item.id)} />
+              <Checkbox label={p.name} round value={on} onChange={() => toggle(item.id)} />
             </Pressable>
           );
         }}
       />
       <View style={{ position: 'absolute', right: 20, bottom: 0 }}>
-        <Fab icon={addTo ? Check : ArrowRight} label={addTo ? 'Add members' : 'Next'} onPress={next} />
+        <Fab icon={addTo ? Check : ArrowRight} label={addTo ? t('groups.addMembers') : t('common.next')} onPress={next} />
         <BottomInset extra={20} />
       </View>
       <ConfirmDialog
         visible={confirm}
-        title={`Add ${selected.length === 1 ? getPerson(selected[0]).name : `${selected.length} people`} to “${group?.title ?? 'the group'}”?`}
-        confirmLabel="Add"
+        title={selected.length === 1 ? t('groups.addOneTo', { name: getPerson(selected[0]).name, group: group?.title ?? t('groups.theGroup') }) : t('groups.addManyTo', { count: selected.length, group: group?.title ?? t('groups.theGroup') })}
+        confirmLabel={t('common.add')}
         destructive={false}
         onCancel={() => setConfirm(false)}
         onConfirm={() => void add()}

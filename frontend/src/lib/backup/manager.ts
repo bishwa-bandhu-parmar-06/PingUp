@@ -26,8 +26,8 @@ export interface BackupPrefs {
 }
 export interface BackupData {
   hasHistory(owner: string): Promise<boolean>;
-  exportOwner(owner: string): Promise<{ messages: Message[]; unread: Record<ChatId, number>; locked?: ChatId[] }>;
-  importOwner(owner: string, data: { messages: Message[]; unread: Record<ChatId, number>; locked?: ChatId[] }): Promise<number>;
+  exportOwner(owner: string): Promise<{ messages: Message[]; unread: Record<ChatId, number>; locked?: ChatId[]; extras?: Record<string, string> }>;
+  importOwner(owner: string, data: { messages: Message[]; unread: Record<ChatId, number>; locked?: ChatId[]; extras?: Record<string, string> }): Promise<number>;
 }
 export interface BackupDeps {
   fs: BackupFs;
@@ -115,8 +115,8 @@ export function createBackupManager(deps: BackupDeps) {
     const k = await loadKey(owner);
     if (!k) throw new Error('backup_off');
     const at = now();
-    const { messages, unread, locked } = await data.exportOwner(owner);
-    const bytes = encodeBackup(k.key, k.kdf, { v: BACKUP_FORMAT, ownerId: owner, createdAt: at, messages, unread, locked: locked ?? [] });
+    const { messages, unread, locked, extras } = await data.exportOwner(owner);
+    const bytes = encodeBackup(k.key, k.kdf, { v: BACKUP_FORMAT, ownerId: owner, createdAt: at, messages, unread, locked: locked ?? [], ...(extras && Object.keys(extras).length ? { extras } : {}) });
     await fs.write(backupFileName(owner), bytes);
     await saveSettings(owner, { lastBackupAt: at });
     return { at, messages: messages.length };

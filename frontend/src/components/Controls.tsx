@@ -6,6 +6,7 @@ import { LIMITS } from '@/lib/validation';
 import { colors, fonts, radii, rgba } from '@/theme';
 import { AppText, MAX_OS_FONT_SCALE } from './AppText';
 import { PressableScale } from './Motion';
+import { t } from '@/i18n';
 
 /* ---------------- Toggle ---------------- */
 export function Toggle({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label?: string }) {
@@ -33,9 +34,9 @@ export function Toggle({ value, onChange, label }: { value: boolean; onChange: (
 }
 
 /* ---------------- Checkbox ---------------- */
-export function Checkbox({ value, onChange, round }: { value: boolean; onChange?: (v: boolean) => void; round?: boolean }) {
+export function Checkbox({ value, onChange, round, label }: { value: boolean; onChange?: (v: boolean) => void; round?: boolean; /** what it ticks, for screen readers */ label: string }) {
   return (
-    <Pressable onPress={() => onChange?.(!value)} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{ checked: value }}>
+    <Pressable onPress={() => onChange?.(!value)} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{ checked: value }} accessibilityLabel={label}>
       <View
         style={{
           width: round ? 24 : 20, height: round ? 24 : 20, borderRadius: round ? 12 : 6, borderWidth: 2,
@@ -88,7 +89,7 @@ export function Chip({ label, active, onPress, onLongPress, icon, accessibilityL
 }
 
 /* ---------------- Search bar ---------------- */
-export function SearchBar({ placeholder = 'Search', value, onChangeText, autoFocus, onClose }: { placeholder?: string; value?: string; onChangeText?: (t: string) => void; autoFocus?: boolean; onClose?: () => void }) {
+export function SearchBar({ placeholder = t('common.search'), value, onChangeText, autoFocus, onClose }: { placeholder?: string; value?: string; onChangeText?: (t: string) => void; autoFocus?: boolean; onClose?: () => void }) {
   const k = useFontScale();
   return (
     <View style={{ minHeight: 46, borderRadius: radii.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, gap: 10 }}>
@@ -109,10 +110,10 @@ export function SearchBar({ placeholder = 'Search', value, onChangeText, autoFoc
         style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 15 * k, paddingVertical: 0 }}
       />
       {value || onClose ? (
-        <Pressable
+        <Pressable accessibilityRole="button"
           onPress={() => (value ? onChangeText?.('') : onClose?.())}
           hitSlop={8}
-          accessibilityLabel={value ? 'Clear search' : 'Close search'}
+          accessibilityLabel={value ? t('misc.clearSearch') : t('misc.closeSearch')}
           style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' }}
         >
           <X size={17} color={colors.textSecondary} />
@@ -176,7 +177,7 @@ export function Field({ label, icon: Icon, password, right, hint, multiline, sty
           style={[{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 15 * k, paddingVertical: multiline ? 0 : 14, textAlignVertical: multiline ? 'top' : 'center' }, style]}
         />
         {password ? (
-          <Pressable onPress={() => setHidden((h) => !h)} hitSlop={10} accessibilityLabel={hidden ? 'Show password' : 'Hide password'}>
+          <Pressable accessibilityRole="button" onPress={() => setHidden((h) => !h)} hitSlop={10} accessibilityLabel={hidden ? t('misc.showPassword') : t('misc.hidePassword')}>
             {hidden ? <Eye size={18} color={colors.textSecondary} /> : <EyeOff size={18} color={colors.textSecondary} />}
           </Pressable>
         ) : null}
@@ -276,10 +277,13 @@ export interface RowProps {
   onPress?: () => void;
   danger?: boolean;
   wrap?: boolean;
+  /** the screen open beside this list (two-pane Settings) */
+  selected?: boolean;
 }
-export function Row({ icon: Icon, iconColor = colors.text, iconBg = colors.iconTile, leading, title, subtitle, right, onPress, danger, wrap }: RowProps) {
+export function Row({ icon: Icon, iconColor = colors.text, iconBg = colors.iconTile, leading, title, subtitle, right, onPress, danger, wrap, selected }: RowProps) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} style={({ pressed }) => [rowStyle, pressed && { backgroundColor: colors.pressed }]}>
+    <Pressable onPress={onPress} disabled={!onPress} accessibilityRole={onPress ? 'button' : undefined} accessibilityState={selected ? { selected } : undefined}
+      style={({ pressed }) => [rowStyle, selected && { backgroundColor: colors.raised }, pressed && { backgroundColor: colors.pressed }]}>
       {leading ?? (Icon ? (
         <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: danger ? rgba(colors.danger, 0.12) : iconBg, alignItems: 'center', justifyContent: 'center' }}>
           <Icon size={20} color={danger ? colors.danger : iconColor} />

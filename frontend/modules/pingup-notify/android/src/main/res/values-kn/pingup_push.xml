@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pingup_push_new_message">ಹೊಸ ಸಂದೇಶ</string>
+  <string name="pingup_push_photo">📷 ಫೋಟೋ</string>
+  <string name="pingup_push_video">🎥 ವೀಡಿಯೊ</string>
+  <string name="pingup_push_voice">🎤 ಧ್ವನಿ ಸಂದೇಶ</string>
+  <string name="pingup_push_document">📄 ಡಾಕ್ಯುಮೆಂಟ್</string>
+  <string name="pingup_push_poll">📊 ಸಮೀಕ್ಷೆ</string>
+  <string name="pingup_push_reacted_message">ನಿಮ್ಮ ಸಂದೇಶಕ್ಕೆ ಪ್ರತಿಕ್ರಿಯಿಸಿದ್ದಾರೆ</string>
+  <string name="pingup_push_summary" formatted="true">%2$d ಚಾಟ್‌ಗಳಿಂದ %1$d ಸಂದೇಶಗಳು</string>
+  <string name="pingup_push_reply">ಉತ್ತರಿಸಿ</string>
+  <string name="pingup_push_mark_read">ಓದಿದೆ ಎಂದು ಗುರುತಿಸಿ</string>
+  <string name="pingup_push_you">ನೀವು</string>
+  <string name="pingup_push_event_invited">ನಿಮ್ಮನ್ನು ಕರೆಗೆ ಆಹ್ವಾನಿಸಿದ್ದಾರೆ</string>
+  <string name="pingup_push_event_updated">ನಿಗದಿತ ಕರೆಯನ್ನು ಬದಲಾಯಿಸಿದ್ದಾರೆ</string>
+  <string name="pingup_push_event_cancelled">ನಿಗದಿತ ಕರೆಯನ್ನು ರದ್ದುಗೊಳಿಸಿದ್ದಾರೆ</string>
+  <string name="pingup_push_event_removed">ನಿಗದಿತ ಕರೆಯಿಂದ ನಿಮ್ಮನ್ನು ತೆಗೆದುಹಾಕಿದ್ದಾರೆ</string>
+  <string name="pingup_push_status_mention">ತಮ್ಮ ಸ್ಟೇಟಸ್‌ನಲ್ಲಿ ನಿಮ್ಮನ್ನು ಉಲ್ಲೇಖಿಸಿದ್ದಾರೆ</string>
+  <string name="pingup_push_status_reaction" formatted="true">ನಿಮ್ಮ ಸ್ಟೇಟಸ್‌ಗೆ %1$s ಪ್ರತಿಕ್ರಿಯಿಸಿದ್ದಾರೆ</string>
+  <string name="pingup_push_requests_title">ಮೆಸೇಜ್ ವಿನಂತಿಗಳು</string>
+  <string name="pingup_push_request_body">ನಿಮಗೆ ಹೊಸ ಮೆಸೇಜ್ ವಿನಂತಿ ಬಂದಿದೆ</string>
+  <string name="pingup_push_sched_failed_title">ನಿಗದಿತ ಸಂದೇಶ ಕಳುಹಿಸಲಾಗಿಲ್ಲ</string>
+  <string name="pingup_push_sched_failed_body">ಒಂದು ನಿಗದಿತ ಸಂದೇಶವನ್ನು ಕಳುಹಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ</string>
+  <string name="pingup_push_sched_failed_to" formatted="true">%1$s ಅವರಿಗೆ ನಿಗದಿಪಡಿಸಿದ ನಿಮ್ಮ ಸಂದೇಶವನ್ನು ಕಳುಹಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ</string>
+  <string name="pingup_push_status_failed_title">ನಿಗದಿತ ಸ್ಟೇಟಸ್ ಪೋಸ್ಟ್ ಆಗಿಲ್ಲ</string>
+  <string name="pingup_push_status_failed_body">ನಿಮ್ಮ ನಿಗದಿತ ಸ್ಟೇಟಸ್ ಪೋಸ್ಟ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ</string>
+  <string name="pingup_push_ch_messages">ಸಂದೇಶಗಳು</string>
+  <string name="pingup_push_ch_groups">ಗುಂಪು ಸಂದೇಶಗಳು</string>
+  <string name="pingup_push_ch_status">ಸ್ಟೇಟಸ್ ಅಪ್‌ಡೇಟ್‌ಗಳು</string>
+  <string name="pingup_push_ch_other">ಮಿಸ್ಡ್ ಕರೆಗಳು &amp; ಜ್ಞಾಪನೆಗಳು</string>
+  <plurals name="pingup_push_new_messages">
+    <item quantity="one">%d ಹೊಸ ಸಂದೇಶ</item>
+    <item quantity="other">%d ಹೊಸ ಸಂದೇಶಗಳು</item>
+  </plurals>
+</resources>

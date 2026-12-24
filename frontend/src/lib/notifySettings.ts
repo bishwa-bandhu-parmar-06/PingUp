@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { API_URL } from '@/services/api';
+import { appLanguage } from './appLanguage';
 import { chatLock } from './chatLock';
 import { nativeNotify } from './nativeNotify';
 import { DEFAULT_NOTIFY_SETTINGS, nativeConfig, parseNotifySettings, resetNotify, type NotifySettings } from './notifySettingsCore';
@@ -47,6 +48,8 @@ chatLock.subscribe(() => {
   }
   syncNativeNotify();
 });
+// channel names are in the app language: a new language renames them (same ids, the user's choices stay)
+appLanguage.subscribe(syncNativeNotify);
 
 function save(next: NotifySettings) {
   current = next;

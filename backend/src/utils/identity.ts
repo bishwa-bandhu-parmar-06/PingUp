@@ -17,6 +17,8 @@ export function isReservedUsername(u: string) {
   const bare = normalizeUsername(u).replace(/[._]/g, '');
   return RESERVED.has(bare) || bare.includes('pingup');
 }
+/** "98765" or "98.76" reads as a phone number at login, so a new username needs a letter or an underscore. */
+export const isNumericUsername = (u: string) => /^[\d.]+$/.test(normalizeUsername(u));
 /** Numbers an account may register: Indian mobiles only for now (+91, 10 digits starting 6–9). */
 export const isIndianMobile = (e164: string) => /^\+91[6-9]\d{9}$/.test(e164);
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
@@ -45,7 +47,6 @@ export function classifyIdentifier(input: string, defaultCountry = 'IN'): Identi
   if (/^[+\d(]/.test(v) && /\d{5,}/.test(v.replace(/\D/g, ''))) {
     const m = normalizeMobile(v, defaultCountry);
     if (m) return { kind: 'mobile', value: m };
-    if (/^[+\d\s().-]+$/.test(v)) return undefined; // looks like a phone number but isn't valid
   }
   const u = normalizeUsername(v);
   return USERNAME_RE.test(u) ? { kind: 'username', value: u } : undefined; // reserved names stay valid identifiers (they just can't be registered)

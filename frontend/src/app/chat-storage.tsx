@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, Image, Pressable, View, useWindowDimensions } from 'react-native';
-import { useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import { ArrowLeft, Check, FileText, ImageOff, ListFilter, Mic, Pin, Play, Star, StarOff, Trash2 } from 'lucide-react-native';
@@ -15,16 +15,18 @@ import { BottomSheet, ConfirmDialog } from '@/components/Sheets';
 import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
 import { chatMediaOf, fmtBytes } from '@/lib/chatMedia';
+import { t, type TKey } from '@/i18n';
 import { nav } from '@/lib/nav';
 import { openWithDefaultApp } from '@/lib/openFile';
 import { pinnedMessages } from '@/lib/pinnedMessage';
 import { getMediaStore } from '@/lib/storage/expo';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
+import { useLeaveGuard } from '@/components/leaveGuard';
 import { colors, fonts } from '@/theme';
 
 type Sort = 'largest' | 'newest' | 'oldest';
-const SORT_LABEL: Record<Sort, string> = { largest: 'Largest', newest: 'Newest', oldest: 'Oldest' };
+const SORT_LABEL: Record<Sort, TKey> = { largest: 'storage.sortLargest', newest: 'storage.sortNewest', oldest: 'storage.sortOldest' };
 const COLS = 3;
 const GAP = 2;
 
@@ -42,12 +44,13 @@ function Tile({ m, size, bytes, picked, selecting, onPress, onLongPress }: {
   const { uri } = useLocalMedia(m);
   const visual = m.kind === 'image' || m.kind === 'video';
   const src = visual ? uri ?? m.media?.thumb : undefined;
-  const label = m.kind === 'video' ? 'Video' : m.kind === 'image' ? 'Photo' : m.kind === 'voice' ? 'Voice message' : `Document ${m.media?.fileName ?? ''}`.trim();
+  const label = m.kind === 'video' ? t('common.video') : m.kind === 'image' ? t('common.photo') : m.kind === 'voice' ? t('common.voiceMessage')
+    : m.media?.fileName ? t('storage.docNamed', { name: m.media.fileName }) : t('common.document');
   const FileIcon = m.kind === 'voice' ? Mic : FileText;
   return (
     <Pressable onPress={() => onPress(uri)} onLongPress={onLongPress} delayLongPress={280}
       accessibilityRole={selecting ? 'checkbox' : 'imagebutton'} accessibilityState={selecting ? { checked: picked } : undefined}
-      accessibilityLabel={`${label}, ${fmtBytes(bytes)}`} accessibilityHint={selecting ? undefined : 'Opens it. Long-press to select.'}
+      accessibilityLabel={`${label}, ${fmtBytes(bytes)}`} accessibilityHint={selecting ? undefined : t('storage.tileHint')}
       style={{ width: size, height: size, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' }}>
       {src ? <Image source={{ uri: src }} style={{ width: size, height: size }} resizeMode="cover" />
         : visual ? <ImageOff size={20} color={colors.textTertiary} />
@@ -56,7 +59,7 @@ function Tile({ m, size, bytes, picked, selecting, onPress, onLongPress }: {
           <View style={{ alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingTop: 18 }}>
             <FileIcon size={26} color={colors.textSecondary} />
             <AppText variant="caption" color={colors.textSecondary} numberOfLines={2} style={{ textAlign: 'center' }}>
-              {m.kind === 'voice' ? 'Voice message' : m.media?.fileName ?? 'Document'}
+              {m.kind === 'voice' ? t('common.voiceMessage') : m.media?.fileName ?? t('common.document')}
             </AppText>
           </View>
         )}
@@ -104,30 +107,30 @@ export default function ChatStorage() {
   const allPicked = items.length > 0 && chosen.length === items.length;
 
   // back while selecting clears the selection first
-  usePreventRemove(selecting, () => setPicked([]));
+  useLeaveGuard(selecting, () => setPicked([]));
 
   const toggle = (mid: string) => setPicked((p) => (p.includes(mid) ? p.filter((x) => x !== mid) : [...p, mid]));
   const tileSize = Math.floor((width - GAP * (COLS - 1)) / COLS);
 
-  if (!chat) return <Screen><EmptyState title="Chat not found" sub="It may have been deleted." /></Screen>;
+  if (!chat) return <Screen><EmptyState title={t('storage.chatNotFound')} sub={t('storage.chatNotFoundSub')} /></Screen>;
   const me = getPerson('me');
   const allStarred = chosen.length > 0 && chosen.every((x) => x.m.starred);
 
   const star = () => {
     for (const x of chosen) if (!!x.m.starred === allStarred) app.toggleStar(chat.id, x.m.id);
-    toast(allStarred ? 'Removed from starred' : `Starred ${chosen.length > 1 ? `${chosen.length} items ` : ''}⭐`);
+    toast(allStarred ? t('storage.unstarred') : t('storage.starredItems', { count: chosen.length }));
     setPicked([]);
   };
   const pin = () => {
     const m = chosen[0]?.m;
     if (!m) return;
     pinnedMessages.set(chat.id, m.id);
-    toast('Pinned in the chat 📌');
+    toast(t('storage.pinned'));
     setPicked([]);
   };
   const remove = () => {
     for (const x of chosen) app.deleteMessage(chat.id, x.m.id, false);
-    toast(`Deleted ${chosen.length} item${chosen.length === 1 ? '' : 's'} · ${fmtBytes(chosenBytes)} freed`);
+    toast(t('storage.deletedItems', { count: chosen.length, size: fmtBytes(chosenBytes) }));
     setConfirm(false);
     setPicked([]);
   };
@@ -135,16 +138,16 @@ export default function ChatStorage() {
   return (
     <Screen>
       <View style={{ height: 66, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        <IconButton icon={ArrowLeft} label={selecting ? 'Clear selection' : 'Back'} onPress={() => (selecting ? setPicked([]) : nav.back())} />
+        <IconButton icon={ArrowLeft} label={selecting ? t('storage.clearSelection') : t('common.back')} onPress={() => (selecting ? setPicked([]) : nav.back())} />
         {selecting ? (
           <>
             <View style={{ flex: 1, minWidth: 0 }}>
               <AppText style={{ fontFamily: fonts.semibold, fontSize: 19 }}>{chosen.length}</AppText>
               <AppText variant="caption" color={colors.textSecondary}>{fmtBytes(chosenBytes)}</AppText>
             </View>
-            <IconButton icon={allStarred ? StarOff : Star} label={allStarred ? 'Unstar' : 'Star'} onPress={star} />
-            {chosen.length === 1 ? <IconButton icon={Pin} label="Pin in chat" onPress={pin} /> : null}
-            <IconButton icon={Trash2} label="Delete" onPress={() => setConfirm(true)} />
+            <IconButton icon={allStarred ? StarOff : Star} label={allStarred ? t('common.unstar') : t('common.star')} onPress={star} />
+            {chosen.length === 1 ? <IconButton icon={Pin} label={t('storage.pinInChat')} onPress={pin} /> : null}
+            <IconButton icon={Trash2} label={t('common.delete')} onPress={() => setConfirm(true)} />
           </>
         ) : (
           <>
@@ -153,7 +156,7 @@ export default function ChatStorage() {
               <AppText style={{ fontFamily: fonts.semibold, fontSize: 18 }} numberOfLines={1}>{chat.isSelf ? `@${me.username}` : chat.title}</AppText>
               <AppText variant="caption" color={colors.textSecondary}>{fmtBytes(total)}</AppText>
             </View>
-            <IconButton icon={ListFilter} label={`Sort: ${SORT_LABEL[sort]}`} onPress={() => setSortOpen(true)} />
+            <IconButton icon={ListFilter} label={t('storage.sortA11y', { sort: t(SORT_LABEL[sort]) })} onPress={() => setSortOpen(true)} />
           </>
         )}
       </View>
@@ -167,11 +170,11 @@ export default function ChatStorage() {
         extraData={picked}
         ListHeaderComponent={items.length ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 16 }}>
-            <AppText style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 16, letterSpacing: 0.6 }}>{SORT_LABEL[sort].toUpperCase()}</AppText>
+            <AppText style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 16, letterSpacing: 0.6 }}>{t(SORT_LABEL[sort]).toUpperCase()}</AppText>
             <Pressable onPress={() => setPicked(allPicked ? [] : items.map((x) => x.m.id))} accessibilityRole="checkbox" accessibilityState={{ checked: allPicked }}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <AppText color={colors.textSecondary} style={{ fontSize: 16 }}>Select all</AppText>
-              <Checkbox value={allPicked} onChange={() => setPicked(allPicked ? [] : items.map((x) => x.m.id))} />
+              <AppText color={colors.textSecondary} style={{ fontSize: 16 }}>{t('storage.selectAll')}</AppText>
+              <Checkbox label={t('storage.selectAll')} value={allPicked} onChange={() => setPicked(allPicked ? [] : items.map((x) => x.m.id))} />
             </Pressable>
           </View>
         ) : undefined}
@@ -189,25 +192,25 @@ export default function ChatStorage() {
                 return nav.push({ pathname: '/media-viewer', params: { chatId: chat.id, id: item.m.id, uri: uri ?? '', mime } });
               }
               // documents / voice notes: the phone's own app opens them (only a downloaded copy can be opened)
-              if (!uri) return toast('Open the chat to download it first');
-              void openWithDefaultApp(uri, mime).then((r) => { if (r !== 'opened') toast(r === 'no_app' ? 'No app on this phone can open this file' : 'Couldn’t open the file'); });
+              if (!uri) return toast(t('storage.downloadFirst'));
+              void openWithDefaultApp(uri, mime).then((r) => { if (r !== 'opened') toast(r === 'no_app' ? t('storage.noApp') : t('storage.openFailed')); });
             }}
             onLongPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {}); toggle(item.m.id); }}
           />
         )}
-        ListEmptyComponent={<EmptyState icon={ImageOff} title="Nothing stored here" sub={chat.isSelf ? 'Photos, videos, documents and voice notes you save in your own chat show up here, largest first.' : 'Photos, videos, documents and voice notes in this chat show up here, largest first.'} />}
+        ListEmptyComponent={<EmptyState icon={ImageOff} title={t('storage.nothingStored')} sub={chat.isSelf ? t('storage.nothingSelf') : t('storage.nothingChat')} />}
       />
 
-      <BottomSheet visible={sortOpen} onClose={() => setSortOpen(false)} title="Sort by">
+      <BottomSheet visible={sortOpen} onClose={() => setSortOpen(false)} title={t('storage.sortBy')}>
         {(['newest', 'oldest', 'largest'] as const).map((s) => (
-          <Radio key={s} label={SORT_LABEL[s]} on={sort === s} onPress={() => { setSort(s); setSortOpen(false); }} />
+          <Radio key={s} label={t(SORT_LABEL[s])} on={sort === s} onPress={() => { setSort(s); setSortOpen(false); }} />
         ))}
       </BottomSheet>
       <ConfirmDialog
         visible={confirm}
-        title={`Delete ${chosen.length} item${chosen.length === 1 ? '' : 's'}?`}
-        message={`The ${chosen.length === 1 ? 'message' : 'messages'} and ${fmtBytes(chosenBytes)} of files will be deleted from this chat on this phone. To keep the messages and only free the space, use the bin next to the chat in Free up storage.`}
-        confirmLabel="Delete"
+        title={t('storage.deleteItemsTitle', { count: chosen.length })}
+        message={t('storage.deleteItemsMsg', { count: chosen.length, size: fmtBytes(chosenBytes) })}
+        confirmLabel={t('common.delete')}
         onCancel={() => setConfirm(false)}
         onConfirm={remove}
       />

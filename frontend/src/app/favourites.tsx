@@ -12,6 +12,7 @@ import { startCall } from '@/lib/calls';
 import { nav } from '@/lib/nav';
 import { useContacts } from '@/lib/useContacts';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 const AVATAR = 50;
@@ -27,7 +28,7 @@ export default function Favourites() {
   const nameOf = (id: string) => savedName.get(id) ?? getPerson(id).name;
 
   const call = (id: string, media: 'voice' | 'video') =>
-    state.blocked.includes(id) ? toast(`Unblock ${nameOf(id)} to call`) : startCall(id, media);
+    state.blocked.includes(id) ? toast(t('calls.unblockToCall', { name: nameOf(id) })) : startCall(id, media);
   const remove = (id: string) => void setFavourites(favs.filter((x) => x !== id));
   const move = (i: number, by: -1 | 1) => {
     const j = i + by;
@@ -40,39 +41,39 @@ export default function Favourites() {
   return (
     <Screen>
       <Header
-        title="Favourites"
+        title={t('calls.favourites')}
         right={
           <IconButton
             icon={editing ? Check : Pencil}
-            label={editing ? 'Done' : 'Edit favourites'}
-            onPress={() => (editing || favs.length ? setEditing((e) => !e) : toast('Add people or groups first, then edit them here'))}
+            label={editing ? t('common.done') : t('calls.editFavs')}
+            onPress={() => (editing || favs.length ? setEditing((e) => !e) : toast(t('calls.addFirst')))}
           />
         }
       />
       <ScrollView contentContainerStyle={{ paddingTop: 8 }}>
         {/* always here — also while editing — so adding is one tap away */}
-        <Pressable onPress={() => nav.push('/favourites-add')} accessibilityRole="button" accessibilityLabel="Add people or groups"
+        <Pressable onPress={() => nav.push('/favourites-add')} accessibilityRole="button" accessibilityLabel={t('calls.addPeopleGroups')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: pressed ? colors.raised : 'transparent' })}>
           <View style={{ width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' }}>
             <Plus size={24} color={colors.text} />
           </View>
-          <AppText style={{ fontSize: 16.5, fontFamily: fonts.medium }}>Add people or groups</AppText>
+          <AppText style={{ fontSize: 16.5, fontFamily: fonts.medium }}>{t('calls.addPeopleGroups')}</AppText>
         </Pressable>
 
         {favs.map((id, i) => (
           <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingLeft: 16, paddingRight: 8, paddingVertical: 10 }}>
-            {editing ? <IconButton icon={MinusCircle} label={`Remove ${nameOf(id)} from favourites`} color={colors.danger} onPress={() => remove(id)} /> : null}
+            {editing ? <IconButton icon={MinusCircle} label={t('calls.removeFav', { name: nameOf(id) })} color={colors.danger} onPress={() => remove(id)} /> : null}
             <Avatar id={id} size={AVATAR} />
             <AppText style={{ flex: 1, fontSize: 16.5, fontFamily: fonts.medium }} numberOfLines={1}>{nameOf(id)}</AppText>
             {editing ? (
               <>
-                <IconButton icon={ArrowUp} label={`Move ${nameOf(id)} up`} color={i === 0 ? colors.textTertiary : colors.text} onPress={() => move(i, -1)} />
-                <IconButton icon={ArrowDown} label={`Move ${nameOf(id)} down`} color={i === favs.length - 1 ? colors.textTertiary : colors.text} onPress={() => move(i, 1)} />
+                <IconButton icon={ArrowUp} label={t('calls.moveUp', { name: nameOf(id) })} color={i === 0 ? colors.textTertiary : colors.text} onPress={() => move(i, -1)} />
+                <IconButton icon={ArrowDown} label={t('calls.moveDown', { name: nameOf(id) })} color={i === favs.length - 1 ? colors.textTertiary : colors.text} onPress={() => move(i, 1)} />
               </>
             ) : (
               <>
-                <IconButton icon={Phone} label={`Voice call ${nameOf(id)}`} onPress={() => call(id, 'voice')} />
-                <IconButton icon={Video} label={`Video call ${nameOf(id)}`} onPress={() => call(id, 'video')} />
+                <IconButton icon={Phone} label={t('calls.voiceCallName', { name: nameOf(id) })} onPress={() => call(id, 'voice')} />
+                <IconButton icon={Video} label={t('calls.videoCallName', { name: nameOf(id) })} onPress={() => call(id, 'video')} />
               </>
             )}
           </View>
@@ -80,10 +81,10 @@ export default function Favourites() {
 
         <View style={{ paddingHorizontal: 16, paddingTop: 18, gap: 18 }}>
           <AppText color={colors.textSecondary} style={{ fontSize: 15, lineHeight: 22 }}>
-            Favourite your contacts or groups to instantly call them with one tap, just like speed dial.
+            {t('calls.favInfo1')}
           </AppText>
           <AppText color={colors.textSecondary} style={{ fontSize: 15, lineHeight: 22 }}>
-            You can edit favourites here or reorder how they appear on the Calls tab.
+            {t('calls.favInfo2')}
           </AppText>
         </View>
         <BottomInset extra={24} />

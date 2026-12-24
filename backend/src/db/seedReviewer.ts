@@ -9,7 +9,7 @@ const PROFILE = { name: 'Play Reviewer', username: 'playreviewer', mobile: '+919
 
 /** Creates the Google Play review account, or restores it if it exists (matched by email): verified email, accepted
  *  terms, known password. Idempotent. A changed password also signs out whoever is using it. */
-export async function seedReviewer(db: DB, input: { email: string; password: string }): Promise<{ id: string; created: boolean }> {
+export async function seedReviewer(db: DB, input: { email: string; password?: string }): Promise<{ id: string; created: boolean }> {
   const { email, password } = input;
   const now = new Date();
   return db.transaction(async (tx) => {
@@ -25,10 +25,10 @@ export async function seedReviewer(db: DB, input: { email: string; password: str
     };
     const [existing] = rows;
     if (!existing) {
-      const [u] = await tx.insert(users).values({ ...values, email, passwordHash: await hashPassword(password), emailVerifiedAt: now }).returning({ id: users.id });
+      const [u] = await tx.insert(users).values({ ...values, email, passwordHash: password ? await hashPassword(password) : null, emailVerifiedAt: now }).returning({ id: users.id });
       return { id: u.id, created: true };
     }
-    const samePassword = !!existing.passwordHash && (await verify(existing.passwordHash, password).catch(() => false));
+    const samePassword = !password || (!!existing.passwordHash && (await verify(existing.passwordHash, password).catch(() => false)));
     await tx
       .update(users)
       .set({

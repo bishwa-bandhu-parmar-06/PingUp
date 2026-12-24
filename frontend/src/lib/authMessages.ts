@@ -1,19 +1,21 @@
 /** User-facing auth messages (pure, unit-tested). None of them says whether an account exists. */
+import { t, translate } from '@/i18n/core';
 
 /** Wrong password, unknown account and Google-only account (no password yet) all get this. */
-export const LOGIN_MISMATCH_MESSAGE =
-  'Invalid credentials. Signed up with Google? Use Continue with Google or the Email OTP tab.';
+export const LOGIN_MISMATCH_MESSAGE = translate('auth.loginMismatch', undefined, 'en');
+/** The same, in the app language. */
+export const loginMismatchMessage = () => t('auth.loginMismatch');
 
 /** Single-device login: this phone was signed out because the account signed in on another one. */
-export const SIGNED_IN_ELSEWHERE_MESSAGE = 'You were logged out because your account was signed in on another device.';
+export const SIGNED_IN_ELSEWHERE_MESSAGE = translate('auth.signedInElsewhere', undefined, 'en');
 
 /** Login screen notice for why the last session ended (null = say nothing). */
 export function sessionEndedNotice(reason: string | undefined | null): string | null {
-  if (reason === 'signed_in_elsewhere') return SIGNED_IN_ELSEWHERE_MESSAGE;
-  if (reason === 'account_deleted') return 'Your PingUp account was deleted, and its data was removed from this phone.';
-  if (reason === 'refresh_expired') return 'Your session expired. Log in again to continue.';
-  if (reason === 'password_changed') return 'Your password was changed, so you were logged out. Log in with the new password.';
-  if (reason === 'session_revoked' || reason === 'refresh_reused' || reason === 'invalid_refresh' || reason === 'invalid_refresh_token') return 'You’ve been logged out on this device. Log in again to continue.';
+  if (reason === 'signed_in_elsewhere') return t('auth.signedInElsewhere');
+  if (reason === 'account_deleted') return t('auth.accountDeleted');
+  if (reason === 'refresh_expired') return t('auth.sessionExpired');
+  if (reason === 'password_changed') return t('auth.passwordChangedOut');
+  if (reason === 'session_revoked' || reason === 'refresh_reused' || reason === 'invalid_refresh' || reason === 'invalid_refresh_token') return t('auth.sessionRevoked');
   return null;
 }
 
@@ -30,11 +32,7 @@ export function loginLockedMessage(e: { code?: string; details?: Record<string, 
   const secs = Number(e.details?.retryAfterSeconds);
   if (e.code === 'too_many_attempts' && Number.isFinite(secs) && secs > 0) {
     const mins = Math.max(1, Math.ceil(secs / 60));
-    return `Too many failed attempts. Try again in ${mins} ${mins === 1 ? 'minute' : 'minutes'}, log in with an email code, or reset your password.`;
+    return t('auth.tooManyFailed', { count: mins });
   }
-  return 'Too many attempts — wait a few minutes and try again.';
+  return t('auth.tooManyAttempts');
 }
-
-/** After "Continue with Google" linked an account whose email had never been confirmed. */
-export const GOOGLE_PASSWORD_REMOVED_MESSAGE =
-  'Google linked. For your security, the old password on this account was removed — set a new one in Settings › Account › Sign-in methods.';

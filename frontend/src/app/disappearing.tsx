@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useLocalSearchParams } from 'expo-router';
+import { useScreenParams } from '@/lib/settingsPane';
 import { Info, Timer } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Card, RadioRow, SectionLabel } from '@/components/Controls';
@@ -10,13 +10,15 @@ import { BottomInset, Screen } from '@/components/Screen';
 import { useApp, type DisappearingTimer } from '@/store/AppStore';
 import { secondsToDefault, TIMER_CHOICES, defaultToSeconds } from '@/lib/disappearing';
 import { colors } from '@/theme';
+import { t } from '@/i18n';
 
-const CHAT_TEXT = 'New messages sent in this chat will disappear after the selected duration. This setting does not affect messages sent before turning it on.';
-const DEFAULT_TEXT = 'Start new chats with disappearing messages set to your timer. Existing chats aren’t affected.';
+/** TIMER_CHOICES labels in the app language. */
+const timerChoiceLabel = (seconds: number) =>
+  seconds >= 86_400 * 2 ? t('privacy.timerDays', { count: seconds / 86_400 }) : seconds ? t('privacy.timerHours', { count: seconds / 3600 }) : t('common.off');
 
 /** Disappearing messages. */
 export default function Disappearing() {
-  const { chatId } = useLocalSearchParams<{ chatId?: string }>();
+  const { chatId } = useScreenParams<{ chatId?: string }>();
   const { state, setDisappearing, setChatTimer, toast } = useApp();
   const chat = chatId ? state.chats.find((c) => c.id === chatId) : undefined;
   const [busy, setBusy] = useState(false);
@@ -32,11 +34,11 @@ export default function Disappearing() {
     if (!chat) {
       const v: DisappearingTimer = secondsToDefault(seconds);
       setDisappearing(v);
-      toast(seconds ? `Default timer set to ${TIMER_CHOICES.find((c) => c.seconds === seconds)?.label}` : 'Default timer off');
+      toast(seconds ? t('privacy.defaultTimerSet', { timer: timerChoiceLabel(seconds) }) : t('privacy.defaultTimerOff'));
       return;
     }
-    if (ended) return toast('You’re no longer in this group');
-    if (locked) return toast('Only admins can change this');
+    if (ended) return toast(t('privacy.noLongerInGroup'));
+    if (locked) return toast(t('privacy.onlyAdmins'));
     setBusy(true);
     await setChatTimer(chat.id, seconds);
     setBusy(false);
@@ -44,7 +46,7 @@ export default function Disappearing() {
 
   return (
     <Screen>
-      <Header title={perChat ? 'Disappearing messages' : 'Default message timer'} />
+      <Header title={perChat ? t('privacy.disappearing') : t('privacy.defaultTimer')} />
       <ScrollView>
         <View style={{ alignItems: 'center', paddingHorizontal: 32, paddingTop: 28 }}>
           <LinearGradient colors={['rgba(139,30,63,0.5)', 'rgba(139,30,63,0.06)']} style={{ width: 112, height: 112, borderRadius: 56, alignItems: 'center', justifyContent: 'center' }}>
@@ -52,17 +54,17 @@ export default function Disappearing() {
               <Timer size={40} color="#fff" strokeWidth={1.8} />
             </View>
           </LinearGradient>
-          <AppText variant="h2" style={{ marginTop: 22, fontSize: 21, textAlign: 'center' }}>{perChat ? 'Disappearing messages' : 'Make messages disappear'}</AppText>
+          <AppText variant="h2" style={{ marginTop: 22, fontSize: 21, textAlign: 'center' }}>{perChat ? t('privacy.disappearing') : t('privacy.makeDisappear')}</AppText>
           <AppText color={colors.textSecondary} style={{ marginTop: 8, textAlign: 'center', fontSize: 14, lineHeight: 21 }}>
-            {perChat ? CHAT_TEXT : DEFAULT_TEXT}
+            {perChat ? t('privacy.chatTimerText') : t('privacy.defaultTimerText')}
           </AppText>
         </View>
-        <SectionLabel>{perChat ? 'Message timer' : 'Default message timer'}</SectionLabel>
+        <SectionLabel>{perChat ? t('privacy.messageTimer') : t('privacy.defaultTimer')}</SectionLabel>
         <Card>
           {TIMER_CHOICES.map((o) => (
             <RadioRow
               key={o.seconds}
-              label={o.label}
+              label={timerChoiceLabel(o.seconds)}
               selected={current === o.seconds}
               onPress={() => void pick(o.seconds)}
             />
@@ -70,13 +72,13 @@ export default function Disappearing() {
         </Card>
         {locked ? (
           <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 24, marginTop: 12 }}>
-            Only admins can change this group’s settings.
+            {t('privacy.onlyAdminsGroup')}
           </AppText>
         ) : null}
         <View style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 24, marginTop: 16 }}>
           <Info size={14} color={colors.textSecondary} style={{ marginTop: 2 }} />
           <AppText variant="caption" color={colors.textSecondary} style={{ flex: 1, lineHeight: 18 }}>
-            Messages disappear from every phone in the chat, starred ones too. Anyone in the chat can still screenshot, copy or forward them before they disappear, and backups never include messages that have disappeared.
+            {t('privacy.disappearNote')}
           </AppText>
         </View>
         <BottomInset extra={24} />

@@ -1,16 +1,28 @@
-/** Filters every deep link (pingup://…, https://pingup.app/…, Expo Go exp://…/--/…) before Expo Router sees it
+import { USERNAME } from './profileLink';
+import { WEB_HOST } from './webUrl';
+
+/** Filters every deep link (pingup://…, our website, https://pingup.app/…, Expo Go exp://…/--/…) before Expo Router sees it
  *  (used by app/+native-intent.tsx). */
 const MAX_LEN = 512;
 const ID = '[A-Za-z0-9_-]{1,64}';
+const SCHEDULED_LINK = new RegExp(`^/scheduled/(${ID})$`);
+const SCHEDULED_ROUTE = new RegExp(`^/scheduled\\?chatId=${ID}$`);
 const ALLOWED: RegExp[] = [
   /^\/$/,
   new RegExp(`^/chat/${ID}$`),
   new RegExp(`^/group-info/${ID}$`),
   new RegExp(`^/status/${ID}$`),
   // my-status: a status-reaction notification opens who reacted to my status
-  /^\/(chats|updates|calls|settings|starred|privacy|appearance|new-chat|my-status)$/,
+  /^\/(chats|updates|calls|settings|starred|privacy|appearance|new-chat|my-status|message-requests)$/,
+  // a scheduled status that failed: the scheduled statuses list
+  /^\/status-scheduled$/,
+  // home-screen app shortcuts (long-press the icon)
+  /^\/(camera|new-call)$/,
   // group invite (QR / pingup://g/<code>): shows the group first, joining needs a tap
   /^\/g\/[A-Za-z0-9]{6,24}$/,
+  // community invite (pingup://c/<code>): shows the community first, joining needs a tap
+  /^\/c\/[A-Za-z0-9]{6,24}$/,
+  new RegExp(`^/community/${ID}$`),
   // call link (pingup://l/<code>): shows who's calling first, joining needs a tap
   /^\/l\/[A-Za-z0-9]{6,24}$/,
 ];
@@ -31,10 +43,12 @@ export function toSafeRoute(input: string): string {
     const host = m[2].toLowerCase();
     const rest = m[3] ?? '';
     if (scheme === 'pingup') raw = host ? `/${host}${rest}` : rest; // pingup://chat/priya or pingup:///chat/priya
-    else if (scheme === 'https' && host === 'pingup.app') raw = rest;
+    else if (scheme === 'https' && (host === WEB_HOST || host === 'pingup.app')) raw = rest;
     else if (scheme === 'exp' || scheme === 'exps') raw = rest.includes('/--/') ? rest.slice(rest.indexOf('/--/') + 3) : '/'; // Expo Go dev links
     else return '/';
   } else if (s.startsWith('/')) {
+    // the one internal route with a query: what a scheduled link maps to (re-checked on cold start)
+    if (SCHEDULED_ROUTE.test(s)) return s;
     raw = s.split(/[?#]/)[0];
   } else {
     return '/';
@@ -46,6 +60,14 @@ export function toSafeRoute(input: string): string {
     return '/';
   }
   clean = clean.replace(/\/+$/, '') || '/';
+  // a profile link: shows who it is first, messaging them needs a tap
+  if (clean.startsWith('/u/')) {
+    const username = clean.slice(3).toLowerCase();
+    return USERNAME.test(username) ? `/u/${username}` : '/';
+  }
+  // a scheduled message that failed (pingup://scheduled/<chatId>): that chat's scheduled list
+  const sched = SCHEDULED_LINK.exec(clean);
+  if (sched) return `/scheduled?chatId=${sched[1]}`;
   return ALLOWED.some((re) => re.test(clean)) ? clean : '/';
 }
 

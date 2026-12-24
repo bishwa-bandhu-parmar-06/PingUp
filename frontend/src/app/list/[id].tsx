@@ -17,6 +17,7 @@ import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { filterChats, sortChats } from '@/store/reducer';
 import { colors, fonts, rgba } from '@/theme';
+import { t } from '@/i18n';
 
 const PREVIEW = 3;
 
@@ -39,8 +40,8 @@ export default function ListPage() {
   if (!preset && !list) {
     return (
       <Screen>
-        <Header title="List" />
-        <AppText color={colors.textSecondary} style={{ textAlign: 'center', padding: 32 }}>This list was deleted.</AppText>
+        <Header title={t('contacts.listTitle')} />
+        <AppText color={colors.textSecondary} style={{ textAlign: 'center', padding: 32 }}>{t('contacts.listDeleted')}</AppText>
       </Screen>
     );
   }
@@ -68,17 +69,17 @@ export default function ListPage() {
         title={title}
         right={
           <View style={{ flexDirection: 'row' }}>
-            {deletable ? <IconButton icon={Trash2} label="Delete list" onPress={() => setConfirm(true)} /> : null}
-            {auto ? null : <IconButton icon={Pencil} label="Edit list" onPress={() => edit()} />}
+            {deletable ? <IconButton icon={Trash2} label={t('contacts.deleteList')} onPress={() => setConfirm(true)} /> : null}
+            {auto ? null : <IconButton icon={Pencil} label={t('contacts.editList')} onPress={() => edit()} />}
           </View>
         }
       />
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
-        <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 6, fontSize: 14 }}>Included</AppText>
+        <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 6, fontSize: 14 }}>{t('contacts.included')}</AppText>
         {auto ? (
           <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingBottom: 8, lineHeight: 18 }}>
-            {preset === 'unread' ? 'Chats with messages you haven’t read show here automatically.' : 'Every group you’re in shows here automatically.'}
-            {onTab ? '' : ' This list isn’t on your Chats tab — add it back from Lists › Available presets.'}
+            {preset === 'unread' ? t('contacts.unreadAuto') : t('contacts.groupsAuto')}
+            {onTab ? '' : ` ${t('misc.listNotOnTab')}`}
           </AppText>
         ) : (
           <Pressable onPress={() => edit('chats')} accessibilityRole="button"
@@ -86,38 +87,38 @@ export default function ListPage() {
             <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
               <Plus size={24} color={colors.white} />
             </View>
-            <AppText style={{ fontFamily: fonts.medium, fontSize: 16 }}>Add people or groups</AppText>
+            <AppText style={{ fontFamily: fonts.medium, fontSize: 16 }}>{t('contacts.addPeopleGroups')}</AppText>
           </Pressable>
         )}
         {auto && !included.length ? (
-          <AppText color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingVertical: 16 }}>{preset === 'unread' ? 'You’re all caught up.' : 'You’re not in any groups yet.'}</AppText>
+          <AppText color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingVertical: 16 }}>{preset === 'unread' ? t('contacts.caughtUp') : t('contacts.noGroups')}</AppText>
         ) : null}
         {shown.map((c) => (
           <Pressable key={c.id} onPress={() => nav.push({ pathname: '/chat/[id]', params: { id: c.id } })} accessibilityRole="button"
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
             <Avatar id={c.avatarId} size={48} />
-            <AppText style={{ flex: 1, fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>{c.isSelf ? `${c.title} (You)` : c.title}</AppText>
+            <AppText style={{ flex: 1, fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>{c.isSelf ? t('contacts.nameYou', { name: c.title }) : c.title}</AppText>
           </Pressable>
         ))}
         {included.length > PREVIEW ? (
           <Pressable onPress={() => setAll((a) => !a)} accessibilityRole="button"
             style={{ alignSelf: 'flex-start', marginLeft: 20, marginTop: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 20, paddingHorizontal: 18, paddingVertical: 8 }}>
-            <AppText style={{ fontFamily: fonts.medium }} color={colors.accentText}>{all ? 'Show less' : `See all (${included.length})`}</AppText>
+            <AppText style={{ fontFamily: fonts.medium }} color={colors.accentText}>{all ? t('contacts.showLess') : t('contacts.seeAll', { count: included.length })}</AppText>
           </Pressable>
         ) : null}
 
         <View style={{ height: 1, backgroundColor: colors.border, marginTop: 20 }} />
-        <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 6, fontSize: 14 }}>Notifications</AppText>
+        <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 6, fontSize: 14 }}>{t('groups.notifications')}</AppText>
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 }}>
           <View style={{ flex: 1 }}>
-            <AppText style={{ fontFamily: fonts.medium, fontSize: 16 }}>Mute notifications</AppText>
+            <AppText style={{ fontFamily: fonts.medium, fontSize: 16 }}>{t('contacts.muteNotifs')}</AppText>
             <AppText variant="caption" color={colors.textSecondary}>{mute.label}</AppText>
           </View>
           <Toggle
             value={mute.on}
-            label="Mute notifications"
+            label={t('contacts.muteNotifs')}
             onChange={(v) => {
-              if (!members.length) return toast(auto ? 'There are no chats in this list right now' : 'Add chats to this list first');
+              if (!members.length) return toast(auto ? t('contacts.noChatsNow') : t('contacts.addChatsFirst'));
               // on: mute every chat (also the ones still unmuted when only some were); off: unmute all
               muteChats(members.filter((c) => !!c.muted !== v).map((c) => c.id), v);
             }}
@@ -127,11 +128,11 @@ export default function ListPage() {
       </ScrollView>
       <ConfirmDialog
         visible={confirm}
-        title={`Delete “${title}”?`}
+        title={t('misc.deleteListTitle', { title })}
         message={preset
-          ? 'It’s removed from your Chats tab. You can add it back any time from Lists › Available presets. No chats are deleted.'
-          : 'The list is removed from your Chats tab. The chats in it aren’t deleted.'}
-        confirmLabel="Delete"
+          ? t('contacts.presetDeleteMsg')
+          : t('contacts.listDeleteMsg')}
+        confirmLabel={t('common.delete')}
         onCancel={() => setConfirm(false)}
         onConfirm={() => {
           setConfirm(false);

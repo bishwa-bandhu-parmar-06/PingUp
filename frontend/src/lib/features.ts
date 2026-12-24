@@ -1,5 +1,6 @@
 import { NativeModules, Platform } from 'react-native';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
+import { t } from '@/i18n/core';
 
 /** Native capability flags. */
 export const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
@@ -10,4 +11,4 @@ export const rtcAvailable = !isExpoGo && !!NativeModules.WebRTCModule;
 /** screen share = WebRTC + Android MediaProjection (iOS needs a Broadcast Upload Extension — not set up) */
 export const screenShareSupported = rtcAvailable && Platform.OS === 'android';
 
-export const DEV_BUILD_NOTICE = 'This needs the PingUp development build — it isn’t available in Expo Go.';
+export const devBuildNotice = () => t('misc.devBuildNotice');

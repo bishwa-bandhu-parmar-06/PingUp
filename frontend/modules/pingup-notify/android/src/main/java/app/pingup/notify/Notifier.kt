@@ -35,6 +35,12 @@ object Notifier {
   const val EXTRA_ACTION = "pingup.callAction"
   const val EXTRA_CALL = "pingup.call"
   private val CHANNEL_BASES = Regex("^(msg|grp|call|status|other)_")
+  private const val QUIET_CHANNEL = "requests_quiet"
+  /** PingUpCallService's ongoing-call channel */
+  const val ONGOING_CHANNEL = "pingup_ongoing_call"
+  private const val SCHEDULED_ID = 4
+  private const val STATUS_SCHEDULE_ID = 5
+  private val SAFE_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
   private const val ACCENT = 0xFF8B1E3F.toInt()
 
   fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -64,7 +70,12 @@ object Notifier {
       val c = specs.getJSONObject(i)
       val id = c.getString("id")
       keep.add(id)
-      if (nm.getNotificationChannel(id) != null) continue
+      val existing = nm.getNotificationChannel(id)
+      if (existing != null) {
+        // renamed in place when the app language changes; the user's sound and other choices stay
+        rename(nm, existing, c.optString("name", "PingUp"), c.optString("description", ""))
+        continue
+      }
       val ch = NotificationChannel(id, c.optString("name", "PingUp"), if (c.optInt("importance", 4) >= 4) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT)
       ch.description = c.optString("description", "")
       val ringtone = c.optString("usage") == "ringtone"
@@ -100,6 +111,38 @@ object Notifier {
     }
   }
 
+  /** Android lets an app change a channel's name and description; nothing else of the user's is touched. */
+  private fun rename(nm: NotificationManager, ch: NotificationChannel, name: String, description: String? = null) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    if (ch.name?.toString() == name && (description == null || ch.description == description)) return
+    ch.name = name
+    if (description != null) ch.description = description
+    try { nm.createNotificationChannel(ch) } catch (_: Exception) {}
+  }
+
+  private fun defaultName(ctx: Context, base: String) = ctx.getString(when (base) {
+    "call" -> R.string.pingup_call_channel_incoming
+    "grp" -> R.string.pingup_push_ch_groups
+    "status" -> R.string.pingup_push_ch_status
+    "other" -> R.string.pingup_push_ch_other
+    else -> R.string.pingup_push_ch_messages
+  })
+
+  /** App start: channels made here (not from the app's settings) take the app language's names. */
+  fun refreshChannelNames(ctx: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+    for (ch in nm.notificationChannels) {
+      val name = when {
+        ch.id.endsWith("_default") && CHANNEL_BASES.containsMatchIn(ch.id) -> defaultName(ctx, ch.id.substringBefore('_'))
+        ch.id == QUIET_CHANNEL -> ctx.getString(R.string.pingup_push_requests_title)
+        ch.id == ONGOING_CHANNEL -> ctx.getString(R.string.pingup_call_channel_ongoing)
+        else -> null
+      } ?: continue
+      rename(nm, ch, name)
+    }
+  }
+
   /** "msg" → "msg_3k2j9", from the saved settings (defaults before the app first synced). */
   fun channelId(ctx: Context, base: String): String {
     val specs = settings(ctx).optJSONArray("channels")
@@ -113,7 +156,7 @@ object Notifier {
       val nm = ctx.getSystemService(NotificationManager::class.java)
       if (nm?.getNotificationChannel(id) == null) {
         val call = base == "call"
-        val ch = NotificationChannel(id, if (call) "Incoming calls" else "Messages", NotificationManager.IMPORTANCE_HIGH)
+        val ch = NotificationChannel(id, defaultName(ctx, base), NotificationManager.IMPORTANCE_HIGH)
         if (call) ch.setSound(Settings.System.DEFAULT_RINGTONE_URI, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
         nm?.createNotificationChannel(ch)
       }
@@ -134,7 +177,7 @@ object Notifier {
     return routes.optString(key).ifEmpty { null }
   }
 
-  private fun isLocked(ctx: Context, chatId: String): Boolean {
+  fun isLocked(ctx: Context, chatId: String): Boolean {
     val locked = settings(ctx).optJSONArray("locked") ?: return false
     for (i in 0 until locked.length()) if (locked.optString(i) == chatId) return true
     return false
@@ -214,22 +257,23 @@ object Notifier {
       .setShowWhen(true)
       .setDeleteIntent(broadcast(ctx, NotifyActionReceiver.ACTION_DISMISS_CHAT, mapOf("chatId" to chatId), chatNotifId(chatId)))
 
+    val newCount = newMessages(ctx, count)
     if (isLocked(ctx, chatId)) {
       // Chat lock: never who or what
       b.setContentTitle("PingUp")
-        .setContentText(if (count == 1) "1 new message" else "$count new messages")
+        .setContentText(newCount)
         .setContentIntent(openLink(ctx, "chats", chatNotifId(chatId)))
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
     } else {
       b.setContentIntent(openLink(ctx, "chat/$chatId", chatNotifId(chatId)))
       // WhatsApp-style buttons. Replies are end-to-end encrypted by the app, so Reply opens the chat;
       // Mark as read works without opening PingUp (the read receipt goes out when the app next connects)
-      b.addAction(0, "Reply", openLink(ctx, "chat/$chatId", chatNotifId(chatId) + 1))
-      b.addAction(0, "Mark as read", broadcast(ctx, NotifyActionReceiver.ACTION_MARK_READ, mapOf("chatId" to chatId), chatNotifId(chatId) + 2))
+      b.addAction(0, ctx.getString(R.string.pingup_push_reply), openLink(ctx, "chat/$chatId", chatNotifId(chatId) + 1))
+      b.addAction(0, ctx.getString(R.string.pingup_push_mark_read), broadcast(ctx, NotifyActionReceiver.ACTION_MARK_READ, mapOf("chatId" to chatId), chatNotifId(chatId) + 2))
       var anyPreview = false
       for (i in 0 until lines.length()) if (lines.getJSONObject(i).optBoolean("p")) anyPreview = true
       if (anyPreview) {
-        val me = Person.Builder().setName("You").build()
+        val me = Person.Builder().setName(ctx.getString(R.string.pingup_push_you)).build()
         val style = NotificationCompat.MessagingStyle(me).setGroupConversation(group)
         if (group) style.setConversationTitle(title)
         for (i in 0 until lines.length()) {
@@ -239,18 +283,20 @@ object Notifier {
         b.setStyle(style)
         b.setContentTitle(title).setContentText(text)
       } else {
-        val body = if (count == 1) text else "$count new messages"
+        val body = if (count == 1) text else newCount
         b.setContentTitle(title).setContentText(body)
       }
       b.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .setPublicVersion(
           NotificationCompat.Builder(ctx, channel).setSmallIcon(smallIcon(ctx)).setColor(ACCENT)
-            .setContentTitle("PingUp").setContentText(if (count == 1) "1 new message" else "$count new messages").build()
+            .setContentTitle("PingUp").setContentText(newCount).build()
         )
     }
     notify(ctx, "chat", chatNotifId(chatId), b.build())
     summary(ctx, channel)
   }
+
+  private fun newMessages(ctx: Context, count: Int) = ctx.resources.getQuantityString(R.plurals.pingup_push_new_messages, count, count)
 
   /** Bundles several chats under one "PingUp" header (silent: each chat already alerted). */
   private fun summary(ctx: Context, channel: String) {
@@ -258,12 +304,13 @@ object Notifier {
     val chats = p.all.keys.count { it.startsWith(K_CHAT) }
     if (chats < 2) return
     val total = p.all.filterKeys { it.startsWith(K_CHAT) }.values.sumOf { v -> try { JSONObject(v as String).optInt("count", 1) } catch (_: Exception) { 1 } }
+    val line = ctx.getString(R.string.pingup_push_summary, total, chats)
     val n = NotificationCompat.Builder(ctx, channel)
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)
       .setContentTitle("PingUp")
-      .setContentText("$total messages from $chats chats")
-      .setStyle(NotificationCompat.InboxStyle().setSummaryText("$total messages from $chats chats"))
+      .setContentText(line)
+      .setStyle(NotificationCompat.InboxStyle().setSummaryText(line))
       .setGroup(GROUP_MESSAGES)
       .setGroupSummary(true)
       .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -337,11 +384,12 @@ object Notifier {
     val video = call.optString("media") == "video"
     val group = call.optBoolean("group")
     val callerName = call.optString("caller")
-    val text = when {
-      !group -> if (video) "Incoming video call" else "Incoming voice call"
-      callerName.isNotEmpty() && callerName != name -> "$callerName · Incoming group ${if (video) "video" else "voice"} call"
-      else -> "Incoming group ${if (video) "video" else "voice"} call"
-    }
+    // in the app's language (string resources); the push's English body is never shown
+    val kind = ctx.getString(when {
+      !group -> if (video) R.string.pingup_call_incoming_video else R.string.pingup_call_incoming_voice
+      else -> if (video) R.string.pingup_call_incoming_group_video else R.string.pingup_call_incoming_group_voice
+    })
+    val text = if (group && callerName.isNotEmpty() && callerName != name) "$callerName · $kind" else kind
     val caller = Person.Builder().setName(name).setImportant(true).build()
     val open = launchWithCall(ctx, "open", call, 20)
     val answer = launchWithCall(ctx, "answer", call, 21)
@@ -365,8 +413,8 @@ object Notifier {
       b.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer).setIsVideo(video)).build()
     } catch (_: Exception) {
       b.setStyle(null)
-        .addAction(0, "Decline", decline)
-        .addAction(0, "Answer", answer)
+        .addAction(0, ctx.getString(R.string.pingup_call_decline), decline)
+        .addAction(0, ctx.getString(R.string.pingup_call_answer), answer)
         .build()
     }
     n.flags = n.flags or Notification.FLAG_INSISTENT
@@ -411,7 +459,10 @@ object Notifier {
     while (missed.length() > 20) missed.remove(0)
     p.edit().putString("missed", missed.toString()).apply()
     val count = missed.length()
-    val text = if (count == 1) "Missed ${if (group) "group " else ""}${if (media == "video") "video" else "voice"} call" else "$count missed calls"
+    val video = media == "video"
+    val text = if (count == 1) {
+      ctx.getString(if (group) (if (video) R.string.pingup_call_missed_group_video else R.string.pingup_call_missed_group_voice) else if (video) R.string.pingup_call_missed_video else R.string.pingup_call_missed_voice)
+    } else ctx.getString(R.string.pingup_call_missed_many, count)
     val n = NotificationCompat.Builder(ctx, channelId(ctx, "other"))
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)
@@ -446,5 +497,67 @@ object Notifier {
       .setContentIntent(openLink(ctx, link, tag.hashCode() and 0xffff))
       .build()
     notify(ctx, tag, tag.hashCode(), n)
+  }
+
+  /** No sound, vibration or pop-up (message requests); its own low channel, not one the app syncs. */
+  fun showQuiet(ctx: Context, title: String, text: String, link: String, tag: String) {
+    val id = QUIET_CHANNEL
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val nm = ctx.getSystemService(NotificationManager::class.java)
+      if (nm?.getNotificationChannel(id) == null) nm?.createNotificationChannel(NotificationChannel(id, ctx.getString(R.string.pingup_push_requests_title), NotificationManager.IMPORTANCE_LOW))
+    }
+    val n = NotificationCompat.Builder(ctx, id)
+      .setSmallIcon(smallIcon(ctx))
+      .setColor(ACCENT)
+      .setContentTitle(title)
+      .setContentText(text)
+      .setSilent(true)
+      .setOnlyAlertOnce(true)
+      .setAutoCancel(true)
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+      .setContentIntent(openLink(ctx, link, tag.hashCode() and 0xffff))
+      .build()
+    notify(ctx, tag, tag.hashCode(), n)
+  }
+
+  /** A scheduled message the server couldn't send. A locked chat never shows its name or opens its list. */
+  fun showScheduledFailed(ctx: Context, chatId: String?, chatName: String?) {
+    val id = chatId?.takeIf { SAFE_ID.matches(it) }
+    val locked = id != null && isLocked(ctx, id)
+    val name = chatName?.trim()?.take(80)?.takeIf { it.isNotEmpty() && !locked }
+    val title = ctx.getString(R.string.pingup_push_sched_failed_title)
+    val generic = ctx.getString(R.string.pingup_push_sched_failed_body)
+    val text = if (name != null) ctx.getString(R.string.pingup_push_sched_failed_to, name) else generic
+    val channel = channelId(ctx, "other")
+    val n = NotificationCompat.Builder(ctx, channel)
+      .setSmallIcon(smallIcon(ctx))
+      .setColor(ACCENT)
+      .setContentTitle(title)
+      .setContentText(text)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+      .setAutoCancel(true)
+      .setCategory(NotificationCompat.CATEGORY_ERROR)
+      .setContentIntent(openLink(ctx, if (id != null && !locked) "scheduled/$id" else "chats", SCHEDULED_ID))
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setPublicVersion(NotificationCompat.Builder(ctx, channel).setSmallIcon(smallIcon(ctx)).setColor(ACCENT).setContentTitle(title).setContentText(generic).build())
+      .build()
+    notify(ctx, "scheduled:${id ?: "-"}", SCHEDULED_ID, n)
+  }
+
+  /** A scheduled status that could no longer be posted: opens the scheduled statuses. */
+  fun showStatusScheduleFailed(ctx: Context) {
+    val text = ctx.getString(R.string.pingup_push_status_failed_body)
+    val n = NotificationCompat.Builder(ctx, channelId(ctx, "other"))
+      .setSmallIcon(smallIcon(ctx))
+      .setColor(ACCENT)
+      .setContentTitle(ctx.getString(R.string.pingup_push_status_failed_title))
+      .setContentText(text)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+      .setAutoCancel(true)
+      .setCategory(NotificationCompat.CATEGORY_ERROR)
+      .setContentIntent(openLink(ctx, "status-scheduled", STATUS_SCHEDULE_ID))
+      .build()
+    notify(ctx, "status-scheduled", STATUS_SCHEDULE_ID, n)
   }
 }

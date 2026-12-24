@@ -8,6 +8,7 @@ import { IconButton } from '@/components/IconButton';
 import { BottomInset, Screen } from '@/components/Screen';
 import { PopupMenu } from '@/components/Sheets';
 import { APP_ICONS, DEFAULT_ICON, appIcon, iconById, useAppIcon } from '@/lib/appIcon';
+import { t } from '@/i18n';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
@@ -20,26 +21,26 @@ export default function AppIconScreen() {
 
   const choose = (id: string) => {
     if (id === current) return;
-    if (!appIcon.set(id)) return toast('Update PingUp to change the app icon');
-    toast(`${iconById(id).label} icon chosen. It appears on your home screen when you leave PingUp`);
+    if (!appIcon.set(id)) return toast(t('prefs.aiNeedsUpdate'));
+    toast(t('prefs.aiChosen', { name: iconById(id).label }));
   };
 
   return (
     <Screen>
-      <Header title="App icon" right={<IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenu(true)} />} />
+      <Header title={t('prefs.apAppIcon')} right={<IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenu(true)} />} />
       <ScrollView contentContainerStyle={{ paddingTop: 8 }}>
         <View style={{ alignItems: 'center', paddingVertical: 20 }}>
           <AppIconPreview icon={iconById(current)} size={96} />
           <AppText style={{ fontFamily: fonts.semibold, marginTop: 10 }}>{iconById(current).label}</AppText>
           <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 4, textAlign: 'center', paddingHorizontal: 32 }}>
-            {appIcon.available ? 'Your home screen shows this icon once you leave PingUp.' : 'Changing the icon needs the latest PingUp update.'}
+            {appIcon.available ? t('prefs.aiShows') : t('prefs.aiNeedsLatest')}
           </AppText>
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12, rowGap: 18 }}>
           {APP_ICONS.map((ic) => {
             const selected = ic.id === current;
             return (
-              <Pressable key={ic.id} onPress={() => choose(ic.id)} accessibilityRole="radio" accessibilityState={{ selected }} accessibilityLabel={`${ic.label} app icon`}
+              <Pressable key={ic.id} onPress={() => choose(ic.id)} accessibilityRole="radio" accessibilityState={{ selected }} accessibilityLabel={t('prefs.aiA11y', { name: ic.label })}
                 style={{ width: '25%', alignItems: 'center' }}>
                 <View style={{ padding: 3, borderRadius: 20, borderWidth: 2, borderColor: selected ? colors.accentText : 'transparent' }}>
                   <AppIconPreview icon={ic} size={60} />
@@ -57,7 +58,7 @@ export default function AppIconScreen() {
         <BottomInset extra={24} />
       </ScrollView>
       <PopupMenu visible={menu} onClose={() => setMenu(false)} items={[
-        { label: 'Reset app icon', icon: RotateCcw, onPress: () => { setMenu(false); if (current !== DEFAULT_ICON && appIcon.reset()) toast('App icon reset to Classic'); } },
+        { label: t('prefs.aiReset'), icon: RotateCcw, onPress: () => { setMenu(false); if (current !== DEFAULT_ICON && appIcon.reset()) toast(t('prefs.aiResetDone')); } },
       ]} />
     </Screen>
   );

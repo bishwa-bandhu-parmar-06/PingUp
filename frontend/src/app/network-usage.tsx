@@ -7,6 +7,7 @@ import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { ConfirmDialog } from '@/components/Sheets';
 import { canDetectNetwork, USAGE_CATEGORIES, usageTotal, type UsageCategory, type UsageCell } from '@/lib/dataSettings';
+import { fmtDate, t } from '@/i18n';
 import { netUsage, useNetUsage } from '@/lib/netUsage';
 import { formatBytes } from '@/lib/storage/paths';
 import { useApp } from '@/store/AppStore';
@@ -44,43 +45,43 @@ export default function NetworkUsage() {
   const u = useNetUsage();
   const [confirm, setConfirm] = useState(false);
   const total = usageTotal(u);
-  const since = new Date(u.since).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const since = fmtDate(u.since, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
   return (
     <Screen>
-      <Header title="Network usage" />
+      <Header title={t('storage.networkUsage')} />
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
         <View style={{ paddingHorizontal: 20, paddingTop: 12 }}>
           <AppText style={{ fontFamily: fonts.headingBold, fontSize: 30 }}>{formatBytes(total.sent + total.received)}</AppText>
-          <AppText color={colors.textSecondary}>{`${formatBytes(total.sent)} sent · ${formatBytes(total.received)} received`}</AppText>
-          <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 4 }}>{`Since ${since}`}</AppText>
+          <AppText color={colors.textSecondary}>{t('storage.sentReceived', { sent: formatBytes(total.sent), received: formatBytes(total.received) })}</AppText>
+          <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 4 }}>{t('storage.since', { date: since })}</AppText>
         </View>
 
-        <SectionLabel>Usage</SectionLabel>
+        <SectionLabel>{t('storage.usage')}</SectionLabel>
         <Card>
           {USAGE_CATEGORIES.map((c) => (
-            <UsageRow key={c.key} icon={ICON[c.key]} title={c.label} cell={u.byCategory[c.key]} note={c.key === 'calls' || c.key === 'messages' ? `${u.byCategory[c.key].count} ${c.key === 'calls' ? 'updates' : 'events'}` : undefined} />
+            <UsageRow key={c.key} icon={ICON[c.key]} title={c.label} cell={u.byCategory[c.key]} note={c.key === 'calls' || c.key === 'messages' ? t(c.key === 'calls' ? 'storage.callUpdates' : 'storage.msgEvents', { count: u.byCategory[c.key].count }) : undefined} />
           ))}
-          <UsageRow icon={Plane} title="Roaming" cell={u.byNetwork.roaming} note="Data used while roaming" />
+          <UsageRow icon={Plane} title={t('storage.roaming')} cell={u.byNetwork.roaming} note={t('storage.roamingNote')} />
         </Card>
         <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 24, paddingTop: 12, lineHeight: 18 }}>
           {canDetectNetwork()
-            ? 'Counted on this phone. Messages and calls are estimates; your carrier’s numbers may differ slightly.'
-            : 'Counted on this phone. Update the app to tell Wi-Fi from mobile data. Your carrier’s numbers may differ slightly.'}
+            ? t('storage.countedNote')
+            : t('storage.countedNoteOld')}
         </AppText>
 
         <View style={{ marginHorizontal: 20, marginTop: 24 }}>
-          <Button title="Reset statistics" variant="secondary" onPress={() => setConfirm(true)} />
+          <Button title={t('storage.resetStats')} variant="secondary" onPress={() => setConfirm(true)} />
         </View>
         <BottomInset />
       </ScrollView>
       <ConfirmDialog
         visible={confirm}
-        title="Reset network usage?"
-        message="All counts go back to zero and start again from now."
-        confirmLabel="Reset"
+        title={t('storage.resetTitle')}
+        message={t('storage.resetMsg')}
+        confirmLabel={t('storage.reset')}
         onCancel={() => setConfirm(false)}
-        onConfirm={() => { setConfirm(false); void netUsage.reset().then(() => toast('Network usage reset')); }}
+        onConfirm={() => { setConfirm(false); void netUsage.reset().then(() => toast(t('storage.resetDone'))); }}
       />
     </Screen>
   );

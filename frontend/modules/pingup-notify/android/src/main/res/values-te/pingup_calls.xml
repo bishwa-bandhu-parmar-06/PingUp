@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pingup_call_incoming_voice">ఇన్‌కమింగ్ వాయిస్ కాల్</string>
+  <string name="pingup_call_incoming_group_voice">ఇన్‌కమింగ్ గ్రూప్ వాయిస్ కాల్</string>
+  <string name="pingup_call_missed_voice">మిస్డ్ వాయిస్ కాల్</string>
+  <string name="pingup_call_missed_group_voice">మిస్డ్ గ్రూప్ వాయిస్ కాల్</string>
+  <string name="pingup_call_ongoing_voice">వాయిస్ కాల్ కొనసాగుతోంది · తిరిగి వెళ్లడానికి ట్యాప్ చేయండి</string>
+  <string name="pingup_call_incoming_video">ఇన్‌కమింగ్ వీడియో కాల్</string>
+  <string name="pingup_call_incoming_group_video">ఇన్‌కమింగ్ గ్రూప్ వీడియో కాల్</string>
+  <string name="pingup_call_missed_video">మిస్డ్ వీడియో కాల్</string>
+  <string name="pingup_call_missed_group_video">మిస్డ్ గ్రూప్ వీడియో కాల్</string>
+  <string name="pingup_call_ongoing_video">వీడియో కాల్ కొనసాగుతోంది · తిరిగి వెళ్లడానికి ట్యాప్ చేయండి</string>
+  <string name="pingup_call_decline">తిరస్కరించు</string>
+  <string name="pingup_call_answer">ఎత్తు</string>
+  <string name="pingup_call_missed_many" formatted="true">%1$d మిస్డ్ కాల్స్</string>
+  <string name="pingup_call_channel_incoming">ఇన్‌కమింగ్ కాల్స్</string>
+  <string name="pingup_call_channel_ongoing">కొనసాగుతున్న కాల్స్</string>
+  <string name="pingup_call_connecting">కాల్ కనెక్ట్ అవుతోంది…</string>
+</resources>

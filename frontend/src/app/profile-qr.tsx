@@ -15,7 +15,9 @@ import { parseCallLink } from '@/lib/callLinks';
 import { parseGroupCode, parseProfileCode, profileCode } from '@/lib/profileLink';
 import { getCameraKit } from '@/lib/videoKit';
 import { useApp } from '@/store/AppStore';
+import { withSystemUi } from '@/lib/appLock';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 /** Profile sharing: "Share profile" shows your PingUp QR code; "Scan code" reads someone's PingUp QR (camera or a
  *  photo) and opens your chat with them. The code holds only your @username — never your phone number or email. */
@@ -24,7 +26,7 @@ export default function ProfileSharing() {
   const [mode, setMode] = useState<'share' | 'scan'>(tab === 'scan' ? 'scan' : 'share');
   return (
     <Screen>
-      <Header title="Profile sharing" />
+      <Header title={t('prefs.profileSharing')} />
       <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
         <View accessibilityRole="tablist" style={{ flexDirection: 'row', borderRadius: 26, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' }}>
           {(['share', 'scan'] as const).map((k) => {
@@ -32,7 +34,7 @@ export default function ProfileSharing() {
             return (
               <Pressable key={k} onPress={() => setMode(k)} accessibilityRole="tab" accessibilityState={{ selected: on }}
                 style={{ flex: 1, height: 48, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? colors.accentTint : 'transparent', borderRightWidth: k === 'share' ? 1 : 0, borderRightColor: colors.border }}>
-                <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color={on ? colors.accentText : colors.text}>{k === 'share' ? 'Share profile' : 'Scan code'}</AppText>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color={on ? colors.accentText : colors.text}>{k === 'share' ? t('prefs.profileShareTab') : t('prefs.profileScanTab')}</AppText>
               </Pressable>
             );
           })}
@@ -56,11 +58,11 @@ function ShareProfile() {
         <AppText style={{ fontFamily: fonts.semibold, fontSize: 22, textAlign: 'center' }} numberOfLines={1}>{me.name}</AppText>
         <AppText color={colors.textSecondary} style={{ marginTop: 2 }}>@{me.username}</AppText>
         <View style={{ marginTop: 16, padding: 14, borderRadius: 18, backgroundColor: '#FFFFFF' }}>
-          <QrCode value={profileCode(me.username)} size={qr} center={<Logo size={Math.round(qr * 0.17)} />} label="Your PingUp QR code" />
+          <QrCode value={profileCode(me.username)} size={qr} center={<Logo size={Math.round(qr * 0.17)} />} label={t('prefs.profileYourQr')} />
         </View>
       </View>
       <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', marginHorizontal: 32, marginTop: 22, fontSize: 14, lineHeight: 20 }}>
-        Someone with PingUp can scan this code to start a chat with you. It shows your @username, never your phone number.
+        {t('prefs.profileQrNote')}
       </AppText>
       <BottomInset />
     </ScrollView>
@@ -72,7 +74,7 @@ function ScanCode() {
   if (!kit) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-        <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Scanning needs the latest version of PingUp. Update the app to scan QR codes.</AppText>
+        <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('prefs.profileScanUpdate')}</AppText>
       </View>
     );
   }
@@ -91,18 +93,18 @@ function Scanner({ kit }: { kit: NonNullable<ReturnType<typeof getCameraKit>> })
 
   /** Find the person behind the code and open (or start) the chat with them. */
   async function openFor(username: string) {
-    if (getPerson(ME_ID).username.toLowerCase() === username) return toast('That’s your own QR code');
+    if (getPerson(ME_ID).username.toLowerCase() === username) return toast(t('prefs.profileOwnQr'));
     setBusy(true);
     try {
       const ids = await searchUsers(`@${username}`);
       const id = ids.find((x) => getPerson(x).username.toLowerCase() === username);
-      if (!id) return toast('No PingUp account found for this code');
-      if (state.blocked.includes(id)) return toast(`You blocked ${getPerson(id).name} — unblock them to chat`);
+      if (!id) return toast(t('prefs.profileNoAccount'));
+      if (state.blocked.includes(id)) return toast(t('prefs.profileBlockedName', { name: getPerson(id).name }));
       const chatId = await openChatWith(id);
       if (chatId) nav.replace({ pathname: '/chat/[id]', params: { id: chatId } });
-      else toast('Couldn’t open the chat');
+      else toast(t('prefs.profileOpenFailed'));
     } catch {
-      toast('Couldn’t look up this code — check your connection');
+      toast(t('prefs.profileLookupFailed'));
     } finally {
       setBusy(false);
     }
@@ -128,13 +130,13 @@ function Scanner({ kit }: { kit: NonNullable<ReturnType<typeof getCameraKit>> })
     }
     if (data !== lastBad) {
       setLastBad(data);
-      toast('That isn’t a PingUp QR code');
+      toast(t('prefs.profileNotPingUpQr'));
     }
   };
 
   const fromPhoto = async () => {
     if (busy) return;
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 }).catch(() => null);
+    const r = await withSystemUi(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 })).catch(() => null);
     const uri = r && !r.canceled ? r.assets[0]?.uri : undefined;
     if (!uri) return;
     try {
@@ -144,9 +146,9 @@ function Scanner({ kit }: { kit: NonNullable<ReturnType<typeof getCameraKit>> })
       if (hit) void openFor(hit);
       else if (invite) nav.replace({ pathname: '/g/[code]', params: { code: invite } });
       else if (codes.some((c) => parseCallLink(c.data))) nav.replace({ pathname: '/l/[code]', params: { code: codes.map((c) => parseCallLink(c.data)).find(Boolean)! } });
-      else toast(codes.length ? 'That isn’t a PingUp QR code' : 'No QR code found in that photo');
+      else toast(codes.length ? t('prefs.profileNotPingUpQr') : t('prefs.profileNoQrInPhoto'));
     } catch {
-      toast('Couldn’t read that photo');
+      toast(t('prefs.profileReadFailed'));
     }
   };
 
@@ -154,12 +156,12 @@ function Scanner({ kit }: { kit: NonNullable<ReturnType<typeof getCameraKit>> })
   if (!perm.granted) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}>
-        <AppText style={{ textAlign: 'center' }}>Allow camera access to scan a PingUp QR code.</AppText>
+        <AppText style={{ textAlign: 'center' }}>{t('prefs.profileAllowCameraScan')}</AppText>
         {/* refused for good ("Don't ask again"): Android shows no prompt any more, only Settings can turn it on */}
         <Pressable onPress={() => (perm.canAskAgain ? void ask() : void Linking.openSettings())} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, paddingVertical: 10 }}>
-          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{perm.canAskAgain ? 'Allow camera' : 'Open settings'}</AppText>
+          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{perm.canAskAgain ? t('prefs.profileAllowCamera') : t('prefs.profileOpenSettings')}</AppText>
         </Pressable>
-        <Pressable onPress={() => void fromPhoto()} accessibilityRole="button"><AppText color={colors.accentText}>Scan a photo instead</AppText></Pressable>
+        <Pressable onPress={() => void fromPhoto()} accessibilityRole="button"><AppText color={colors.accentText}>{t('prefs.profileScanPhotoInstead')}</AppText></Pressable>
       </View>
     );
   }
@@ -176,14 +178,14 @@ function Scanner({ kit }: { kit: NonNullable<ReturnType<typeof getCameraKit>> })
           {busy ? <ActivityIndicator color={colors.white} size="large" /> : null}
         </View>
         <AppText style={{ marginTop: 20, fontSize: 15, textAlign: 'center', paddingHorizontal: 32 }} color={colors.white}>
-          {busy ? 'Opening…' : 'Scan a PingUp QR code to start a chat or join a group'}
+          {busy ? t('prefs.profileOpening') : t('prefs.profileScanHint')}
         </AppText>
       </View>
       <View style={{ position: 'absolute', bottom: 28, left: 0, right: 0, alignItems: 'center' }}>
-        <Pressable onPress={() => void fromPhoto()} disabled={busy} accessibilityRole="button" accessibilityLabel="Scan a QR code from a photo"
+        <Pressable onPress={() => void fromPhoto()} disabled={busy} accessibilityRole="button" accessibilityLabel={t('prefs.profileScanFromPhotoA11y')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, height: 44, borderRadius: 22, backgroundColor: pressed ? 'rgba(60,60,66,0.9)' : 'rgba(22,22,26,0.72)' })}>
           <GalleryIcon size={18} color={colors.white} />
-          <AppText color={colors.white}>Scan from photo</AppText>
+          <AppText color={colors.white}>{t('prefs.profileScanFromPhoto')}</AppText>
         </Pressable>
         <BottomInset />
       </View>

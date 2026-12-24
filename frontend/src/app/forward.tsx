@@ -12,6 +12,7 @@ import { useChatLock } from '@/lib/chatLock';
 import { nav } from '@/lib/nav';
 import { MAX_FORWARD } from '@/lib/selection';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 const MAX_TARGETS = 5;
@@ -48,10 +49,10 @@ export default function ForwardTo() {
   const showSelf = !term || 'you message yourself notes'.includes(term) || state.profile.name.toLowerCase().includes(term);
 
   const toggle = (id: string) =>
-    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= MAX_TARGETS ? (toast(`You can forward to up to ${MAX_TARGETS} chats`), p) : [...p, id]));
+    setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= MAX_TARGETS ? (toast(t('msgScreens.forwardMaxTargets', { count: MAX_TARGETS })), p) : [...p, id]));
 
   const send = async () => {
-    if (tooMany) return toast(`Forward up to ${MAX_FORWARD} messages at a time`);
+    if (tooMany) return toast(t('msgScreens.forwardMaxMessages', { count: MAX_FORWARD }));
     if (!from || !messageIds.length || !picked.length || busy) return;
     setBusy(true);
     let targets = picked;
@@ -62,7 +63,7 @@ export default function ForwardTo() {
     const ok = await forwardMessages(from, messageIds, targets);
     setBusy(false);
     if (!ok) return;
-    toast(messageIds.length > 1 ? `${messageIds.length} messages forwarded` : 'Forwarded');
+    toast(t('msgScreens.messagesForwarded', { count: messageIds.length }));
     if (targets.length === 1) nav.replace({ pathname: '/chat/[id]', params: { id: targets[0] } });
     else nav.back();
   };
@@ -96,9 +97,9 @@ export default function ForwardTo() {
 
   return (
     <Screen>
-      <Header title="Forward to…" subtitle={picked.length ? `${picked.length} of ${MAX_TARGETS} selected` : `${messageIds.length} message${messageIds.length === 1 ? '' : 's'}`} />
+      <Header title={t('msgScreens.forwardTo')} subtitle={picked.length ? t('msgScreens.pickedOfMax', { count: picked.length, max: MAX_TARGETS }) : t('msgScreens.messageCount', { count: messageIds.length })} />
       {tooMany ? (
-        <EmptyState title={`You can forward up to ${MAX_FORWARD} messages at a time`} sub={`${allIds.length} are selected. Go back and select fewer.`} />
+        <EmptyState title={t('msgScreens.tooManyTitle', { count: MAX_FORWARD })} sub={t('msgScreens.tooManySub', { count: allIds.length })} />
       ) : (
       <FlatList
         contentContainerStyle={{ flexGrow: 1 }}
@@ -108,14 +109,14 @@ export default function ForwardTo() {
         ListHeaderComponent={
           <View>
             <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6 }}>
-              <SearchBar placeholder="Search chats and groups" value={q} onChangeText={setQ} />
+              <SearchBar placeholder={t('msgScreens.searchChatsGroups')} value={q} onChangeText={setQ} />
             </View>
-            {showSelf ? row({ id: selfChat?.id ?? SELF, avatarId: 'me', title: `${state.profile.name} (You)`, sub: 'Message yourself' }) : null}
-            {rows.length ? <SectionLabel>Recent chats</SectionLabel> : null}
+            {showSelf ? row({ id: selfChat?.id ?? SELF, avatarId: 'me', title: t('msgScreens.meYou', { name: state.profile.name }), sub: t('msgScreens.messageYourself') }) : null}
+            {rows.length ? <SectionLabel>{t('msgScreens.recentChats')}</SectionLabel> : null}
           </View>
         }
-        ListEmptyComponent={term ? <EmptyState title={`No chats match “${q.trim()}”`} /> : <EmptyState title="No chats to forward to" sub="Blocked contacts, groups you left and groups where only admins can send aren’t listed." />}
-        renderItem={({ item: c }) => row({ id: c.id, avatarId: c.avatarId, title: c.title, sub: c.type === 'group' ? 'Group' : undefined })}
+        ListEmptyComponent={term ? <EmptyState title={t('msgScreens.noChatsMatch', { q: q.trim() })} /> : <EmptyState title={t('msgScreens.noChatsToForward')} sub={t('msgScreens.noChatsToForwardSub')} />}
+        renderItem={({ item: c }) => row({ id: c.id, avatarId: c.avatarId, title: c.title, sub: c.type === 'group' ? t('common.group') : undefined })}
         ListFooterComponent={<BottomInset extra={90} />}
       />
       )}
@@ -124,7 +125,7 @@ export default function ForwardTo() {
           onPress={() => void send()}
           disabled={busy}
           accessibilityRole="button"
-          accessibilityLabel={`Forward to ${picked.length} chat${picked.length === 1 ? '' : 's'}`}
+          accessibilityLabel={t('msgScreens.forwardToCount', { count: picked.length })}
           style={({ pressed }) => ({ position: 'absolute', right: 20, bottom: 32, width: 60, height: 60, borderRadius: 30, backgroundColor: pressed ? colors.accentHover : colors.accent, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1, elevation: 6 })}
         >
           <Send size={24} color={colors.white} />

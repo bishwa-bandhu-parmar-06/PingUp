@@ -16,6 +16,7 @@ import { useContacts } from '@/lib/useContacts';
 import { usePeople } from '@/lib/usePeople';
 import { LIMITS } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts, radii } from '@/theme';
 
 /** "Add participant" on a 1-to-1 voice / video call: pick up to 2 more people (calls hold 4). */
@@ -70,21 +71,21 @@ export function AddCallPeople({ visible, peerId, onClose }: { visible: boolean; 
     <Modal visible={visible} animationType="slide" onRequestClose={close} statusBarTranslucent>
       <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginHorizontal: 12, marginTop: 8, paddingHorizontal: 4, height: 54, borderRadius: radii.pill, backgroundColor: colors.raised }}>
-          <IconButton icon={ArrowLeft} label="Back to the call" onPress={close} />
+          <IconButton icon={ArrowLeft} label={t('callScreen.backToCall')} onPress={close} />
           <TextInput
             value={q}
             onChangeText={setQ}
             autoCorrect={false}
             autoCapitalize="none"
             maxLength={LIMITS.search.max}
-            placeholder="Add people to this call"
+            placeholder={t('callScreen.addPlaceholder')}
             placeholderTextColor={colors.textTertiary}
             selectionColor={colors.accentText}
             style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 16, paddingVertical: 0, paddingHorizontal: 4 }}
-            accessibilityLabel="Search people to add"
+            accessibilityLabel={t('callScreen.searchToAdd')}
             returnKeyType="search"
           />
-          {q ? <IconButton icon={X} label="Clear" onPress={() => setQ('')} /> : null}
+          {q ? <IconButton icon={X} label={t('calls.clear')} onPress={() => setQ('')} /> : null}
         </View>
 
         <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border, minHeight: 46, justifyContent: 'center' }}>
@@ -92,7 +93,7 @@ export function AddCallPeople({ visible, peerId, onClose }: { visible: boolean; 
             <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingRight: 12 }}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, gap: 14 }}>
                 {picked.map((id) => (
-                  <Pressable key={id} onPress={() => toggle(id)} accessibilityRole="button" accessibilityLabel={`Remove ${firstOf(id)}`} style={{ alignItems: 'center', width: 60 }}>
+                  <Pressable key={id} onPress={() => toggle(id)} accessibilityRole="button" accessibilityLabel={t('calls.removeName', { name: firstOf(id) })} style={{ alignItems: 'center', width: 60 }}>
                     <View>
                       <Avatar id={id} size={52} />
                       <View style={{ position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.borderStrong, borderWidth: 2, borderColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
@@ -103,14 +104,14 @@ export function AddCallPeople({ visible, peerId, onClose }: { visible: boolean; 
                   </Pressable>
                 ))}
               </ScrollView>
-              <Pressable onPress={() => void add()} disabled={busy} accessibilityRole="button" accessibilityLabel={`Add ${picked.length === 1 ? firstOf(picked[0]) : `${picked.length} people`} to the call`} hitSlop={4}
+              <Pressable onPress={() => void add()} disabled={busy} accessibilityRole="button" accessibilityLabel={picked.length === 1 ? t('callScreen.addNameToCall', { name: firstOf(picked[0]) }) : t('callScreen.addCountToCall', { count: picked.length })} hitSlop={4}
                 style={({ pressed }) => ({ width: 52, height: 52, borderRadius: 26, backgroundColor: pressed ? colors.accentHover : colors.accent, alignItems: 'center', justifyContent: 'center', marginLeft: 8 })}>
                 {busy ? <ActivityIndicator color={colors.white} /> : <UserPlus size={22} color={colors.white} />}
               </Pressable>
             </View>
           ) : (
             <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', paddingVertical: 12 }}>
-              {`Add up to ${max} ${max === 1 ? 'person' : 'people'} · ${firstOf(peerId)} stays on the call`}
+              {t('callScreen.addUpToStays', { count: max, name: firstOf(peerId) })}
             </AppText>
           )}
         </View>
@@ -121,7 +122,7 @@ export function AddCallPeople({ visible, peerId, onClose }: { visible: boolean; 
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
-          ListEmptyComponent={<AppText color={colors.textSecondary} style={{ paddingHorizontal: 16, paddingVertical: 16 }}>{q.trim() ? `No results for “${q.trim()}”` : 'Search for people on PingUp to add'}</AppText>}
+          ListEmptyComponent={<AppText color={colors.textSecondary} style={{ paddingHorizontal: 16, paddingVertical: 16 }}>{q.trim() ? t('calls.noResults', { q: q.trim() }) : t('callScreen.searchOnPingUp')}</AppText>}
           renderItem={({ item }) => {
             const on = picked.includes(item);
             const sub = getPerson(item).about;

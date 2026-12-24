@@ -3,6 +3,7 @@ import { Animated, Modal, Pressable, StyleSheet, View, useAnimatedValue } from '
 import { ArrowLeft, ChevronRight } from 'lucide-react-native';
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
+import { t } from '@/i18n';
 
 export interface DrillItem {
   label: string;
@@ -46,7 +47,7 @@ export function DrillMenu({ visible, items, onClose, top = 8 }: { visible: boole
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={() => (path.length ? setPath(path.slice(0, -1)) : close())} statusBarTranslucent>
-      <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Close menu" />
+      <Pressable accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel={t('misc.closeMenu')} />
       <Animated.View
         accessibilityRole="menu"
         style={{
@@ -57,7 +58,7 @@ export function DrillMenu({ visible, items, onClose, top = 8 }: { visible: boole
         }}
       >
         {titles.length ? (
-          <Pressable onPress={() => setPath(path.slice(0, -1))} accessibilityRole="button" accessibilityLabel={`Back from ${titles.at(-1)}`}
+          <Pressable onPress={() => setPath(path.slice(0, -1))} accessibilityRole="button" accessibilityLabel={t('misc.backFrom', { name: titles.at(-1) ?? '' })}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 11, backgroundColor: pressed ? colors.pressed : 'transparent', borderBottomWidth: 1, borderBottomColor: colors.border, marginBottom: 4 })}>
             <ArrowLeft size={18} color={colors.textSecondary} />
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.textSecondary}>{titles.at(-1)}</AppText>
@@ -74,7 +75,7 @@ export function DrillMenu({ visible, items, onClose, top = 8 }: { visible: boole
             }}
             accessibilityRole="menuitem"
             accessibilityState={{ disabled: !!it.disabled }}
-            accessibilityHint={it.sub ? 'Opens more options' : undefined}
+            accessibilityHint={it.sub ? t('misc.opensMore') : undefined}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 11, backgroundColor: pressed ? colors.pressed : 'transparent', opacity: it.disabled ? 0.45 : 1 })}
           >
             <View style={{ flex: 1 }}>

@@ -10,6 +10,7 @@ import { chatLock, useChatLock } from '@/lib/chatLock';
 import { secretProblem } from '@/lib/chatLockCore';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
+import { t } from '@/i18n';
 
 /** Locked chats › ⋮ › Chat lock settings: the optional secret code. The code is kept only as a salted hash in this
  *  phone's keystore — never in a backup. */
@@ -30,9 +31,9 @@ export default function ChatLockSettings() {
     try {
       await chatLock.setSecret(code);
       setEditing(false); setCode(''); setConfirm('');
-      toast(hasSecret ? 'Secret code changed' : 'Secret code set');
+      toast(hasSecret ? t('privacy.secretChanged') : t('privacy.secretSet'));
     } catch {
-      setError('Couldn’t save the code — try again');
+      setError(t('privacy.secretSaveFailed'));
     } finally {
       setBusy(false);
     }
@@ -40,39 +41,39 @@ export default function ChatLockSettings() {
 
   return (
     <Screen>
-      <Header title="Chat lock settings" />
+      <Header title={t('privacy.chatLockSettings')} />
       <ScrollView contentContainerStyle={{ paddingVertical: 8 }}>
-        <Row icon={KeyRound} title={hasSecret ? 'Change secret code' : 'Secret code'}
-          subtitle={hasSecret ? 'Type it in the Chats search to open Locked chats' : 'Optional · open locked chats by typing a code in search'}
+        <Row icon={KeyRound} title={hasSecret ? t('privacy.changeSecret') : t('privacy.secretCode')}
+          subtitle={hasSecret ? t('privacy.secretSubHas') : t('privacy.secretSubNone')}
           onPress={() => { setEditing(true); setError(''); }} />
-        <Row icon={EyeOff} title="Hide locked chats" wrap
-          subtitle={hasSecret ? 'Hide the Locked chats row from Chats. Open them by typing your secret code in the search bar.' : 'Set a secret code first'}
-          right={<Toggle value={hideRow} onChange={(v) => { if (!hasSecret) return toast('Set a secret code first'); void chatLock.setHideRow(v); }} label="Hide locked chats" />}
+        <Row icon={EyeOff} title={t('privacy.hideLocked')} wrap
+          subtitle={hasSecret ? t('privacy.hideLockedSub') : t('privacy.setSecretFirst')}
+          right={<Toggle value={hideRow} onChange={(v) => { if (!hasSecret) return toast(t('privacy.setSecretFirst')); void chatLock.setHideRow(v); }} label={t('privacy.hideLocked')} />}
           onPress={() => { if (!hasSecret) return setEditing(true); void chatLock.setHideRow(!hideRow); }} />
-        {hasSecret ? <Row icon={Trash2} title="Remove secret code" danger onPress={() => setRemoving(true)} /> : null}
+        {hasSecret ? <Row icon={Trash2} title={t('privacy.removeSecret')} danger onPress={() => setRemoving(true)} /> : null}
         <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 16, lineHeight: 18 }}>
-          {locked.size} locked chat{locked.size === 1 ? '' : 's'} on this phone. Locked chats open with your fingerprint, face or screen lock{hasSecret ? ', or your secret code' : ''}. The secret code is stored only on this phone, as a protected hash, and isn’t included in chat backups.
+          {t(hasSecret ? 'privacy.lockNoteSecret' : 'privacy.lockNote', { count: locked.size })}
         </AppText>
       </ScrollView>
       <BottomInset />
 
-      <BottomSheet visible={editing} onClose={() => { setEditing(false); setCode(''); setConfirm(''); }} title={hasSecret ? 'Change secret code' : 'Create a secret code'}>
+      <BottomSheet visible={editing} onClose={() => { setEditing(false); setCode(''); setConfirm(''); }} title={hasSecret ? t('privacy.changeSecret') : t('privacy.createSecret')}>
         <View style={{ paddingHorizontal: 20, paddingBottom: 8, gap: 10 }}>
-          <AppText color={colors.textSecondary} style={{ lineHeight: 20 }}>Use a word, phrase or emoji you’ll remember — at least 4 characters. It can’t be recovered if you forget it.</AppText>
-          <Field password icon={KeyRound} placeholder="Secret code" value={code} onChangeText={(t) => { setCode(t); setError(''); }} autoCapitalize="none" autoCorrect={false} autoFocus editable={!busy} />
-          <Field password icon={KeyRound} placeholder="Confirm secret code" value={confirm} onChangeText={(t) => { setConfirm(t); setError(''); }} autoCapitalize="none" autoCorrect={false} editable={!busy} onSubmitEditing={() => void save()} />
+          <AppText color={colors.textSecondary} style={{ lineHeight: 20 }}>{t('privacy.secretHint')}</AppText>
+          <Field password icon={KeyRound} placeholder={t('privacy.secretCode')} value={code} onChangeText={(v) => { setCode(v); setError(''); }} autoCapitalize="none" autoCorrect={false} autoFocus editable={!busy} />
+          <Field password icon={KeyRound} placeholder={t('privacy.confirmSecret')} value={confirm} onChangeText={(v) => { setConfirm(v); setError(''); }} autoCapitalize="none" autoCorrect={false} editable={!busy} onSubmitEditing={() => void save()} />
           {error ? <AppText color={colors.danger} style={{ fontSize: 13.5 }}>{error}</AppText> : null}
-          <Button title="Save" disabled={busy || !code.trim()} onPress={() => void save()} />
+          <Button title={t('common.save')} disabled={busy || !code.trim()} onPress={() => void save()} />
         </View>
       </BottomSheet>
 
       <ConfirmDialog
         visible={removing}
-        title="Remove secret code?"
-        message="Locked chats will open only with your fingerprint, face or screen lock, and the Locked chats row will show in Chats again."
-        confirmLabel="Remove"
+        title={t('privacy.removeSecretQ')}
+        message={t('privacy.removeSecretMsg')}
+        confirmLabel={t('common.remove')}
         onCancel={() => setRemoving(false)}
-        onConfirm={() => { setRemoving(false); void chatLock.removeSecret().then(() => toast('Secret code removed')); }}
+        onConfirm={() => { setRemoving(false); void chatLock.removeSecret().then(() => toast(t('privacy.secretRemoved'))); }}
       />
     </Screen>
   );

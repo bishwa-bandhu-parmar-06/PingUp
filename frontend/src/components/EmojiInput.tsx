@@ -5,6 +5,8 @@ import { EMOJI_GROUPS } from '@/lib/emoji';
 import { colors } from '@/theme';
 import { AppText } from './AppText';
 import { Field, type FieldProps } from './Controls';
+import { emojiGroupLabel } from './InputBar';
+import { t } from '@/i18n';
 
 type Input = React.ComponentRef<typeof TextInput>;
 /** each emoji-enabled box's input + last cursor position, by the hook's id (kept outside React state) */
@@ -51,7 +53,7 @@ export function useEmojiInput(value: string, onChange: (next: string) => void, {
   };
 
   const button = (
-    <Pressable onPress={toggle} hitSlop={10} accessibilityRole="button" accessibilityLabel={open ? 'Show keyboard' : 'Add emoji'} style={{ padding: 2 }}>
+    <Pressable onPress={toggle} hitSlop={10} accessibilityRole="button" accessibilityLabel={open ? t('composer.showKeyboard') : t('composer.addEmoji')} style={{ padding: 2 }}>
       {open ? <KeyboardIcon size={22} color={colors.accentText} /> : <Smile size={22} color={colors.textSecondary} />}
     </Pressable>
   );
@@ -62,7 +64,7 @@ export function useEmojiInput(value: string, onChange: (next: string) => void, {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 6, paddingVertical: 4 }}
         style={{ borderBottomWidth: 1, borderBottomColor: colors.border, flexGrow: 0 }}>
         {EMOJI_GROUPS.map((g) => (
-          <Pressable key={g.key} onPress={() => setGroup(g.key)} accessibilityRole="tab" accessibilityLabel={g.label} accessibilityState={{ selected: g.key === group }}
+          <Pressable key={g.key} onPress={() => setGroup(g.key)} accessibilityRole="tab" accessibilityLabel={emojiGroupLabel(g)} accessibilityState={{ selected: g.key === group }}
             style={{ paddingHorizontal: 10, paddingVertical: 6, borderBottomWidth: 2, borderBottomColor: g.key === group ? colors.accentText : 'transparent' }}>
             <AppText style={{ fontSize: 20, lineHeight: 26, opacity: g.key === group ? 1 : 0.55 }}>{g.icon}</AppText>
           </Pressable>
@@ -70,7 +72,7 @@ export function useEmojiInput(value: string, onChange: (next: string) => void, {
       </ScrollView>
       <ScrollView style={{ height: 230 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', padding: 4 }}>
         {list.map((e) => (
-          <Pressable key={e} onPress={() => insert(e)} accessibilityRole="button" accessibilityLabel={`Insert ${e}`}
+          <Pressable key={e} onPress={() => insert(e)} accessibilityRole="button" accessibilityLabel={t('composer.insertEmoji', { emoji: e })}
             style={({ pressed }) => ({ width: '12.5%', height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
             <AppText style={{ fontSize: 26, lineHeight: 32 }}>{e}</AppText>
           </Pressable>

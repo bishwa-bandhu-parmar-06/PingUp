@@ -12,6 +12,8 @@ export interface EncryptedMediaRef {
   iv: string;
   /** SHA-256 of the encrypted blob — checked before decrypting */
   sha256: string;
+  /** a big blob is stored in several files: the ones after `url`, in order */
+  parts?: { url: string; storageKey?: string }[];
   mimeType: string;
   /** plaintext size */
   size: number;
@@ -27,6 +29,25 @@ export interface EncryptedMediaRef {
 
 /** Biggest attachment we'll encrypt in memory on the phone. */
 export const MAX_ENCRYPTED_MEDIA_BYTES = 32 * 1024 * 1024;
+
+/** Storage refuses files over 10 MB. Up to that a blob stays one file (older apps can't join parts). */
+export const MEDIA_SINGLE_BYTES = 10 * 1024 * 1024;
+/** A bigger encrypted blob is uploaded in parts of this size
+ *  (the extra 1 KB leaves room for the encryption tag, so 32 MB is four parts). */
+export const MEDIA_PART_BYTES = 8 * 1024 * 1024 + 1024;
+
+/** Cuts an encrypted blob into parts (one part when it's small). `joinBlob` puts them back together. */
+export function splitBlob(blob: Bytes, size = MEDIA_PART_BYTES, single = size === MEDIA_PART_BYTES ? MEDIA_SINGLE_BYTES : size): Bytes[] {
+  if (blob.length <= single) return [blob];
+  return Array.from({ length: Math.ceil(blob.length / size) }, (_, i) => blob.slice(i * size, (i + 1) * size));
+}
+export function joinBlob(parts: Bytes[]): Bytes {
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
 
 export function encryptMedia(plaintext: Bytes): { blob: Bytes; key: string; iv: string; sha256: string } {
   if (plaintext.length > MAX_ENCRYPTED_MEDIA_BYTES) throw new Error('file_too_large');

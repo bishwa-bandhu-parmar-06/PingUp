@@ -11,10 +11,12 @@ import { Logo } from '@/components/Logo';
 import { QrCode } from '@/components/QrCode';
 import { BottomInset, Screen } from '@/components/Screen';
 import { ConfirmDialog, PopupMenu } from '@/components/Sheets';
+import { withSystemUi } from '@/lib/appLock';
 import { groupCode, inviteCodeOf } from '@/lib/profileLink';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 /** Group QR code: people scan it in PingUp (Chats › QR › Scan code) to join — or ask to join when the group
  *  requires admin approval. Admins can reset it, which stops the old code from working. */
@@ -32,55 +34,55 @@ export default function GroupQr() {
   if (!chat || !code) {
     return (
       <Screen>
-        <Header title="Group QR code" />
-        <AppText color={colors.textSecondary} style={{ padding: 32, textAlign: 'center' }}>Only admins can share this group’s invite.</AppText>
+        <Header title={t('groups.groupQr')} />
+        <AppText color={colors.textSecondary} style={{ padding: 32, textAlign: 'center' }}>{t('groups.onlyAdminsShareDot')}</AppText>
       </Screen>
     );
   }
   const link = groupCode(code);
   const share = () =>
-    void Share.share({ message: `Join my PingUp group “${chat.title}”. Open PingUp › QR code › Scan code, or tap: ${link}` }).catch(() => {});
+    void withSystemUi(() => Share.share({ message: t('misc.groupQrShare', { title: chat.title, link }) })).catch(() => {});
   const copy = async () => {
     await Clipboard.setStringAsync(link);
-    toast('Invite copied');
+    toast(t('groups.inviteCopied'));
   };
   const reset = async () => {
     setConfirmReset(false);
-    if ((await groupAction((l) => l.resetGroupInvite(chat.id), 'Couldn’t reset the QR code')) !== null) toast('QR code reset — the old one no longer works');
+    if ((await groupAction((l) => l.resetGroupInvite(chat.id), t('groups.couldntReset'))) !== null) toast(t('groups.qrResetDone'));
   };
 
   return (
     <Screen>
-      <Header title="Group QR code" right={iAmAdmin ? <IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenu(true)} /> : undefined} />
+      <Header title={t('groups.groupQr')} right={iAmAdmin ? <IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenu(true)} /> : undefined} />
       <ScrollView contentContainerStyle={{ paddingTop: 64, paddingBottom: 24 }}>
         <View style={{ marginHorizontal: 40, borderRadius: 20, backgroundColor: colors.surface, alignItems: 'center', paddingTop: 52, paddingBottom: 26, paddingHorizontal: 16 }}>
           <View style={{ position: 'absolute', top: -44, borderRadius: 48, borderWidth: 4, borderColor: colors.bg }}>
             <Avatar id={chat.avatarId} size={88} />
           </View>
           <AppText style={{ fontFamily: fonts.semibold, fontSize: 21, textAlign: 'center' }} numberOfLines={2}>{chat.title}</AppText>
-          <AppText color={colors.textSecondary} style={{ marginTop: 2 }}>PingUp group</AppText>
+          <AppText color={colors.textSecondary} style={{ marginTop: 2 }}>{t('groups.pingupGroup')}</AppText>
           <View style={{ marginTop: 16, padding: 14, borderRadius: 18, backgroundColor: '#FFFFFF' }}>
-            <QrCode value={link} size={size} center={<Logo size={Math.round(size * 0.17)} />} label="Group QR code" />
+            <QrCode value={link} size={size} center={<Logo size={Math.round(size * 0.17)} />} label={t('groups.groupQr')} />
           </View>
         </View>
         <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', marginHorizontal: 32, marginTop: 20, fontSize: 14, lineHeight: 20 }}>
           {chat.approvalRequired
-            ? 'Anyone with PingUp can scan this code to ask to join this group. An admin must approve them.'
-            : 'Anyone with PingUp can scan this code to join this group. Only share it with people you trust.'}
+            ? t('groups.scanApproval')
+            : t('groups.scanJoin')}
         </AppText>
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 36, marginTop: 24 }}>
-          <Round label="Share" onPress={share}><Share2 size={22} color={colors.accentText} /></Round>
-          <Round label="Copy" onPress={() => void copy()}><Copy size={22} color={colors.accentText} /></Round>
-          {iAmAdmin ? <Round label="Reset" onPress={() => setConfirmReset(true)}><RotateCcw size={22} color={colors.accentText} /></Round> : null}
+          <Round label={t('common.share')} onPress={share}><Share2 size={22} color={colors.accentText} /></Round>
+          <Round label={t('common.copy')} onPress={() => void copy()}><Copy size={22} color={colors.accentText} /></Round>
+          {iAmAdmin ? <Round label={t('groups.reset')} onPress={() => setConfirmReset(true)}><RotateCcw size={22} color={colors.accentText} /></Round> : null}
         </View>
         <BottomInset />
       </ScrollView>
-      <PopupMenu visible={menu} onClose={() => setMenu(false)} items={[{ label: 'Reset QR code', icon: RotateCcw, onPress: () => setConfirmReset(true) }]} />
+      <PopupMenu visible={menu} onClose={() => setMenu(false)} items={[{ label: t('groups.resetQr'), icon: RotateCcw, onPress: () => setConfirmReset(true) }]} />
       <ConfirmDialog
         visible={confirmReset}
-        title="Reset QR code?"
-        message="If you reset this group’s QR code, the current code and invite will stop working."
-        confirmLabel="Reset"
+        title={t('groups.resetTitle')}
+        message={t('groups.resetMsg')}
+        confirmLabel={t('groups.reset')}
         onCancel={() => setConfirmReset(false)}
         onConfirm={() => void reset()}
       />

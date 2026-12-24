@@ -6,6 +6,7 @@ import { useKeyboardHeight } from '@/lib/useKeyboardVisible';
 import { colors, fonts, rgba } from '@/theme';
 import { AppText, type AppTextProps } from './AppText';
 import { motionOff, TypingDots } from './Motion';
+import { t } from '@/i18n';
 
 /** Global toast pill (driven by store.toast). Rendered once in the root layout. */
 export function Toast() {
@@ -57,7 +58,7 @@ export function Toast() {
 }
 
 /** "typing" label followed by three bouncing dots. */
-export function TypingText({ prefix = 'typing', color = colors.accentText, ...rest }: AppTextProps & { prefix?: string }) {
+export function TypingText({ prefix = t('chat.typing'), color = colors.accentText, ...rest }: AppTextProps & { prefix?: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }} accessibilityLabel={prefix}>
       <AppText numberOfLines={1} {...rest} color={color} style={[{ flexShrink: 1 }, rest.style]}>{prefix}</AppText>

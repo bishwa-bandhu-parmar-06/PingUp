@@ -11,6 +11,7 @@ import {
 import { appLockSession } from '@/lib/appLock';
 import { useContacts } from '@/lib/useContacts';
 import { useApp } from '@/store/AppStore';
+import { t, type TKey } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 /** Android's permission prompt pauses PingUp: App lock doesn't count that as leaving */
@@ -23,11 +24,11 @@ async function ask(key: PermKey, askContacts: () => Promise<string>): Promise<Pe
   }
 }
 
-const ITEMS: { key: PermKey; icon: LucideIcon; title: string; why: string }[] = [
-  { key: 'contacts', icon: Contact, title: 'Contacts', why: 'PingUp reads your contacts to find friends already on PingUp and to show the names you saved. Phone numbers are hashed on your phone, then sent to our server to look for matches; unmatched numbers and your address book aren’t stored.' },
-  { key: 'notifications', icon: Bell, title: 'Notifications', why: 'Know when messages and calls come in.' },
-  { key: 'camera', icon: Camera, title: 'Camera', why: 'Take photos and videos, make video calls and scan QR codes.' },
-  { key: 'microphone', icon: Mic, title: 'Microphone', why: 'Record voice messages and talk on voice and video calls.' },
+const ITEMS: { key: PermKey; icon: LucideIcon; title: TKey; why: TKey }[] = [
+  { key: 'contacts', icon: Contact, title: 'onboarding.permContacts', why: 'onboarding.permContactsWhy' },
+  { key: 'notifications', icon: Bell, title: 'onboarding.permNotifications', why: 'onboarding.permNotificationsWhy' },
+  { key: 'camera', icon: Camera, title: 'onboarding.permCamera', why: 'onboarding.permCameraWhy' },
+  { key: 'microphone', icon: Mic, title: 'onboarding.permMicrophone', why: 'onboarding.permMicrophoneWhy' },
 ];
 
 /** One-time onboarding step (after sign-in / profile setup): every permission in one place, each with a one-line
@@ -86,9 +87,9 @@ export default function Permissions() {
         <View style={{ width: 64, height: 64, borderRadius: 20, backgroundColor: colors.accentTint, alignItems: 'center', justifyContent: 'center' }}>
           <ShieldCheck size={32} color={colors.accentText} />
         </View>
-        <AppText style={{ fontFamily: fonts.semibold, fontSize: 24, marginTop: 18 }}>Set up PingUp</AppText>
+        <AppText style={{ fontFamily: fonts.semibold, fontSize: 24, marginTop: 18 }}>{t('onboarding.setUpPingUp')}</AppText>
         <AppText color={colors.textSecondary} style={{ marginTop: 6, lineHeight: 21 }}>
-          Allow these so chats and calls work smoothly. All of them are optional, and you can change any of them later in your phone’s settings.
+          {t('onboarding.permIntro')}
         </AppText>
 
         <View style={{ marginTop: 20, gap: 4 }}>
@@ -100,7 +101,7 @@ export default function Permissions() {
                 key={i.key}
                 onPress={() => void askOne(i.key)}
                 accessibilityRole="button"
-                accessibilityLabel={`${i.title}: ${s === 'granted' ? 'allowed' : s === 'blocked' ? 'blocked, open settings' : 'not allowed yet'}`}
+                accessibilityLabel={t('onboarding.permA11y', { name: t(i.title), state: t(s === 'granted' ? 'onboarding.permStateAllowed' : s === 'blocked' ? 'onboarding.permStateBlocked' : 'onboarding.permStateNotYet') })}
                 style={({ pressed }) => ({ flexDirection: 'row', gap: 14, paddingVertical: 12, paddingHorizontal: 8, borderRadius: 14, backgroundColor: pressed ? colors.raised : 'transparent' })}
               >
                 <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' }}>
@@ -108,20 +109,20 @@ export default function Permissions() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <AppText style={{ fontFamily: fonts.semibold, fontSize: 16, flex: 1 }}>{i.title}</AppText>
+                    <AppText style={{ fontFamily: fonts.semibold, fontSize: 16, flex: 1 }}>{t(i.title)}</AppText>
                     {s === 'granted' ? (
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                         <Check size={15} color={colors.success} />
-                        <AppText variant="caption" color={colors.success}>Allowed</AppText>
+                        <AppText variant="caption" color={colors.success}>{t('onboarding.allowed')}</AppText>
                       </View>
                     ) : s === 'blocked' ? (
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                         <SettingsIcon size={14} color={colors.accentText} />
-                        <AppText variant="caption" style={{ fontFamily: fonts.semibold }} color={colors.accentText}>Open settings</AppText>
+                        <AppText variant="caption" style={{ fontFamily: fonts.semibold }} color={colors.accentText}>{t('onboarding.openSettings')}</AppText>
                       </View>
                     ) : null}
                   </View>
-                  <AppText variant="caption" color={colors.textSecondary} style={{ lineHeight: 18, marginTop: 2 }}>{i.why}</AppText>
+                  <AppText variant="caption" color={colors.textSecondary} style={{ lineHeight: 18, marginTop: 2 }}>{t(i.why)}</AppText>
                 </View>
               </Pressable>
             );
@@ -129,8 +130,8 @@ export default function Permissions() {
         </View>
       </ScrollView>
       <View style={{ paddingHorizontal: 24, gap: 6 }}>
-        <Button title={allGranted ? 'Continue' : busy ? 'Asking…' : 'Allow & Continue'} disabled={busy} onPress={() => void (allGranted ? finish() : allowAll())} />
-        {!allGranted ? <Button title="Not now" variant="text" disabled={busy} onPress={() => void finish()} /> : null}
+        <Button title={allGranted ? t('common.continue') : busy ? t('onboarding.asking') : t('onboarding.allowContinue')} disabled={busy} onPress={() => void (allGranted ? finish() : allowAll())} />
+        {!allGranted ? <Button title={t('common.notNow')} variant="text" disabled={busy} onPress={() => void finish()} /> : null}
       </View>
       <BottomInset />
     </Screen>

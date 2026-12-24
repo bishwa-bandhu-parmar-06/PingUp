@@ -1,10 +1,13 @@
 import { and, eq, inArray, like, ne, or, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
+import { cancelScheduledForBlock } from './scheduled.service.js';
 import type { Q } from '../db/index.js';
 import { aboutHistory, blocks, chatMembers, chats, privacyExceptions, sessions, users, type PrivacyLevel, type PrivacyListKey, type User } from '../db/schema.js';
 import { AppError, badRequest, notFound } from '../utils/errors.js';
 import { normalizeMobile } from '../utils/identity.js';
+import { logger } from '../utils/logger.js';
 import { TERMS_VERSION } from '../legal.js';
+import { releasePhoto } from './media.service.js';
 
 type Level = PrivacyLevel;
 export const PRIVACY_LISTS: PrivacyListKey[] = ['lastSeen', 'avatar', 'about', 'groups'];
@@ -253,7 +256,12 @@ export function isOwnAvatarUrl(ctx: AppContext, userId: string, url: string): bo
 export async function updateProfile(ctx: AppContext, userId: string, patch: { name?: string; about?: string; avatarUrl?: string | null }) {
   if (patch.avatarUrl && !isOwnAvatarUrl(ctx, userId, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with PingUp first');
   const now = new Date();
-  const [u] = await ctx.db.update(users).set({ ...patch, updatedAt: now }).where(eq(users.id, userId)).returning();
+  const [u, oldAvatar] = await ctx.db.transaction(async (tx) => {
+    const [before] = await tx.select({ avatarUrl: users.avatarUrl }).from(users).where(eq(users.id, userId)).for('no key update');
+    const [after] = await tx.update(users).set({ ...patch, updatedAt: now }).where(eq(users.id, userId)).returning();
+    return [after, before?.avatarUrl] as const;
+  });
+  if (u.avatarUrl !== oldAvatar) void releasePhoto(ctx, oldAvatar).catch((e: unknown) => logger.warn('old avatar not deleted', { userId, err: (e as Error).message }));
   if (patch.about?.trim()) await rememberAbout(ctx, userId, patch.about.trim(), now);
   const related = await relatedUserIds(ctx.db, userId);
   // contacts refetch the profile (privacy-checked) when something they may see changed
@@ -359,22 +367,26 @@ export async function getPrivacy(ctx: AppContext, userId: string) {
 }
 
 export async function setPushToken(ctx: AppContext, userId: string, deviceId: string, token: string | null) {
+  // one phone, one account: the token leaves every other session (e.g. the account used before on this phone)
+  if (token) {
+    await ctx.db.update(sessions).set({ pushToken: null })
+      .where(and(eq(sessions.pushToken, token), sql`not (${sessions.familyId} = ${deviceId} and ${sessions.userId} = ${userId})`));
+  }
   await ctx.db.update(sessions).set({ pushToken: token }).where(and(eq(sessions.familyId, deviceId), eq(sessions.userId, userId), sql`${sessions.revokedAt} is null`));
 }
 
-/** Find people by mobile number (exact, any format), @username (prefix) or name (contains). People who blocked me
+/** Find people by email (exact), @username (prefix) or name (contains). People who blocked me
  *  are left out. */
 export async function searchUsers(ctx: AppContext, viewerId: string, q: string, limit = 20) {
   const term = q.trim();
   if (term.length < 2) throw badRequest('query_too_short', 'Type at least 2 characters');
-  const mobile = /^[+\d(][\d\s().-]{4,}$/.test(term) ? normalizeMobile(term, ctx.config.defaultCountry) : undefined;
+  // never by phone number: that is lookupNumber, which has a much lower limit
   // an email address finds its owner only on an exact match (no partial matches to harvest addresses)
   const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(term) ? term.toLowerCase() : undefined;
-  const esc = term.replace(/^@/, '').replace(/[\\%_]/g, (c) => `\\${c}`).toLowerCase();
+  const plain = term.replace(/^@/, '').toLowerCase();
+  const esc = plain.replace(/[\\%_]/g, (c) => `\\${c}`);
   const where = email
     ? sql`lower(${users.email}) = ${email}`
-    : mobile
-    ? eq(users.mobile, mobile)
     : term.startsWith('@')
       ? like(users.username, `${esc}%`) // usernames are always lower-case (0017), so LIKE can use the index
       : or(like(users.username, `${esc}%`), sql`lower(${users.name}) like ${'%' + esc + '%'}`);
@@ -382,7 +394,7 @@ export async function searchUsers(ctx: AppContext, viewerId: string, q: string, 
     .select({ id: users.id })
     .from(users)
     .where(and(where, ne(users.id, viewerId), sql`not exists (select 1 from ${blocks} b where b.blocker_id = ${users.id} and b.blocked_id = ${viewerId})`))
-    .orderBy(users.name)
+    .orderBy(sql`(${users.username} = ${plain}) desc`, users.name) // the exact @username is never cut off by the limit
     .limit(limit);
   const profiles = await publicProfiles(ctx, viewerId, rows.map((r) => r.id));
   return rows.map((r) => profiles.get(r.id)!).filter(Boolean);
@@ -436,10 +448,19 @@ export async function block(ctx: AppContext, userId: string, targetId: string) {
   const [t] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, targetId)).limit(1);
   if (!t) throw notFound('User');
   await ctx.db.insert(blocks).values({ blockerId: userId, blockedId: targetId }).onConflictDoNothing();
+  refreshEachOther(ctx, userId, targetId);
+  await cancelScheduledForBlock(ctx, userId, targetId);
 }
 
 export async function unblock(ctx: AppContext, userId: string, targetId: string) {
   await ctx.db.delete(blocks).where(and(eq(blocks.blockerId, userId), eq(blocks.blockedId, targetId)));
+  refreshEachOther(ctx, userId, targetId);
+}
+
+/** Both apps fetch the other's profile again (privacy-checked): photo, About and "online" appear or go at once. */
+function refreshEachOther(ctx: AppContext, a: string, b: string) {
+  ctx.realtime.toUser(a, 'user:updated', { userId: b, avatarChanged: true, aboutChanged: true });
+  ctx.realtime.toUser(b, 'user:updated', { userId: a, avatarChanged: true, aboutChanged: true });
 }
 
 export async function listBlocked(ctx: AppContext, userId: string) {

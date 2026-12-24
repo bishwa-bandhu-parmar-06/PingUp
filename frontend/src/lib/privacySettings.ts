@@ -37,16 +37,21 @@ export const privacy = {
     subs.add(f);
     return () => { subs.delete(f); };
   },
-  /** latest from the server (quietly keeps the saved copy when offline) */
-  async refresh() {
-    if (!isApiConfigured) return set({ loaded: true });
+  /** latest from the server; false = couldn't be loaded, the saved copy stays */
+  async refresh(): Promise<boolean> {
+    if (!isApiConfigured) {
+      set({ loaded: true });
+      return true;
+    }
     try {
       const r = await api.request<unknown>('/users/me/privacy');
       const choices = parsePrivacy(r);
       keep(choices);
       set({ choices, loaded: true });
+      return true;
     } catch {
       set({ loaded: true });
+      return false;
     }
   },
   /** Change levels and/or "except" lists. Shown at once; undone if the server refuses. Returns false when it

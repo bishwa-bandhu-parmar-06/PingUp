@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Animated, FlatList, Keyboard, KeyboardAvoidingView, PanResponder, Pressable, TextInput, View, useAnimatedValue, useWindowDimensions } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, FlatList, Keyboard, KeyboardAvoidingView, PanResponder, Pressable, TextInput, View, useAnimatedValue, useWindowDimensions } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Asset, requestPermissionsAsync } from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
@@ -14,6 +14,7 @@ import { useLocalMedia, useMediaLoader } from '@/components/MediaBits';
 import { VideoPage } from '@/components/VideoPage';
 import { MediaLoader } from '@/components/MediaLoader';
 import { EmojiPickerSheet } from '@/components/ReactionBar';
+import { quoteOf } from '@/components/screenLogic';
 import { ChoiceDialog } from '@/components/Sheets';
 import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
@@ -32,6 +33,7 @@ import { nowMs } from '@/lib/time';
 import { LIMITS } from '@/lib/validation';
 import { viewerTime } from '@/services/api/mappers';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 import { withSystemUi } from '@/lib/appLock';
 
@@ -124,7 +126,11 @@ function Zoomable({ uri, width, height, rotation = 0, onZoom, onTap }: { uri: st
   const tx = useAnimatedValue(0);
   const ty = useAnimatedValue(0);
   const turn = useAnimatedValue(rotation);
+  const shown = useRef(rotation);
   useEffect(() => {
+    // opening a photo doesn't turn it: only a tap on Rotate does
+    if (shown.current === rotation) return;
+    shown.current = rotation;
     // 270 → 0 keeps turning clockwise (to 360) instead of spinning back
     Animated.timing(turn, { toValue: rotation === 0 ? 360 : rotation, duration: 220, useNativeDriver: true }).start(() => { if (rotation === 0) turn.setValue(0); });
   }, [rotation, turn]);
@@ -135,9 +141,9 @@ function Zoomable({ uri, width, height, rotation = 0, onZoom, onTap }: { uri: st
   const boxH = sideways ? width : height;
   const rotate = turn.interpolate({ inputRange: [0, 360], outputRange: ['0deg', '360deg'] });
   return (
-    <Pressable onPress={zoom.tap} style={{ width, height, overflow: 'hidden' }} accessibilityHint="Double-tap or pinch to zoom">
+    <Pressable onPress={zoom.tap} style={{ width, height, overflow: 'hidden' }} accessibilityHint={t('msgScreens.zoomHint')}>
       <Animated.View {...zoom.panHandlers} style={{ width, height, alignItems: 'center', justifyContent: 'center', transform: [{ translateX: tx }, { translateY: ty }, { scale }] }}>
-        <Animated.Image source={{ uri }} style={{ width: boxW, height: boxH, transform: [{ rotate }] }} resizeMode="contain" accessibilityLabel="Photo" />
+        <Animated.Image source={{ uri }} style={{ width: boxW, height: boxH, transform: [{ rotate }] }} resizeMode="contain" accessibilityLabel={t('common.photo')} />
       </Animated.View>
     </Pressable>
   );
@@ -149,7 +155,7 @@ function Page({ m, width, height, rotation, onZoom, onTap, active }: { m: Messag
   if (!local.uri) {
     return (
       <Pressable onPress={onTap} style={{ width, height, alignItems: 'center', justifyContent: 'center' }}>
-        {loader ? <MediaLoader state={loader} /> : <AppText color={colors.textSecondary}>{local.expired ? `This ${m.kind === 'video' ? 'video' : 'photo'} is no longer available` : 'Loading…'}</AppText>}
+        {loader ? <MediaLoader state={loader} /> : <AppText color={colors.textSecondary}>{local.expired ? t(m.kind === 'video' ? 'msgScreens.videoGone' : 'msgScreens.photoGone') : t('common.loading')}</AppText>}
       </Pressable>
     );
   }
@@ -163,7 +169,29 @@ function Page({ m, width, height, rotation, onZoom, onTap, active }: { m: Messag
 /** Full-screen photos (WhatsApp): sender + time, Save, Forward, Add to status and a ⋮ menu that drills down (More ›
  *  Set as ›); at the bottom the caption, a Reply box and quick reactions. */
 export default function MediaViewer() {
-  const params = useLocalSearchParams<{ uri?: string; mime?: string; title?: string; chatId?: string; id?: string }>();
+  const params = useLocalSearchParams<ViewerParams>();
+  const { state, loadUntil } = useApp();
+  const { chatId, id } = params;
+  // opened from All media: an older photo's messages are loaded first, so it can be swiped, replied to and shown in chat
+  const [ready, setReady] = useState(() => !chatId || !id || !!state.messages[chatId]?.some((m) => m.id === id));
+  useEffect(() => {
+    if (ready || !chatId || !id) return;
+    let live = true;
+    void loadUntil(chatId, id).catch(() => false).then(() => { if (live) setReady(true); });
+    return () => { live = false; };
+  }, [ready, chatId, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (ready) return <Viewer params={params} />;
+  return (
+    <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
+      <LightStatusBar />
+      <ActivityIndicator color={colors.white} size="large" accessibilityLabel={t('common.loading')} />
+    </View>
+  );
+}
+
+type ViewerParams = { uri?: string; mime?: string; title?: string; chatId?: string; id?: string };
+
+function Viewer({ params }: { params: ViewerParams }) {
   const app = useApp();
   const { state, toast } = app;
   const insets = useSafeAreaInsets();
@@ -191,7 +219,10 @@ export default function MediaViewer() {
 
   const chat = params.chatId ? state.chats.find((c) => c.id === params.chatId) : undefined;
   // every photo of this chat, oldest → newest (just the one photo when opened without a chat)
-  const chatMsgs = params.chatId ? state.messages[params.chatId] : undefined;
+  const loaded = params.chatId ? state.messages[params.chatId] : undefined;
+  // (a photo that couldn't be found is shown on its own, never another one in its place)
+  const [known] = useState(() => !params.id || !!loaded?.some((m) => m.id === params.id));
+  const chatMsgs = known ? loaded : undefined;
   const target = chatMsgs?.find((m) => m.id === params.id);
   /** a view-once photo opens alone, with nothing to save / forward, and is gone once closed */
   const onceId = target?.viewOnce && target.senderId !== 'me' && !target.opened ? target.id : undefined;
@@ -228,12 +259,12 @@ export default function MediaViewer() {
   const fileForUse = async (): Promise<string | null> => {
     const f = fileOf(current);
     if (!f) {
-      toast('Still downloading — try again in a moment');
+      toast(t('msgScreens.stillDownloading'));
       return null;
     }
     if (!rot) return f;
     const turned = await rotatedCopy(f, rot);
-    if (!turned) toast('Rotating needs the latest app build — using the original');
+    if (!turned) toast(t('msgScreens.rotateNeedsUpdate'));
     return turned ?? f;
   };
 
@@ -244,12 +275,12 @@ export default function MediaViewer() {
       const f = await fileForUse();
       if (!f) return;
       const perm = await requestPermissionsAsync(true);
-      if (!perm.granted) return toast('Allow photo access to save to your Gallery');
+      if (!perm.granted) return toast(t('msgScreens.allowGallerySave'));
       await Asset.create(f);
-      toast('Saved');
+      toast(t('msgScreens.saved'));
     } catch (e) {
       log.warn('save_to_gallery_failed', { err: e });
-      toast('Couldn’t save to Gallery');
+      toast(t('msgScreens.saveGalleryFailed'));
     } finally {
       setBusy(false);
     }
@@ -258,8 +289,8 @@ export default function MediaViewer() {
     const f = await fileForUse();
     if (!f) return;
     try {
-      if (!(await Sharing.isAvailableAsync())) return toast('Sharing isn’t available on this phone');
-      await withSystemUi(() => Sharing.shareAsync(f, { mimeType: rot ? 'image/jpeg' : mime, dialogTitle: current?.kind === 'video' ? 'Share video' : 'Share photo' }));
+      if (!(await Sharing.isAvailableAsync())) return toast(t('msgScreens.sharingUnavailable'));
+      await withSystemUi(() => Sharing.shareAsync(f, { mimeType: rot ? 'image/jpeg' : mime, dialogTitle: t(current?.kind === 'video' ? 'msgScreens.shareVideo' : 'msgScreens.sharePhoto') }));
     } catch (e) {
       log.warn('share_failed', { err: e });
     }
@@ -283,14 +314,15 @@ export default function MediaViewer() {
   const showInChat = () => {
     if (!current || !chat) return;
     chatFocus.request(chat.id, current.id);
-    nav.back();
+    // back to the chat itself, also from All media or Contact info
+    router.dismissTo({ pathname: '/chat/[id]', params: { id: chat.id } });
   };
   const viewInGallery = async () => {
     const f = await fileForUse();
     if (!f) return;
     const r = await openWithDefaultApp(f, rot ? 'image/jpeg' : mime);
-    if (r === 'no_app') toast('No gallery app found to open this photo');
-    else if (r === 'error') toast('Couldn’t open this photo');
+    if (r === 'no_app') toast(t('msgScreens.noGalleryApp'));
+    else if (r === 'error') toast(t('msgScreens.openPhotoFailed'));
   };
   const setAs = async (what: 'profile' | 'group' | 'wallpaper') => {
     const f = await fileForUse();
@@ -299,7 +331,7 @@ export default function MediaViewer() {
     const size = { width: sideways ? current.media?.height : current.media?.width, height: sideways ? current.media?.width : current.media?.height };
     if (what === 'wallpaper') {
       if (!chat) return;
-      toast((await setPhotoWallpaper(f, chat.id)) ? 'Wallpaper set for this chat' : 'Couldn’t set the wallpaper');
+      toast((await setPhotoWallpaper(f, chat.id)) ? t('msgScreens.wallpaperSet') : t('msgScreens.wallpaperFailed'));
     } else if (what === 'profile') {
       // crop to a square first (Cancel / ⟳ / Done), then it's set
       setPendingCrop({ uri: f, ...size, target: 'profile' });
@@ -312,11 +344,10 @@ export default function MediaViewer() {
   const sendReply = () => {
     const text = reply.trim();
     if (!text || !current || !chat) return;
-    const quote = { id: current.id, senderId: current.senderId, text: current.caption || 'Photo', kind: current.kind };
-    if (app.sendMessage(chat.id, text, quote)) {
+    if (app.sendMessage(chat.id, text, quoteOf(current))) {
       setReply('');
       Keyboard.dismiss();
-      toast('Reply sent');
+      toast(t('msgScreens.replySent'));
     }
   };
   const react = (emoji: string) => {
@@ -327,40 +358,40 @@ export default function MediaViewer() {
     if (!current || !chat) return;
     setDeleteOpen(false);
     app.deleteMessage(chat.id, current.id, everyone);
-    toast(everyone ? 'Deleted for everyone' : 'Deleted for you');
+    toast(t(everyone ? 'msgScreens.deletedForEveryone' : 'msgScreens.deletedForYou'));
     if (photos.length <= 1) nav.back();
   };
 
-  const title = current ? (current.senderId === 'me' ? 'You' : getPerson(current.senderId).name) : params.title ?? 'Photo';
+  const title = current ? (current.senderId === 'me' ? t('common.you') : getPerson(current.senderId).name) : params.title ?? (params.mime?.startsWith('video/') ? t('common.video') : t('common.photo'));
   const when = current ? viewerTime(current.createdAt, now) : undefined;
   const rules = current ? selectionActions([current], now, { canSend }) : null;
   const inChat = !!current && !!chat && !onceShown;
 
   const isVideo = current?.kind === 'video';
   const groupIconItem: DrillItem = !isGroup
-    ? { label: 'Group icon', disabled: true, note: 'Only in group chats' }
+    ? { label: t('msgScreens.groupIcon'), disabled: true, note: t('msgScreens.onlyInGroups') }
     // the server decides (admins only when the group says so) and explains if it refuses
-    : { label: 'Group icon', note: amAdmin ? undefined : 'If the group lets members edit info', onPress: () => void setAs('group') };
+    : { label: t('msgScreens.groupIcon'), note: amAdmin ? undefined : t('msgScreens.ifMembersCanEdit'), onPress: () => void setAs('group') };
   const menuItems: DrillItem[] = inChat
     ? [
-        ...(canSend && !isVideo ? [{ label: 'Edit', note: 'Caption & send again', onPress: () => void edit() }] : []),
-        { label: 'Share', onPress: () => void share() },
-        { label: current!.starred ? 'Unstar' : 'Star', onPress: () => { app.toggleStar(chat!.id, current!.id); toast(current!.starred ? 'Removed from starred' : 'Added to starred ⭐'); } },
-        { label: 'Show in chat', onPress: showInChat },
-        { label: 'Delete', danger: true, onPress: () => setDeleteOpen(true) },
+        ...(canSend && !isVideo ? [{ label: t('common.edit'), note: t('msgScreens.captionSendAgain'), onPress: () => void edit() }] : []),
+        { label: t('common.share'), onPress: () => void share() },
+        { label: current!.starred ? t('common.unstar') : t('common.star'), onPress: () => { app.toggleStar(chat!.id, current!.id); toast(t(current!.starred ? 'msgScreens.removedFromStarred' : 'msgScreens.addedToStarred')); } },
+        { label: t('msgScreens.showInChat'), onPress: showInChat },
+        { label: t('common.delete'), danger: true, onPress: () => setDeleteOpen(true) },
         {
-          label: 'More',
+          label: t('msgScreens.more'),
           sub: [
-            { label: 'All media', onPress: () => nav.push({ pathname: '/chat-media', params: { chatId: chat!.id } }) },
-            { label: 'View in gallery', onPress: () => void viewInGallery() },
+            { label: t('msgScreens.allMedia'), onPress: () => nav.push({ pathname: '/chat-media', params: { chatId: chat!.id } }) },
+            { label: t('msgScreens.viewInGallery'), onPress: () => void viewInGallery() },
             ...(isVideo ? [] : [
-              { label: 'Rotate', keepOpen: true, onPress: () => setRotation((r) => ({ ...r, [current!.id]: rotateCw(r[current!.id] ?? 0) })) },
+              { label: t('msgScreens.rotate'), keepOpen: true, onPress: () => setRotation((r) => ({ ...r, [current!.id]: rotateCw(r[current!.id] ?? 0) })) },
               {
-                label: 'Set as',
+                label: t('msgScreens.setAs'),
                 sub: [
-                  { label: 'My profile picture', onPress: () => void setAs('profile') },
+                  { label: t('msgScreens.myProfilePicture'), onPress: () => void setAs('profile') },
                   groupIconItem,
-                  { label: 'Wallpaper', note: 'For this chat', onPress: () => void setAs('wallpaper') },
+                  { label: t('msgScreens.wallpaper'), note: t('msgScreens.forThisChat'), onPress: () => void setAs('wallpaper') },
                 ],
               },
             ]),
@@ -368,8 +399,8 @@ export default function MediaViewer() {
         },
       ]
     : [
-        { label: 'Share', onPress: () => void share() },
-        { label: 'Save to Gallery', onPress: () => void saveToGallery() },
+        { label: t('common.share'), onPress: () => void share() },
+        { label: t('msgScreens.saveToGallery'), onPress: () => void saveToGallery() },
       ];
 
   return (
@@ -395,7 +426,7 @@ export default function MediaViewer() {
           <Zoomable uri={params.uri} width={width} height={height} onZoom={onZoom} onTap={toggleChrome} />
         ) : (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <AppText color={colors.textSecondary}>This photo isn’t available</AppText>
+            <AppText color={colors.textSecondary}>{t('msgScreens.photoUnavailable')}</AppText>
           </View>
         )}
       </Animated.View>
@@ -403,15 +434,15 @@ export default function MediaViewer() {
       {/* top bar: ← · sender + time · Save · Forward · Add to status · ⋮ (tap the photo to hide / show) */}
       <Animated.View pointerEvents={chrome ? 'box-none' : 'none'} style={{ position: 'absolute', top: 0, left: 0, right: 0, opacity: fade }}>
         <LinearGradient colors={['rgba(0,0,0,0.78)', 'rgba(0,0,0,0)']} style={{ paddingTop: insets.top, paddingBottom: 18, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 }}>
-          <IconButton icon={ArrowLeft} label="Back" onPress={nav.back} color={colors.white} />
+          <IconButton icon={ArrowLeft} label={t('common.back')} onPress={nav.back} color={colors.white} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color={colors.white} numberOfLines={1}>{title}</AppText>
             {when ? <AppText variant="caption" color="rgba(255,255,255,0.75)" numberOfLines={1}>{when}</AppText> : null}
           </View>
-          {onceShown ? <AppText variant="caption" color="rgba(255,255,255,0.8)" style={{ paddingRight: 14 }}>View once</AppText> : <IconButton icon={Download} label="Save to Gallery" onPress={() => void saveToGallery()} color={colors.white} />}
-          {inChat ? <IconButton icon={Forward} label="Forward" onPress={forward} color={colors.white} /> : null}
-          {inChat && current?.kind !== 'video' ? <IconButton icon={CircleFadingPlus} label="Add to status" onPress={() => void addToStatus()} color={colors.white} /> : null}
-          {onceShown ? null : <IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenu(true)} color={colors.white} />}
+          {onceShown ? <AppText variant="caption" color="rgba(255,255,255,0.8)" style={{ paddingRight: 14 }}>{t('msgScreens.viewOnce')}</AppText> : <IconButton icon={Download} label={t('msgScreens.saveToGallery')} onPress={() => void saveToGallery()} color={colors.white} />}
+          {inChat ? <IconButton icon={Forward} label={t('common.forward')} onPress={forward} color={colors.white} /> : null}
+          {inChat && current?.kind !== 'video' ? <IconButton icon={CircleFadingPlus} label={t('msgScreens.addToStatus')} onPress={() => void addToStatus()} color={colors.white} /> : null}
+          {onceShown ? null : <IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenu(true)} color={colors.white} />}
         </LinearGradient>
       </Animated.View>
 
@@ -427,28 +458,28 @@ export default function MediaViewer() {
                 <View style={{ flex: 1, minHeight: 46, borderRadius: 23, backgroundColor: 'rgba(40,40,46,0.92)', paddingHorizontal: 16, justifyContent: 'center' }}>
                   <TextInput
                     value={reply}
-                    onChangeText={(t) => setReply(t.slice(0, LIMITS.message.max))}
-                    placeholder="Reply…"
+                    onChangeText={(v) => setReply(v.slice(0, LIMITS.message.max))}
+                    placeholder={t('msgScreens.replyPlaceholder')}
                     placeholderTextColor="rgba(255,255,255,0.55)"
                     multiline
                     style={{ color: colors.white, fontFamily: fonts.regular, fontSize: 15.5, maxHeight: 96, paddingVertical: 10 }}
-                    accessibilityLabel={`Reply to ${title}'s photo`}
+                    accessibilityLabel={current?.senderId === 'me' ? t(isVideo ? 'msgScreens.replyToYourVideo' : 'msgScreens.replyToYourPhoto') : t(isVideo ? 'msgScreens.replyToTheirVideo' : 'msgScreens.replyToTheirPhoto', { name: title })}
                   />
                 </View>
                 {reply.trim() ? (
-                  <Pressable onPress={sendReply} accessibilityRole="button" accessibilityLabel="Send reply"
+                  <Pressable onPress={sendReply} accessibilityRole="button" accessibilityLabel={t('msgScreens.sendReply')}
                     style={({ pressed }) => ({ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.accentHover : colors.accent })}>
                     <SendHorizontal size={20} color={colors.white} />
                   </Pressable>
                 ) : (
                   <>
                     {['❤️', '👍'].map((e) => (
-                      <Pressable key={e} onPress={() => react(e)} hitSlop={4} accessibilityRole="button" accessibilityLabel={`React ${e}`} accessibilityState={{ selected: myReaction === e }}
+                      <Pressable key={e} onPress={() => react(e)} hitSlop={4} accessibilityRole="button" accessibilityLabel={t('msgScreens.reactWith', { emoji: e })} accessibilityState={{ selected: myReaction === e }}
                         style={({ pressed }) => ({ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: myReaction === e ? 'rgba(255,255,255,0.24)' : pressed ? 'rgba(255,255,255,0.16)' : 'rgba(40,40,46,0.92)' })}>
                         <AppText style={{ fontSize: 21, lineHeight: 27 }}>{e}</AppText>
                       </Pressable>
                     ))}
-                    <Pressable onPress={() => setPicker(true)} hitSlop={4} accessibilityRole="button" accessibilityLabel="More reactions"
+                    <Pressable onPress={() => setPicker(true)} hitSlop={4} accessibilityRole="button" accessibilityLabel={t('msgScreens.moreReactions')}
                       style={({ pressed }) => ({ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: myReaction && myReaction !== '❤️' && myReaction !== '👍' ? 'rgba(255,255,255,0.24)' : pressed ? 'rgba(255,255,255,0.16)' : 'rgba(40,40,46,0.92)' })}>
                       {myReaction && myReaction !== '❤️' && myReaction !== '👍' ? <AppText style={{ fontSize: 21, lineHeight: 27 }}>{myReaction}</AppText> : <Plus size={20} color={colors.white} />}
                     </Pressable>
@@ -464,11 +495,11 @@ export default function MediaViewer() {
       <EmojiPickerSheet visible={picker} current={myReaction} onPick={(e) => { react(e); setPicker(false); }} onClose={() => setPicker(false)} />
       <ChoiceDialog
         visible={deleteOpen && !!current}
-        title={current?.kind === 'video' ? (current.media?.gif ? 'Delete this GIF?' : 'Delete this video?') : 'Delete this photo?'}
-        message={rules?.deleteForEveryone ? undefined : 'It’ll be removed from this phone only.'}
+        title={t(current?.kind === 'video' ? (current.media?.gif ? 'msgScreens.deleteGif' : 'msgScreens.deleteVideo') : 'msgScreens.deletePhoto')}
+        message={rules?.deleteForEveryone ? undefined : t('msgScreens.removedThisPhoneOnly')}
         choices={[
-          ...(rules?.deleteForEveryone ? [{ label: 'Delete for everyone', onPress: () => del(true), danger: true }] : []),
-          { label: 'Delete for me', onPress: () => del(false), danger: !rules?.deleteForEveryone },
+          ...(rules?.deleteForEveryone ? [{ label: t('msgScreens.deleteForEveryone'), onPress: () => del(true), danger: true }] : []),
+          { label: t('msgScreens.deleteForMe'), onPress: () => del(false), danger: !rules?.deleteForEveryone },
         ]}
         onCancel={() => setDeleteOpen(false)}
       />

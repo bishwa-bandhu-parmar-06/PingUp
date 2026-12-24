@@ -89,6 +89,12 @@ function isRoaming() {
   }
   return roaming;
 }
+/** Asks the phone first: a background task can't wait for the listener. */
+export async function currentNetworkAsync(): Promise<NetworkKind> {
+  const s = await netLib?.getNetworkStateAsync().catch(() => null);
+  if (s) netType = s.type;
+  return currentNetwork();
+}
 /** Wi-Fi, mobile data or roaming right now (each has its own auto-download rule and usage count). */
 export function currentNetwork(): NetworkKind {
   watchNetwork();

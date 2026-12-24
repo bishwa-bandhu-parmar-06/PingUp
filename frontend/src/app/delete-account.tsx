@@ -16,16 +16,11 @@ import { api, ApiError, beginAccountDeletion, isApiConfigured, type ApiUser } fr
 import { connectSocket, disconnectSocket } from '@/services/socket';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 const legal = complianceApi(api);
 
-const DELETED = [
-  'Your profile, username, email, mobile number and photo',
-  'Your password, Google link and every signed-in device',
-  'Your encryption keys and messages still waiting to be delivered',
-  'Your status updates, call history, blocked list and settings',
-  'All chats, media, recordings and logs on this phone',
-];
+const DELETED = ['privacy.deleted1', 'privacy.deleted2', 'privacy.deleted3', 'privacy.deleted4', 'privacy.deleted5'] as const;
 
 /** Settings › Account › Delete my account (Google Play account-deletion policy, DPDP right to erasure). */
 export default function DeleteAccount() {
@@ -42,7 +37,7 @@ export default function DeleteAccount() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lock = useFlightLock();
-  const cooldown = useCooldown();
+  const cooldown = useCooldown('delete-account');
 
   useEffect(() => {
     if (!isApiConfigured) return;
@@ -65,10 +60,10 @@ export default function DeleteAccount() {
       cooldown.start(r.resendAfterSeconds);
       // sent:false — the server skipped it inside the resend cooldown; the last code still works
       toast(r.sent === false
-        ? 'We sent a code a moment ago — check your email (and spam)'
-        : `Code sent to ${me?.email ?? 'your email'} · valid ${r.expiresInMinutes} min`);
+        ? t('privacy.codeRecentlySent')
+        : t('privacy.codeSentTo', { email: me?.email ?? t('privacy.yourEmail'), minutes: r.expiresInMinutes }));
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Couldn’t send the code — try again.');
+      setError(e instanceof ApiError ? e.message : t('privacy.codeSendFailed'));
     }
   });
 
@@ -76,7 +71,7 @@ export default function DeleteAccount() {
     setConfirm(false);
     if (!canDelete) return;
     if (!isApiConfigured) {
-      toast('Demo mode: nothing to delete on a server');
+      toast(t('privacy.demoNothingToDelete'));
       return;
     }
     setBusy(true);
@@ -92,7 +87,7 @@ export default function DeleteAccount() {
       deleted = true;
       setPassword('');
       const { failed } = await wipeLocalData(myId);
-      toast(failed.length ? 'Account deleted. Clear PingUp’s storage in Android settings to finish removing local files.' : 'Your PingUp account has been deleted');
+      toast(failed.length ? t('privacy.deletedClearStorage') : t('privacy.deletedDone'));
       // ends the session locally → the root layout routes to Log in (with an "account deleted" note)
       await api.endSession('account_deleted');
     } catch (e) {
@@ -104,8 +99,8 @@ export default function DeleteAccount() {
       endDeletion();
       connectSocket(); // still signed in: back online for messages
       if (e instanceof ApiError && e.isNetwork) setError(e.message);
-      else if (e instanceof ApiError && e.status === 429) setError('Too many attempts — wait a few minutes and try again.');
-      else setError(e instanceof ApiError ? e.message : 'Couldn’t delete your account — try again.');
+      else if (e instanceof ApiError && e.status === 429) setError(t('privacy.tooManyAttempts'));
+      else setError(e instanceof ApiError ? e.message : t('privacy.deleteFailed'));
     } finally {
       setBusy(false);
     }
@@ -113,68 +108,70 @@ export default function DeleteAccount() {
 
   return (
     <Screen>
-      <Header title="Delete my account" />
+      <Header title={t('privacy.deleteMyAccount')} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8 }} keyboardShouldPersistTaps="handled">
           <View style={{ flexDirection: 'row', gap: 12, padding: 16, borderRadius: 16, backgroundColor: 'rgba(244,63,94,0.10)', borderWidth: 1, borderColor: 'rgba(244,63,94,0.35)' }}>
             <AlertTriangle size={22} color={colors.danger} />
             <AppText style={{ flex: 1, lineHeight: 21 }}>
-              Deleting your account is <AppText style={{ fontFamily: fonts.semibold }}>immediate and permanent</AppText>. It can’t be undone, and your chat history can’t be recovered.
+              {t('privacy.deleteBanner').split('{bold}').map((part, i) => (i === 0 ? part : (
+                <React.Fragment key={i}><AppText style={{ fontFamily: fonts.semibold }}>{t('privacy.deleteBannerBold')}</AppText>{part}</React.Fragment>
+              )))}
             </AppText>
           </View>
 
-          <AppText variant="bodyStrong" style={{ marginTop: 22, marginBottom: 10 }}>This will delete</AppText>
+          <AppText variant="bodyStrong" style={{ marginTop: 22, marginBottom: 10 }}>{t('privacy.willDelete')}</AppText>
           <View style={{ gap: 8 }}>
-            {DELETED.map((t) => (
-              <View key={t} style={{ flexDirection: 'row', gap: 10 }}>
+            {DELETED.map((k) => (
+              <View key={k} style={{ flexDirection: 'row', gap: 10 }}>
                 <Trash2 size={16} color={colors.textSecondary} style={{ marginTop: 2 }} />
-                <AppText style={{ flex: 1 }} color={colors.textSecondary}>{t}</AppText>
+                <AppText style={{ flex: 1 }} color={colors.textSecondary}>{t(k)}</AppText>
               </View>
             ))}
           </View>
           <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 12, lineHeight: 18 }}>
-            Messages you already sent stay on your contacts’ phones — they’re end-to-end encrypted, so we never had a copy to delete. If you were a group’s only admin, another member becomes admin.
+            {t('privacy.deleteSentNote')}
           </AppText>
           <Pressable onPress={() => nav.push({ pathname: '/legal', params: { doc: 'deletion' } })} accessibilityRole="link" hitSlop={6} style={{ marginTop: 8 }}>
-            <AppText variant="label" color={colors.accentText} style={{ textDecorationLine: 'underline' }}>What’s deleted and what isn’t</AppText>
+            <AppText variant="label" color={colors.accentText} style={{ textDecorationLine: 'underline' }}>{t('privacy.whatsDeleted')}</AppText>
           </Pressable>
 
-          <AppText variant="bodyStrong" style={{ marginTop: 26, marginBottom: 10 }}>Confirm it’s you</AppText>
+          <AppText variant="bodyStrong" style={{ marginTop: 26, marginBottom: 10 }}>{t('privacy.confirmYou')}</AppText>
           {mode === 'password' ? (
-            <Field label="Password" icon={Lock} value={password} onChangeText={(t) => { setPassword(t); setError(null); }} password autoComplete="current-password" textContentType="password" autoCapitalize="none" autoCorrect={false} />
+            <Field label={t('privacy.password')} icon={Lock} value={password} onChangeText={(v) => { setPassword(v); setError(null); }} password autoComplete="current-password" textContentType="password" autoCapitalize="none" autoCorrect={false} />
           ) : (
             <View style={{ gap: 12 }}>
               <Button
-                title={codeSent ? (cooldown.left > 0 ? `Send a new code in ${cooldown.left}s` : 'Send a new code') : `Email a code${me?.email ? ` to ${me.email}` : ''}`}
+                title={codeSent ? (cooldown.left > 0 ? t('privacy.sendNewCodeIn', { seconds: cooldown.left }) : t('privacy.sendNewCode')) : me?.email ? t('privacy.emailCodeTo', { email: me.email }) : t('privacy.emailCode')}
                 icon={Mail} variant="secondary" onPress={sendCode} disabled={busy || cooldown.left > 0}
               />
               {codeSent ? (
-                <Field label="6-digit code" icon={KeyRound} value={code} onChangeText={(t) => { setCode(t.replace(/\D/g, '').slice(0, 6)); setError(null); }} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" maxLength={6} />
+                <Field label={t('privacy.code6')} icon={KeyRound} value={code} onChangeText={(v) => { setCode(v.replace(/\D/g, '').slice(0, 6)); setError(null); }} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" maxLength={6} />
               ) : null}
             </View>
           )}
           {me?.hasPassword !== false ? (
             <Pressable onPress={() => { setMode(mode === 'password' ? 'code' : 'password'); setError(null); }} hitSlop={6} accessibilityRole="button" style={{ marginTop: 10 }}>
-              <AppText variant="label" color={colors.accentText}>{mode === 'password' ? 'Use a code from your email instead' : 'Use my password instead'}</AppText>
+              <AppText variant="label" color={colors.accentText}>{mode === 'password' ? t('privacy.useEmailCode') : t('privacy.usePassword')}</AppText>
             </Pressable>
           ) : null}
 
           <Pressable onPress={() => setUnderstood((v) => !v)} accessibilityRole="checkbox" accessibilityState={{ checked: understood }} style={{ flexDirection: 'row', gap: 12, marginTop: 24, alignItems: 'flex-start' }}>
-            <Checkbox value={understood} onChange={setUnderstood} />
+            <Checkbox label={t('privacy.understand')} value={understood} onChange={setUnderstood} />
             <AppText style={{ flex: 1, fontSize: 14, lineHeight: 20 }} color={colors.textSecondary}>
-              I understand my account and the data listed above will be permanently deleted.
+              {t('privacy.understandText')}
             </AppText>
           </Pressable>
           <FormError text={error} />
-          <Button title={busy ? 'Deleting…' : 'Delete my account'} variant="danger" icon={Trash2} disabled={!canDelete} onPress={() => setConfirm(true)} style={{ marginTop: 24 }} />
+          <Button title={busy ? t('privacy.deleting') : t('privacy.deleteMyAccount')} variant="danger" icon={Trash2} disabled={!canDelete} onPress={() => setConfirm(true)} style={{ marginTop: 24 }} />
           <BottomInset extra={24} />
         </ScrollView>
       </KeyboardAvoidingView>
       <ConfirmDialog
         visible={confirm}
-        title="Delete your account?"
-        message="This permanently deletes your PingUp account and erases PingUp’s data from this phone."
-        confirmLabel="Delete account"
+        title={t('privacy.deleteTitle')}
+        message={t('privacy.deleteMsg')}
+        confirmLabel={t('privacy.deleteAccount')}
         onConfirm={doDelete}
         onCancel={() => setConfirm(false)}
       />

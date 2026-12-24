@@ -10,10 +10,12 @@ import type {
 } from '@/data/types';
 import { labelDays } from '@/services/api/mappers';
 import { nowMs } from '@/lib/time';
+import { t } from '@/i18n/core';
 import type { ReadTickColor } from '@/theme/colors';
 import { stampExpiry, visibleMessages } from '@/lib/disappearing';
 import { expireMutes } from '@/lib/muteUntil';
 import { applyMyVote } from '@/lib/polls';
+import { previewAfterEdit, withEdit } from '@/lib/messageExtras';
 
 export type SettingKey =
   | 'readReceipts' | 'hideTyping' | 'silenceUnknown'
@@ -59,6 +61,8 @@ export interface AppState {
   /** WhatsApp "Keep chats archived": new messages don't pull a chat out of Archived */
   keepArchived: boolean;
   activeCall: ActiveCall | null;
+  /** call waiting: the 1-to-1 call I put on hold to take another (at most one) */
+  heldCall: ActiveCall | null;
   /** live: a call ringing on this phone */
   incomingCall: IncomingCall | null;
   /** live: signed in with Google and no mobile number yet → "Complete your profile" */
@@ -104,6 +108,7 @@ export function initialState(opts: { live?: boolean } = {}): AppState {
     blocked: live ? [] : seedBlocked,
     keepArchived: true,
     activeCall: null,
+    heldCall: null,
     incomingCall: null,
     needsMobileSetup: false,
     needsConsent: false,
@@ -124,7 +129,7 @@ export type Action =
   | { type: 'SET_STATUS'; chatId: ChatId; id: MessageId; status: MessageStatus }
   | { type: 'REACT'; chatId: ChatId; id: MessageId; emoji: string }
   | { type: 'STAR'; chatId: ChatId; id: MessageId }
-  | { type: 'EDIT'; chatId: ChatId; id: MessageId; text: string }
+  | { type: 'EDIT'; chatId: ChatId; id: MessageId; text: string; at?: number }
   | { type: 'DELETE'; chatId: ChatId; id: MessageId; forEveryone: boolean }
   | { type: 'VOTE'; chatId: ChatId; id: MessageId; optionId: string }
   | { type: 'MARK_READ'; chatId: ChatId }
@@ -149,8 +154,13 @@ export type Action =
   | { type: 'SET_INCOMING_CALL'; call: IncomingCall | null }
   /** clear the ringing screen only if it's still that call */
   | { type: 'CLEAR_INCOMING_CALL'; callId: string }
-  /** end the active call only if it's still that call */
+  /** end the active call only if it's still that call (a held call then becomes the active one, still on hold) */
   | { type: 'END_CALL'; callId: string }
+  /** call waiting: the active call goes on hold / the held call and the active one change places */
+  | { type: 'HOLD_CALL'; callId: string }
+  /** the active call moved into a group room: a call on hold stays on hold */
+  | { type: 'MOVE_CALL'; callId: string }
+  | { type: 'SWAP_CALLS' }
   | { type: 'SET_CALL_LOGS'; logs: CallLog[] }
   | { type: 'SET_NEEDS_MOBILE'; value: boolean }
   | { type: 'SET_NEEDS_CONSENT'; value: boolean }
@@ -175,9 +185,9 @@ export type Action =
   /* ---- live (PingUp API / socket) ---- */
   | { type: 'RESET'; state: AppState }
   /** replace the chat list with the server's (messages already loaded for kept chats stay) */
-  | { type: 'HYDRATE_CHATS'; chats: Chat[] }
+  | { type: 'HYDRATE_CHATS'; chats: Chat[]; keepUnread?: boolean }
   /** insert/update some chats (server truth for flags), keeping locally known members & typing */
-  | { type: 'MERGE_CHATS'; chats: Chat[] }
+  | { type: 'MERGE_CHATS'; chats: Chat[]; keepUnread?: boolean }
   | { type: 'UPDATE_CHAT'; chatId: ChatId; patch: Partial<Chat> }
   /** a page of history from the server, merged with local unsent bubbles */
   | { type: 'SET_MESSAGES'; chatId: ChatId; messages: Message[]; now: number }
@@ -239,7 +249,9 @@ export const tombstoned = (m: Message): Message =>
 /** One person's reaction changed (null = removed); rebuilt from per-user lists so counts stay exact. */
 export function withReaction(m: Message, userId: UserId, emoji: string | null): Message {
   if (m.deleted) return m;
-  const rs = (m.reactions ?? []).map((r) => ({ ...r, userIds: (r.userIds ?? []).filter((u) => u !== userId) }));
+  // my own reaction is marked by `mine` (REACT doesn't list me): it must survive someone else's
+  const who = (r: NonNullable<Message['reactions']>[number]) => [...(r.userIds ?? []).filter((u) => u !== 'me'), ...(r.mine ? ['me'] : [])];
+  const rs = (m.reactions ?? []).map((r) => ({ ...r, userIds: who(r).filter((u) => u !== userId) }));
   if (emoji) {
     const r = rs.find((x) => x.emoji === emoji);
     if (r) r.userIds = [...r.userIds, userId];
@@ -290,7 +302,8 @@ export function reducer(s: AppState, a: Action): AppState {
     case 'STAR':
       return mapMsg(s, a.chatId, a.id, (m) => (m.deleted ? m : { ...m, starred: !m.starred }));
     case 'EDIT':
-      return mapMsg(s, a.chatId, a.id, (m) => (m.senderId !== 'me' || m.deleted || !a.text ? m : { ...m, text: a.text, edited: true }));
+      // a sent message keeps the version before (Message info › Edit history)
+      return mapMsg(s, a.chatId, a.id, (m) => (m.senderId !== 'me' || m.deleted || !a.text ? m : m.server ? withEdit(m, a.text, a.at ?? Date.now()) : { ...m, text: a.text, edited: true, linkPreview: previewAfterEdit(m, a.text) }));
     case 'DELETE':
       return mapMsg(s, a.chatId, a.id, (m) =>
         a.forEveryone && m.senderId === 'me'
@@ -347,9 +360,17 @@ export function reducer(s: AppState, a: Action): AppState {
     case 'SET_CALL':
       return { ...s, activeCall: a.call };
     case 'PATCH_CALL':
-      return s.activeCall?.callId === a.callId ? { ...s, activeCall: { ...s.activeCall, ...a.patch } } : s;
+      if (s.activeCall?.callId === a.callId) return { ...s, activeCall: { ...s.activeCall, ...a.patch } };
+      return s.heldCall?.callId === a.callId ? { ...s, heldCall: { ...s.heldCall, ...a.patch } } : s;
     case 'END_CALL':
+      if (s.activeCall?.callId === a.callId) return { ...s, activeCall: s.heldCall, heldCall: null };
+      return s.heldCall?.callId === a.callId ? { ...s, heldCall: null } : s;
+    case 'HOLD_CALL':
+      return s.activeCall?.callId === a.callId && !s.heldCall ? { ...s, heldCall: { ...s.activeCall, heldByMe: true }, activeCall: null } : s;
+    case 'MOVE_CALL':
       return s.activeCall?.callId === a.callId ? { ...s, activeCall: null } : s;
+    case 'SWAP_CALLS':
+      return s.heldCall ? { ...s, activeCall: { ...s.heldCall, heldByMe: false }, heldCall: s.activeCall ? { ...s.activeCall, heldByMe: true } : null } : s;
     case 'SET_INCOMING_CALL':
       return { ...s, incomingCall: a.call };
     case 'CLEAR_INCOMING_CALL':
@@ -405,7 +426,7 @@ export function reducer(s: AppState, a: Action): AppState {
     case 'EXIT_GROUP': {
       const chat = s.chats.find((c) => c.id === a.chatId);
       if (!chat || chat.type !== 'group' || chat.left) return s;
-      const sys: Message = { id: `${chat.id}-left-${a.at}`, chatId: chat.id, senderId: 'system', kind: 'system', text: 'You left', createdAt: a.at, local: true };
+      const sys: Message = { id: `${chat.id}-left-${a.at}`, chatId: chat.id, senderId: 'system', kind: 'system', text: t('store.youLeft'), createdAt: a.at, local: true };
       return {
         ...s,
         chats: s.chats.map((c) =>
@@ -426,7 +447,7 @@ export function reducer(s: AppState, a: Action): AppState {
       return a.state;
     case 'HYDRATE_CHATS': {
       const old = new Map(s.chats.map((c) => [c.id, c]));
-      const chats = a.chats.map((c) => mergeChat(old.get(c.id), c));
+      const chats = a.chats.map((c) => mergeChat(old.get(c.id), c, a.keepUnread));
       // a chat created a moment ago can be missing from a list fetched just before it existed: keep any
       // chat that still has messages waiting to go out, so they aren't stranded
       const incoming = new Set(chats.map((c) => c.id));
@@ -441,7 +462,7 @@ export function reducer(s: AppState, a: Action): AppState {
     case 'MERGE_CHATS': {
       if (!a.chats.length) return s;
       const incoming = new Map(a.chats.map((c) => [c.id, c]));
-      const chats = s.chats.map((c) => (incoming.has(c.id) ? mergeChat(c, incoming.get(c.id)!) : c));
+      const chats = s.chats.map((c) => (incoming.has(c.id) ? mergeChat(c, incoming.get(c.id)!, a.keepUnread) : c));
       for (const c of a.chats) if (!s.chats.some((x) => x.id === c.id)) chats.unshift(c);
       return { ...s, chats };
     }
@@ -589,16 +610,19 @@ function keepHigherStatus(prev: Message | undefined, next: Message): Message {
 }
 
 /** Server flags win; members/admins/info fetched separately and the live typing flag are kept. */
-function mergeChat(old: Chat | undefined, next: Chat): Chat {
+function mergeChat(old: Chat | undefined, next: Chat, keepUnread = false): Chat {
   if (!old) return next;
   return {
     ...old,
     ...next,
     memberIds: old.memberIds.length > next.memberIds.length ? old.memberIds : next.memberIds,
     adminIds: next.adminIds && old.adminIds && old.adminIds.length > next.adminIds.length ? old.adminIds : next.adminIds ?? old.adminIds,
+    moderatorIds: next.moderatorIds && old.moderatorIds && old.moderatorIds.length > next.moderatorIds.length ? old.moderatorIds : next.moderatorIds ?? old.moderatorIds,
     inviteLink: next.inviteLink ?? old.inviteLink,
     createdBy: next.createdBy ?? old.createdBy,
     createdOn: next.createdOn ?? old.createdOn,
+    // end-to-end encrypted: only this phone knows how many are unread
+    unread: keepUnread ? old.unread : next.unread,
     typing: old.typing,
     typingUserId: old.typingUserId,
     lastActivity: Math.max(old.lastActivity ?? 0, next.lastActivity ?? 0) || undefined,

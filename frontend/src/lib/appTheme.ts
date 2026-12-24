@@ -1,6 +1,7 @@
 import React, { useSyncExternalStore } from 'react';
 import { Appearance } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import { localeVersion, subscribeLocale } from '@/i18n/core';
 import {
   applyPalette, DEFAULT_APP_THEME, parseAppTheme, resolveMode, resolvePalette,
   type AppThemeSetting, type ThemeMode,
@@ -63,5 +64,7 @@ export function useAppTheme(): Snapshot {
  *  new colours, while the navigator (and its back history) is untouched. */
 export function ThemeRefresh({ children }: { children: React.ReactNode }) {
   const { version: v } = useAppTheme();
-  return React.createElement(React.Fragment, { key: v }, children);
+  // an app language change re-creates the screen too
+  const lang = useSyncExternalStore(subscribeLocale, localeVersion);
+  return React.createElement(React.Fragment, { key: `${v}.${lang}` }, children);
 }

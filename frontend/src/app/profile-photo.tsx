@@ -12,6 +12,8 @@ import { Screen } from '@/components/Screen';
 import { getPerson } from '@/data/people';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
+import { withSystemUi } from '@/lib/appLock';
+import { t } from '@/i18n';
 import { colors } from '@/theme';
 
 /** Contact info › photo: the profile picture full width; ✎ to change mine, share to send it on. */
@@ -26,7 +28,7 @@ export default function ProfilePhotoViewer() {
 
   const share = async () => {
     if (!url || sharing) return;
-    if (!(await Sharing.isAvailableAsync().catch(() => false))) return toast('Sharing isn’t available on this phone');
+    if (!(await Sharing.isAvailableAsync().catch(() => false))) return toast(t('prefs.profileNoSharing'));
     setSharing(true);
     try {
       let uri = url;
@@ -37,9 +39,9 @@ export default function ProfilePhotoViewer() {
         await File.downloadFileAsync(url, dest);
         uri = dest.uri;
       }
-      await Sharing.shareAsync(uri, { mimeType: 'image/jpeg', dialogTitle: 'Share profile picture' });
+      await withSystemUi(() => Sharing.shareAsync(uri, { mimeType: 'image/jpeg', dialogTitle: t('prefs.profileSharePicture') }));
     } catch {
-      toast('Couldn’t share this photo');
+      toast(t('prefs.profileShareFailed'));
     } finally {
       setSharing(false);
     }
@@ -48,17 +50,17 @@ export default function ProfilePhotoViewer() {
   return (
     <Screen bg="#000">
       <Header
-        title="Profile picture"
+        title={t('prefs.profilePicture')}
         right={
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             {mine ? <ProfilePhoto trigger={<View style={{ padding: 10 }}><Pencil size={22} color={colors.text} /></View>} /> : null}
-            {url ? (sharing ? <View style={{ padding: 10 }}><ActivityIndicator color={colors.text} /></View> : <IconButton icon={Share2} label="Share profile picture" onPress={() => void share()} />) : null}
+            {url ? (sharing ? <View style={{ padding: 10 }}><ActivityIndicator color={colors.text} /></View> : <IconButton icon={Share2} label={t('prefs.profileSharePicture')} onPress={() => void share()} />) : null}
           </View>
         }
       />
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         {url ? (
-          <Image source={{ uri: url }} style={{ width, height: width }} resizeMode="contain" accessibilityLabel={`${mine ? 'Your' : `${person.name}’s`} profile picture`} />
+          <Image source={{ uri: url }} style={{ width, height: width }} resizeMode="contain" accessibilityLabel={mine ? t('prefs.profileYourPicture') : t('prefs.profileTheirPicture', { name: person.name })} />
         ) : (
           <Avatar id={id} size={Math.min(width - 80, 280)} />
         )}

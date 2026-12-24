@@ -73,6 +73,7 @@ export const bundleSchema = z.object({
   replace: z.boolean().optional(),
 });
 export const identitiesSchema = z.object({ userIds: uuidList(500) });
+export const bundlesSchema = z.object({ userIds: uuidList(100) });
 export const relayMessageId = z.string().regex(/^[A-Za-z0-9_:.-]{1,80}$/, 'Invalid message id');
 export const relaySendSchema = z.object({
   chatId: uuid,
@@ -83,7 +84,7 @@ export const relaySendSchema = z.object({
   mediaKeys: z.array(z.string().max(300)).max(10).optional(),
   control: z.boolean().optional(),
   /** a reaction (a control message): who gets the "reacted to your message" notification — no emoji, no content */
-  notify: z.object({ kind: z.literal('reaction'), to: uuid }).optional(),
+  notify: z.union([z.object({ kind: z.literal('reaction'), to: uuid }), z.object({ kind: z.literal('everyone') })]).optional(),
 });
 export const relayAckSchema = z.object({ ids: z.array(uuid).min(1).max(500) });
 export const relayPendingSchema = z.object({ after: z.coerce.number().int().min(0).optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });

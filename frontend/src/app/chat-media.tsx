@@ -7,21 +7,23 @@ import { EmptyState } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { DocumentCard, useLocalMedia } from '@/components/MediaBits';
 import { Screen } from '@/components/Screen';
+import { useChatMediaMessages } from '@/components/useChatMediaMessages';
 import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
 import { chatMediaOf } from '@/lib/chatMedia';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 const COLS = 3;
 const GAP = 2;
 type Tab = 'recent' | 'photos' | 'videos' | 'docs' | 'links';
-const TABS: { key: Exclude<Tab, 'recent'>; label: string; icon: LucideIcon }[] = [
-  { key: 'photos', label: 'Photos', icon: ImageIcon },
-  { key: 'videos', label: 'Videos', icon: VideoIcon },
-  { key: 'docs', label: 'Docs', icon: FileText },
-  { key: 'links', label: 'Links', icon: Link2 },
+const TABS: { key: Exclude<Tab, 'recent'>; label: 'msgScreens.tabPhotos' | 'msgScreens.tabVideos' | 'msgScreens.tabDocs' | 'msgScreens.tabLinks'; icon: LucideIcon }[] = [
+  { key: 'photos', label: 'msgScreens.tabPhotos', icon: ImageIcon },
+  { key: 'videos', label: 'msgScreens.tabVideos', icon: VideoIcon },
+  { key: 'docs', label: 'msgScreens.tabDocs', icon: FileText },
+  { key: 'links', label: 'msgScreens.tabLinks', icon: Link2 },
 ];
 
 function Tile({ m, size }: { m: Message; size: number }) {
@@ -31,7 +33,7 @@ function Tile({ m, size }: { m: Message; size: number }) {
     <Pressable
       onPress={() => nav.push({ pathname: '/media-viewer', params: { chatId: m.chatId, id: m.id, uri: uri ?? '', mime: m.media?.mimeType ?? 'image/jpeg' } })}
       accessibilityRole="imagebutton"
-      accessibilityLabel={`${m.kind === 'video' ? 'Video' : 'Photo'}${m.caption ? `: ${m.caption}` : ''}`}
+      accessibilityLabel={`${m.kind === 'video' ? t('common.video') : t('common.photo')}${m.caption ? `: ${m.caption}` : ''}`}
       style={{ width: size, height: size, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' }}
     >
       {src ? <Image source={{ uri: src }} style={{ width: size, height: size }} resizeMode="cover" /> : <ImageOff size={20} color={colors.textTertiary} />}
@@ -53,34 +55,35 @@ const hostOf = (url: string) => {
 /** All media (Contact info › Media, links and docs): recent photos & videos, or Photos / Videos / Docs / Links. */
 export default function ChatMedia() {
   const { chatId } = useLocalSearchParams<{ chatId: string }>();
-  const { state, toast } = useApp();
+  const { toast } = useApp();
   const { width } = useWindowDimensions();
   const [tab, setTab] = useState<Tab>('recent');
-  const all = useMemo(() => chatMediaOf(state.messages[chatId ?? ''] ?? []), [state.messages, chatId]);
+  const messages = useChatMediaMessages(chatId);
+  const all = useMemo(() => chatMediaOf(messages), [messages]);
   const size = Math.floor((width - GAP * (COLS - 1)) / COLS);
   const grid = tab === 'photos' ? all.photos : tab === 'videos' ? all.videos : all.visual;
   const count: Record<Exclude<Tab, 'recent'>, number> = { photos: all.photos.length, videos: all.videos.length, docs: all.docs.length, links: all.links.length };
 
   const openLink = (url: string) => {
     const href = /^https?:\/\//i.test(url) ? url : `https://${url}`;
-    if (!/^https?:\/\//i.test(href)) return toast('Can’t open this link');
-    void Linking.openURL(href).catch(() => toast('Can’t open this link'));
+    if (!/^https?:\/\//i.test(href)) return toast(t('msgScreens.cantOpenLink'));
+    void Linking.openURL(href).catch(() => toast(t('msgScreens.cantOpenLink')));
   };
 
   return (
     <Screen>
-      <Header title="All media" />
+      <Header title={t('msgScreens.allMedia')} />
       <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 14, gap: 10 }}>
-          {TABS.map((t) => {
-            const on = tab === t.key;
-            const Icon = t.icon;
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
+          {TABS.map((tb) => {
+            const on = tab === tb.key;
+            const Icon = tb.icon;
             return (
-              <Pressable key={t.key} onPress={() => setTab(on ? 'recent' : t.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${t.label}, ${count[t.key]}`}
+              <Pressable key={tb.key} onPress={() => setTab(on ? 'recent' : tb.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${t(tb.label)}, ${count[tb.key]}`}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, height: 46, borderRadius: 23, borderWidth: 1,
                   borderColor: on ? colors.accentText : colors.borderStrong, backgroundColor: on ? colors.accentTint : pressed ? colors.raised : 'transparent' })}>
                 <Icon size={20} color={on ? colors.accentText : colors.text} />
-                <AppText style={{ fontSize: 16, fontFamily: fonts.medium }} color={on ? colors.accentText : colors.text}>{t.label}</AppText>
+                <AppText style={{ fontSize: 16, fontFamily: fonts.medium }} color={on ? colors.accentText : colors.text}>{t(tb.label)}</AppText>
               </Pressable>
             );
           })}
@@ -96,10 +99,10 @@ export default function ChatMedia() {
           renderItem={({ item }) => (
             <View style={{ backgroundColor: colors.surface, borderRadius: 14, padding: 6, borderWidth: 1, borderColor: colors.border }}>
               <DocumentCard m={item} />
-              <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 6, paddingTop: 4 }}>{item.senderId === 'me' ? 'You' : getPerson(item.senderId).name}</AppText>
+              <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 6, paddingTop: 4 }}>{item.senderId === 'me' ? t('common.you') : getPerson(item.senderId).name}</AppText>
             </View>
           )}
-          ListEmptyComponent={<EmptyState icon={FileText} title="No documents" sub="Files shared in this chat show up here." />}
+          ListEmptyComponent={<EmptyState icon={FileText} title={t('msgScreens.noDocs')} sub={t('msgScreens.noDocsSub')} />}
         />
       ) : tab === 'links' ? (
         <FlatList
@@ -116,11 +119,11 @@ export default function ChatMedia() {
               <View style={{ flex: 1, minWidth: 0 }}>
                 <AppText style={{ fontFamily: fonts.medium, fontSize: 15.5 }} numberOfLines={1}>{hostOf(item.url)}</AppText>
                 <AppText variant="caption" color={colors.accentText} numberOfLines={1}>{item.url}</AppText>
-                <AppText variant="caption" color={colors.textTertiary} numberOfLines={1}>{item.m.senderId === 'me' ? 'You' : getPerson(item.m.senderId).name}</AppText>
+                <AppText variant="caption" color={colors.textTertiary} numberOfLines={1}>{item.m.senderId === 'me' ? t('common.you') : getPerson(item.m.senderId).name}</AppText>
               </View>
             </Pressable>
           )}
-          ListEmptyComponent={<EmptyState icon={Link2} title="No links" sub="Links shared in this chat show up here." />}
+          ListEmptyComponent={<EmptyState icon={Link2} title={t('msgScreens.noLinks')} sub={t('msgScreens.noLinksSub')} />}
         />
       ) : (
         <FlatList
@@ -132,11 +135,11 @@ export default function ChatMedia() {
           contentContainerStyle={{ gap: GAP, flexGrow: 1 }}
           ListHeaderComponent={grid.length ? (
             <AppText style={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 12, fontFamily: fonts.semibold, fontSize: 15, letterSpacing: 0.6 }} color={colors.textSecondary}>
-              {tab === 'recent' ? 'RECENT' : tab === 'photos' ? 'PHOTOS' : 'VIDEOS'}
+              {t(tab === 'recent' ? 'msgScreens.recentHeader' : tab === 'photos' ? 'msgScreens.photosHeader' : 'msgScreens.videosHeader')}
             </AppText>
           ) : undefined}
           renderItem={({ item }) => <Tile m={item} size={size} />}
-          ListEmptyComponent={<EmptyState icon={ImageOff} title={tab === 'videos' ? 'No videos' : 'No photos'} sub="Photos and videos shared in this chat show up here." />}
+          ListEmptyComponent={<EmptyState icon={ImageOff} title={t(tab === 'videos' ? 'msgScreens.noVideos' : 'msgScreens.noPhotos')} sub={t('msgScreens.noMediaSub')} />}
         />
       )}
     </Screen>

@@ -1,4 +1,5 @@
 /** Small per-chat extras kept on this phone. */
+import type { QuotedMessage } from '@/data/types';
 
 type Listener = () => void;
 function observable() {
@@ -43,6 +44,22 @@ export const chatDrafts = {
     else drafts.delete(chatId);
   },
   clear: () => drafts.clear(),
+};
+
+/* ---------------- Schedule from the composer ---------------- */
+const composerQuotes = new Map<string, QuotedMessage | undefined>();
+const scheduledDone = new Set<(chatId: string) => void>();
+/** Hold Send → Schedule: the reply quote goes along, and once scheduled the composer's draft and quote are cleared. */
+export const composerSchedule = {
+  open(chatId: string, replyTo?: QuotedMessage) { composerQuotes.set(chatId, replyTo); },
+  replyFor: (chatId: string) => composerQuotes.get(chatId),
+  isOpen: (chatId: string) => composerQuotes.has(chatId),
+  done(chatId: string) {
+    if (!composerQuotes.delete(chatId)) return;
+    drafts.delete(chatId);
+    scheduledDone.forEach((f) => f(chatId));
+  },
+  onDone(f: (chatId: string) => void) { scheduledDone.add(f); return () => { scheduledDone.delete(f); }; },
 };
 
 /* ---------------- Unread divider · in-chat search (pure — unit tested) ---------------- */

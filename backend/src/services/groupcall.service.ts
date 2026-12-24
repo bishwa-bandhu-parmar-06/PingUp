@@ -3,8 +3,10 @@ import type { AppContext } from '../context.js';
 import { callLinks, callParticipants, calls, chatMembers, chats, users } from '../db/schema.js';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
-import { declineToken, verifyDeclineToken, type CallManager } from './call.service.js';
+import { declineToken, endCallRows, verifyDeclineToken, type CallManager } from './call.service.js';
 import { blockedBetween, publicProfiles } from './user.service.js';
+import { BurstLimit } from '../utils/burstLimit.js';
+import type { CALL_REACTIONS } from '../validators/calls.js';
 
 /** Mesh calls: every phone connects to every other, so keep it small (WhatsApp-like UI, no media server). */
 export const MAX_CALL_PARTICIPANTS = 4;
@@ -25,6 +27,10 @@ interface Room {
   knocking: Set<string>;
   /** rung through a push (app closed): told by push when the ringing stops, so the notification goes */
   pushed: Set<string>;
+  /** raised hands, in the order they went up */
+  hands: Map<string, number>;
+  /** people who put this call on hold to take a 1-to-1 call: still in it, no media */
+  held: Set<string>;
   answeredAt?: Date;
 }
 
@@ -41,8 +47,44 @@ export class GroupCallManager {
   private byLink = new Map<string, string>();
   /** people in a call whose connection dropped: they leave when this runs out, unless their phone rejoins */
   private graces = new Map<string, NodeJS.Timeout>();
+  /** links whose call is being started right now */
+  private opening = new Map<string, Promise<Room>>();
+  /** 5 reactions / hand toggles per 3 s per person */
+  private reactLimit = new BurstLimit(5, 3_000);
+  /** tests only: throws at the end of ring() to act out a room that fails to open; never set in production */
+  faultForTest?: (roomId: string) => void;
   constructor(private ctx: AppContext, private oneToOne: CallManager) {
     oneToOne.alsoBusy = (userId) => this.byUser.has(userId);
+    oneToOne.groupOf = (userId) => {
+      const r = this.rooms.get(this.byUser.get(userId) ?? '');
+      return !r ? null : r.held.has(userId) ? 'held' : 'active';
+    };
+    oneToOne.holdGroup = (userId) => { const r = this.rooms.get(this.byUser.get(userId) ?? ''); if (r) this.setHeld(r, userId, true); };
+    oneToOne.resumeGroup = (userId) => { const r = this.rooms.get(this.byUser.get(userId) ?? ''); if (r?.held.has(userId)) this.setHeld(r, userId, false); };
+    oneToOne.groupRinging = (userId) => !!this.ringingRoom(userId);
+    oneToOne.declineGroupRinging = async (userId) => {
+      for (const r of [...this.rooms.values()]) {
+        if (!r.ringing.has(userId)) continue;
+        await this.decline(userId, r.id).catch(() => {});
+        this.ctx.realtime.toUser(userId, 'gcall:ended', { roomId: r.id, reason: 'declined' });
+      }
+    };
+  }
+
+  /** a room ringing for this person (other than `except`) */
+  private ringingRoom(userId: string, except?: Room) {
+    for (const r of this.rooms.values()) if (r !== except && r.ringing.has(userId)) return r;
+    return null;
+  }
+
+  /** People with a block either way with anyone in the room (or earlier in the list) are left out, silently. */
+  private async withoutBlocks(r: Room, ids: string[]) {
+    const ok: string[] = [];
+    for (const id of ids) {
+      const others = [...this.everyone(r), ...ok].filter((u) => u !== id);
+      if (!others.length || !(await blockedBetween(this.ctx.db, id, others)).size) ok.push(id);
+    }
+    return ok;
   }
 
   private clearGrace(userId: string) {
@@ -50,6 +92,16 @@ export class GroupCallManager {
     this.graces.delete(userId);
   }
   busy(userId: string) { return this.byUser.has(userId) || this.oneToOne.busy(userId); }
+  /** the call I'm in, that rings for me, or that I'm waiting to be let into */
+  current(me: string) {
+    const joined = this.byUser.get(me);
+    if (joined) return { roomId: joined, state: 'joined' as const };
+    for (const r of this.rooms.values()) {
+      if (r.ringing.has(me)) return { roomId: r.id, state: 'ringing' as const };
+      if (r.knocking.has(me)) return { roomId: r.id, state: 'waiting' as const };
+    }
+    return null;
+  }
   private room(roomId: string) {
     const r = this.rooms.get(roomId);
     if (!r) throw new AppError(404, 'call_not_found', 'This call has already ended');
@@ -58,7 +110,7 @@ export class GroupCallManager {
   private members(r: Room) { return [...r.joined]; }
   private everyone(r: Room) { return [...new Set([...r.joined, ...r.ringing.keys(), ...r.knocking])]; }
   private state(r: Room) {
-    return { roomId: r.id, media: r.media, hostId: r.hostId, chatId: r.chatId, linkCode: r.linkCode, joined: this.members(r), ringing: [...r.ringing.keys()], knocking: [...r.knocking] };
+    return { roomId: r.id, media: r.media, hostId: r.hostId, chatId: r.chatId, linkCode: r.linkCode, joined: this.members(r), ringing: [...r.ringing.keys()], knocking: [...r.knocking], hands: [...r.hands.keys()], onHold: [...r.held] };
   }
   private broadcast(r: Room, event: string, data: Record<string, unknown>, except?: string) {
     this.ctx.realtime.toUsers(this.everyone(r).filter((u) => u !== except), event, { roomId: r.id, ...data });
@@ -73,6 +125,7 @@ export class GroupCallManager {
   }
 
   private async open(me: string, media: Media, opts: { chatId?: string | null; linkCode?: string | null; approval?: boolean }) {
+    await this.oneToOne.dropForgotten(me);
     if (this.busy(me)) throw conflict('already_in_call', 'You’re already on a call');
     const now = new Date();
     const [row] = await this.ctx.db.insert(calls).values({ callerId: me, chatId: opts.chatId ?? null, media, isGroup: true, state: 'ringing', startedAt: now }).returning();
@@ -82,7 +135,7 @@ export class GroupCallManager {
       await this.ctx.db.update(calls).set({ state: 'cancelled', endedAt: new Date() }).where(eq(calls.id, row.id));
       throw conflict('already_in_call', 'You’re already on a call');
     }
-    const r: Room = { id: row.id, hostId: me, media, chatId: opts.chatId ?? null, linkCode: opts.linkCode ?? null, approval: !!opts.approval, joined: new Set([me]), ringing: new Map(), rangAt: new Map(), knocking: new Set(), pushed: new Set() };
+    const r: Room = { id: row.id, hostId: me, media, chatId: opts.chatId ?? null, linkCode: opts.linkCode ?? null, approval: !!opts.approval, joined: new Set([me]), ringing: new Map(), rangAt: new Map(), knocking: new Set(), pushed: new Set(), hands: new Map(), held: new Set() };
     this.rooms.set(r.id, r);
     this.byUser.set(me, r.id);
     if (r.linkCode) this.byLink.set(r.linkCode, r.id);
@@ -92,15 +145,19 @@ export class GroupCallManager {
   private async ring(r: Room, from: string, ids: string[]) {
     const room = MAX_CALL_PARTICIPANTS - this.everyone(r).length;
     if (ids.length > room) throw badRequest('too_many_participants', `Calls can have up to ${MAX_CALL_PARTICIPANTS} people`);
-    const fresh = ids.filter((id) => !r.joined.has(id) && !r.ringing.has(id));
+    // blocks between any two people in the call, not only with whoever rings them
+    const fresh = await this.withoutBlocks(r, ids.filter((id) => !r.joined.has(id) && !r.ringing.has(id) && !r.knocking.has(id)));
     if (!fresh.length) return [];
-    await this.ctx.db.insert(callParticipants).values(fresh.map((userId) => ({ callId: r.id, userId }))).onConflictDoNothing();
+    await this.ctx.db.insert(callParticipants).values(fresh.map((userId) => ({ callId: r.id, userId })))
+      // asked again after declining: not declined any more
+      .onConflictDoUpdate({ target: [callParticipants.callId, callParticipants.userId], set: { leftAt: null }, setWhere: isNull(callParticipants.joinedAt) });
     const profiles = await publicProfiles(this.ctx, from, [from, ...this.members(r)]);
     const fromP = profiles.get(from);
     const groupName = await this.groupName(r);
     const rung: string[] = [];
     for (const id of fresh) {
-      if (this.busy(id)) {
+      // busy, or already ringing for another call (1-to-1 or group)
+      if (this.busy(id) || this.ringingRoom(id, r)) {
         this.ctx.realtime.toUser(id, 'call:missed', { callId: r.id, from, media: r.media, reason: 'busy', group: true });
         continue;
       }
@@ -115,6 +172,7 @@ export class GroupCallManager {
         this.pushRing(r, id, from, fromP?.name, groupName);
       }
     }
+    this.faultForTest?.(r.id);
     this.broadcast(r, 'gcall:state', this.state(r));
     return rung;
   }
@@ -131,10 +189,10 @@ export class GroupCallManager {
     r.pushed.add(id);
     void this.ctx.push.sendToUser(id, {
       title: fromName ?? 'PingUp',
+      // the phone writes this text in its own language (Notifier.kt); English is only a fallback
       body: `Incoming group ${r.media} call`,
       data: { type: 'group_call', roomId: r.id, chatId: r.chatId ?? '', media: r.media, callerId: from, groupName, dt: groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, id) },
       ttlSeconds,
-      collapseKey: `gcall:${r.id}`,
     });
   }
 
@@ -147,13 +205,28 @@ export class GroupCallManager {
 
   /** "Add participant" on a live 1-to-1 call (CallManager.addPeople): the call becomes a room with the same id,
    *  both people already in it (not rung again), and the people added are rung. */
-  async adoptOneToOne(c: { callId: string; hostId: string; peerId: string; media: Media; answeredAt: Date }, invitees: string[]) {
-    const r: Room = { id: c.callId, hostId: c.hostId, media: c.media, chatId: null, linkCode: null, approval: false, joined: new Set([c.hostId, c.peerId]), ringing: new Map(), rangAt: new Map(), knocking: new Set(), pushed: new Set(), answeredAt: c.answeredAt };
+  async adoptOneToOne(c: { callId: string; hostId: string; peerId: string; media: Media; answeredAt: Date; video?: Record<string, boolean> }, invitees: string[]) {
+    const r: Room = { id: c.callId, hostId: c.hostId, media: c.media, chatId: null, linkCode: null, approval: false, joined: new Set([c.hostId, c.peerId]), ringing: new Map(), rangAt: new Map(), knocking: new Set(), pushed: new Set(), hands: new Map(), held: new Set(), answeredAt: c.answeredAt };
     this.rooms.set(r.id, r);
     this.byUser.set(c.hostId, r.id);
     this.byUser.set(c.peerId, r.id);
-    const rung = await this.ring(r, c.hostId, invitees);
-    return { room: this.state(r), rung };
+    let rung: string[];
+    try {
+      rung = await this.ring(r, c.hostId, invitees);
+    } catch (err) {
+      for (const t of r.ringing.values()) clearTimeout(t);
+      // anyone already rung stops ringing: the room never opened
+      const rungNow = [...r.ringing.keys()];
+      r.ringing.clear();
+      this.rooms.delete(r.id);
+      for (const id of [c.hostId, c.peerId]) if (this.byUser.get(id) === r.id) this.byUser.delete(id);
+      if (rungNow.length) this.ctx.realtime.toUsers(rungNow, 'gcall:ended', { roomId: r.id, reason: 'ended', durationSec: 0 });
+      throw err;
+    }
+    // someone was reconnecting when the call became a group: the same moment to come back
+    for (const id of [c.hostId, c.peerId]) if (!this.ctx.presence.isOnline(id)) void this.onUserOffline(id);
+    // each person's camera as it was in the 1-to-1 call (their phone keeps it)
+    return { room: { ...this.state(r), ...(c.video ? { video: c.video } : {}) }, rung };
   }
 
   /** Start a call with up to 3 people (or a group chat's members). */
@@ -189,7 +262,11 @@ export class GroupCallManager {
     const r = this.room(roomId);
     const t = r.ringing.get(me);
     if (!t) throw conflict('cannot_accept', 'This call can’t be answered');
+    // a 1-to-1 call that only rings here is declined: answering this one wins
+    const direct = this.oneToOne.all(me);
+    if (direct.length && direct.every((c) => c.state === 'ringing' && c.role === 'callee')) await this.oneToOne.declineRinging(me);
     if (this.busy(me)) throw conflict('already_in_call', 'You’re already on a call');
+    if (r.ringing.get(me) !== t) throw conflict('cannot_accept', 'This call can’t be answered');
     clearTimeout(t);
     r.ringing.delete(me);
     r.pushed.delete(me);
@@ -220,6 +297,8 @@ export class GroupCallManager {
     r.pushed.delete(me);
     this.broadcast(r, 'gcall:declined', { userId: me });
     this.broadcast(r, 'gcall:state', this.state(r));
+    // left without joining = declined (the call log reads it)
+    await this.ctx.db.update(callParticipants).set({ leftAt: new Date(Date.now() - 1) }).where(and(eq(callParticipants.callId, r.id), eq(callParticipants.userId, me), isNull(callParticipants.joinedAt)));
     await this.maybeClose(r);
     return { ok: true };
   }
@@ -243,7 +322,6 @@ export class GroupCallManager {
         title: host?.name ?? 'PingUp',
         body: `Missed group ${r.media} call`,
         data: { type: 'missed_call', callId: r.id, media: r.media, callerId: r.hostId, group: '1' },
-        collapseKey: `gcall:${r.id}`,
       }))
       .catch((err) => logger.warn('group call missed push failed', { err: (err as Error).message }));
   }
@@ -278,6 +356,8 @@ export class GroupCallManager {
     }
     if (!r.joined.has(me)) throw forbidden('not_in_call', 'You’re not part of this call');
     r.joined.delete(me);
+    r.hands.delete(me);
+    r.held.delete(me);
     this.clearGrace(me);
     if (this.byUser.get(me) === r.id) this.byUser.delete(me);
     // the host left: the longest-present person admits newcomers now (before the others are told)
@@ -313,6 +393,7 @@ export class GroupCallManager {
   async add(me: string, roomId: string, userIds: string[]) {
     const r = this.room(roomId);
     if (!r.joined.has(me)) throw forbidden('not_in_call', 'You’re not part of this call');
+    // ring() also leaves out anyone with a block with someone else in the call
     const ok = await this.callable(me, userIds);
     const rung = await this.ring(r, me, ok);
     return { rung };
@@ -332,6 +413,47 @@ export class GroupCallManager {
     if (!r.joined.has(me)) throw forbidden('not_in_call', 'You’re not part of this call');
     this.broadcast(r, 'gcall:media', { userId: me, muted: d.muted, video: d.video }, me);
     return { ok: true };
+  }
+
+  /** A reaction floats up on my tile for everyone else in the call. */
+  react(me: string, d: { roomId: string; emoji: (typeof CALL_REACTIONS)[number] }) {
+    const r = this.room(d.roomId);
+    if (!r.joined.has(me)) throw forbidden('not_in_call', 'You’re not part of this call');
+    if (!this.reactLimit.take(me)) throw new AppError(429, 'rate_limited', 'Slow down a little');
+    this.ctx.realtime.toUsers(this.members(r).filter((u) => u !== me), 'gcall:react', { roomId: r.id, userId: me, emoji: d.emoji });
+    return { ok: true };
+  }
+
+  /** Raise / lower my hand; everyone gets the hands in the order they went up. */
+  hand(me: string, d: { roomId: string; raised: boolean }) {
+    const r = this.room(d.roomId);
+    if (!r.joined.has(me)) throw forbidden('not_in_call', 'You’re not part of this call');
+    if (d.raised === r.hands.has(me)) return { hands: [...r.hands.keys()] };
+    if (!this.reactLimit.take(me)) throw new AppError(429, 'rate_limited', 'Slow down a little');
+    if (d.raised) r.hands.set(me, Date.now());
+    else r.hands.delete(me);
+    const hands = [...r.hands.keys()];
+    this.broadcast(r, 'gcall:hand', { userId: me, raised: d.raised, hands }, me);
+    return { hands };
+  }
+
+  /** Hold my place in the call to take a 1-to-1 call, or come back. Coming back puts my live 1-to-1 call on hold. */
+  hold(me: string, roomId: string, held: boolean) {
+    const r = this.room(roomId);
+    if (!r.joined.has(me)) throw forbidden('not_in_call', 'You’re not part of this call');
+    if (held === r.held.has(me)) return { held, swapped: null };
+    // only for a 1-to-1 call that rings for me or is live: nothing else brings the room back
+    if (held && !this.oneToOne.all(me).length) throw conflict('no_call', 'There’s no call to switch to');
+    const swapped = held ? null : this.oneToOne.holdForGroup(me);
+    this.setHeld(r, me, held);
+    return { held, swapped };
+  }
+
+  /** Everyone in the room (me included, for my other phones) sees "On hold" on my tile. */
+  private setHeld(r: Room, me: string, held: boolean) {
+    if (held) r.held.add(me);
+    else r.held.delete(me);
+    this.ctx.realtime.toUsers(this.members(r), 'gcall:hold', { roomId: r.id, userId: me, held, onHold: [...r.held] });
   }
 
   /* ---------------- call links ---------------- */
@@ -355,21 +477,49 @@ export class GroupCallManager {
   }
 
   /** Open a call link: join its call (starting it if nobody's there), or knock when approval is on. */
-  async joinLink(me: string, code: string) {
+  async joinLink(me: string, code: string): Promise<ReturnType<GroupCallManager['state']> & { peers: string[]; waiting: boolean }> {
     const l = await this.link(code);
     if ((await blockedBetween(this.ctx.db, me, [l.creatorId])).has(l.creatorId)) throw forbidden('user_unavailable', 'You can’t join this call');
     const roomId = this.byLink.get(code);
     let r = roomId ? this.rooms.get(roomId) : undefined;
-    if (r?.joined.has(me)) return { ...this.state(r), peers: this.members(r).filter((u) => u !== me), waiting: false };
+    if (r?.joined.has(me)) {
+      // back after the app closed: keep my place, and the others drop the dead connection before my new offers
+      if (this.graces.has(me)) {
+        this.clearGrace(me);
+        this.broadcast(r, 'gcall:left', { userId: me }, me);
+        this.broadcast(r, 'gcall:state', this.state(r), me);
+      }
+      return { ...this.state(r), peers: this.members(r).filter((u) => u !== me), waiting: false };
+    }
     if (!r) {
+      // someone else is starting this link's call right now: join theirs
+      const starting = this.opening.get(code);
+      if (starting) {
+        await starting.catch(() => {});
+        return this.joinLink(me, code);
+      }
       // the first person in starts the call; with approval on, only the link's creator can open it
       if (l.requireApproval && l.creatorId !== me) {
         throw conflict('host_not_here', 'The call hasn’t started yet — the host must join first');
       }
-      r = await this.open(me, l.media, { linkCode: code, approval: l.requireApproval });
+      const opened = this.open(me, l.media, { linkCode: code, approval: l.requireApproval });
+      this.opening.set(code, opened);
+      try {
+        r = await opened;
+      } finally {
+        this.opening.delete(code);
+      }
       return { ...this.state(r), peers: [], waiting: false };
     }
-    if (this.everyone(r).length >= MAX_CALL_PARTICIPANTS) throw conflict('call_full', `This call is full (${MAX_CALL_PARTICIPANTS} people)`);
+    // still knocking (the app reconnected): keep my place in the queue, it isn't counted twice
+    if (r.knocking.has(me)) {
+      const who = (await publicProfiles(this.ctx, r.hostId, [me])).get(me);
+      this.ctx.realtime.toUser(r.hostId, 'gcall:knock', { roomId: r.id, user: who });
+      return { ...this.state(r), peers: [], waiting: true };
+    }
+    if (this.everyone(r).filter((u) => u !== me).length >= MAX_CALL_PARTICIPANTS) throw conflict('call_full', `This call is full (${MAX_CALL_PARTICIPANTS} people)`);
+    // a block either way with anyone in the call: the same answer as for the creator
+    if ((await blockedBetween(this.ctx.db, me, this.everyone(r).filter((u) => u !== me))).size) throw forbidden('user_unavailable', 'You can’t join this call');
     if (this.busy(me)) throw conflict('already_in_call', 'You’re already on a call');
     if (r.approval && me !== l.creatorId) {
       r.knocking.add(me);
@@ -387,9 +537,14 @@ export class GroupCallManager {
     const r = this.room(roomId);
     if (r.hostId !== me) throw forbidden('host_only', 'Only the host can let people in');
     if (!r.knocking.delete(userId)) return { ok: true };
-    if (!allow || this.everyone(r).length >= MAX_CALL_PARTICIPANTS + 1) {
+    // they took another call while waiting
+    const busy = this.busy(userId);
+    // someone they have a block with came in while they waited
+    const blocked = allow && !busy && (await blockedBetween(this.ctx.db, userId, this.everyone(r))).size > 0;
+    if (!allow || busy || blocked || this.everyone(r).length >= MAX_CALL_PARTICIPANTS) {
       this.ctx.realtime.toUser(userId, 'gcall:ended', { roomId: r.id, reason: 'not_admitted' });
       this.broadcast(r, 'gcall:state', this.state(r));
+      if (allow && busy) throw conflict('busy', 'They’re on another call');
       return { ok: true };
     }
     const entered = await this.enter(r, userId);
@@ -425,12 +580,15 @@ export class GroupCallManager {
     for (const r of this.rooms.values()) if (r.knocking.has(userId)) await this.leave(userId, r.id).catch(() => {});
   }
 
-  close() {
+  /** Shutting down: these calls end now, in the call log too. */
+  async close() {
+    const ids = [...this.rooms.keys()];
     for (const r of this.rooms.values()) for (const t of r.ringing.values()) clearTimeout(t);
     for (const t of this.graces.values()) clearTimeout(t);
     this.graces.clear();
     this.rooms.clear();
     this.byUser.clear();
     this.byLink.clear();
+    await endCallRows(this.ctx, ids);
   }
 }

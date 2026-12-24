@@ -1,7 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { WEB_URL } from '@/lib/webUrl';
 import { allowed, DEFAULT_PERMS, disappearingLabel, groupDraft, MEMBER_CHANGE, PERMS, permValue } from '../src/lib/groupDraft';
-import { groupCode, inviteCodeOf, parseGroupCode } from '../src/lib/profileLink';
+import { groupCode, groupInviteUrl, inviteCodeOf, parseGroupCode } from '../src/lib/profileLink';
 import { toSafeRoute } from '../src/lib/deepLinks';
 import { autoGroupTitle } from '../src/services/api/mappers';
 
@@ -35,11 +36,16 @@ describe('WhatsApp group flow', () => {
     for (const t of ['added Bikash and Sweety', 'removed Priya', 'left', 'joined using this group’s invite link', 'approved Raj to join', 'created this group']) assert.ok(MEMBER_CHANGE.test(t), t);
     assert.equal(MEMBER_CHANGE.test('changed the group description'), false);
   });
-  test('group QR codes: only pingup://g/<code>', () => {
+  test('group QR codes and invite links', () => {
     assert.equal(groupCode('Ab12Cd34Ef56'), 'pingup://g/Ab12Cd34Ef56');
     assert.equal(parseGroupCode(' pingup://g/Ab12Cd34Ef56 '), 'Ab12Cd34Ef56');
-    for (const s of ['pingup://g/ab', 'pingup://g/a-b-c-d-e', 'https://pingup.app/g/Ab12Cd34Ef56', 'pingup://u/priya']) assert.equal(parseGroupCode(s), null, s);
-    assert.equal(inviteCodeOf('pingup.app/g/Ab12Cd34Ef56'), 'Ab12Cd34Ef56');
+    for (const s of ['pingup://g/ab', 'pingup://g/a-b-c-d-e', 'https://evil.example/g/Ab12Cd34Ef56', 'pingup://u/priya']) assert.equal(parseGroupCode(s), null, s);
+    assert.equal(groupInviteUrl('Ab12Cd34Ef56'), `${WEB_URL}/g/Ab12Cd34Ef56`);
+    for (const s of [groupInviteUrl('Ab12Cd34Ef56'), 'pingup.app/g/Ab12Cd34Ef56', 'https://pingup.app/g/Ab12Cd34Ef56']) {
+      assert.equal(parseGroupCode(s), 'Ab12Cd34Ef56', s);
+      assert.equal(inviteCodeOf(s), 'Ab12Cd34Ef56', s);
+    }
+    assert.equal(toSafeRoute(groupInviteUrl('Ab12Cd34Ef56')), '/g/Ab12Cd34Ef56');
     assert.equal(inviteCodeOf(undefined), null);
     assert.equal(toSafeRoute('pingup://g/Ab12Cd34Ef56'), '/g/Ab12Cd34Ef56');
     assert.equal(toSafeRoute('pingup://g/../x'), '/');

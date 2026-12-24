@@ -11,11 +11,12 @@ import { ConfirmDialog, PopupMenu, RadioDialog } from '@/components/Sheets';
 import { nativeNotify } from '@/lib/nativeNotify';
 import { nav } from '@/lib/nav';
 import {
-  LIGHT_OPTIONS, lightHex, lightLabel, notifySettings, useNotifySettings, VIBRATE_OPTIONS, vibrateLabel, vibrationPattern,
+  LIGHT_OPTIONS, lightHex, lightLabel, notifySettings, toneTitle, useNotifySettings, VIBRATE_OPTIONS, vibrateLabel, vibrationPattern,
   type LightColor, type VibrateMode,
 } from '@/lib/notifySettings';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
+import { t } from '@/i18n';
 
 type VibTarget = 'messages' | 'groups' | 'calls' | 'status';
 type LightTarget = 'messages' | 'groups';
@@ -52,72 +53,72 @@ export default function NotificationsScreen() {
 
   return (
     <Screen>
-      <Header title="Notifications" right={<IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenu(true)} />} />
+      <Header title={t('notify.title')} right={<IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenu(true)} />} />
       <ScrollView contentContainerStyle={{ paddingTop: 8 }}>
         {!allowed ? (
-          <Card>
-            <Row icon={BellOff} iconColor={colors.danger} title="Notifications are off" subtitle="PingUp can’t alert you about messages and calls. Tap to turn them on." onPress={() => void askPermission()} wrap />
+          <Card style={{ marginBottom: 12 }}>
+            <Row icon={BellOff} iconColor={colors.danger} title={t('notify.offTitle')} subtitle={t('notify.offSub')} onPress={() => void askPermission()} wrap />
           </Card>
         ) : null}
 
         <Card>
-          <Row icon={Volume2} title="Conversation tones" subtitle="Play sounds for incoming and outgoing messages." wrap
-            right={<Toggle value={s.conversationTones} onChange={(v) => notifySettings.set({ conversationTones: v })} label="Conversation tones" />} />
-          <Row icon={BellRing} title="Reminders" subtitle="Get occasional reminders about messages or calls you haven’t seen" wrap
-            right={<Toggle value={s.reminders} onChange={(v) => notifySettings.set({ reminders: v })} label="Reminders" />} />
+          <Row icon={Volume2} title={t('notify.convTones')} subtitle={t('notify.convTonesSub')} wrap
+            right={<Toggle value={s.conversationTones} onChange={(v) => notifySettings.set({ conversationTones: v })} label={t('notify.convTones')} />} />
+          <Row icon={BellRing} title={t('notify.reminders')} subtitle={t('notify.remindersSub')} wrap
+            right={<Toggle value={s.reminders} onChange={(v) => notifySettings.set({ reminders: v })} label={t('notify.reminders')} />} />
         </Card>
 
-        <SectionLabel>Messages</SectionLabel>
+        <SectionLabel>{t('notify.sectionMessages')}</SectionLabel>
         <Card>
-          <Row icon={Music} title="Notification tone" subtitle={s.messages.tone.title} right={chevron} onPress={() => tone('messages')} />
-          <Row icon={Vibrate} title="Vibrate" subtitle={vibrateLabel(s.messages.vibrate)} onPress={() => setVib('messages')} />
-          <Row icon={Lightbulb} title="Light" subtitle={lightLabel(s.messages.light)} onPress={() => setLight('messages')} />
-          <Row icon={Zap} title="Use high priority notifications" subtitle="Show previews of notifications at the top of the screen" wrap
-            right={<Toggle value={s.messages.highPriority} onChange={(v) => notifySettings.update('messages', { highPriority: v })} label="Use high priority notifications for messages" />} />
-          <Row icon={MessageCircleHeart} title="Reaction notifications" subtitle="Show notifications for reactions to messages you send" wrap
-            right={<Toggle value={s.messages.reactions} onChange={(v) => notifySettings.update('messages', { reactions: v })} label="Reaction notifications for messages" />} />
+          <Row icon={Music} title={t('notify.tone')} subtitle={toneTitle(s.messages.tone)} right={chevron} onPress={() => tone('messages')} />
+          <Row icon={Vibrate} title={t('notify.vibrate')} subtitle={vibrateLabel(s.messages.vibrate)} onPress={() => setVib('messages')} />
+          <Row icon={Lightbulb} title={t('notify.light')} subtitle={lightLabel(s.messages.light)} onPress={() => setLight('messages')} />
+          <Row icon={Zap} title={t('notify.highPriority')} subtitle={t('notify.highPrioritySub')} wrap
+            right={<Toggle value={s.messages.highPriority} onChange={(v) => notifySettings.update('messages', { highPriority: v })} label={t('notify.highPriorityMessagesA11y')} />} />
+          <Row icon={MessageCircleHeart} title={t('notify.reactionNotifs')} subtitle={t('notify.reactionNotifsSub')} wrap
+            right={<Toggle value={s.messages.reactions} onChange={(v) => notifySettings.update('messages', { reactions: v })} label={t('notify.reactionMessagesA11y')} />} />
         </Card>
 
-        <SectionLabel>Groups</SectionLabel>
+        <SectionLabel>{t('notify.sectionGroups')}</SectionLabel>
         <Card>
-          <Row icon={Music} title="Notification tone" subtitle={s.groups.tone.title} right={chevron} onPress={() => tone('groups')} />
-          <Row icon={Vibrate} title="Vibrate" subtitle={vibrateLabel(s.groups.vibrate)} onPress={() => setVib('groups')} />
-          <Row icon={Lightbulb} title="Light" subtitle={lightLabel(s.groups.light)} onPress={() => setLight('groups')} />
-          <Row icon={Zap} title="Use high priority notifications" subtitle="Show previews of notifications at the top of the screen" wrap
-            right={<Toggle value={s.groups.highPriority} onChange={(v) => notifySettings.update('groups', { highPriority: v })} label="Use high priority notifications for groups" />} />
-          <Row icon={MessageCircleHeart} title="Reaction notifications" subtitle="Show notifications for reactions to messages you send" wrap
-            right={<Toggle value={s.groups.reactions} onChange={(v) => notifySettings.update('groups', { reactions: v })} label="Reaction notifications for groups" />} />
+          <Row icon={Music} title={t('notify.tone')} subtitle={toneTitle(s.groups.tone)} right={chevron} onPress={() => tone('groups')} />
+          <Row icon={Vibrate} title={t('notify.vibrate')} subtitle={vibrateLabel(s.groups.vibrate)} onPress={() => setVib('groups')} />
+          <Row icon={Lightbulb} title={t('notify.light')} subtitle={lightLabel(s.groups.light)} onPress={() => setLight('groups')} />
+          <Row icon={Zap} title={t('notify.highPriority')} subtitle={t('notify.highPrioritySub')} wrap
+            right={<Toggle value={s.groups.highPriority} onChange={(v) => notifySettings.update('groups', { highPriority: v })} label={t('notify.highPriorityGroupsA11y')} />} />
+          <Row icon={MessageCircleHeart} title={t('notify.reactionNotifs')} subtitle={t('notify.reactionNotifsSub')} wrap
+            right={<Toggle value={s.groups.reactions} onChange={(v) => notifySettings.update('groups', { reactions: v })} label={t('notify.reactionGroupsA11y')} />} />
         </Card>
 
-        <SectionLabel>Calls</SectionLabel>
+        <SectionLabel>{t('common.calls')}</SectionLabel>
         <Card>
-          <Row icon={PhoneIncoming} title="Ringtone" subtitle={s.calls.ringtone.title} right={chevron} onPress={() => tone('calls')} />
-          <Row icon={Vibrate} title="Vibrate" subtitle={vibrateLabel(s.calls.vibrate)} onPress={() => setVib('calls')} />
+          <Row icon={PhoneIncoming} title={t('notify.ringtone')} subtitle={toneTitle(s.calls.ringtone, true)} right={chevron} onPress={() => tone('calls')} />
+          <Row icon={Vibrate} title={t('notify.vibrate')} subtitle={vibrateLabel(s.calls.vibrate)} onPress={() => setVib('calls')} />
           {!fullScreen ? (
-            <Row icon={Smartphone} iconColor="#FBBF24" title="Full-screen call alerts are off" subtitle="Allow them so calls ring over the lock screen" wrap right={chevron}
+            <Row icon={Smartphone} iconColor="#FBBF24" title={t('notify.fullScreenOff')} subtitle={t('notify.fullScreenOffSub')} wrap right={chevron}
               onPress={() => nativeNotify.openFullScreenIntentSettings()} />
           ) : null}
         </Card>
 
-        <SectionLabel>Status</SectionLabel>
+        <SectionLabel>{t('notify.sectionStatus')}</SectionLabel>
         <Card>
-          <Row icon={Music} title="Notification tone" subtitle={s.status.tone.title} right={chevron} onPress={() => tone('status')} />
-          <Row icon={Vibrate} title="Vibrate" subtitle={vibrateLabel(s.status.vibrate)} onPress={() => setVib('status')} />
-          <Row icon={Zap} title="Use high priority notifications" subtitle="Show previews of notifications at the top of the screen" wrap
-            right={<Toggle value={s.status.highPriority} onChange={(v) => notifySettings.update('status', { highPriority: v })} label="Use high priority notifications for status" />} />
-          <Row icon={Sparkles} title="Reactions" subtitle="Show notifications when you get likes on a status" wrap
-            right={<Toggle value={s.status.reactions} onChange={(v) => notifySettings.update('status', { reactions: v })} label="Status reaction notifications" />} />
+          <Row icon={Music} title={t('notify.tone')} subtitle={toneTitle(s.status.tone)} right={chevron} onPress={() => tone('status')} />
+          <Row icon={Vibrate} title={t('notify.vibrate')} subtitle={vibrateLabel(s.status.vibrate)} onPress={() => setVib('status')} />
+          <Row icon={Zap} title={t('notify.highPriority')} subtitle={t('notify.highPrioritySub')} wrap
+            right={<Toggle value={s.status.highPriority} onChange={(v) => notifySettings.update('status', { highPriority: v })} label={t('notify.highPriorityStatusA11y')} />} />
+          <Row icon={Sparkles} title={t('notify.statusReactions')} subtitle={t('notify.statusReactionsSub')} wrap
+            right={<Toggle value={s.status.reactions} onChange={(v) => notifySettings.update('status', { reactions: v })} label={t('notify.statusReactionsA11y')} />} />
         </Card>
 
-        <SectionLabel>Home screen notifications</SectionLabel>
+        <SectionLabel>{t('notify.homeScreen')}</SectionLabel>
         <Card>
-          <Row icon={Smartphone} title="App icon badge" subtitle={s.badge === 'open' ? 'Clears when you open PingUp' : 'Clears when you’ve viewed all messages and calls'} wrap right={chevron}
+          <Row icon={Smartphone} title={t('notify.badge')} subtitle={s.badge === 'open' ? t('notify.badgeOpen') : t('notify.badgeViewed')} wrap right={chevron}
             onPress={() => nav.push('/notification-badge')} />
         </Card>
         <BottomInset extra={24} />
       </ScrollView>
 
-      <RadioDialog visible={!!vib} title="Vibrate" value={vibValue}
+      <RadioDialog visible={!!vib} title={t('notify.vibrate')} value={vibValue}
         options={VIBRATE_OPTIONS}
         onCancel={() => setVib(null)}
         onOk={(v) => {
@@ -128,23 +129,23 @@ export default function NotificationsScreen() {
           const pattern = vibrationPattern(v, target === 'calls');
           if (pattern.length) nativeNotify.vibrate(pattern, false);
         }} />
-      <RadioDialog visible={!!light} title="Light" value={lightValue}
+      <RadioDialog visible={!!light} title={t('notify.light')} value={lightValue}
         options={LIGHT_OPTIONS.map((o) => ({ key: o.key, label: o.label, swatch: lightHex(o.key) }))}
         onCancel={() => setLight(null)}
         onOk={(v) => { const target = light!; setLight(null); notifySettings.update(target, { light: v }); }} />
 
       <PopupMenu visible={menu} onClose={() => setMenu(false)} items={[
-        { label: 'Reset notification settings', icon: RotateCcw, onPress: () => { setMenu(false); setConfirmReset(true); } },
+        { label: t('notify.resetMenu'), icon: RotateCcw, onPress: () => { setMenu(false); setConfirmReset(true); } },
       ]} />
-      <ConfirmDialog visible={confirmReset} title="Reset notification settings?"
-        message="All notification settings, including tones, vibration, light and the app icon badge, will go back to their defaults."
-        confirmLabel="Reset" destructive={false}
+      <ConfirmDialog visible={confirmReset} title={t('notify.resetTitle')}
+        message={t('notify.resetMessage')}
+        confirmLabel={t('notify.reset')} destructive={false}
         onCancel={() => setConfirmReset(false)}
         onConfirm={() => {
           setConfirmReset(false);
           // always reset: even at the defaults it re-creates the channels changed in the phone's settings
           notifySettings.reset();
-          toast('Notification settings reset');
+          toast(t('notify.resetDone'));
         }} />
     </Screen>
   );

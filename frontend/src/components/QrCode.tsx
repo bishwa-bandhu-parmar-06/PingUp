@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import makeQr from 'qrcode-generator';
+import { t } from '@/i18n';
 
 /** All dark modules as one SVG path: cheap to render, crisp at any size. */
 export function qrModules(value: string, level: 'L' | 'M' | 'Q' | 'H' = 'M', mode: 'Byte' | 'Alphanumeric' = 'Byte') {
@@ -16,7 +17,7 @@ export function qrModules(value: string, level: 'L' | 'M' | 'Q' | 'H' = 'M', mod
 
 /** A black-on-white QR code. With `center`, the code uses the highest error correction (H, ~30%) so a logo over the
  *  middle still scans. */
-export function QrCode({ value, size, center, label = 'QR code', mode = 'Byte', quiet = 1 }: {
+export function QrCode({ value, size, center, label = t('misc.qrCode'), mode = 'Byte', quiet = 1 }: {
   value: string; size: number; center?: React.ReactNode; label?: string;
   /** 'Alphanumeric' (upper-case A–Z 0–9 and a few symbols) gives a smaller, easier-to-scan code */
   mode?: 'Byte' | 'Alphanumeric';

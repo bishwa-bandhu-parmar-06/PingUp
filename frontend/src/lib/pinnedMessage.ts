@@ -1,11 +1,12 @@
 /** One pinned message per chat (WhatsApp's banner at the top), kept in this phone's local database. Observable so
  *  the chat screen's banner updates the moment you pin / unpin. */
+import { t } from '@/i18n/core';
 import { getCatalog } from '@/lib/storage/expo';
 
 export const PIN_DURATIONS = [
-  { value: '24h', label: '24 hours', ms: 24 * 3600_000 },
-  { value: '7d', label: '7 days', ms: 7 * 24 * 3600_000 },
-  { value: '30d', label: '30 days', ms: 30 * 24 * 3600_000 },
+  { value: '24h', get label() { return t('chat.hours', { count: 24 }); }, ms: 24 * 3600_000 },
+  { value: '7d', get label() { return t('chat.days', { count: 7 }); }, ms: 7 * 24 * 3600_000 },
+  { value: '30d', get label() { return t('chat.days', { count: 30 }); }, ms: 30 * 24 * 3600_000 },
 ] as const;
 export type PinDuration = (typeof PIN_DURATIONS)[number]['value'];
 

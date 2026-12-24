@@ -4,6 +4,7 @@ import { Check, EllipsisVertical, History, Pencil } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { useEmojiInput } from '@/components/EmojiInput';
 import { Button, SectionLabel } from '@/components/Controls';
+import { useLatest } from '@/components/editor/EditCanvas';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
 import { BottomInset, Screen } from '@/components/Screen';
@@ -14,6 +15,7 @@ import { getCatalog } from '@/lib/storage/expo';
 import { LIMITS } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 const MAX = LIMITS.about.max;
 /** this phone's copy of my About history, so the list shows at once (and offline) */
@@ -34,13 +36,15 @@ export default function About() {
     setHistory(items);
     void getCatalog().setPref(cacheKey(), JSON.stringify(items)).catch(() => {});
   }, []);
+  // (read through a ref: the store's functions change with every update)
+  const latest = useLatest({ aboutHistory });
   const load = useCallback(async () => {
     try {
-      keep(await aboutHistory());
+      keep(await latest().aboutHistory());
     } catch {
       /* offline: the cached list stays */
     }
-  }, [aboutHistory, keep]);
+  }, [latest, keep]);
 
   useEffect(() => {
     let alive = true;
@@ -49,18 +53,18 @@ export default function About() {
       try { setHistory(JSON.parse(v) as AboutHistoryItem[]); } catch { /* ignore a broken cache */ }
     }).catch(() => {});
     // then the server copy (offline: the cached list stays)
-    void aboutHistory().then((items) => { if (alive) keep(items); }, () => {});
+    void latest().aboutHistory().then((items) => { if (alive) keep(items); }, () => {});
     return () => { alive = false; };
-  }, [aboutHistory, keep]);
+  }, [latest, keep]);
 
   const rows = useMemo(() => aboutRows(history, current), [history, current]);
 
   const choose = async (text: string) => {
-    const t = text.trim();
-    if (!t || t === current) return;
+    const v = text.trim();
+    if (!v || v === current) return;
     // shows at once; my history moves it to the top
-    keep([{ id: history.find((h) => h.text === t)?.id ?? `local-${t}`, text: t, usedAt: new Date().toISOString() }, ...history.filter((h) => h.text !== t)]);
-    if (await setAbout(t)) void load();
+    keep([{ id: history.find((h) => h.text === v)?.id ?? `local-${v}`, text: v, usedAt: new Date().toISOString() }, ...history.filter((h) => h.text !== v)]);
+    if (await setAbout(v)) void load();
   };
   const saveDraft = () => {
     setEditing(false);
@@ -68,30 +72,30 @@ export default function About() {
   };
   const confirmDelete = (row: AboutRow) => {
     if (!row.historyId) return;
-    Alert.alert('Delete this About?', `“${row.text}” will be removed from your list.`, [
-      { text: 'Cancel', style: 'cancel' },
+    Alert.alert(t('notify.aboutDeleteTitle'), t('notify.aboutDeleteMsg', { text: row.text }), [
+      { text: t('common.cancel'), style: 'cancel' },
       {
-        text: 'Delete', style: 'destructive',
+        text: t('common.delete'), style: 'destructive',
         onPress: () => {
           const before = history;
           keep(history.filter((h) => h.id !== row.historyId));
           if (row.historyId!.startsWith('local-')) return;
-          void deleteAbout(row.historyId!).catch(() => { keep(before); toast('Couldn’t delete — try again'); });
+          void deleteAbout(row.historyId!).catch(() => { keep(before); toast(t('notify.aboutDeleteFailed')); });
         },
       },
     ]);
   };
   const confirmClear = () => {
     setMenu(false);
-    if (!history.length) return toast('No About history yet');
-    Alert.alert('Clear About history?', 'Every About you used before is removed from this list. Your current About stays.', [
-      { text: 'Cancel', style: 'cancel' },
+    if (!history.length) return toast(t('notify.aboutNoHistory'));
+    Alert.alert(t('notify.aboutClearTitle'), t('notify.aboutClearMsg'), [
+      { text: t('common.cancel'), style: 'cancel' },
       {
-        text: 'Clear', style: 'destructive',
+        text: t('notify.clear'), style: 'destructive',
         onPress: () => {
           const before = history;
           keep([]);
-          void clearAbouts().catch(() => { keep(before); toast('Couldn’t clear — try again'); });
+          void clearAbouts().catch(() => { keep(before); toast(t('notify.aboutClearFailed')); });
         },
       },
     ]);
@@ -99,19 +103,19 @@ export default function About() {
 
   return (
     <Screen>
-      <Header title="About" right={<IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenu(true)} />} />
+      <Header title={t('notify.aboutTitle')} right={<IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenu(true)} />} />
       <FlatList
         data={rows}
         keyExtractor={(r) => r.text}
         ListHeaderComponent={
           <View>
-            <SectionLabel>Currently set to</SectionLabel>
-            <Pressable onPress={() => { setDraft(current); setEditing(true); }} accessibilityRole="button" accessibilityLabel={`Current About: ${current || 'not set'}. Edit`}
+            <SectionLabel>{t('notify.aboutCurrently')}</SectionLabel>
+            <Pressable onPress={() => { setDraft(current); setEditing(true); }} accessibilityRole="button" accessibilityLabel={t('notify.aboutCurrentA11y', { about: current || t('notify.aboutNotSet') })}
               style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
-              <AppText style={{ flex: 1, fontSize: 16 }}>{current || 'Add an About'}</AppText>
+              <AppText style={{ flex: 1, fontSize: 16 }}>{current || t('notify.aboutAdd')}</AppText>
               <Pencil size={18} color={colors.accentText} />
             </Pressable>
-            <SectionLabel>Select About</SectionLabel>
+            <SectionLabel>{t('notify.aboutSelect')}</SectionLabel>
           </View>
         }
         renderItem={({ item }) => (
@@ -121,7 +125,7 @@ export default function About() {
             delayLongPress={350}
             accessibilityRole="button"
             accessibilityState={{ selected: item.current }}
-            accessibilityHint={item.historyId ? 'Long-press to delete' : undefined}
+            accessibilityHint={item.historyId ? t('notify.aboutLongPress') : undefined}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 14, backgroundColor: pressed ? colors.pressed : 'transparent' })}
           >
             {item.historyId ? <History size={16} color={colors.textSecondary} /> : <View style={{ width: 16 }} />}
@@ -132,29 +136,29 @@ export default function About() {
         ListFooterComponent={
           <View>
             <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 12, lineHeight: 18 }}>
-              Your past Abouts are kept with your account. Long-press one to delete it.
+              {t('notify.aboutFooter')}
             </AppText>
             <BottomInset extra={16} />
           </View>
         }
       />
 
-      <PopupMenu visible={menu} onClose={() => setMenu(false)} items={[{ label: 'Clear history', onPress: confirmClear, danger: true }]} />
+      <PopupMenu visible={menu} onClose={() => setMenu(false)} items={[{ label: t('notify.aboutClearHistory'), onPress: confirmClear, danger: true }]} />
 
-      <BottomSheet visible={editing} onClose={() => setEditing(false)} title="Add About">
+      <BottomSheet visible={editing} onClose={() => setEditing(false)} title={t('notify.aboutAddSheet')}>
         <View style={{ paddingHorizontal: 20, paddingBottom: 8, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, borderWidth: 1, borderColor: colors.accentText, backgroundColor: colors.surface, paddingHorizontal: 14, paddingVertical: 4 }}>
             <TextInput
               ref={emojiRef}
               {...emojiProps}
               value={draft}
-              onChangeText={(t) => setDraft(t.replace(/\n/g, ' ').slice(0, MAX))}
+              onChangeText={(v) => setDraft(v.replace(/\n/g, ' ').slice(0, MAX))}
               autoFocus
               maxLength={MAX}
-              placeholder="Hey there! I’m using PingUp"
+              placeholder={t('notify.aboutPlaceholder')}
               placeholderTextColor={colors.textSecondary}
               style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 16, paddingVertical: 10 }}
-              accessibilityLabel="About"
+              accessibilityLabel={t('notify.aboutTitle')}
               returnKeyType="done"
               onSubmitEditing={saveDraft}
             />
@@ -162,8 +166,8 @@ export default function About() {
           </View>
           {emojiPanel}
           <AppText variant="caption" color={draft.length >= MAX ? colors.danger : colors.textSecondary} style={{ textAlign: 'right' }}>{`${draft.length} / ${MAX}`}</AppText>
-          <Button title="Save" onPress={saveDraft} disabled={!draft.trim()} />
-          <Button title="Cancel" variant="text" onPress={() => setEditing(false)} />
+          <Button title={t('common.save')} onPress={saveDraft} disabled={!draft.trim()} />
+          <Button title={t('common.cancel')} variant="text" onPress={() => setEditing(false)} />
         </View>
       </BottomSheet>
     </Screen>

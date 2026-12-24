@@ -3,6 +3,7 @@ import { Modal, Pressable, View, useWindowDimensions } from 'react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { colors, fonts, rgba } from '@/theme';
+import { t } from '@/i18n';
 
 export interface ListMenuItem { key: string; label: string; icon: LucideIcon; danger?: boolean; onPress: () => void; dividerBefore?: boolean }
 
@@ -16,7 +17,7 @@ export function ListMenu({ anchor, items, onClose }: { anchor: { x: number; y: n
   const left = Math.max(12, Math.min(width - W - 12, anchor.x - W / 3));
   return (
     <Modal transparent visible animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable onPress={onClose} style={{ flex: 1 }} accessibilityLabel="Close menu">
+      <Pressable accessibilityRole="button" onPress={onClose} style={{ flex: 1 }} accessibilityLabel={t('chat.closeMenu')}>
         <View
           accessibilityRole="menu"
           style={{ position: 'absolute', top: anchor.y, left, width: W, borderRadius: 16, backgroundColor: colors.raised, paddingVertical: 6, elevation: 12, shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } }}

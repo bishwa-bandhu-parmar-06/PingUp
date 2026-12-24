@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pingup_widget_label" translatable="false">PingUp unread chats</string>
+  <string name="pingup_widget_description" translatable="false">Unread counts for your recent chats. Never shows messages.</string>
+  <color name="pingup_widget_bg">#F21A1A20</color>
+  <color name="pingup_widget_brand">#FFE0577F</color>
+  <color name="pingup_widget_text">#FFF2F2F5</color>
+  <color name="pingup_widget_muted">#FF9A9AA5</color>
+  <color name="pingup_widget_avatar">#FF5C162B</color>
+  <color name="pingup_widget_badge">#FFC2264F</color>
+</resources>

@@ -1,3 +1,4 @@
+import { joinBlob } from '@/lib/e2ee/media';
 import type { Catalog, MediaRow, RecordingRow } from './catalog';
 import { FOLDERS, type FolderKey, isInsidePingUp, isLogFile, mediaFileName, relPath, safeFileName } from './paths';
 
@@ -37,10 +38,10 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
   // message id / client id / url → file uri, for synchronous rendering
   const byKey = new Map<string, string>();
   const inflight = new Map<string, Promise<string | undefined>>();
-  /** downloads the user stopped (✕): their result is thrown away, nothing is decrypted, saved or ACKed */
+  /** downloads that were stopped (✕, chat cleared): their result is thrown away, nothing is decrypted, saved or ACKed */
   const cancelled = new WeakSet<object>();
   /** which download owns `inflight[key]` (a cancelled one finishing late mustn't remove its successor) */
-  const inflightToken = new Map<string, object>();
+  const inflightToken = new Map<string, { chatId: string }>();
   const listeners = new Set<() => void>();
   let version = 0;
   const changed = () => { version++; for (const l of listeners) l(); };
@@ -68,12 +69,27 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
     return guard(rel);
   };
 
+  function cancelReceive(messageId: string) {
+    const token = inflightToken.get(messageId);
+    if (!token) return;
+    cancelled.add(token);
+    inflight.delete(messageId);
+    inflightToken.delete(messageId);
+  }
+
   return {
     rootUri: files.rootUri,
     /** load the catalogue (call once at start-up) */
     async hydrate() {
       await files.ensureFolders();
       for (const r of await catalog.allLinks()) link(r);
+      changed();
+    },
+    /** the PingUp folder and the catalogue were erased (log out and clear data): start again, empty */
+    async reset() {
+      for (const id of [...inflightToken.keys()]) cancelReceive(id);
+      byKey.clear();
+      await files.ensureFolders();
       changed();
     },
     subscribe(fn: () => void) {
@@ -91,7 +107,16 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
     async saveSent(input: { clientId: string; chatId: string; localUri: string; mimeType: string; fileName?: string }): Promise<string> {
       const existing = byKey.get(`c:${input.clientId}`);
       if (existing) return existing;
-      if (isInsidePingUp(input.localUri, files.rootUri)) return input.localUri; // already ours (e.g. a recording)
+      if (isInsidePingUp(input.localUri, files.rootUri)) {
+        // already ours (e.g. a recording), unless it belongs to another message (forwarded): that one may be deleted
+        const own = decodeURIComponent(input.localUri).slice(decodeURIComponent(files.rootUri).length).replace(/^\/+/, '');
+        if (!(await catalog.byPath(own))) {
+          const row = { message_id: null, client_id: input.clientId, chat_id: input.chatId, url: null, folder: 'sent' as const, rel_path: own, mime_type: input.mimeType, file_name: input.fileName ? safeFileName(input.fileName) : null, size: files.list(FOLDERS.sent).find((f) => own === `${FOLDERS.sent}/${f.name}`)?.size ?? 0, status: 'local' as const, created_at: now() };
+          await catalog.addMedia(row);
+          link(row);
+          return input.localUri;
+        }
+      }
       const rel = uniqueRel('sent', mediaFileName(input.clientId, input.mimeType));
       const { size } = await files.copyIn(input.localUri, rel);
       const row = { message_id: null, client_id: input.clientId, chat_id: input.chatId, url: null, folder: 'sent' as const, rel_path: rel, mime_type: input.mimeType, file_name: input.fileName ? safeFileName(input.fileName) : null, size, status: 'local' as const, created_at: now() };
@@ -110,7 +135,7 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
 
     /** Receiving: download into Media/Received once (concurrent calls share the download), record it, ACK it.
      *  Expired files (the cloud copy is gone) resolve to undefined. */
-    ensureReceived(input: { messageId: string; chatId: string; url: string; mimeType: string; fileName?: string; expired?: boolean; decrypt?: (blob: Uint8Array) => Uint8Array }): Promise<string | undefined> {
+    ensureReceived(input: { messageId: string; chatId: string; url: string; mimeType: string; fileName?: string; expired?: boolean; moreUrls?: string[]; decrypt?: (blob: Uint8Array) => Uint8Array }): Promise<string | undefined> {
       const have = byKey.get(`m:${input.messageId}`) ?? byKey.get(`u:${input.url}`);
       if (have) {
         if (!byKey.has(`m:${input.messageId}`)) { byKey.set(`m:${input.messageId}`, have); deps.ack?.(input.messageId); }
@@ -120,9 +145,11 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
       const key = input.messageId;
       const running = inflight.get(key);
       if (running) return running;
-      const token = {};
+      const token = { chatId: input.chatId };
       const p = (async () => {
         const rel = uniqueRel('received', mediaFileName(input.messageId, input.mimeType));
+        /** a big encrypted file comes in several downloads: the ones after the first */
+        const partRels = (input.moreUrls ?? []).map((_, i) => `${rel}.part${i + 1}`);
         try {
           // a stalled download (network switch) must give up so the next attempt can start
           let { size } = await withTimeout(files.download(input.url, rel), DOWNLOAD_TIMEOUT_MS);
@@ -131,10 +158,21 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
           if (input.decrypt) {
             // end-to-end encrypted: verify + decrypt the .enc blob, keep only the plaintext here
             if (!files.readBytes || !files.writeBytes) throw new Error('decrypt_unsupported');
-            ({ size } = await files.writeBytes(rel, input.decrypt(await files.readBytes(rel))));
+            const blobs = [await files.readBytes(rel)];
+            for (const [i, part] of partRels.entries()) {
+              await withTimeout(files.download(input.moreUrls![i], part), DOWNLOAD_TIMEOUT_MS);
+              if (cancelled.has(token)) throw new Error('cancelled');
+              blobs.push(await files.readBytes(part));
+            }
+            ({ size } = await files.writeBytes(rel, input.decrypt(joinBlob(blobs))));
+            if (cancelled.has(token)) throw new Error('cancelled');
           }
           const row = { message_id: input.messageId, client_id: null, chat_id: input.chatId, url: input.url, folder: 'received' as const, rel_path: rel, mime_type: input.mimeType, file_name: input.fileName ? safeFileName(input.fileName) : null, size, status: 'done' as const, created_at: now() };
-          await catalog.addMedia(row);
+          const rowId = await catalog.addMedia(row);
+          if (cancelled.has(token)) {
+            await catalog.removeMedia(rowId);
+            throw new Error('cancelled');
+          }
           link(row);
           deps.ack?.(input.messageId);
           changed();
@@ -143,6 +181,7 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
           await files.remove(rel).catch(() => {});
           return undefined;
         } finally {
+          for (const part of partRels) if (files.exists(part)) await files.remove(part).catch(() => {});
           if (inflightToken.get(key) === token) { inflight.delete(key); inflightToken.delete(key); }
         }
       })();
@@ -153,18 +192,13 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
 
     /** ✕ on a downloading bubble: the running download's result is discarded (not decrypted, saved or ACKed) and a
      *  later ↓ starts a fresh download straight away. */
-    cancelReceive(messageId: string) {
-      const token = inflightToken.get(messageId);
-      if (!token) return;
-      cancelled.add(token);
-      inflight.delete(messageId);
-      inflightToken.delete(messageId);
-    },
+    cancelReceive,
 
     /** "Delete for everyone" / "Delete for me": the phone's copy goes too. */
     /** Disappearing messages: delete the phone's copy of each expired message (received by id, sent by client id). */
     async removeForMessages(refs: { id: string; clientId?: string }[]) {
       let removed = 0;
+      for (const r of refs) cancelReceive(r.id);
       for (const r of refs) {
         const row = (await catalog.byMessage(r.id)) ?? (await catalog.byClient(r.clientId ?? r.id));
         byKey.delete(`m:${r.id}`);
@@ -177,7 +211,23 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
       if (removed) changed();
       return removed;
     },
+    /** A cleared or deleted chat: its files go too, except those of the messages in `keep` (starred ones). */
+    async removeForChat(chatId: string, keep: { id: string; clientId?: string }[] = []) {
+      const kept = new Set(keep.flatMap((m) => [m.id, m.clientId]).filter(Boolean));
+      for (const [id, t] of [...inflightToken]) if (t.chatId === chatId && !kept.has(id)) cancelReceive(id);
+      let removed = 0;
+      for (const row of await catalog.byChat(chatId)) {
+        if (kept.has(row.message_id ?? undefined) || kept.has(row.client_id ?? undefined)) continue;
+        await files.remove(guard(row.rel_path)).catch(() => {});
+        await catalog.removeMedia(row.id);
+        unlink(row);
+        removed++;
+      }
+      if (removed) changed();
+      return removed;
+    },
     async removeForMessage(messageId: string) {
+      cancelReceive(messageId);
       const row = await catalog.byMessage(messageId);
       byKey.delete(`m:${messageId}`);
       if (!row) return false;

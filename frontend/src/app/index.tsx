@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Lock } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Logo, Wordmark } from '@/components/Logo';
+import { t } from '@/i18n';
 import { takePendingLink } from '@/lib/deepLinks';
 import { api, isApiConfigured } from '@/services/api';
 import { connectSocket } from '@/services/socket';
@@ -48,7 +49,7 @@ export default function Splash() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <Pressable style={{ flex: 1, backgroundColor: colors.bg }} onPress={() => void continueFromSplash()} accessibilityLabel="Continue">
+    <Pressable style={{ flex: 1, backgroundColor: colors.bg }} onPress={() => void continueFromSplash()} accessibilityLabel={t('common.continue')}>
       <LinearGradient
         colors={['rgba(139,30,63,0.45)', 'rgba(139,30,63,0)']}
         start={{ x: 0.5, y: 0.25 }} end={{ x: 0.5, y: 0.75 }}
@@ -61,7 +62,7 @@ export default function Splash() {
         <Animated.View style={{ marginTop: 28, opacity: a, transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }] }}>
           <Wordmark size={42} />
         </Animated.View>
-        <AppText color={colors.textSecondary} style={{ marginTop: 10 }}>Stay close. Ping instantly.</AppText>
+        <AppText color={colors.textSecondary} style={{ marginTop: 10 }}>{t('onboarding.tagline')}</AppText>
       </View>
       <View style={{ alignItems: 'center', gap: 16, paddingBottom: 64 }}>
         <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -69,7 +70,7 @@ export default function Splash() {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Lock size={13} color={colors.textSecondary} />
-          <AppText variant="caption" color={colors.textSecondary}>Messages are end-to-end encrypted</AppText>
+          <AppText variant="caption" color={colors.textSecondary}>{t('onboarding.e2ee')}</AppText>
         </View>
       </View>
     </Pressable>

@@ -2,13 +2,13 @@
  *  encrypted (the server only relays ciphertext and forgets it after delivery). */
 import type { ChatId, Message, MessageId, MessageKind, UserId } from '@/data/types';
 import type { Payload } from '@/lib/e2ee/protocol';
-import type { SqlDb } from './catalog';
+import type { SqlDb, SqlStmt } from './catalog';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS local_messages (
   owner TEXT NOT NULL, chat_id TEXT NOT NULL, id TEXT NOT NULL,
   sender_id TEXT NOT NULL, created_at INTEGER NOT NULL, status TEXT,
-  starred INTEGER NOT NULL DEFAULT 0, search TEXT, data TEXT NOT NULL, expires_at INTEGER,
+  starred INTEGER NOT NULL DEFAULT 0, search TEXT, data TEXT NOT NULL, expires_at INTEGER, read_sent INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (owner, chat_id, id)
 );
 CREATE INDEX IF NOT EXISTS local_messages_time ON local_messages(owner, chat_id, created_at);
@@ -18,23 +18,35 @@ CREATE TABLE IF NOT EXISTS local_snapshots (owner TEXT NOT NULL, kind TEXT NOT N
 CREATE TABLE IF NOT EXISTS local_chats (owner TEXT NOT NULL, chat_id TEXT NOT NULL, unread INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, chat_id));
 CREATE TABLE IF NOT EXISTS relay_seen (owner TEXT NOT NULL, envelope_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (owner, envelope_id));
 CREATE TABLE IF NOT EXISTS control_outbox (
-  owner TEXT NOT NULL, id TEXT NOT NULL, chat_id TEXT NOT NULL, target TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL,
+  owner TEXT NOT NULL, id TEXT NOT NULL, chat_id TEXT NOT NULL, target TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL, undo TEXT,
   PRIMARY KEY (owner, id)
 );
+CREATE TABLE IF NOT EXISTS relay_inbox (owner TEXT NOT NULL, envelope_id TEXT NOT NULL, env TEXT NOT NULL, payload TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (owner, envelope_id));
+CREATE TABLE IF NOT EXISTS local_extras (owner TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (owner, kind));
 `;
+
+/** Small per-account stores (lib/localExtras.ts) that go into the chat backup. Scheduled messages stay out: the
+ *  server holds them, and a restore must never send anything again. */
+export const BACKUP_EXTRAS = ['broadcasts', 'stickers', 'stickers.data'] as const;
 
 /** What's stored: the message minus view-only fields. */
 export function toStored(m: Message): Message {
   const { dayLabel: _d, local: _l, ...rest } = m;
   return rest;
 }
-const searchText = (m: Message) => (m.deleted ? null : [m.text, m.caption, m.poll?.question, m.media?.fileName].filter(Boolean).join(' ').toLowerCase() || null);
+const searchText = (m: Message) => (m.deleted ? null : [m.text, m.caption, m.poll?.question, m.media?.fileName, m.contact?.name, ...(m.contact?.phones.map((p) => p.number) ?? [])].filter(Boolean).join(' ').toLowerCase() || null);
 
 /** Receipts, reactions, edits and deletes waiting to go out (sent once we're online). */
-export interface QueuedControl { id: string; chatId: ChatId; target: 'chat' | UserId; payload: Payload; createdAt: number }
+export interface QueuedControl {
+  id: string; chatId: ChatId; target: 'chat' | UserId; payload: Payload; createdAt: number;
+  /** an edit / delete: the message as it was, to put back if it's refused */
+  undo?: Message;
+}
+/** Who sent an opened envelope, where and when (what applying it later needs). */
+export interface InboxItem { env: { id: string; chatId: ChatId; senderId: UserId; createdAt: string }; payload: Payload }
 
 /** Home-screen data cached for offline cold starts (see saveSnapshot). */
-export type SnapshotKind = 'me' | 'chats' | 'calls' | 'statuses';
+export type SnapshotKind = 'me' | 'chats' | 'calls' | 'statuses' | 'sync' | 'call';
 
 /** Visible rows only: a disappearing message past its expiry is never read back, even before the purge runs. */
 const LIVE = '(expires_at IS NULL OR expires_at > ?)';
@@ -45,8 +57,22 @@ const batches = <T>(list: readonly T[]) => Array.from({ length: Math.ceil(list.l
 const rowOf = (o: string, m: Message, expiresAt: number | null) => [
   o, m.chatId, m.id, m.senderId, m.createdAt, m.status ?? null, m.starred ? 1 : 0, searchText(m), JSON.stringify(toStored(m)), expiresAt,
 ];
-const insertRows = (n: number) =>
-  `INSERT INTO local_messages (owner, chat_id, id, sender_id, created_at, status, starred, search, data, expires_at) VALUES ${Array(n).fill('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`;
+const insertRows = (n: number, readSent: 0 | 1 = 0) =>
+  `INSERT INTO local_messages (owner, chat_id, id, sender_id, created_at, status, starred, search, data, expires_at, read_sent) VALUES ${Array(n).fill(`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${readSent})`).join(', ')}`;
+const likeTerm = (term: string) => `%${term.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+/** Migration 4: received messages whose read receipt was handled (upsert never touches this column). Rows from before
+ *  it count as handled, except each chat's newest unread ones. */
+const ADD_READ_SENT = `
+BEGIN;
+ALTER TABLE local_messages ADD COLUMN read_sent INTEGER NOT NULL DEFAULT 0;
+UPDATE local_messages SET read_sent = 1 WHERE rowid NOT IN (
+  SELECT m.r FROM (
+    SELECT rowid AS r, owner, chat_id, ROW_NUMBER() OVER (PARTITION BY owner, chat_id ORDER BY created_at DESC) AS n
+    FROM local_messages WHERE sender_id NOT IN ('me', 'system')
+  ) m JOIN local_chats c ON c.owner = m.owner AND c.chat_id = m.chat_id AND m.n <= c.unread
+);
+COMMIT;`;
 
 export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
   let owner: string | undefined;
@@ -66,6 +92,15 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
     if (!chatCols.some((c) => c.name === 'locked')) {
       await db.execAsync('ALTER TABLE local_chats ADD COLUMN locked INTEGER NOT NULL DEFAULT 0');
     }
+    if (!cols.some((c) => c.name === 'read_sent')) {
+      await db.execAsync(ADD_READ_SENT).catch(async (e) => {
+        await db.execAsync('ROLLBACK').catch(() => {});
+        throw e;
+      });
+    }
+    await db.execAsync('CREATE INDEX IF NOT EXISTS local_messages_unread ON local_messages(owner, chat_id) WHERE read_sent = 0');
+    const outCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(control_outbox)', []);
+    if (!outCols.some((c) => c.name === 'undo')) await db.execAsync('ALTER TABLE control_outbox ADD COLUMN undo TEXT');
   })());
   /** writes made before sign-in finished wait for the owner instead of being lost */
   const go = async () => {
@@ -74,6 +109,10 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
     return owner!;
   };
   const parse = (rows: { data: string }[]) => rows.map((r) => JSON.parse(r.data) as Message);
+  const batch = async (stmts: SqlStmt[]) => {
+    if (db.batch) return db.batch(stmts);
+    for (const s of stmts) await db.runAsync(s.sql, s.params);
+  };
 
   return {
     setOwner(id: string) {
@@ -100,27 +139,78 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
         }
       }
     },
+    /** My copies of one broadcast send in these chats. */
+    async broadcastCopies(sendId: string, chatIds: ChatId[]): Promise<Message[]> {
+      const o = await go();
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(sendId)) return [];
+      const out: Message[] = [];
+      for (const part of batches([...new Set(chatIds)])) {
+        const rows = await db.getAllAsync<{ data: string }>(
+          `SELECT data FROM local_messages WHERE owner = ? AND sender_id = 'me' AND chat_id IN (${part.map(() => '?').join(', ')}) AND data LIKE ? ESCAPE '\\'`,
+          [o, ...part, `%"broadcastId":"${sendId.replace(/_/g, '\\_')}"%`],
+        );
+        out.push(...parse(rows).filter((m) => m.broadcastId === sendId));
+      }
+      return out;
+    },
     async get(chatId: ChatId, id: MessageId): Promise<Message | null> {
       const o = await go();
       const r = await db.getFirstAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND chat_id = ? AND id = ? AND ${LIVE}`, [o, chatId, id, clock()]);
       return r ? (JSON.parse(r.data) as Message) : null;
     },
-    /** Newest `limit` messages (before `before`, epoch ms), oldest first. */
-    async page(chatId: ChatId, opts: { before?: number; limit?: number } = {}): Promise<{ messages: Message[]; hasMore: boolean }> {
+    /** Newest `limit` messages (before `before`, epoch ms), oldest first. `beforeId`: the message at `before`, so
+     *  others sent in the same millisecond aren't skipped. */
+    async page(chatId: ChatId, opts: { before?: number; beforeId?: MessageId; limit?: number } = {}): Promise<{ messages: Message[]; hasMore: boolean }> {
       const o = await go();
       const limit = opts.limit ?? 100;
       const rows = await db.getAllAsync<{ data: string }>(
-        `SELECT data FROM local_messages WHERE owner = ? AND chat_id = ? AND ${LIVE} ${opts.before !== undefined ? 'AND created_at < ?' : ''} ORDER BY created_at DESC, id DESC LIMIT ?`,
-        opts.before !== undefined ? [o, chatId, clock(), opts.before, limit + 1] : [o, chatId, clock(), limit + 1],
+        `SELECT data FROM local_messages WHERE owner = ? AND chat_id = ? AND ${LIVE} ${opts.before !== undefined ? 'AND (created_at < ? OR (created_at = ? AND id < ?))' : ''} ORDER BY created_at DESC, id DESC LIMIT ?`,
+        opts.before !== undefined ? [o, chatId, clock(), opts.before, opts.before, opts.beforeId ?? '', limit + 1] : [o, chatId, clock(), limit + 1],
       );
       return { messages: parse(rows.slice(0, limit)).reverse(), hasMore: rows.length > limit };
     },
-    /** The latest message of every chat (chat list previews). */
+    /** Received messages whose read receipt hasn't been handled yet, newest first. */
+    async withoutReadReceipt(chatId: ChatId, limit = 500): Promise<{ id: MessageId; senderId: UserId }[]> {
+      const o = await go();
+      return db.getAllAsync<{ id: MessageId; senderId: UserId }>(
+        `SELECT id, sender_id AS senderId FROM local_messages WHERE owner = ? AND chat_id = ? AND read_sent = 0 AND sender_id NOT IN ('me', 'system') AND json_extract(data, '$.deleted') IS NOT 1 AND ${LIVE} ORDER BY created_at DESC LIMIT ?`,
+        [o, chatId, clock(), limit],
+      );
+    },
+    async setReadReceiptSent(chatId: ChatId, ids: MessageId[]) {
+      const o = await go();
+      for (const part of batches(ids)) await db.runAsync(`UPDATE local_messages SET read_sent = 1 WHERE owner = ? AND chat_id = ? AND id IN (${part.map(() => '?').join(', ')})`, [o, chatId, ...part]);
+    },
+    async countSince(chatId: ChatId, from: number): Promise<number> {
+      const o = await go();
+      const r = await db.getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM local_messages WHERE owner = ? AND chat_id = ? AND ${LIVE} AND created_at >= ?`, [o, chatId, clock(), from]);
+      return r?.n ?? 0;
+    },
+    /** Everything from `from` (epoch ms) to the newest message, oldest first. */
+    async since(chatId: ChatId, from: number): Promise<Message[]> {
+      const o = await go();
+      return parse(await db.getAllAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND chat_id = ? AND ${LIVE} AND created_at >= ? ORDER BY created_at, id`, [o, chatId, clock(), from]));
+    },
+    /** Search inside one chat: its whole history on this phone, newest first. */
+    async searchChat(chatId: ChatId, term: string, limit = 200): Promise<Message[]> {
+      const o = await go();
+      return parse(await db.getAllAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND chat_id = ? AND ${LIVE} AND search LIKE ? ESCAPE '\\' ORDER BY created_at DESC, id DESC LIMIT ?`, [o, chatId, clock(), likeTerm(term), limit]));
+    },
+    /** Every photo, video, voice note and file of a chat, plus texts that may hold a link (the caller checks). */
+    async chatMedia(chatId: ChatId): Promise<Message[]> {
+      const o = await go();
+      return parse(await db.getAllAsync<{ data: string }>(
+        `SELECT data FROM local_messages WHERE owner = ? AND chat_id = ? AND ${LIVE} AND json_extract(data, '$.deleted') IS NOT 1
+           AND (json_extract(data, '$.media') IS NOT NULL OR search LIKE '%http%' OR search LIKE '%www.%') ORDER BY created_at DESC, id DESC`,
+        [o, chatId, clock()],
+      ));
+    },
+    /** The latest message of every chat (chat list previews; notices don't count). */
     async latestPerChat(): Promise<Message[]> {
       const o = await go();
       return parse(await db.getAllAsync<{ data: string }>(
         // the preview falls back to the newest message that hasn't disappeared
-        `SELECT data FROM local_messages m WHERE owner = ? AND ${LIVE} AND created_at = (SELECT MAX(created_at) FROM local_messages x WHERE x.owner = m.owner AND x.chat_id = m.chat_id AND (x.expires_at IS NULL OR x.expires_at > ?)) GROUP BY chat_id`,
+        `SELECT data FROM local_messages m WHERE owner = ? AND ${LIVE} AND sender_id != 'system' AND created_at = (SELECT MAX(created_at) FROM local_messages x WHERE x.owner = m.owner AND x.chat_id = m.chat_id AND x.sender_id != 'system' AND (x.expires_at IS NULL OR x.expires_at > ?)) GROUP BY chat_id`,
         [o, clock(), clock()],
       ));
     },
@@ -130,7 +220,7 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
       return parse(await db.getAllAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND sender_id = 'me' AND status = 'pending' AND ${LIVE} ORDER BY created_at`, [o, clock()]));
     },
     /** Disappearing messages: delete every expired row of this account. Returns what went, so the caller can delete
-     *  the media files and refresh chat previews. Starred messages go too (no "keep"). */
+     *  the media files and refresh chat previews. Starred messages go too; kept ones have no expiry. */
     async purgeExpired(): Promise<{ chatId: ChatId; id: MessageId; clientId?: string; hadMedia: boolean }[]> {
       const o = await go();
       const t = clock();
@@ -158,8 +248,7 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
     },
     async search(term: string, limit = 50): Promise<Message[]> {
       const o = await go();
-      const t = `%${term.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      return parse(await db.getAllAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND ${LIVE} AND search LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`, [o, clock(), t, limit]));
+      return parse(await db.getAllAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND ${LIVE} AND search LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`, [o, clock(), likeTerm(term), limit]));
     },
     /** Global search with a type filter (Chats › Search pills): optional text match plus the message kinds that
      *  filter can be. Newest first. `linksOnly` keeps rows whose text looks like it has a URL. */
@@ -170,7 +259,7 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
       const term = opts.term?.trim();
       if (term) {
         where.push("search LIKE ? ESCAPE '\\'");
-        args.push(`%${term.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+        args.push(likeTerm(term));
       }
       if (opts.kinds?.length) {
         where.push(`json_extract(data, '$.kind') IN (${opts.kinds.map(() => '?').join(', ')})`);
@@ -212,6 +301,10 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
       const o = await go();
       return parse(await db.getAllAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND starred = 1 AND ${LIVE} ORDER BY created_at DESC`, [o, clock()]));
     },
+    async kept(chatId: ChatId): Promise<Message[]> {
+      const o = await go();
+      return parse(await db.getAllAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND chat_id = ? AND json_extract(data, '$.kept') IS NOT NULL AND ${LIVE} ORDER BY created_at DESC`, [o, chatId, clock()]));
+    },
     async count(chatId?: ChatId): Promise<number> {
       const o = await go();
       const r = await db.getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM local_messages WHERE owner = ? AND ${LIVE} ${chatId ? 'AND chat_id = ?' : ''}`, chatId ? [o, clock(), chatId] : [o, clock()]);
@@ -222,6 +315,11 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
     async setUnread(chatId: ChatId, unread: number) {
       const o = await go();
       await db.runAsync('INSERT INTO local_chats (owner, chat_id, unread) VALUES (?, ?, ?) ON CONFLICT(owner, chat_id) DO UPDATE SET unread = excluded.unread', [o, chatId, unread]);
+    },
+    /** one more unread in a chat that isn't in the list yet (its row appears with the right count) */
+    async addUnread(chatId: ChatId) {
+      const o = await go();
+      await db.runAsync('INSERT INTO local_chats (owner, chat_id, unread) VALUES (?, ?, 1) ON CONFLICT(owner, chat_id) DO UPDATE SET unread = unread + 1', [o, chatId]);
     },
     async unreadMap(): Promise<Record<ChatId, number>> {
       const o = await go();
@@ -249,6 +347,26 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
       const o = await go();
       await db.runAsync('INSERT OR IGNORE INTO relay_seen (owner, envelope_id, at) VALUES (?, ?, ?)', [o, envelopeId, at]);
     },
+    /** An envelope was opened: its content, "seen" and the new encryption state (`state`) are saved together. Its
+     *  content waits in the inbox until it is applied, so a crash in between loses nothing. */
+    async receive(envelopeId: string, item: InboxItem | null, state: SqlStmt[]) {
+      const o = await go();
+      const t = clock();
+      await batch([
+        ...(item ? [{ sql: 'INSERT OR REPLACE INTO relay_inbox (owner, envelope_id, env, payload, at) VALUES (?, ?, ?, ?, ?)', params: [o, envelopeId, JSON.stringify(item.env), JSON.stringify(item.payload), t] }] : []),
+        { sql: 'INSERT OR IGNORE INTO relay_seen (owner, envelope_id, at) VALUES (?, ?, ?)', params: [o, envelopeId, t] },
+        ...state,
+      ]);
+    },
+    async inbox(): Promise<(InboxItem & { at: number })[]> {
+      const o = await go();
+      const rows = await db.getAllAsync<{ env: string; payload: string; at: number }>('SELECT env, payload, at FROM relay_inbox WHERE owner = ? ORDER BY at, rowid', [o]);
+      return rows.map((r) => ({ env: JSON.parse(r.env) as InboxItem['env'], payload: JSON.parse(r.payload) as Payload, at: r.at }));
+    },
+    async inboxDone(envelopeId: string) {
+      const o = await go();
+      await db.runAsync('DELETE FROM relay_inbox WHERE owner = ? AND envelope_id = ?', [o, envelopeId]);
+    },
     async pruneSeen(olderThan: number) {
       const o = await go();
       await db.runAsync('DELETE FROM relay_seen WHERE owner = ? AND at < ?', [o, olderThan]);
@@ -261,15 +379,16 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
     },
     /** Everything to back up for one account. Unsent (pending) messages stay out: a restore never re-sends old
      *  drafts. Expired disappearing messages stay out too (they're gone; a backup must not keep them). */
-    async exportOwner(forOwner: string): Promise<{ messages: Message[]; unread: Record<ChatId, number>; locked: ChatId[] }> {
+    async exportOwner(forOwner: string): Promise<{ messages: Message[]; unread: Record<ChatId, number>; locked: ChatId[]; extras: Record<string, string> }> {
       await init();
       const rows = await db.getAllAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND (status IS NULL OR status != 'pending') AND ${LIVE} ORDER BY created_at`, [forOwner, clock()]);
       const unread = await db.getAllAsync<{ chat_id: string; unread: number }>('SELECT chat_id, unread FROM local_chats WHERE owner = ?', [forOwner]);
       const locked = await db.getAllAsync<{ chat_id: string }>('SELECT chat_id FROM local_chats WHERE owner = ? AND locked = 1', [forOwner]);
-      return { messages: parse(rows), unread: Object.fromEntries(unread.map((r) => [r.chat_id, r.unread])), locked: locked.map((r) => r.chat_id) };
+      const extras = await db.getAllAsync<{ kind: string; data: string }>(`SELECT kind, data FROM local_extras WHERE owner = ? AND kind IN (${BACKUP_EXTRAS.map(() => '?').join(', ')})`, [forOwner, ...BACKUP_EXTRAS]);
+      return { messages: parse(rows), unread: Object.fromEntries(unread.map((r) => [r.chat_id, r.unread])), locked: locked.map((r) => r.chat_id), extras: Object.fromEntries(extras.map((r) => [r.kind, r.data])) };
     },
     /** Restore: adds what's missing, never overwrites a message already on this phone. Returns how many were added. */
-    async importOwner(forOwner: string, data: { messages: Message[]; unread: Record<ChatId, number>; locked?: ChatId[] }): Promise<number> {
+    async importOwner(forOwner: string, data: { messages: Message[]; unread: Record<ChatId, number>; locked?: ChatId[]; extras?: Record<string, string> }): Promise<number> {
       await init();
       let added = 0;
       const good = data.messages.filter((m) =>
@@ -277,7 +396,8 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
         !(typeof m.expiresAt === 'number' && m.expiresAt <= clock())); // disappeared since the backup was made
       for (const part of batches(good)) {
         const r = await db.runAsync(
-          `${insertRows(part.length)} ON CONFLICT(owner, chat_id, id) DO NOTHING`,
+          // restored history counts as read: opening the chat must not send receipts for it again
+          `${insertRows(part.length, 1)} ON CONFLICT(owner, chat_id, id) DO NOTHING`,
           part.flatMap((m) => rowOf(forOwner, m, typeof m.expiresAt === 'number' ? m.expiresAt : null)),
         );
         added += r.changes;
@@ -289,18 +409,34 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
       for (const chatId of Array.isArray(data.locked) ? data.locked : []) {
         if (typeof chatId === 'string' && chatId) await db.runAsync('INSERT INTO local_chats (owner, chat_id, locked) VALUES (?, ?, 1) ON CONFLICT(owner, chat_id) DO UPDATE SET locked = 1', [forOwner, chatId]);
       }
+      // broadcast lists and sticker packs: only where this phone has none yet (never overwritten)
+      for (const kind of BACKUP_EXTRAS) {
+        const v = data.extras?.[kind];
+        if (typeof v === 'string' && v.length < 8_000_000) await db.runAsync('INSERT INTO local_extras (owner, kind, data) VALUES (?, ?, ?) ON CONFLICT(owner, kind) DO NOTHING', [forOwner, kind, v]);
+      }
       return added;
+    },
+
+    /* small per-account stores (lib/localExtras.ts) */
+    async getExtra(kind: string): Promise<string | null> {
+      const o = await go();
+      return (await db.getFirstAsync<{ data: string }>('SELECT data FROM local_extras WHERE owner = ? AND kind = ?', [o, kind]))?.data ?? null;
+    },
+    async setExtra(kind: string, data: string | null) {
+      const o = await go();
+      if (data === null) await db.runAsync('DELETE FROM local_extras WHERE owner = ? AND kind = ?', [o, kind]);
+      else await db.runAsync('INSERT INTO local_extras (owner, kind, data) VALUES (?, ?, ?) ON CONFLICT(owner, kind) DO UPDATE SET data = excluded.data', [o, kind, data]);
     },
 
     /* control outbox */
     async queueControl(c: QueuedControl) {
       const o = await go();
-      await db.runAsync('INSERT OR REPLACE INTO control_outbox (owner, id, chat_id, target, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)', [o, c.id, c.chatId, c.target, JSON.stringify(c.payload), c.createdAt]);
+      await db.runAsync('INSERT OR REPLACE INTO control_outbox (owner, id, chat_id, target, payload, created_at, undo) VALUES (?, ?, ?, ?, ?, ?, ?)', [o, c.id, c.chatId, c.target, JSON.stringify(c.payload), c.createdAt, c.undo ? JSON.stringify(toStored(c.undo)) : null]);
     },
     async controls(): Promise<QueuedControl[]> {
       const o = await go();
-      const rows = await db.getAllAsync<{ id: string; chat_id: string; target: string; payload: string; created_at: number }>('SELECT * FROM control_outbox WHERE owner = ? ORDER BY created_at', [o]);
-      return rows.map((r) => ({ id: r.id, chatId: r.chat_id, target: r.target, payload: JSON.parse(r.payload) as Payload, createdAt: r.created_at }));
+      const rows = await db.getAllAsync<{ id: string; chat_id: string; target: string; payload: string; created_at: number; undo: string | null }>('SELECT * FROM control_outbox WHERE owner = ? ORDER BY created_at, rowid', [o]);
+      return rows.map((r) => ({ id: r.id, chatId: r.chat_id, target: r.target, payload: JSON.parse(r.payload) as Payload, createdAt: r.created_at, undo: r.undo ? (JSON.parse(r.undo) as Message) : undefined }));
     },
     async dropControl(id: string) {
       const o = await go();

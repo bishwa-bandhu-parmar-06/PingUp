@@ -11,6 +11,7 @@ import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 import { useStatusBarStyle } from '@/components/Screen';
 import { useDiscardGuard } from '@/components/UiDiscardGuard';
+import { t } from '@/i18n';
 
 /** Crop a photo into a square for my profile photo or a group icon. */
 export default function AvatarCrop() {
@@ -38,8 +39,8 @@ export default function AvatarCrop() {
   if (!job || !photo) {
     return (
       <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-        <AppText color={colors.textSecondary}>No photo to crop</AppText>
-        <Pressable onPress={nav.back} accessibilityRole="button"><AppText color={colors.accentText} style={{ fontFamily: fonts.semibold }}>Back</AppText></Pressable>
+        <AppText color={colors.textSecondary}>{t('contacts.noPhotoCrop')}</AppText>
+        <Pressable onPress={nav.back} accessibilityRole="button"><AppText color={colors.accentText} style={{ fontFamily: fonts.semibold }}>{t('common.back')}</AppText></Pressable>
       </View>
     );
   }
@@ -48,11 +49,11 @@ export default function AvatarCrop() {
 
   const rotate = async () => {
     if (busy) return;
-    if (!canEditPhotos()) return toast('Rotating needs the latest app build');
-    setBusy('Rotating…');
+    if (!canEditPhotos()) return toast(t('contacts.rotateNeedsBuild'));
+    setBusy(t('contacts.rotating'));
     const out = await cropRotate(photo.uri, { rotate: 90 });
     setBusy(null);
-    if (!out) return toast('Couldn’t rotate this photo');
+    if (!out) return toast(t('contacts.couldntRotate'));
     setPhoto({ uri: out.uri, width: out.width, height: out.height });
     setRect(centredSquare(out.width / out.height));
     setEdited(true);
@@ -60,15 +61,15 @@ export default function AvatarCrop() {
 
   const done = async () => {
     if (busy || !photo.width || !photo.height) return;
-    if (!canEditPhotos()) return toast('Cropping needs the latest app build');
-    setBusy(job.target === 'profile' ? 'Updating your profile photo…' : 'Updating the group icon…');
+    if (!canEditPhotos()) return toast(t('contacts.cropNeedsBuild'));
+    setBusy(job.target === 'profile' ? t('contacts.updatingProfile') : t('contacts.updatingIcon'));
     try {
       const out = await cropRotate(photo.uri, { crop: rectToPixels(rect, photo.width, photo.height) });
-      if (!out) return toast('Couldn’t crop this photo');
+      if (!out) return toast(t('contacts.couldntCrop'));
       const size = { width: out.width, height: out.height };
       const ok = job.target === 'profile' ? await setAvatar(out.uri, size) : job.chatId ? await setGroupIcon(job.chatId, out.uri, size) : false;
       if (!ok) return;
-      toast(job.target === 'profile' ? 'Profile photo updated' : 'Group icon updated');
+      toast(job.target === 'profile' ? t('contacts.profileUpdated') : t('groups.iconUpdated'));
       guard.leave(nav.back);
     } finally {
       setBusy(null);
@@ -78,7 +79,7 @@ export default function AvatarCrop() {
   return (
     <View style={{ flex: 1, backgroundColor: '#000', paddingTop: insets.top + 12, paddingBottom: insets.bottom }}>
       <AppText style={{ fontFamily: fonts.semibold, fontSize: 17, textAlign: 'center', marginBottom: 8 }} color={colors.white}>
-        {job.target === 'profile' ? 'Crop profile photo' : 'Crop group icon'}
+        {job.target === 'profile' ? t('contacts.cropProfile') : t('contacts.cropIcon')}
       </AppText>
       <CropStage
         uri={photo.uri}

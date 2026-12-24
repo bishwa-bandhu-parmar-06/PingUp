@@ -16,6 +16,10 @@ export interface GoogleAuthPayload extends AuthPayload {
   /** linking by emailed code removed the password that whoever claimed the address had set */
   passwordRemoved?: boolean;
 }
+export interface CodeLoginPayload extends AuthPayload {
+  /** the code confirmed the address for the first time, which removed a password set before that */
+  passwordRemoved?: boolean;
+}
 
 export interface OtpSent { ok: true; message: string; expiresInMinutes: number; resendAfterSeconds: number }
 export interface CodeSent { sent: boolean; alreadyVerified?: boolean; expiresInMinutes: number; resendAfterSeconds: number }
@@ -30,8 +34,24 @@ export interface SignInMethods {
   hasPassword: boolean;
   googleLinked: boolean;
   singleDevice: boolean;
+  /** the server has a passkey relying party set up */
+  passkeysAvailable?: boolean;
   device: { id: string; name: string | null; platform: string | null; signedInAt: string | null; lastUsedAt: string | null };
 }
+
+/** Settings › Account › Two-step verification */
+export type TwoStepStatus =
+  | { enabled: false }
+  | { enabled: true; recoveryEmail: string | null; recoveryEmailVerified: boolean; resetAvailableAt: string | null; lockedUntil: string | null; enabledAt: string };
+/** What a sign-in answered with 403 two_step_required. */
+export interface TwoStepChallenge { challengeToken: string; recoveryEmail: string | null; resetAvailableAt: string | null }
+/** Proof it's me before a security change: the current password or an emailed `reauth` code. */
+export interface Reauth { currentPassword?: string; code?: string }
+export type ForgotPinResult =
+  | { method: 'email'; email: string; sent: boolean; resetAvailableAt: string | null; waitAvailable?: boolean }
+  | { method: 'wait'; resetAvailableAt: string }
+  | { method: 'none' };
+export interface PasskeyInfo { id: string; name: string; backedUp: boolean; createdAt: string; lastUsedAt: string | null }
 
 /** Auth endpoints. Every successful sign-in stores the session (refresh token → secure store). Identifier =
  *  username, email or mobile number. OTP codes are only ever sent by **email**. */
@@ -44,7 +64,8 @@ export function authApi(api: ApiClient, device?: { name?: string; platform?: 'io
 
     /** "Login with Email OTP" */
     requestLoginCode: (identifier: string) => api.request<OtpSent>('/auth/otp/request', { auth: false, body: { identifier } }),
-    verifyLoginCode: async (identifier: string, code: string) => api.adopt(await api.request<AuthPayload>('/auth/otp/verify', { auth: false, body: { identifier, code, device } })),
+    verifyLoginCode: async (identifier: string, code: string) =>
+      (await api.adopt(await api.request<CodeLoginPayload>('/auth/otp/verify', { auth: false, body: { identifier, code, device } }))) as CodeLoginPayload,
 
     /** Forgot password: email code → short-lived reset token → new password (signs you in) */
     requestResetCode: (identifier: string) => api.request<OtpSent>('/auth/password/forgot', { auth: false, body: { identifier } }),
@@ -84,6 +105,40 @@ export function authApi(api: ApiClient, device?: { name?: string; platform?: 'io
     changeMobile: (mobile: string) => api.request<{ user: ApiUser }>('/auth/mobile', { method: 'PUT', body: { mobile } }),
     changeName: (name: string) => api.request<ApiUser>('/users/me', { method: 'PATCH', body: { name } }),
     linkGoogleToMe: (idToken: string) => api.request<{ user: ApiUser }>('/auth/methods/google', { body: { idToken } }),
+
+    /* Two-step verification PIN */
+    twoStepStatus: () => api.request<TwoStepStatus>('/auth/two-step'),
+    requestReauthCode: () => api.request<CodeSent>('/auth/reauth/code', { method: 'POST', body: {} }),
+    enableTwoStep: (pin: string, email: string | undefined, proof: Reauth) =>
+      api.request<TwoStepStatus & { codeSent: boolean }>('/auth/two-step', { body: { pin, ...(email ? { email } : {}), ...proof } }),
+    changeTwoStepPin: (currentPin: string, newPin: string) => api.request<TwoStepStatus>('/auth/two-step/pin', { method: 'PUT', body: { currentPin, newPin } }),
+    disableTwoStep: (pin: string) => api.request<TwoStepStatus>('/auth/two-step/disable', { body: { pin } }),
+    setRecoveryEmail: (pin: string, email: string | null, proof: Reauth = {}) =>
+      api.request<TwoStepStatus & { codeSent: boolean }>('/auth/two-step/email', { method: 'PUT', body: { pin, email, ...proof } }),
+    resendRecoveryCode: () => api.request<{ sent: boolean; alreadyVerified: boolean }>('/auth/two-step/email/code', { method: 'POST', body: {} }),
+    verifyRecoveryEmail: (code: string) => api.request<TwoStepStatus>('/auth/two-step/email/verify', { body: { code } }),
+    confirmTwoStepPin: (pin: string) => api.request<{ ok: true }>('/auth/two-step/confirm', { body: { pin } }),
+    cancelPinReset: () => api.request<TwoStepStatus>('/auth/two-step/reset', { method: 'DELETE' }),
+    /** sign-in step 2 (after 403 two_step_required): stores the session like any sign-in */
+    /** newPassword: a password reset waiting on the PIN is applied only now */
+    verifyTwoStep: async (challengeToken: string, pin: string, newPassword?: string) =>
+      (await api.adopt(await api.request<GoogleAuthPayload>('/auth/two-step/verify', { auth: false, body: { challengeToken, pin, device, ...(newPassword ? { newPassword } : {}) } }))) as GoogleAuthPayload,
+    forgotPin: (challengeToken: string, method?: 'email' | 'wait') =>
+      api.request<ForgotPinResult>('/auth/two-step/forgot', { auth: false, body: { challengeToken, ...(method ? { method } : {}) } }),
+    resetPin: async (challengeToken: string, code?: string, newPassword?: string) =>
+      (await api.adopt(await api.request<GoogleAuthPayload>('/auth/two-step/reset', { auth: false, body: { challengeToken, ...(code ? { code } : {}), device, ...(newPassword ? { newPassword } : {}) } }))) as GoogleAuthPayload,
+
+    /* Passkeys */
+    passkeyConfig: () => api.request<{ enabled: boolean; rpId: string | null }>('/auth/passkeys/config', { auth: false }),
+    passkeys: () => api.request<{ passkeys: PasskeyInfo[]; enabled: boolean }>('/auth/passkeys'),
+    passkeyRegisterOptions: (proof: Reauth) => api.request<{ challengeId: string; options: Record<string, unknown> }>('/auth/passkeys/register/options', { method: 'POST', body: { ...proof } }),
+    registerPasskey: (challengeId: string, credential: unknown, name?: string) =>
+      api.request<{ passkey: PasskeyInfo }>('/auth/passkeys', { body: { challengeId, credential, ...(name ? { name } : {}) } }),
+    renamePasskey: (id: string, name: string) => api.request<{ passkey: PasskeyInfo }>(`/auth/passkeys/${id}`, { method: 'PATCH', body: { name } }),
+    deletePasskey: (id: string) => api.request<void>(`/auth/passkeys/${id}`, { method: 'DELETE' }),
+    passkeyLoginOptions: () => api.request<{ challengeId: string; options: Record<string, unknown> }>('/auth/passkeys/login/options', { auth: false, method: 'POST', body: {} }),
+    loginWithPasskey: async (challengeId: string, credential: unknown) =>
+      (await api.adopt(await api.request<GoogleAuthPayload>('/auth/passkeys/login', { auth: false, body: { challengeId, credential, device } }))) as GoogleAuthPayload,
 
     logout: () => api.logout(),
     logoutEverywhere: async () => {

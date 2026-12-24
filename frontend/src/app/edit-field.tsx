@@ -17,16 +17,18 @@ import { isOtpCode, LIMITS, sanitizeName, validateEmail, validateMobile, validat
 import { ApiError, auth, isApiConfigured } from '@/services/api';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 type FieldId = 'name' | 'username' | 'mobile' | 'email';
-const COPY: Record<FieldId, { title: string; label: string; help: string; max: number }> = {
-  name: { title: 'Name', label: 'Your name', help: 'People will see this name if you interact with them and they don’t have you saved as a contact.', max: LIMITS.displayName.max },
-  username: { title: 'Username', label: 'Username', help: 'People can find you and start a chat with your @username without your phone number. 3–24 letters, numbers, dots and underscores.', max: 24 },
-  mobile: { title: 'Phone', label: 'Phone number', help: 'Indian (+91) mobile numbers only for now. Friends who have your number saved can find you on PingUp.', max: 10 },
-  email: { title: 'Email', label: 'Email address', help: 'Used to log in and to send you sign-in codes. We’ll check it’s you, then email a 6-digit code to the new address to confirm it’s yours.', max: LIMITS.email.max },
-};
+/** title, label, help and length limit for each field (read at render so the language can change) */
+const copy = (f: FieldId): { title: string; label: string; help: string; max: number } => ({
+  name: { title: t('prefs.profileName'), label: t('prefs.profileYourName'), help: t('prefs.profileNameHelp'), max: LIMITS.displayName.max },
+  username: { title: t('prefs.profileUsername'), label: t('prefs.profileUsername'), help: t('prefs.profileUsernameHelp'), max: 24 },
+  mobile: { title: t('prefs.profilePhone'), label: t('prefs.profilePhoneNumber'), help: t('prefs.profileMobileHelp'), max: 10 },
+  email: { title: t('prefs.profileEmail'), label: t('prefs.profileEmailAddress'), help: t('prefs.profileEmailHelp'), max: LIMITS.email.max },
+})[f];
 const errText = (e: unknown, fallback: string) =>
-  e instanceof ApiError ? (e.status === 429 ? 'Too many attempts — wait a few minutes and try again.' : e.isNetwork ? 'Can’t reach PingUp — check your connection.' : e.message) : fallback;
+  e instanceof ApiError ? (e.status === 429 ? t('prefs.profileTooMany') : e.isNetwork ? t('prefs.profileNoReach') : e.message) : fallback;
 
 /** A WhatsApp-style outlined box with its label sitting on the border, a counter and help text. */
 function OutlinedInput({ label, value, onChangeText, max, focus, right, inputRef, ...rest }: React.ComponentProps<typeof TextInput> & { label: string; max: number; focus?: boolean; right?: React.ReactNode; inputRef?: React.Ref<React.ComponentRef<typeof TextInput>> }) {
@@ -55,7 +57,7 @@ function OutlinedInput({ label, value, onChangeText, max, focus, right, inputRef
 export default function EditField() {
   const { field: raw } = useLocalSearchParams<{ field?: string }>();
   const field: FieldId = raw === 'username' || raw === 'mobile' || raw === 'email' ? raw : 'name';
-  const c = COPY[field];
+  const c = copy(field);
   const { state, setProfile, toast } = useApp();
   const acc = useMyAccount();
   const initial = field === 'name' ? state.profile.name : field === 'username' ? acc?.username ?? '' : field === 'mobile' ? localDigits(acc?.mobile) : acc?.email ?? '';
@@ -68,13 +70,13 @@ export default function EditField() {
   // email: step 2 = the code sent to `sentTo`
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [code, setCode] = useState('');
-  const cooldown = useCooldown();
+  const cooldown = useCooldown('edit-field', value);
   // email, before that: proof it's really me — the password, or a code sent to the current address
   const [hasPassword, setHasPassword] = useState<boolean | null>(null);
   const [forgot, setForgot] = useState(false);
   const [password, setPassword] = useState('');
   const [proving, setProving] = useState(false);
-  const proofCooldown = useCooldown();
+  const proofCooldown = useCooldown('edit-field-proof');
   useEffect(() => {
     if (field !== 'email' || !isApiConfigured) return;
     let live = true;
@@ -84,7 +86,7 @@ export default function EditField() {
   }, [field]);
   const usePassword = hasPassword !== false && !forgot;
 
-  const change = (t: string) => { setTouched(true); setValue(t); setError(null); };
+  const change = (v: string) => { setTouched(true); setValue(v); setError(null); };
   const { ref: emojiRef, inputProps: emojiProps, button: emojiButton, panel: emojiPanel } = useEmojiInput(touched ? value : initial, change, { max: c.max });
   const withEmoji = field === 'name';
   const uname = shown.trim().replace(/^@/, '').toLowerCase();
@@ -92,11 +94,11 @@ export default function EditField() {
   const e164 = field === 'mobile' ? indianMobileE164(shown) : undefined;
 
   const check = (() => {
-    if (field === 'name') return sanitizeName(shown) ? null : 'Enter a name your friends will recognise';
+    if (field === 'name') return sanitizeName(shown) ? null : t('prefs.profileNameInvalid');
     if (field === 'username') {
       const v = validateUsername(uname);
       if (!v.ok) return v.reason;
-      if (available?.name === uname && !available.ok) return `@${uname} is taken`;
+      if (available?.name === uname && !available.ok) return t('prefs.profileTaken', { name: uname });
       return null;
     }
     if (field === 'mobile') { const m = validateMobile(shown); return m.ok ? null : m.reason; }
@@ -112,13 +114,13 @@ export default function EditField() {
   useEffect(() => {
     if (field !== 'username' || !isApiConfigured || !validateUsername(uname).ok || uname === acc?.username) return;
     let cancelled = false;
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       auth.availability({ username: uname }).then(
         (r) => { if (!cancelled) setAvailable({ name: uname, ok: r.username !== false }); },
         () => undefined,
       );
     }, 350);
-    return () => { cancelled = true; clearTimeout(t); };
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [field, uname, acc?.username]);
 
   const run = async (fn: () => Promise<void>, fallback: string) => {
@@ -134,23 +136,23 @@ export default function EditField() {
       setProfile(shown, state.profile.about);
       // offline the change is queued (and rolled back to the server's name if it's refused later):
       // don't claim it's done yet
-      toast(state.live && !state.online ? 'Saved on this phone — it will sync when you’re back online' : 'Name updated');
+      toast(state.live && !state.online ? t('prefs.profileSavedOffline') : t('prefs.profileNameUpdated'));
       return nav.back();
     }
-    if (!isApiConfigured) return toast('Changing this needs a connection to PingUp');
+    if (!isApiConfigured) return toast(t('prefs.profileNeedsConnection'));
     if (field === 'username') return void run(async () => {
       const r = await auth.changeUsername(uname);
       setMyAccount(r.user);
-      toast(`You’re now @${uname}`);
+      toast(t('prefs.profileNowUser', { name: uname }));
       nav.back();
-    }, 'Couldn’t change your username.');
+    }, t('prefs.profileUsernameFailed'));
     if (field === 'mobile') return void run(async () => {
       const r = await auth.changeMobile(e164!);
       setMyAccount(r.user);
-      toast('Phone number updated');
+      toast(t('prefs.profilePhoneUpdated'));
       nav.back();
-    }, 'Couldn’t change your phone number.');
-    if (usePassword) return password ? void sendCode(email, { currentPassword: password }) : setError('Enter your current password');
+    }, t('prefs.profilePhoneFailed'));
+    if (usePassword) return password ? void sendCode(email, { currentPassword: password }) : setError(t('prefs.profileEnterPassword'));
     return void sendProofCode();
   };
 
@@ -159,7 +161,7 @@ export default function EditField() {
     if (proofCooldown.left <= 0) proofCooldown.start((await auth.requestEmailProofCode()).resendAfterSeconds);
     setCode('');
     setProving(true);
-  }, 'Couldn’t send the code.');
+  }, t('prefs.profileSendCodeFailed'));
 
   const sendCode = (to: string, proof: { currentPassword: string } | { currentCode: string }) => run(async () => {
     if (cooldown.left > 0 && sentTo === to) return;
@@ -168,8 +170,8 @@ export default function EditField() {
     setSentTo(to);
     setCode('');
     cooldown.start(r.resendAfterSeconds);
-    toast(r.sent ? `Code sent to ${to}` : 'A code was sent a moment ago — check your inbox');
-  }, 'Couldn’t send the code.');
+    toast(r.sent ? t('prefs.profileCodeSentTo', { email: to }) : t('prefs.profileCodeRecent'));
+  }, t('prefs.profileSendCodeFailed'));
 
   const resend = () => {
     if (!sentTo) return;
@@ -182,28 +184,29 @@ export default function EditField() {
   const verify = () => sentTo && isOtpCode(code) && void run(async () => {
     const r = await auth.confirmEmailChange(sentTo, code);
     setMyAccount(r.user);
-    toast('Email changed and verified');
+    toast(t('prefs.profileEmailChanged'));
     nav.back();
-  }, 'Couldn’t verify the code.');
+  }, t('prefs.profileVerifyFailed'));
 
   if (field === 'email' && proving) {
     const confirm = () => { if (isOtpCode(code)) void sendCode(email, { currentCode: code }); };
+    const proofIntro = t('prefs.profileProofIntro').split('{email}');
     return (
       <Screen>
-        <Header title="Confirm it’s you" back={() => { setProving(false); setCode(''); setError(null); }} />
+        <Header title={t('prefs.profileConfirmYou')} back={() => { setProving(false); setCode(''); setError(null); }} />
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 24, flexGrow: 1 }} keyboardShouldPersistTaps="handled">
             <AppText style={{ fontSize: 15, lineHeight: 22 }} color={colors.textSecondary}>
-              Enter the 6-digit code we emailed to your current address, <AppText style={{ fontFamily: fonts.semibold }}>{acc?.email}</AppText>. Next we’ll send a code to the new one.
+              {proofIntro[0]}<AppText style={{ fontFamily: fonts.semibold }}>{acc?.email}</AppText>{proofIntro[1]}
             </AppText>
             <View style={{ marginTop: 28 }}>
-              <OutlinedInput label="6-digit code" value={code} onChangeText={(t) => { setCode(t.replace(/\D/g, '')); setError(null); }} max={6}
+              <OutlinedInput label={t('prefs.profileCodeLabel')} value={code} onChangeText={(v) => { setCode(v.replace(/\D/g, '')); setError(null); }} max={6}
                 keyboardType="number-pad" autoFocus textContentType="oneTimeCode" autoComplete="one-time-code" onSubmitEditing={confirm} />
             </View>
             <FormError text={error} />
             <ResendRow secondsLeft={proofCooldown.left} busy={busy} onResend={() => void sendProofCode()} />
             <View style={{ flex: 1 }} />
-            <Button title={busy ? 'Checking…' : 'Continue'} onPress={confirm} disabled={!isOtpCode(code) || busy} style={{ marginTop: 24 }} />
+            <Button title={busy ? t('prefs.profileChecking') : t('common.continue')} onPress={confirm} disabled={!isOtpCode(code) || busy} style={{ marginTop: 24 }} />
             <BottomInset extra={12} />
           </ScrollView>
         </KeyboardAvoidingView>
@@ -212,22 +215,23 @@ export default function EditField() {
   }
 
   if (field === 'email' && sentTo) {
+    const verifyIntro = t('prefs.profileVerifyIntro').split('{email}');
     return (
       <Screen>
-        <Header title="Verify email" back={() => { setSentTo(null); setCode(''); setError(null); }} />
+        <Header title={t('prefs.profileVerifyEmail')} back={() => { setSentTo(null); setCode(''); setError(null); }} />
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 24, flexGrow: 1 }} keyboardShouldPersistTaps="handled">
             <AppText style={{ fontSize: 15, lineHeight: 22 }} color={colors.textSecondary}>
-              Enter the 6-digit code we emailed to <AppText style={{ fontFamily: fonts.semibold }}>{sentTo}</AppText>. Your email changes once the code is confirmed.
+              {verifyIntro[0]}<AppText style={{ fontFamily: fonts.semibold }}>{sentTo}</AppText>{verifyIntro[1]}
             </AppText>
             <View style={{ marginTop: 28 }}>
-              <OutlinedInput label="6-digit code" value={code} onChangeText={(t) => { setCode(t.replace(/\D/g, '')); setError(null); }} max={6}
+              <OutlinedInput label={t('prefs.profileCodeLabel')} value={code} onChangeText={(v) => { setCode(v.replace(/\D/g, '')); setError(null); }} max={6}
                 keyboardType="number-pad" autoFocus textContentType="oneTimeCode" autoComplete="one-time-code" onSubmitEditing={() => void verify()} />
             </View>
             <FormError text={error} />
             <ResendRow secondsLeft={cooldown.left} busy={busy} onResend={resend} />
             <View style={{ flex: 1 }} />
-            <Button title={busy ? "Verifying…" : "Verify"} onPress={() => void verify()} disabled={!isOtpCode(code) || busy} style={{ marginTop: 24 }} />
+            <Button title={busy ? t('prefs.profileVerifying') : t('prefs.profileVerify')} onPress={() => void verify()} disabled={!isOtpCode(code) || busy} style={{ marginTop: 24 }} />
             <BottomInset extra={12} />
           </ScrollView>
         </KeyboardAvoidingView>
@@ -261,24 +265,24 @@ export default function EditField() {
           {withEmoji ? emojiPanel : null}
           {touched && check ? <FormError text={check} /> : null}
           {field === 'username' && !check && available?.name === uname && available.ok && !unchanged ? (
-            <AppText variant="caption" color={colors.success} style={{ marginTop: 6 }}>@{uname} is available</AppText>
+            <AppText variant="caption" color={colors.success} style={{ marginTop: 6 }}>{t('prefs.profileAvailable', { name: uname })}</AppText>
           ) : null}
           {field === 'email' && !unchanged && !check ? (usePassword ? (
             <View style={{ marginTop: 16 }}>
-              <Field label="Current password" icon={Lock} value={password} onChangeText={(t) => { setPassword(t); setError(null); }} password
+              <Field label={t('prefs.profileCurrentPassword')} icon={Lock} value={password} onChangeText={(v) => { setPassword(v); setError(null); }} password
                 autoComplete="current-password" autoCapitalize="none" autoCorrect={false} maxLength={LIMITS.password.max} returnKeyType="done" onSubmitEditing={save} />
-              <Button title="Forgot it? Use an email code" variant="text" onPress={() => { setForgot(true); setError(null); }} />
+              <Button title={t('prefs.profileForgot')} variant="text" onPress={() => { setForgot(true); setError(null); }} />
             </View>
           ) : (
-            <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 10 }}>To confirm it’s you, we’ll first email a code to your current address, {acc?.email}.</AppText>
+            <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 10 }}>{t('prefs.profileProofNote', { email: acc?.email ?? '' })}</AppText>
           )) : null}
           <FormError text={error} />
           <AppText style={{ fontSize: 15, lineHeight: 22, marginTop: 14 }} color={colors.textSecondary}>{c.help}</AppText>
           {field === 'email' && acc?.email && !acc.emailVerified && unchanged ? (
-            <AppText variant="caption" color={colors.danger} style={{ marginTop: 10 }}>This email isn’t verified yet — verify it from Settings › Account › Sign-in methods.</AppText>
+            <AppText variant="caption" color={colors.danger} style={{ marginTop: 10 }}>{t('prefs.profileNotVerifiedNote')}</AppText>
           ) : null}
           <View style={{ flex: 1, minHeight: 24 }} />
-          <Button title={busy ? "Saving…" : field === "email" && !unchanged ? "Send code" : "Save"} onPress={save} disabled={busy || !!check || (!acc && field !== "name")} />
+          <Button title={busy ? t('prefs.profileSaving') : field === 'email' && !unchanged ? t('prefs.profileSendCode') : t('common.save')} onPress={save} disabled={busy || !!check || (!acc && field !== "name")} />
           <BottomInset extra={12} />
         </ScrollView>
       </KeyboardAvoidingView>

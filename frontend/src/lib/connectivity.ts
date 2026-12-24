@@ -1,5 +1,9 @@
 /** Offline-first: screens always open; only actions that need the server check the connection and say so. */
-export const OFFLINE_MESSAGE = 'No internet connection. Please connect to the internet and try again.';
+import { t, translate } from '@/i18n/core';
+
+/** English, for code that compares; show offlineMessage() to people. */
+export const OFFLINE_MESSAGE = translate('onboarding.noInternet', undefined, 'en');
+export const offlineMessage = () => t('onboarding.noInternet');
 
 let live = false;
 let online = true;
@@ -18,6 +22,6 @@ export const isOffline = () => live && !online;
 /** For a final network action: true when it can go ahead, otherwise shows the offline message. */
 export function requireOnline(): boolean {
   if (!isOffline()) return true;
-  toast(OFFLINE_MESSAGE);
+  toast(offlineMessage());
   return false;
 }

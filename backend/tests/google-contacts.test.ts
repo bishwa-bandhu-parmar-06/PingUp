@@ -81,9 +81,8 @@ describe('Google sign-in', { timeout: 30_000 }, () => {
 
   test('existing password account with the same (verified) email is linked, not duplicated', async () => {
     const u = await signup(s);
-    // the owner proves the inbox once (email OTP login) → linking Google keeps their password
-    await api().post('/api/v1/auth/otp/request').send({ identifier: u.email });
-    assert.equal((await api().post('/api/v1/auth/otp/verify').send({ identifier: u.email, code: s.mailer.lastCode(u.email) })).status, 200);
+    // the owner proves the inbox in the app → linking Google keeps their password
+    assert.equal((await api().post('/api/v1/auth/email/verify').set(auth(u)).send({ code: s.mailer.lastCode(u.email) })).status, 200);
     const r = await google({ sub: `g-link-${uniq()}`, email: u.email.toUpperCase(), name: 'Whatever' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.user.id, u.id);
@@ -252,13 +251,13 @@ describe('user search', { timeout: 30_000 }, () => {
     assert.deepEqual(await ids(`${id}@example.com`.slice(1)), [], 'suffix');
   });
 
-  test('by mobile in any format, and by @username', async () => {
+  test('by @username, never by mobile', async () => {
     const me = await signup(s);
     const friend = await signup(s);
     const local = friend.mobile.slice(3);
     const ids = async (q: string) => ((await api().get('/api/v1/users/search').query({ q }).set(auth(me))).body.users as { id: string }[]).map((u) => u.id);
-    assert.deepEqual(await ids(`0${local}`), [friend.id]);
-    assert.deepEqual(await ids(`+91 ${local.slice(0, 5)} ${local.slice(5)}`), [friend.id]);
+    assert.deepEqual(await ids(`0${local}`), []);
+    assert.deepEqual(await ids(`+91 ${local.slice(0, 5)} ${local.slice(5)}`), []);
     assert.ok((await ids(`@${friend.username}`)).includes(friend.id));
   });
 });

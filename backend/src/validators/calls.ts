@@ -3,6 +3,8 @@ import { uuid } from './common.js';
 
 export const inviteSchema = z.object({ toUserId: uuid, media: z.enum(['voice', 'video']) });
 export const callIdSchema = z.object({ callId: uuid });
+/** call waiting: put a call on hold, or resume it (which holds my other call) */
+export const holdSchema = z.object({ callId: uuid, held: z.boolean() });
 /** SDP blobs are a few KB; cap them so the relay can't be abused as a file pipe. */
 export const sdpSchema = z.object({ callId: uuid, sdp: z.object({ type: z.enum(['offer', 'answer']), sdp: z.string().max(20_000) }) });
 export const iceSchema = z.object({
@@ -37,6 +39,13 @@ export const gcallSignalSchema = z.object({
   candidate: z.object({ candidate: z.string().max(2_000), sdpMid: z.string().max(64).nullable().optional(), sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional() }).optional(),
 });
 export const gcallMediaSchema = z.object({ roomId: uuid, muted: z.boolean(), video: z.boolean() });
+/** In-call reactions: a fixed set, so nothing else can ride along. */
+export const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '👏', '🎉'] as const;
+const reaction = z.enum(CALL_REACTIONS);
+export const gcallReactSchema = z.object({ roomId: uuid, emoji: reaction });
+export const gcallHandSchema = z.object({ roomId: uuid, raised: z.boolean() });
+export const gcallHoldSchema = z.object({ roomId: uuid, held: z.boolean() });
+export const callReactSchema = z.object({ callId: uuid, emoji: reaction });
 export const linkJoinSchema = z.object({ code: linkCode });
 export const admitSchema = z.object({ roomId: uuid, userId: uuid, allow: z.boolean() });
 export const createLinkSchema = z.object({ media: media.default('video'), requireApproval: z.boolean().default(false) });

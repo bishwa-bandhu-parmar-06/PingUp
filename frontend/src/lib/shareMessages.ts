@@ -1,6 +1,8 @@
 import { Share } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import type { Message } from '@/data/types';
+import { withSystemUi } from '@/lib/appLock';
+import { t } from '@/i18n';
 import { copyText } from '@/lib/selection';
 import { getMediaStore } from '@/lib/storage/expo';
 
@@ -22,11 +24,11 @@ export async function shareMessages(list: readonly Message[], nameOf: (id: strin
     const uri = localFileOf(media);
     if (!uri) return 'not_downloaded';
     if (!(await Sharing.isAvailableAsync())) return 'unavailable';
-    await Sharing.shareAsync(uri, { mimeType: media.media!.mimeType, dialogTitle: media.media!.fileName ?? 'Share' });
+    await withSystemUi(() => Sharing.shareAsync(uri, { mimeType: media.media!.mimeType, dialogTitle: media.media!.fileName ?? t('common.share') }));
     return 'shared';
   }
   const text = copyText(list, nameOf);
   if (!text) return 'unavailable';
-  await Share.share({ message: text });
+  await withSystemUi(() => Share.share({ message: text }));
   return 'shared';
 }

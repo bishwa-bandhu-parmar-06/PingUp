@@ -12,6 +12,7 @@ interface NativeCall {
   /** ongoing-call foreground service (PingUpCallService): keeps the mic / camera while backgrounded */
   startCallService?(title: string, video: boolean): void;
   stopCallService?(): void;
+  setKeepScreenOn?(on: boolean): void;
 }
 
 const mod = requireOptionalNativeModule<NativeCall>('PingUpNotify');
@@ -34,6 +35,8 @@ export const nativeCall = {
   startService: (title: string, video: boolean) => run((m) => m.startCallService?.(title, video), undefined),
   /** the call ended: drop the "Ongoing call" notification and the foreground service */
   stopService: () => run((m) => m.stopCallService?.(), undefined),
+  /** the phone's screen doesn't turn off by itself (video calls) */
+  setKeepScreenOn: (on: boolean) => run((m) => m.setKeepScreenOn?.(on), undefined),
   /** call ids the phone silenced from a push */
   silencedCalls: (): string[] => {
     const raw = run((m) => m.silencedCalls?.(), '[]');

@@ -14,6 +14,7 @@ import { makeQuery, matchOnPingUp } from '@/lib/contactSearch';
 import { useContacts } from '@/lib/useContacts';
 import { usePeople } from '@/lib/usePeople';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 type Row = { kind: 'label'; key: string; text: string } | { kind: 'item'; key: string; id: string; name: string; sub?: string };
@@ -49,12 +50,12 @@ export default function FavouritesAdd() {
       contacts.push({ kind: 'item', key: `c-${id}`, id, name: p.name, sub: p.about });
     }
     contacts.sort((a, b) => (a.kind === 'item' && b.kind === 'item' ? a.name.localeCompare(b.name) : 0));
-    if (contacts.length) out.push({ kind: 'label', key: 'l-c', text: 'Contacts' }, ...contacts);
+    if (contacts.length) out.push({ kind: 'label', key: 'l-c', text: t('calls.contacts') }, ...contacts);
 
     const groups = state.chats
       .filter((c) => c.type === 'group' && !c.left && !already.has(c.avatarId) && hit(c.title))
-      .map<Row>((c) => ({ kind: 'item', key: `g-${c.avatarId}`, id: c.avatarId, name: c.title, sub: `${c.memberIds.length} members` }));
-    if (groups.length) out.push({ kind: 'label', key: 'l-g', text: 'Groups' }, ...groups);
+      .map<Row>((c) => ({ kind: 'item', key: `g-${c.avatarId}`, id: c.avatarId, name: c.title, sub: t('calls.members', { count: c.memberIds.length }) }));
+    if (groups.length) out.push({ kind: 'label', key: 'l-g', text: t('calls.groups') }, ...groups);
     return out;
   }, [favs, book, people, state.chats, q, term]);
 
@@ -64,12 +65,12 @@ export default function FavouritesAdd() {
   return (
     <Screen>
       <Header
-        title="Add to favourites"
-        subtitle={picked.length ? `${picked.length} selected` : undefined}
-        right={picked.length ? <IconButton icon={Check} label="Add to favourites" onPress={save} /> : undefined}
+        title={t('calls.addToFav')}
+        subtitle={picked.length ? t('common.selected', { count: picked.length }) : undefined}
+        right={picked.length ? <IconButton icon={Check} label={t('calls.addToFav')} onPress={save} /> : undefined}
       />
       <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 }}>
-        <SearchBar placeholder="Search name, number or group" value={q} onChangeText={setQ} />
+        <SearchBar placeholder={t('calls.searchFav')} value={q} onChangeText={setQ} />
       </View>
       <FlatList
         data={rows}
@@ -77,7 +78,7 @@ export default function FavouritesAdd() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={{ flexGrow: 1 }}
-        ListEmptyComponent={<EmptyState icon={Star} title={term ? `No results for “${q.trim()}”` : 'Everyone’s already a favourite'} sub={term ? undefined : 'People and groups you chat with show up here.'} />}
+        ListEmptyComponent={<EmptyState icon={Star} title={term ? t('calls.noResults', { q: q.trim() }) : t('calls.allFav')} sub={term ? undefined : t('calls.allFavSub')} />}
         renderItem={({ item }) => {
           if (item.kind === 'label') return <SectionLabel>{item.text}</SectionLabel>;
           const on = picked.includes(item.id);

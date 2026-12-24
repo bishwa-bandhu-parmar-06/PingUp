@@ -1,7 +1,16 @@
 import React from 'react';
 import { Pressable, View } from 'react-native';
 import { AppText } from '@/components/AppText';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
+
+/** Splits translated text on {name} slots and puts the given nodes in them. */
+export function fillParts(text: string, slots: Record<string, React.ReactNode>): React.ReactNode[] {
+  return text.split(/(\{\w+\})/).map((part, i) => {
+    const key = /^\{(\w+)\}$/.exec(part)?.[1];
+    return key && key in slots ? <React.Fragment key={i}>{slots[key]}</React.Fragment> : part;
+  });
+}
 
 /** Inline error line under a field or a form (announced by screen readers). */
 export function FormError({ text }: { text?: string | null }) {
@@ -19,10 +28,10 @@ export function ResendRow({ secondsLeft, busy, onResend }: { secondsLeft: number
   const mmss = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`;
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 18 }}>
-      <AppText color={colors.textSecondary} style={{ fontSize: 14 }}>Didn’t get it? </AppText>
+      <AppText color={colors.textSecondary} style={{ fontSize: 14 }}>{t('auth.didntGetIt')}</AppText>
       <Pressable onPress={onResend} disabled={waiting || busy} hitSlop={8} accessibilityRole="button" accessibilityState={{ disabled: waiting || busy }}>
         <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={waiting || busy ? colors.textTertiary : colors.accentText}>
-          {waiting ? `Resend in ${mmss}` : 'Resend code'}
+          {waiting ? t('auth.resendIn', { time: mmss }) : t('auth.resendCode')}
         </AppText>
       </Pressable>
     </View>

@@ -10,6 +10,7 @@ import { BottomInset, Screen } from '@/components/Screen';
 import { isCallCode } from '@/lib/callLinks';
 import { groupCall, useGroupCall, type LinkPreview } from '@/lib/groupCall';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 /** A call link (pingup://l/<code>, shared or scanned): who's calling and who's in it, then Join. */
@@ -47,46 +48,46 @@ export default function JoinCallLink() {
 
   return (
     <Screen>
-      <Header title="Call link" />
+      <Header title={t('calls.callLink')} />
       {valid && offline && (info === null || info === 'none') ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 }}>
           <WifiOff size={40} color={colors.textSecondary} />
-          <AppText style={{ fontFamily: fonts.semibold, fontSize: 17 }}>You’re offline</AppText>
-          <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Connect to the internet to see this call link. It opens by itself once you’re back online.</AppText>
+          <AppText style={{ fontFamily: fonts.semibold, fontSize: 17 }}>{t('calls.offlineTitle')}</AppText>
+          <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('calls.offlineLinkSub')}</AppText>
         </View>
       ) : valid && !state.live ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 }}>
-          <AppText style={{ fontFamily: fonts.semibold, fontSize: 17 }}>Sign in to join calls</AppText>
-          <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Call links work once you’re signed in to PingUp.</AppText>
+          <AppText style={{ fontFamily: fonts.semibold, fontSize: 17 }}>{t('calls.signInTitle')}</AppText>
+          <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('calls.signInSub')}</AppText>
         </View>
       ) : info === null ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
           <ActivityIndicator color={colors.accentText} />
-          {!ready ? <AppText color={colors.textSecondary}>Connecting…</AppText> : null}
+          {!ready ? <AppText color={colors.textSecondary}>{t('calls.connecting')}</AppText> : null}
         </View>
       ) : info === 'none' ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 }}>
           <LinkIcon size={40} color={colors.textTertiary} />
-          <AppText style={{ fontFamily: fonts.semibold, fontSize: 17 }}>This call link isn’t available</AppText>
-          <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>It may have been deleted. Ask the person who shared it for a new one.</AppText>
+          <AppText style={{ fontFamily: fonts.semibold, fontSize: 17, textAlign: 'center' }}>{t('calls.unavailable')}</AppText>
+          <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('calls.unavailableSub')}</AppText>
         </View>
       ) : (
         <>
           <View style={{ alignItems: 'center', paddingTop: 40, paddingHorizontal: 24, gap: 10 }}>
             {info.creator ? <Avatar id={info.creator.id} size={96} /> : null}
-            <AppText style={{ fontFamily: fonts.semibold, fontSize: 20, textAlign: 'center' }}>{info.mine ? 'Your call link' : `${info.creator?.name ?? 'Someone'}’s call`}</AppText>
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 20, textAlign: 'center' }}>{info.mine ? t('calls.yourLink') : t('calls.someonesCall', { name: info.creator?.name ?? t('calls.someone') })}</AppText>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               {info.media === 'video' ? <Video size={16} color={colors.textSecondary} /> : <Phone size={16} color={colors.textSecondary} />}
-              <AppText color={colors.textSecondary}>PingUp {info.media} call</AppText>
+              <AppText color={colors.textSecondary}>{t(info.media === 'video' ? 'calls.pingupVideo' : 'calls.pingupVoice')}</AppText>
             </View>
             {info.requireApproval && !info.mine ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <ShieldCheck size={15} color={colors.textSecondary} />
-                <AppText variant="caption" color={colors.textSecondary}>The host lets people in</AppText>
+                <AppText variant="caption" color={colors.textSecondary}>{t('calls.hostLetsIn')}</AppText>
               </View>
             ) : null}
             <AppText style={{ marginTop: 16 }} color={colors.textSecondary}>
-              {info.active ? (info.inCall.length ? `In call: ${info.inCall.map((p) => p.name).join(', ')}` : 'The call has started') : 'Nobody’s in the call yet'}
+              {info.active ? (info.inCall.length ? t('calls.inCallList', { names: info.inCall.map((p) => p.name).join(', ') }) : t('calls.callStarted')) : t('calls.nobodyYet')}
             </AppText>
             {info.inCall.length ? (
               <View style={{ flexDirection: 'row' }}>
@@ -96,7 +97,7 @@ export default function JoinCallLink() {
           </View>
           <View style={{ flex: 1 }} />
           <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
-            <Button title={joining ? 'Joining…' : info.requireApproval && !info.mine ? 'Ask to join' : 'Join call'} onPress={() => void join()} disabled={joining} />
+            <Button title={joining ? t('calls.joining') : info.requireApproval && !info.mine ? t('calls.askToJoin') : t('calls.joinCall')} onPress={() => void join()} disabled={joining} />
           </View>
           <BottomInset />
         </>

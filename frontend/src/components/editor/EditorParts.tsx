@@ -7,6 +7,7 @@ import { AppText } from '@/components/AppText';
 import { BRUSH_WIDTH, type BrushId, colorAt, dragCorner, dragSquareCorner, type NormRect, SLIDER_COLORS } from '@/lib/editorMath';
 import { colors, fonts } from '@/theme';
 import { OverlayBody, TEXT_FONTS, textFontStyle, useLatest, type Overlay, type TextFont } from './EditCanvas';
+import { t as tr } from '@/i18n';
 
 /** Active buttons, selected swatches and the view-once badge use the PingUp accent. */
 export const EDIT_ACCENT = colors.accent;
@@ -58,7 +59,7 @@ export function ColorSlider({ t, onChange, brushPx }: { t: number; onChange: (t:
       <View
         {...responder.panHandlers}
         accessibilityRole="adjustable"
-        accessibilityLabel="Drawing colour"
+        accessibilityLabel={tr('msgScreens.drawingColour')}
         accessibilityValue={{ text: color }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(e) => onChange(Math.max(0, Math.min(1, t + (e.nativeEvent.actionName === 'increment' ? 1 : -1) / (SLIDER_COLORS.length - 1))))}
@@ -87,7 +88,7 @@ function BrushIcon({ id, color }: { id: BrushId; color: string }) {
   const w = id === 'thin' ? 1.6 : id === 'medium' ? 3.4 : 6;
   return <Svg width={30} height={30}><Path d={SQUIGGLE} stroke={color} strokeWidth={w} strokeLinecap="round" fill="none" /></Svg>;
 }
-const BRUSH_LABEL: Record<BrushId, string> = { thin: 'Thin pen', medium: 'Marker', thick: 'Thick marker', blur: 'Blur' };
+const BRUSH_LABEL = { thin: 'msgScreens.brushThin', medium: 'msgScreens.brushMarker', thick: 'msgScreens.brushThick', blur: 'msgScreens.brushBlur' } as const satisfies Record<BrushId, string>;
 export function BrushBar({ value, onChange }: { value: BrushId; onChange: (b: BrushId) => void }) {
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center' }}>
@@ -96,7 +97,7 @@ export function BrushBar({ value, onChange }: { value: BrushId; onChange: (b: Br
           key={b}
           onPress={() => onChange(b)}
           accessibilityRole="radio"
-          accessibilityLabel={BRUSH_LABEL[b]}
+          accessibilityLabel={tr(BRUSH_LABEL[b])}
           accessibilityState={{ selected: value === b }}
           style={{ width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: value === b ? 'rgba(255,255,255,0.22)' : 'transparent' }}
         >
@@ -108,8 +109,14 @@ export function BrushBar({ value, onChange }: { value: BrushId; onChange: (b: Br
 }
 
 /* ---------------- text ---------------- */
-const STYLE_NAME = ['Plain', 'On a colour', 'On a dark box'];
+const STYLE_NAME = ['msgScreens.stylePlain', 'msgScreens.styleColour', 'msgScreens.styleDarkBox'] as const;
 const ALIGNS = ['center', 'left', 'right'] as const;
+const ALIGN_NAME = { center: 'msgScreens.alignCenter', left: 'msgScreens.alignLeft', right: 'msgScreens.alignRight' } as const;
+const FONT_NAME = {
+  classic: 'msgScreens.fontClassic', serif: 'msgScreens.fontSerif', italic: 'msgScreens.fontItalic', heading: 'msgScreens.fontBold',
+  mono: 'msgScreens.fontTypewriter', condensed: 'msgScreens.fontCondensed', casual: 'msgScreens.fontCasual', cursive: 'msgScreens.fontScript',
+} as const satisfies Record<TextFont, string>;
+const CORNER_NAME = { tl: 'msgScreens.cornerTl', tr: 'msgScreens.cornerTr', bl: 'msgScreens.cornerBl', br: 'msgScreens.cornerBr' } as const;
 type TextResult = Pick<Overlay, 'text' | 'color' | 'style' | 'font' | 'align'>;
 /** Full-screen text entry over the dimmed photo (WhatsApp): Done · alignment · A (style) along the top, the colour
  *  bar on the right, typefaces along the bottom above the keyboard. */
@@ -127,15 +134,15 @@ export function TextComposer({ initial, boxW, onDone, onCancel }: { initial: Ove
     <Modal visible transparent animationType="fade" onRequestClose={onCancel} statusBarTranslucent>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 44, paddingHorizontal: 14, gap: 10 }}>
-          <Pressable onPress={done} accessibilityRole="button" accessibilityLabel="Done"
+          <Pressable onPress={done} accessibilityRole="button" accessibilityLabel={tr('common.done')}
             style={{ paddingHorizontal: 22, height: 44, borderRadius: 22, backgroundColor: 'rgba(22,22,26,0.85)', justifyContent: 'center' }}>
-            <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color={colors.white}>Done</AppText>
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color={colors.white}>{tr('common.done')}</AppText>
           </Pressable>
           <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 12, marginRight: 70 }}>
-            <EditorButton label={`Alignment: ${align}`} onPress={() => setAlign(ALIGNS[(ALIGNS.indexOf(align) + 1) % ALIGNS.length])}>
+            <EditorButton label={tr('msgScreens.alignmentLabel', { value: tr(ALIGN_NAME[align]) })} onPress={() => setAlign(ALIGNS[(ALIGNS.indexOf(align) + 1) % ALIGNS.length])}>
               <AlignIcon size={21} color={colors.white} />
             </EditorButton>
-            <EditorButton label={`Text style: ${STYLE_NAME[style]}`} onPress={() => setStyle(((style + 1) % 3) as Overlay['style'])} active={style !== 0}>
+            <EditorButton label={tr('msgScreens.textStyleLabel', { value: tr(STYLE_NAME[style]) })} onPress={() => setStyle(((style + 1) % 3) as Overlay['style'])} active={style !== 0}>
               <Type size={20} color={colors.white} />
             </EditorButton>
           </View>
@@ -149,9 +156,9 @@ export function TextComposer({ initial, boxW, onDone, onCancel }: { initial: Ove
               onChangeText={(v) => setText(v.slice(0, 200))}
               autoFocus
               multiline
-              placeholder="Add text"
+              placeholder={tr('msgScreens.addText')}
               placeholderTextColor="rgba(255,255,255,0.6)"
-              accessibilityLabel="Text on photo"
+              accessibilityLabel={tr('msgScreens.textOnPhoto')}
               style={[{ position: 'absolute', left: 20, right: 20, textAlign: align, color: 'transparent', fontSize: boxW * 0.07 }, textFontStyle(font)]}
               selectionColor={EDIT_ACCENT}
             />
@@ -164,7 +171,7 @@ export function TextComposer({ initial, boxW, onDone, onCancel }: { initial: Ove
           {TEXT_FONTS.map((f) => {
             const on = f.id === font;
             return (
-              <Pressable key={f.id} onPress={() => setFont(f.id)} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={`Font: ${f.label}`}
+              <Pressable key={f.id} onPress={() => setFont(f.id)} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={tr('msgScreens.fontLabel', { font: tr(FONT_NAME[f.id]) })}
                 style={{ width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? colors.white : 'rgba(22,22,26,0.8)' }}>
                 <AppText style={[{ fontSize: 18 }, f.style]} color={on ? '#000' : colors.white}>Aa</AppText>
               </Pressable>
@@ -220,7 +227,7 @@ export function CropStage({ uri, box, rect, onRect, onRotate, onReset, onCancel,
           <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: T + H, bottom: 0, backgroundColor: shade }} />
           <View pointerEvents="none" style={{ position: 'absolute', left: 0, width: L, top: T, height: H, backgroundColor: shade }} />
           <View pointerEvents="none" style={{ position: 'absolute', left: L + W, right: 0, top: T, height: H, backgroundColor: shade }} />
-          <View {...handlers.move.panHandlers} accessibilityLabel="Crop area, drag to move" style={{ position: 'absolute', left: L, top: T, width: W, height: H, borderWidth: 1.5, borderColor: colors.white }}>
+          <View {...handlers.move.panHandlers} accessibilityLabel={tr('msgScreens.cropArea')} style={{ position: 'absolute', left: L, top: T, width: W, height: H, borderWidth: 1.5, borderColor: colors.white }}>
             {/* rule of thirds */}
             {[1, 2].map((i) => <View key={`v${i}`} pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: (W * i) / 3, width: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.5)' }} />)}
             {[1, 2].map((i) => <View key={`h${i}`} pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: (H * i) / 3, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.5)' }} />)}
@@ -229,7 +236,7 @@ export function CropStage({ uri, box, rect, onRect, onRotate, onReset, onCancel,
             <View
               key={c}
               {...handlers[c].panHandlers}
-              accessibilityLabel={`Crop corner ${c}`}
+              accessibilityLabel={tr(CORNER_NAME[c])}
               style={{
                 position: 'absolute', width: HANDLE, height: HANDLE,
                 left: (c[1] === 'l' ? L : L + W) - HANDLE / 2, top: (c[0] === 't' ? T : T + H) - HANDLE / 2,
@@ -242,12 +249,12 @@ export function CropStage({ uri, box, rect, onRect, onRotate, onReset, onCancel,
         </View>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingVertical: 14 }}>
-        <Pressable onPress={onCancel} accessibilityRole="button" hitSlop={8}><AppText style={{ fontFamily: fonts.semibold }} color={colors.white}>Cancel</AppText></Pressable>
+        <Pressable onPress={onCancel} accessibilityRole="button" hitSlop={8}><AppText style={{ fontFamily: fonts.semibold }} color={colors.white}>{tr('common.cancel')}</AppText></Pressable>
         <View style={{ flexDirection: 'row', gap: 14 }}>
-          <EditorButton label="Rotate 90 degrees" onPress={onRotate} disabled={busy}><RotateCw size={20} color={colors.white} /></EditorButton>
-          <Pressable onPress={onReset} accessibilityRole="button" style={{ height: 46, justifyContent: 'center', paddingHorizontal: 8 }}><AppText color={colors.white}>Reset</AppText></Pressable>
+          <EditorButton label={tr('msgScreens.rotate90')} onPress={onRotate} disabled={busy}><RotateCw size={20} color={colors.white} /></EditorButton>
+          <Pressable onPress={onReset} accessibilityRole="button" style={{ height: 46, justifyContent: 'center', paddingHorizontal: 8 }}><AppText color={colors.white}>{tr('msgScreens.reset')}</AppText></Pressable>
         </View>
-        <Pressable onPress={onDone} disabled={busy} accessibilityRole="button" hitSlop={8}><AppText style={{ fontFamily: fonts.semibold }} color={busy ? colors.textTertiary : colors.accentText}>Done</AppText></Pressable>
+        <Pressable onPress={onDone} disabled={busy} accessibilityRole="button" hitSlop={8}><AppText style={{ fontFamily: fonts.semibold }} color={busy ? colors.textTertiary : colors.accentText}>{tr('common.done')}</AppText></Pressable>
       </View>
     </View>
   );

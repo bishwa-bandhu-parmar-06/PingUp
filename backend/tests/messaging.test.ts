@@ -279,11 +279,11 @@ describe('blocking', { timeout: 20_000 }, () => {
 });
 
 describe('users & contacts', { timeout: 20_000 }, () => {
-  test('search by mobile, username and name; never the number', async () => {
+  test('search by username and name; never by or with the number', async () => {
     const u = await signup(s, { name: 'Zoya Kapoor' });
     const me = await signup(s);
     const byMobile = await api().get('/api/v1/users/search').query({ q: u.mobile }).set(auth(me));
-    assert.equal(byMobile.body.users[0].id, u.id);
+    assert.deepEqual(byMobile.body.users, [], 'finding by number has its own, stricter route');
     const byUser = await api().get('/api/v1/users/search').query({ q: '@' + u.username }).set(auth(me));
     assert.ok(byUser.body.users.some((x: any) => x.id === u.id));
     const byName = await api().get('/api/v1/users/search').query({ q: 'zoya' }).set(auth(me));

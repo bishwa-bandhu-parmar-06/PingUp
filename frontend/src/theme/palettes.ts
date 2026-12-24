@@ -1,5 +1,6 @@
 /** App theme palettes: a dark and a light base, recoloured by the chosen accent. Pure (no React Native), so it is
  *  unit-tested. `colors` (theme/colors.ts) is filled from `resolvePalette()`. */
+import { t } from '../i18n/core';
 
 export type ThemeMode = 'dark' | 'light';
 export type ThemePref = 'dark' | 'light' | 'system';
@@ -74,18 +75,18 @@ export const inkOn = (bg: string) => (contrast('#FFFFFF', bg) >= contrast('#1111
 /* ---------------- accents ---------------- */
 export interface Accent { id: string; label: string; hex: string }
 export const ACCENTS: readonly Accent[] = [
-  { id: 'maroon', label: 'PingUp Maroon', hex: '#8B1E3F' },
-  { id: 'rose', label: 'Rose', hex: '#D6336C' },
-  { id: 'coral', label: 'Coral', hex: '#E8590C' },
-  { id: 'amber', label: 'Amber', hex: '#D97706' },
-  { id: 'emerald', label: 'Emerald', hex: '#059669' },
-  { id: 'teal', label: 'Teal', hex: '#0D9488' },
-  { id: 'ocean', label: 'Ocean', hex: '#0284C7' },
-  { id: 'indigo', label: 'Indigo', hex: '#4F46E5' },
-  { id: 'violet', label: 'Violet', hex: '#7C3AED' },
-  { id: 'grape', label: 'Grape', hex: '#9333EA' },
-  { id: 'slate', label: 'Slate', hex: '#475569' },
-  { id: 'graphite', label: 'Graphite', hex: '#3F3F46' },
+  { id: 'maroon', get label() { return t('names.accentPingUpMaroon'); }, hex: '#8B1E3F' },
+  { id: 'rose', get label() { return t('names.accentRose'); }, hex: '#D6336C' },
+  { id: 'coral', get label() { return t('names.accentCoral'); }, hex: '#E8590C' },
+  { id: 'amber', get label() { return t('names.accentAmber'); }, hex: '#D97706' },
+  { id: 'emerald', get label() { return t('names.accentEmerald'); }, hex: '#059669' },
+  { id: 'teal', get label() { return t('names.accentTeal'); }, hex: '#0D9488' },
+  { id: 'ocean', get label() { return t('names.accentOcean'); }, hex: '#0284C7' },
+  { id: 'indigo', get label() { return t('names.accentIndigo'); }, hex: '#4F46E5' },
+  { id: 'violet', get label() { return t('names.accentViolet'); }, hex: '#7C3AED' },
+  { id: 'grape', get label() { return t('names.accentGrape'); }, hex: '#9333EA' },
+  { id: 'slate', get label() { return t('names.accentSlate'); }, hex: '#475569' },
+  { id: 'graphite', get label() { return t('names.accentGraphite'); }, hex: '#3F3F46' },
 ];
 export const DEFAULT_ACCENT = 'maroon';
 export const accentById = (id: string) => ACCENTS.find((a) => a.id === id) ?? ACCENTS[0];

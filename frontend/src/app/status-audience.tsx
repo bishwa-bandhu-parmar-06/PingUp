@@ -1,14 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, SectionList, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Check, ListChecks, Search, Users } from 'lucide-react-native';
+import { Check, ListChecks, Search, Users, WifiOff } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
-import { EmptyState, SearchBar } from '@/components/Controls';
+import { Button, EmptyState, SearchBar } from '@/components/Controls';
+import { useLatest } from '@/components/editor/EditCanvas';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
 import { BottomInset, Screen } from '@/components/Screen';
 import { getPerson } from '@/data/people';
+import { t } from '@/i18n';
 import type { UserId } from '@/data/types';
 import { makeQuery, matchOnPingUp } from '@/lib/contactSearch';
 import { useContacts } from '@/lib/useContacts';
@@ -32,24 +34,33 @@ export default function StatusAudiencePick() {
   const { state, getStatusAudience, setStatusAudience, toast } = useApp();
   const { book } = useContacts();
   const { ids: chatPeople } = usePeople('');
-  const [picked, setPicked] = useState<UserId[] | null>(() => (setting ? privacy.get().choices.exceptions[setting] : null));
+  /** null until the real list has loaded: saving a list that never loaded would wipe it */
+  const [picked, setPicked] = useState<UserId[] | null>(null);
   /** the list as loaded: puts those people first without rows jumping while ticking */
-  const [initial, setInitial] = useState<UserId[]>(() => (setting ? privacy.get().choices.exceptions[setting] : []));
+  const [initial, setInitial] = useState<UserId[]>([]);
+  const [failed, setFailed] = useState(false);
   const [searching, setSearching] = useState(false);
   const [q, setQ] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // read through a ref: loading again on a store update would drop ticks that aren't saved yet
+  const latest = useLatest({ getStatusAudience, live: state.live });
+  const load = useCallback(async (): Promise<UserId[] | null> => {
+    if (!setting) return (await latest().getStatusAudience())?.[kind] ?? null;
+    if (!latest().live) return privacy.get().choices.exceptions[setting];
+    return (await privacy.refresh()) ? privacy.get().choices.exceptions[setting] : null;
+  }, [latest, kind, setting]);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    if (setting) return () => { live = false; };
-    void getStatusAudience().then((a) => {
+    void load().catch(() => null).then((list) => {
       if (!live) return;
-      const list = a?.[kind] ?? [];
+      if (!list) return setFailed(true);
       setPicked(list);
       setInitial(list);
     });
     return () => { live = false; };
-  }, [getStatusAudience, kind, setting]);
+  }, [load, attempt]);
 
   /** everyone who could see a status: saved contacts on PingUp + people you chat with */
   const everyone = useMemo(() => {
@@ -70,18 +81,18 @@ export default function StatusAudiencePick() {
 
   const sections = useMemo(() => {
     const query = makeQuery(q);
-    const t = q.trim().toLowerCase();
+    const needle = q.trim().toLowerCase();
     const rowFor = new Map((book?.onPingUp ?? []).map((r) => [r.user.id, r]));
     const match = (p: Person) => {
-      if (!t) return true;
+      if (!needle) return true;
       const r = rowFor.get(p.id);
-      return r && query ? matchOnPingUp(r, query) : p.name.toLowerCase().includes(t);
+      return r && query ? matchOnPingUp(r, query) : p.name.toLowerCase().includes(needle);
     };
     const list = everyone.filter(match);
     const first = new Set(initial);
     const top = list.filter((p) => first.has(p.id));
     const rest = list.filter((p) => !first.has(p.id));
-    if (hide || t) return [{ key: 'top', title: '', data: top }, { key: 'all', title: t ? 'Contacts' : '', data: rest }].filter((s) => s.data.length);
+    if (hide || needle) return [{ key: 'top', title: '', data: top }, { key: 'all', title: needle ? t('status.contacts') : '', data: rest }].filter((s) => s.data.length);
     // Share with…: the people you talk to most, then everyone else
     const byId = new Map(rest.map((p) => [p.id, p]));
     const freq: Person[] = [];
@@ -94,15 +105,15 @@ export default function StatusAudiencePick() {
     const freqIds = new Set(freq.map((p) => p.id));
     return [
       { key: 'top', title: '', data: top },
-      { key: 'freq', title: 'Frequently contacted', data: freq },
-      { key: 'all', title: 'Contacts', data: rest.filter((p) => !freqIds.has(p.id)) },
+      { key: 'freq', title: t('status.frequentlyContacted'), data: freq },
+      { key: 'all', title: t('status.contacts'), data: rest.filter((p) => !freqIds.has(p.id)) },
     ].filter((s) => s.data.length);
   }, [everyone, q, initial, hide, state.chats, book]);
 
   const count = picked?.length ?? 0;
   const toggle = (id: UserId) => setPicked((p) => (p ? (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]) : p));
   const allOn = everyone.length > 0 && count >= everyone.length;
-  const selectAll = () => setPicked(allOn ? [] : everyone.map((p) => p.id));
+  const selectAll = () => setPicked((p) => (p ? (allOn ? [] : everyone.map((x) => x.id)) : p));
 
   const save = async () => {
     if (!picked || saving) return;
@@ -110,16 +121,16 @@ export default function StatusAudiencePick() {
       setSaving(true);
       const ok = await privacy.save({ [setting]: 'except', exceptions: { [setting]: picked } });
       setSaving(false);
-      if (!ok) return toast('Couldn’t save — check your connection and try again');
-      toast(picked.length ? `${picked.length} contact${picked.length === 1 ? '' : 's'} excluded` : 'All your contacts are allowed');
+      if (!ok) return toast(t('status.couldntSave'));
+      toast(picked.length ? t('status.contactsExcluded', { count: picked.length }) : t('status.allAllowed'));
       return router.back();
     }
-    if (!hide && !picked.length) return toast('Pick at least one contact to share your status with');
+    if (!hide && !picked.length) return toast(t('status.pickAtLeastOne'));
     setSaving(true);
     const r = await setStatusAudience({ audience: kind, [kind]: picked });
     setSaving(false);
     if (!r) return;
-    toast(hide ? (picked.length ? `Your status is hidden from ${picked.length} contact${picked.length === 1 ? '' : 's'}` : 'Your contacts can see your status') : `Your status is shared with ${picked.length} contact${picked.length === 1 ? '' : 's'} only`);
+    toast(hide ? (picked.length ? t('status.hiddenFrom', { count: picked.length }) : t('status.contactsCanSee')) : t('status.sharedWithOnly', { count: picked.length }));
     router.back();
   };
 
@@ -127,22 +138,27 @@ export default function StatusAudiencePick() {
   return (
     <Screen>
       <Header
-        title={setting ? PAGES[setting].pickerTitle : hide ? 'Hide status from…' : 'Share status with…'}
-        subtitle={picked === null ? undefined : hide ? `${count} contact${count === 1 ? '' : 's'} excluded` : `${count} contact${count === 1 ? '' : 's'} selected`}
+        title={setting ? PAGES[setting].pickerTitle : hide ? t('status.hideFrom') : t('status.shareWith')}
+        subtitle={picked === null ? undefined : hide ? t('status.contactsExcluded', { count }) : t('status.contactsSelected', { count })}
         right={
           <View style={{ flexDirection: 'row' }}>
-            <IconButton icon={Search} label="Search contacts" onPress={() => { setSearching((v) => !v); setQ(''); }} />
-            <IconButton icon={ListChecks} label={allOn ? 'Clear all' : 'Select all'} onPress={selectAll} color={allOn ? colors.accentText : undefined} />
+            <IconButton icon={Search} label={t('status.searchContacts')} onPress={() => { setSearching((v) => !v); setQ(''); }} />
+            <IconButton icon={ListChecks} label={allOn ? t('status.clearAll') : t('status.selectAll')} onPress={selectAll} color={allOn ? colors.accentText : undefined} />
           </View>
         }
       />
       {searching ? (
         <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
-          <SearchBar placeholder="Search name, number or @username" value={q} onChangeText={setQ} autoFocus />
+          <SearchBar placeholder={t('status.searchNameNumber')} value={q} onChangeText={setQ} autoFocus />
         </View>
       ) : null}
 
-      {picked === null ? (
+      {picked === null && failed ? (
+        <View style={{ flex: 1, paddingHorizontal: 32, paddingBottom: 110 }}>
+          <EmptyState icon={WifiOff} title={t('status.couldntLoadList')} sub={t('status.checkConnection')} />
+          <Button title={t('common.retry')} onPress={() => { setFailed(false); setAttempt((n) => n + 1); }} />
+        </View>
+      ) : picked === null ? (
         <ActivityIndicator color={colors.accentText} style={{ marginTop: 32 }} />
       ) : (
         <SectionList
@@ -155,7 +171,7 @@ export default function StatusAudiencePick() {
           renderSectionHeader={({ section }) => (section.title ? (
             <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 18, paddingBottom: 6, fontFamily: fonts.medium }}>{section.title}</AppText>
           ) : null)}
-          ListEmptyComponent={<EmptyState icon={Users} title={q.trim() ? `No results for “${q.trim()}”` : 'No contacts yet'} sub={q.trim() ? undefined : 'Contacts on PingUp show up here.'} />}
+          ListEmptyComponent={<EmptyState icon={Users} title={q.trim() ? t('status.noResults', { q: q.trim() }) : t('status.noContacts')} sub={q.trim() ? undefined : t('status.contactsOnPingUpSub')} />}
           renderItem={({ item }) => {
             const on = picked.includes(item.id);
             return (
@@ -174,7 +190,7 @@ export default function StatusAudiencePick() {
       )}
 
       <View style={{ position: 'absolute', right: 16, bottom: 0 }} pointerEvents="box-none">
-        <Pressable onPress={() => void save()} disabled={picked === null || saving} accessibilityRole="button" accessibilityLabel="Save"
+        <Pressable onPress={() => void save()} disabled={picked === null || saving} accessibilityRole="button" accessibilityLabel={t('common.save')}
           style={({ pressed }) => ({ marginBottom: 24, width: 60, height: 60, borderRadius: 18, backgroundColor: pressed ? colors.accentTint : colors.accent, alignItems: 'center', justifyContent: 'center', elevation: 8, opacity: picked === null ? 0.5 : 1 })}>
           {saving ? <ActivityIndicator color={colors.white} /> : <Check size={27} color={colors.white} strokeWidth={2.6} />}
         </Pressable>

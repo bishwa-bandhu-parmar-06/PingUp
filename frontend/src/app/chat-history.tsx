@@ -8,6 +8,7 @@ import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { BottomSheet, ConfirmDialog } from '@/components/Sheets';
 import type { Chat } from '@/data/types';
+import { t } from '@/i18n';
 import { useChatLock } from '@/lib/chatLock';
 import { useChatExport } from '@/lib/useChatExport';
 import { useApp } from '@/store/AppStore';
@@ -28,7 +29,6 @@ export default function ChatHistory() {
   // the chats these actions touch: everything you can see in Chats + Archived (not locked or left-behind drafts)
   const chats = useMemo(() => state.chats.filter((c) => !lock.locked.has(c.id)), [state.chats, lock.locked]);
   const unarchived = chats.filter((c) => !c.archived);
-  const n = (k: number) => `${k} chat${k === 1 ? '' : 's'}`;
 
   const run = () => {
     const ids = (confirm === 'archive' ? unarchived : chats).map((c) => c.id);
@@ -43,40 +43,40 @@ export default function ChatHistory() {
     if (await doExport(chat)) setPicking(false);
   };
 
-  const none = () => toast('You have no chats');
+  const none = () => toast(t('storage.noChats'));
   return (
     <Screen>
-      <Header title="Chat history" />
+      <Header title={t('storage.historyTitle')} />
       <View style={{ paddingTop: 16 }}>
         <Card>
-          <Row icon={FileOutput} title="Export chat" subtitle="Save a chat’s messages as a text file (media not included)" onPress={() => (chats.length ? setPicking(true) : none())} />
-          <Row icon={Archive} title="Archive all chats" onPress={() => (unarchived.length ? setConfirm('archive') : toast(chats.length ? 'All chats are already archived' : 'You have no chats'))} />
-          <Row icon={Eraser} title="Clear all chats" danger onPress={() => (chats.length ? setConfirm('clear') : none())} />
-          <Row icon={Trash2} title="Delete all chats" danger onPress={() => (chats.length ? setConfirm('delete') : none())} />
+          <Row icon={FileOutput} title={t('storage.exportChat')} subtitle={t('storage.exportChatSub')} onPress={() => (chats.length ? setPicking(true) : none())} />
+          <Row icon={Archive} title={t('storage.archiveAll')} onPress={() => (unarchived.length ? setConfirm('archive') : toast(chats.length ? t('storage.allArchived') : t('storage.noChats')))} />
+          <Row icon={Eraser} title={t('storage.clearAllChats')} danger onPress={() => (chats.length ? setConfirm('clear') : none())} />
+          <Row icon={Trash2} title={t('storage.deleteAllChats')} danger onPress={() => (chats.length ? setConfirm('delete') : none())} />
         </Card>
         <AppText color={colors.textSecondary} style={{ fontSize: 13, lineHeight: 18, paddingHorizontal: 24, paddingTop: 12 }}>
-          Locked chats aren’t affected. Your messages are end-to-end encrypted and live only on this phone, so cleared or deleted messages can’t be brought back unless you have a chat backup.
+          {t('storage.historyNote')}
         </AppText>
       </View>
 
-      <BottomSheet visible={picking} onClose={() => setPicking(false)} title="Export chat">
+      <BottomSheet visible={picking} onClose={() => setPicking(false)} title={t('storage.exportChat')}>
         <FlatList data={chats} keyExtractor={(c) => c.id} style={{ maxHeight: 460 }} keyboardShouldPersistTaps="handled"
           renderItem={({ item }) => (
-            <Row leading={<Avatar id={item.avatarId} size={40} />} title={item.title} subtitle={item.type === 'group' ? 'Group' : undefined}
+            <Row leading={<Avatar id={item.avatarId} size={40} />} title={item.title} subtitle={item.type === 'group' ? t('common.group') : undefined}
               right={exporting === item.id ? <ActivityIndicator color={colors.accentText} /> : undefined} onPress={() => void exportChat(item)} />
           )} />
       </BottomSheet>
 
-      <ConfirmDialog visible={confirm === 'archive'} title="Archive all chats?" destructive={false}
-        message={`${n(unarchived.length)} will move to Archived. You can unarchive them any time.`}
-        confirmLabel="Archive" onConfirm={run} onCancel={() => setConfirm(null)} />
-      <ConfirmDialog visible={confirm === 'clear'} title="Clear all chats?"
-        message={`Messages in ${n(chats.length)} will be removed from this phone. The chats stay in your list.`}
-        option={{ label: 'Keep starred messages', value: keepStarred, onChange: setKeepStarred }}
-        confirmLabel="Clear chats" onConfirm={run} onCancel={() => setConfirm(null)} />
-      <ConfirmDialog visible={confirm === 'delete'} title="Delete all chats?"
-        message={`${n(chats.length)} and all their messages will be deleted from this phone. This can’t be undone.`}
-        confirmLabel="Delete chats" onConfirm={run} onCancel={() => setConfirm(null)} />
+      <ConfirmDialog visible={confirm === 'archive'} title={t('storage.archiveAllTitle')} destructive={false}
+        message={t('storage.archiveAllMsg', { count: unarchived.length })}
+        confirmLabel={t('storage.archive')} onConfirm={run} onCancel={() => setConfirm(null)} />
+      <ConfirmDialog visible={confirm === 'clear'} title={t('storage.clearAllChatsTitle')}
+        message={t('storage.clearChatsMsg', { count: chats.length })}
+        option={{ label: t('storage.keepStarred'), value: keepStarred, onChange: setKeepStarred }}
+        confirmLabel={t('storage.clearChats')} onConfirm={run} onCancel={() => setConfirm(null)} />
+      <ConfirmDialog visible={confirm === 'delete'} title={t('storage.deleteAllChatsTitle')}
+        message={t('storage.deleteChatsMsg', { count: chats.length })}
+        confirmLabel={t('storage.deleteChats')} onConfirm={run} onCancel={() => setConfirm(null)} />
       <BottomInset />
     </Screen>
   );

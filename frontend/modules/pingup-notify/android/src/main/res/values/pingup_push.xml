@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- push texts built on the phone by push type; the app language picks the file -->
+  <string name="pingup_push_new_message">New message</string>
+  <string name="pingup_push_photo">📷 Photo</string>
+  <string name="pingup_push_video">🎥 Video</string>
+  <string name="pingup_push_voice">🎤 Voice message</string>
+  <string name="pingup_push_document">📄 Document</string>
+  <string name="pingup_push_poll">📊 Poll</string>
+  <string name="pingup_push_reacted_message">Reacted to your message</string>
+  <string name="pingup_push_summary" formatted="true">%1$d messages from %2$d chats</string>
+  <string name="pingup_push_reply">Reply</string>
+  <string name="pingup_push_mark_read">Mark as read</string>
+  <string name="pingup_push_you">You</string>
+  <string name="pingup_push_event_invited">Invited you to a call</string>
+  <string name="pingup_push_event_updated">Changed a scheduled call</string>
+  <string name="pingup_push_event_cancelled">Cancelled a scheduled call</string>
+  <string name="pingup_push_event_removed">Removed you from a scheduled call</string>
+  <string name="pingup_push_status_mention">Mentioned you in their status</string>
+  <string name="pingup_push_status_reaction" formatted="true">Reacted %1$s to your status</string>
+  <string name="pingup_push_requests_title">Message requests</string>
+  <string name="pingup_push_request_body">You have a new message request</string>
+  <string name="pingup_push_sched_failed_title">Scheduled message not sent</string>
+  <string name="pingup_push_sched_failed_body">A scheduled message couldn’t be sent</string>
+  <string name="pingup_push_sched_failed_to" formatted="true">Your scheduled message to %1$s couldn’t be sent</string>
+  <string name="pingup_push_status_failed_title">Scheduled status not posted</string>
+  <string name="pingup_push_status_failed_body">Your scheduled status couldn’t be posted</string>
+  <string name="pingup_push_ch_messages">Messages</string>
+  <string name="pingup_push_ch_groups">Group messages</string>
+  <string name="pingup_push_ch_status">Status updates</string>
+  <string name="pingup_push_ch_other">Missed calls &amp; reminders</string>
+  <plurals name="pingup_push_new_messages">
+    <item quantity="one">%d new message</item>
+    <item quantity="other">%d new messages</item>
+  </plurals>
+</resources>

@@ -3,10 +3,16 @@ import type { AppContext } from '../context.js';
 import { authController } from '../controllers/auth.controller.js';
 import { chatsController } from '../controllers/chats.controller.js';
 import { callsController, groupsController, mediaController, statusController } from '../controllers/social.controller.js';
+import { communitiesController } from '../controllers/community.controller.js';
 import { usersController } from '../controllers/users.controller.js';
 import { e2eeController } from '../controllers/e2ee.controller.js';
 import { complianceController } from '../controllers/compliance.controller.js';
-import { requireAuth } from '../middleware/auth.js';
+import { extrasController } from '../controllers/extras.controller.js';
+import { securityController } from '../controllers/security.controller.js';
+import { me, requireAuth } from '../middleware/auth.js';
+import { saveCrashReports } from '../services/crashReport.service.js';
+import { parse } from '../validators/common.js';
+import { crashReportsSchema } from '../validators/crash.js';
 import type { Limiters } from '../middleware/rateLimit.js';
 
 /** All REST routes, mounted at /api/v1. Real-time events live in src/sockets. */
@@ -23,7 +29,7 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.get('/auth/availability', limit.availability, a.availability);
   r.post('/auth/login', limit.login, a.login);
   r.post('/auth/google', limit.google, a.google);
-  r.post('/auth/google/link/code', limit.otpSend, a.googleLinkCode);
+  r.post('/auth/google/link/code', limit.otpSendIp, a.googleLinkCode);
   r.post('/auth/google/link', limit.login, a.googleLink);
   r.post('/auth/complete-profile', ...authed, limit.profileSetup, a.completeProfile);
   r.post('/auth/otp/request', limit.otpSend, a.requestLoginOtp);
@@ -38,16 +44,40 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.delete('/auth/devices/:deviceId', ...authed, a.revokeDevice);
   // Settings › Account › Sign-in methods
   r.get('/auth/methods', ...authed, a.methods);
-  r.post('/auth/methods/google', ...authed, limit.google, a.linkGoogleToMe);
-  r.post('/auth/email/verify/request', ...authed, limit.otpSend, a.requestEmailVerification);
-  r.post('/auth/email/verify', ...authed, limit.otpVerify, a.verifyEmail);
-  r.post('/auth/password/code', ...authed, limit.otpSend, a.requestPasswordCode);
+  r.post('/auth/methods/google', ...authed, limit.otpVerifyUser, a.linkGoogleToMe);
+  r.post('/auth/email/verify/request', ...authed, limit.otpSendUser, a.requestEmailVerification);
+  r.post('/auth/email/verify', ...authed, limit.otpVerifyUser, a.verifyEmail);
+  r.post('/auth/password/code', ...authed, limit.otpSendUser, a.requestPasswordCode);
   r.post('/auth/password/set', ...authed, limit.accountDelete, a.setPassword);
-  r.post('/auth/email/change/code', ...authed, limit.otpSend, a.requestEmailProofCode);
-  r.post('/auth/email/change/request', ...authed, limit.otpSend, a.requestEmailChange);
-  r.post('/auth/email/change', ...authed, limit.otpVerify, a.confirmEmailChange);
+  r.post('/auth/email/change/code', ...authed, limit.otpSendUser, a.requestEmailProofCode);
+  r.post('/auth/email/change/request', ...authed, limit.otpSendUser, a.requestEmailChange);
+  r.post('/auth/email/change', ...authed, limit.otpVerifyUser, a.confirmEmailChange);
   r.put('/auth/username', ...authed, limit.profileSetup, a.changeUsername);
   r.put('/auth/mobile', ...authed, limit.profileSetup, a.changeMobile);
+
+  /* two-step verification PIN & passkeys -------------------------------- */
+  const sec = securityController(ctx);
+  r.post('/auth/two-step/verify', limit.twoStepVerify, sec.twoStepVerify);
+  r.post('/auth/two-step/forgot', limit.otpSend, sec.twoStepForgot);
+  r.post('/auth/two-step/reset', limit.otpVerify, sec.twoStepReset);
+  r.get('/auth/two-step', ...authed, sec.twoStepStatus);
+  r.post('/auth/two-step', ...authed, limit.accountDelete, sec.twoStepEnable);
+  r.put('/auth/two-step/pin', ...authed, limit.accountDelete, sec.twoStepChange);
+  r.post('/auth/two-step/disable', ...authed, limit.accountDelete, sec.twoStepDisable);
+  r.post('/auth/two-step/confirm', ...authed, limit.otpVerifyUser, sec.twoStepConfirm);
+  r.put('/auth/two-step/email', ...authed, limit.otpSendUser, sec.twoStepEmail);
+  r.post('/auth/two-step/email/code', ...authed, limit.otpSendUser, sec.twoStepEmailResend);
+  r.post('/auth/two-step/email/verify', ...authed, limit.otpVerifyUser, sec.twoStepEmailVerify);
+  r.delete('/auth/two-step/reset', ...authed, sec.twoStepCancelReset);
+  r.get('/auth/passkeys/config', sec.passkeyConfig);
+  r.post('/auth/passkeys/login/options', limit.passkeyLogin, sec.passkeyLoginOptions);
+  r.post('/auth/passkeys/login', limit.passkeyLogin, sec.passkeyLogin);
+  r.post('/auth/reauth/code', ...authed, limit.otpSendUser, sec.reauthCode);
+  r.get('/auth/passkeys', ...authed, sec.passkeyList);
+  r.post('/auth/passkeys/register/options', ...authed, limit.accountDelete, sec.passkeyRegisterOptions);
+  r.post('/auth/passkeys', ...authed, limit.profileSetup, sec.passkeyRegister);
+  r.patch('/auth/passkeys/:id', ...authed, sec.passkeyRename);
+  r.delete('/auth/passkeys/:id', ...authed, sec.passkeyDelete);
 
   /* users & contacts --------------------------------------------------- */
   const u = usersController(ctx);
@@ -64,11 +94,15 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
 
   /* account deletion, consent, abuse reports ------------------------------ */
   const legal = complianceController(ctx);
-  r.post('/users/me/delete-code', ...authed, limit.otpSend, legal.deletionCode);
+  r.post('/users/me/delete-code', ...authed, limit.otpSendUser, legal.deletionCode);
   r.delete('/users/me', ...authed, limit.accountDelete, legal.deleteMe);
   r.post('/users/me/consent', ...authed, legal.consent);
   r.post('/reports', ...authed, limit.report, legal.report);
   r.get('/reports/mine', ...authed, legal.myReports);
+  // Settings › Help › Send crash reports automatically (opt-in)
+  r.post('/crash-reports', ...authed, limit.crashReport, async (req, res) => {
+    res.status(201).json(await saveCrashReports(ctx, me(req), parse(crashReportsSchema, req.body).reports));
+  });
   r.get('/users/search', ...authed, limit.search, u.search);
   // POST, so the typed number never lands in a URL / access log
   r.post('/users/lookup-number', ...authed, limit.numberLookup, u.lookupNumber);
@@ -109,11 +143,25 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.get('/keys/count', ...authed, e.count);
   // 30/min/user on top of the service's hourly id budget
   r.post('/keys/identities', ...authed, limit.identities, e.identities);
+  // its own budget of people per hour (keys.service)
+  r.post('/keys/bundles', ...authed, e.fetchBundles);
   r.get('/keys/bundle/:userId', ...authed, limit.search, e.fetchBundle);
   r.post('/relay/send', ...authed, e.send);
   r.get('/relay/pending', ...authed, e.pending);
   r.post('/relay/ack', ...authed, e.ack);
   r.post('/relay/media-downloaded', ...authed, e.mediaDownloaded);
+
+  /* scheduled messages (ciphertext), message requests, broadcast reach, GIF proxy ------------- */
+  const x = extrasController(ctx);
+  r.post('/scheduled-messages', ...authed, x.schedule);
+  r.get('/scheduled-messages', ...authed, x.scheduled);
+  r.delete('/scheduled-messages/:id', ...authed, x.cancelScheduled);
+  r.post('/scheduled-messages/:id/send-now', ...authed, x.sendNow);
+  r.post('/chats/:id/accept', ...authed, x.accept);
+  r.post('/broadcasts/reach', ...authed, limit.search, x.broadcastReach);
+  r.get('/gifs/config', ...authed, x.gifConfig);
+  r.get('/gifs/search', ...authed, limit.gifSearch, x.gifSearch);
+  r.get('/gifs/media/:token', requireAuth(ctx), limit.gifMedia, x.gifMedia);
 
   /* groups ---------------------------------------------------------------- */
   const g = groupsController(ctx);
@@ -130,6 +178,28 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.post('/groups/:id/exit', ...authed, g.exit);
   r.post('/groups/:id/requests/:userId', ...authed, g.answerRequest);
   r.put('/groups/:id/tag', ...authed, g.tag);
+  r.put('/groups/:id/roles/:userId', ...authed, g.role);
+
+  /* communities: an announcement group plus linked groups ----------------- */
+  const cm = communitiesController(ctx);
+  r.get('/communities', ...authed, cm.list);
+  r.post('/communities', ...authed, cm.create);
+  r.post('/communities/join', ...authed, cm.join);
+  r.get('/communities/invite/:code', ...authed, cm.preview);
+  r.get('/communities/:id', ...authed, cm.info);
+  r.patch('/communities/:id', ...authed, cm.update);
+  r.delete('/communities/:id', ...authed, cm.deactivate);
+  r.get('/communities/:id/members', ...authed, cm.members);
+  r.post('/communities/:id/members', ...authed, cm.addMembers);
+  r.delete('/communities/:id/members/:userId', ...authed, cm.removeMember);
+  r.put('/communities/:id/admins/:userId', ...authed, cm.promote);
+  r.delete('/communities/:id/admins/:userId', ...authed, cm.demote);
+  r.post('/communities/:id/invite', ...authed, cm.rotateInvite);
+  r.post('/communities/:id/exit', ...authed, cm.exit);
+  r.post('/communities/:id/groups', ...authed, cm.link);
+  r.post('/communities/:id/groups/new', ...authed, cm.newGroup);
+  r.delete('/communities/:id/groups/:chatId', ...authed, cm.unlink);
+  r.post('/communities/:id/groups/:chatId/join', ...authed, cm.joinGroup);
 
   /* status ---------------------------------------------------------------- */
   const s = statusController(ctx);
@@ -141,6 +211,10 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.put('/statuses/close-friends', ...authed, s.setCloseFriends);
   r.put('/statuses/mutes/:userId', ...authed, s.mute);
   r.delete('/statuses/mutes/:userId', ...authed, s.unmute);
+  r.get('/statuses/scheduled', ...authed, s.scheduled);
+  r.post('/statuses/scheduled', ...authed, s.schedule);
+  r.patch('/statuses/scheduled/:id', ...authed, s.reschedule);
+  r.delete('/statuses/scheduled/:id', ...authed, s.cancelScheduled);
   r.delete('/statuses/:id', ...authed, s.remove);
   r.post('/statuses/:id/view', ...authed, s.view);
   r.put('/statuses/:id/reaction', ...authed, s.react);
@@ -160,6 +234,8 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
     const out = ctx.groupCalls ? await ctx.groupCalls.declineFromPush(String(req.params.id), String((req.body as { token?: unknown })?.token ?? '')) : { declined: false };
     res.json(out);
   });
+  // after a reconnect: which call am I in, or ringing for?
+  r.get('/calls/current', ...authed, k.current);
   r.get('/calls/ice-servers', ...authed, k.iceServers);
   r.delete('/calls', ...authed, k.clear);
   r.post('/calls/links', ...authed, k.createLink);

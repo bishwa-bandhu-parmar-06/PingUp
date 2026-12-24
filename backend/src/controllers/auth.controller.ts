@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import type { AppContext } from '../context.js';
 import { me } from '../middleware/auth.js';
+import { clientIp } from '../middleware/rateLimit.js';
 import * as auth from '../services/auth.service.js';
 import { listDevices, revokeAllForUser, revokeByRefreshToken, revokeFamily, rotateRefresh } from '../services/token.service.js';
 import { getMe } from '../services/user.service.js';
@@ -23,7 +24,7 @@ export const authController = (ctx: AppContext) => ({
 
   login: async (req: Request, res: Response) => {
     const b = parse(loginSchema, req.body);
-    res.json(await auth.loginWithPassword(ctx, b.identifier, b.password, b.device));
+    res.json(await auth.loginWithPassword(ctx, b.identifier, b.password, b.device, clientIp(req)));
   },
 
   google: async (req: Request, res: Response) => {
@@ -34,11 +35,11 @@ export const authController = (ctx: AppContext) => ({
 
   /** google_link_requires_verification → prove the existing account (password or emailed code) and link. */
   googleLink: async (req: Request, res: Response) => {
-    res.json(await auth.linkGoogle(ctx, parse(googleLinkSchema, req.body)));
+    res.json(await auth.linkGoogle(ctx, parse(googleLinkSchema, req.body), clientIp(req)));
   },
 
   googleLinkCode: async (req: Request, res: Response) => {
-    await auth.requestGoogleLinkCode(ctx, parse(googleLinkCodeSchema, req.body).idToken);
+    await auth.requestGoogleLinkCode(ctx, parse(googleLinkCodeSchema, req.body).idToken, clientIp(req));
     res.json({ ok: true, message: auth.OTP_SENT_MESSAGE, expiresInMinutes: ctx.config.otp.ttlMinutes, resendAfterSeconds: ctx.config.otp.resendCooldownSeconds });
   },
 
@@ -90,29 +91,29 @@ export const authController = (ctx: AppContext) => ({
   /** Same response whether or not the account exists. */
   requestLoginOtp: async (req: Request, res: Response) => {
     const b = parse(otpRequestSchema, req.body);
-    await auth.requestOtp(ctx, b.identifier, 'login');
+    await auth.requestOtp(ctx, b.identifier, 'login', clientIp(req));
     res.json({ ok: true, message: auth.OTP_SENT_MESSAGE, expiresInMinutes: ctx.config.otp.ttlMinutes, resendAfterSeconds: ctx.config.otp.resendCooldownSeconds });
   },
 
   verifyLoginOtp: async (req: Request, res: Response) => {
     const b = parse(otpVerifySchema, req.body);
-    res.json(await auth.loginWithOtp(ctx, b.identifier, b.code, b.device));
+    res.json(await auth.loginWithOtp(ctx, b.identifier, b.code, b.device, clientIp(req)));
   },
 
   forgotPassword: async (req: Request, res: Response) => {
     const b = parse(otpRequestSchema, req.body);
-    await auth.requestOtp(ctx, b.identifier, 'reset');
+    await auth.requestOtp(ctx, b.identifier, 'reset', clientIp(req));
     res.json({ ok: true, message: auth.OTP_SENT_MESSAGE, expiresInMinutes: ctx.config.otp.ttlMinutes, resendAfterSeconds: ctx.config.otp.resendCooldownSeconds });
   },
 
   verifyResetOtp: async (req: Request, res: Response) => {
     const b = parse(resetVerifySchema, req.body);
-    res.json(await auth.verifyResetCode(ctx, b.identifier, b.code));
+    res.json(await auth.verifyResetCode(ctx, b.identifier, b.code, clientIp(req)));
   },
 
   resetPassword: async (req: Request, res: Response) => {
     const b = parse(resetSchema, req.body);
-    res.json(await auth.resetPassword(ctx, b.resetToken, b.newPassword, b.device));
+    res.json(await auth.resetPassword(ctx, b.resetToken, b.newPassword, b.device, clientIp(req)));
   },
 
   refresh: async (req: Request, res: Response) => {

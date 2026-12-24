@@ -4,12 +4,14 @@ import * as ImagePicker from 'expo-image-picker';
 import { ChevronUp, Image as GalleryIcon, RefreshCcw, X, Zap, ZapOff } from 'lucide-react-native';
 import type { CameraView as CameraViewType } from 'expo-camera';
 import { AppText } from '@/components/AppText';
+import { t } from '@/i18n';
 import { openAppSettings } from '@/lib/appPermissions';
 import { photoMime } from '@/lib/pendingMedia';
 import { nowMs } from '@/lib/time';
 import { getCameraKit, getTrimmer } from '@/lib/videoKit';
 import { MAX_VIDEO_BYTES } from '@/lib/videoMath';
 import { useApp } from '@/store/AppStore';
+import { withSystemUi } from '@/lib/appLock';
 import { colors, fonts } from '@/theme';
 
 /** Longest video the status camera records; a gallery video may be a little longer (server: 90 s). */
@@ -51,13 +53,14 @@ function NoCamera({ video, onPhoto, onVideo, onClose }: { video: boolean; onPhot
     if (perm && !perm.granted) {
       // blocked for good: Android won't ask again, so open the app's settings page instead
       if (!perm.canAskAgain) {
-        toast('Turn on Camera in Settings › Permissions');
+        toast(t('status.turnOnCamera'));
         return openAppSettings();
       }
-      return toast('Allow camera access to take a photo');
+      return toast(t('status.allowCameraPhoto'));
     }
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: [video ? 'videos' : 'images'], quality: 0.8, exif: false, videoMaxDuration: MAX_STATUS_RECORD_SEC };
-    const r = source === 'camera' ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
+    const r = await withSystemUi(() => (source === 'camera' ? ImagePicker.launchCameraAsync(opts) : ImagePicker.launchImageLibraryAsync(opts))).catch(() => null);
+    if (!r) return toast(source === 'camera' ? t('status.couldntOpenCamera') : t('status.couldntOpenGallery'));
     const a = r.canceled ? undefined : r.assets[0];
     if (!a) return;
     if (a.type === 'video') onVideo({ uri: a.uri, mimeType: videoMime(a.mimeType), durationSec: a.duration ? a.duration / 1000 : undefined });
@@ -65,12 +68,12 @@ function NoCamera({ video, onPhoto, onVideo, onClose }: { video: boolean; onPhot
   }
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14 }}>
-      <View style={{ position: 'absolute', top: 12, left: 14 }}><Round label="Close" onPress={onClose}><X size={24} color={colors.white} /></Round></View>
+      <View style={{ position: 'absolute', top: 12, left: 14 }}><Round label={t('common.close')} onPress={onClose}><X size={24} color={colors.white} /></Round></View>
       <Pressable onPress={() => void open('camera')} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 24, paddingHorizontal: 22, paddingVertical: 12 }}>
-        <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{video ? 'Record a video' : 'Take a photo'}</AppText>
+        <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{video ? t('status.recordAVideo') : t('status.takeAPhoto')}</AppText>
       </Pressable>
       <Pressable onPress={() => void open('gallery')} accessibilityRole="button" style={{ paddingHorizontal: 22, paddingVertical: 12 }}>
-        <AppText color={colors.white}>Choose from gallery</AppText>
+        <AppText color={colors.white}>{t('status.chooseFromGallery')}</AppText>
       </Pressable>
     </View>
   );
@@ -89,6 +92,12 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
   const [recStart, setRecStart] = useState<number | null>(null);
   const [now, setNow] = useState(0);
   const pulse = useAnimatedValue(0);
+  /** closed (×, Back, another mode) while recording: the unfinished video is dropped */
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => { closed.current = true; };
+  }, []);
 
   useEffect(() => {
     if (camPerm && !camPerm.granted && camPerm.canAskAgain) void askCam();
@@ -120,9 +129,9 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
     setBusy(true);
     try {
       const p = await cam.current.takePictureAsync({ quality: 0.85, exif: false, shutterSound: true });
-      if (p?.uri) onPhoto({ uri: p.uri, mimeType: 'image/jpeg' });
+      if (p?.uri && !closed.current) onPhoto({ uri: p.uri, mimeType: 'image/jpeg' });
     } catch {
-      toast('Couldn’t take the photo');
+      toast(t('status.couldntTakePhoto'));
     } finally {
       setBusy(false);
     }
@@ -136,18 +145,19 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
     }
     let mic = micPerm?.granted ?? false;
     if (!mic && (micPerm?.canAskAgain ?? true)) mic = (await askMic()).granted;
-    if (!mic) toast(micPerm && !micPerm.canAskAgain ? 'Recording without sound — turn on the microphone in Settings › Apps › PingUp › Permissions' : 'Recording without sound — allow the microphone to record audio');
+    if (!mic) toast(micPerm && !micPerm.canAskAgain ? t('status.recNoSoundSettings') : t('status.recNoSoundAllow'));
     const began = nowMs();
     setRecStart(began);
     setNow(began);
     onRecording(true);
     try {
       const r = await cam.current.recordAsync({ maxDuration: MAX_STATUS_RECORD_SEC, maxFileSize: MAX_FILE_BYTES });
+      if (closed.current) return;
       const secs = (nowMs() - began) / 1000;
       if (r?.uri && secs >= 0.8) onVideo({ uri: r.uri, mimeType: 'video/mp4', durationSec: Math.min(secs, MAX_STATUS_RECORD_SEC) });
-      else if (r?.uri) toast('Hold on a little longer to record a video');
+      else if (r?.uri) toast(t('status.holdLonger'));
     } catch {
-      toast('Couldn’t record the video');
+      if (!closed.current) toast(t('status.couldntRecord'));
     } finally {
       setRecStart(null);
       onRecording(false);
@@ -156,14 +166,14 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
 
   async function openGallery() {
     if (recording) return;
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: [video ? 'videos' : 'images'], quality: 0.85, exif: false }).catch(() => null);
+    const r = await withSystemUi(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: [video ? 'videos' : 'images'], quality: 0.85, exif: false })).catch(() => null);
     const a = r && !r.canceled ? r.assets[0] : undefined;
     if (!a) return;
     if (a.type === 'video') {
       const secs = a.duration ? a.duration / 1000 : undefined;
       // longer videos are fine when this build can trim (the editor picks the part); otherwise ≤ 90 s
-      if (!getTrimmer() && secs && secs > MAX_STATUS_VIDEO_SEC + 0.5) return toast(`Pick a video up to ${MAX_STATUS_VIDEO_SEC} seconds long`);
-      if (!getTrimmer() && a.fileSize && a.fileSize > MAX_VIDEO_BYTES) return toast(`That video is too big — status videos can be up to ${Math.round(MAX_VIDEO_BYTES / MB)} MB`);
+      if (!getTrimmer() && secs && secs > MAX_STATUS_VIDEO_SEC + 0.5) return toast(t('status.pickVideoUpTo', { count: MAX_STATUS_VIDEO_SEC }));
+      if (!getTrimmer() && a.fileSize && a.fileSize > MAX_VIDEO_BYTES) return toast(t('status.videoTooBig', { count: Math.round(MAX_VIDEO_BYTES / MB) }));
       onVideo({ uri: a.uri, mimeType: videoMime(a.mimeType), durationSec: secs });
     } else {
       onPhoto({ uri: a.uri, mimeType: photoMime(a.mimeType) });
@@ -171,8 +181,11 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
   }
 
   const close = () => {
+    closed.current = true;
     if (recording) cam.current?.stopRecording();
     onClose();
+    // still here ("Keep editing"): the camera works again
+    setTimeout(() => { if (cam.current) closed.current = false; }, 1500);
   };
 
   if (!camPerm) return <View style={{ flex: 1, backgroundColor: '#000' }} />;
@@ -181,14 +194,14 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
     const blocked = !camPerm.canAskAgain;
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}>
-        <View style={{ position: 'absolute', top: 12, left: 14 }}><Round label="Close" onPress={onClose}><X size={24} color={colors.white} /></Round></View>
+        <View style={{ position: 'absolute', top: 12, left: 14 }}><Round label={t('common.close')} onPress={onClose}><X size={24} color={colors.white} /></Round></View>
         <AppText color={colors.white} style={{ textAlign: 'center' }}>
-          {blocked ? 'Camera access is turned off for PingUp. Open Settings › Permissions › Camera and choose Allow.' : 'Allow PingUp to use the camera to post a photo or video status.'}
+          {blocked ? t('status.cameraBlocked') : t('status.cameraAsk')}
         </AppText>
         <Pressable onPress={() => (blocked ? openAppSettings() : void askCam())} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, minHeight: 44, justifyContent: 'center' }}>
-          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{blocked ? 'Open settings' : 'Allow camera'}</AppText>
+          <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{blocked ? t('status.openSettings') : t('status.allowCamera')}</AppText>
         </Pressable>
-        <Pressable onPress={() => void openGallery()} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}><AppText color="rgba(255,255,255,0.75)">Choose from gallery</AppText></Pressable>
+        <Pressable onPress={() => void openGallery()} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}><AppText color="rgba(255,255,255,0.75)">{t('status.chooseFromGallery')}</AppText></Pressable>
       </View>
     );
   }
@@ -205,21 +218,21 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
         mute={!(micPerm?.granted ?? false)}
         videoQuality="720p"
         onCameraReady={() => setReady(true)}
-        onMountError={() => toast('Couldn’t start the camera')}
+        onMountError={() => toast(t('status.couldntStartCamera'))}
       />
 
       {/* top: × · 00:00 (video) · flash */}
       <View style={{ position: 'absolute', top: 12, left: 14, right: 14, flexDirection: 'row', alignItems: 'center' }}>
-        <Round label="Close" onPress={close}><X size={24} color={colors.white} /></Round>
+        <Round label={t('common.close')} onPress={close}><X size={24} color={colors.white} /></Round>
         <View style={{ flex: 1, alignItems: 'center' }}>
           {video ? (
-            <View accessibilityLabel={`Recording time ${mmss}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: recording ? colors.danger : CIRCLE, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 6 }}>
+            <View accessibilityLabel={t('status.recordingTime', { time: mmss })} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: recording ? colors.danger : CIRCLE, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 6 }}>
               {recording ? <Animated.View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.white, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 0.3] }) }} /> : null}
               <AppText style={{ fontFamily: fonts.semibold, fontSize: 15, letterSpacing: 1 }} color={colors.white}>{mmss}</AppText>
             </View>
           ) : null}
         </View>
-        <Round label={flash ? (video ? 'Torch on' : 'Flash on') : video ? 'Torch off' : 'Flash off'} onPress={() => setFlash((f) => !f)} disabled={video && front}>
+        <Round label={flash ? (video ? t('status.torchOn') : t('status.flashOn')) : video ? t('status.torchOff') : t('status.flashOff')} onPress={() => setFlash((f) => !f)} disabled={video && front}>
           {flash ? <Zap size={20} color={colors.white} fill={colors.white} /> : <ZapOff size={20} color={colors.white} />}
         </Round>
       </View>
@@ -227,16 +240,16 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
       {/* bottom: ⌃ gallery · shutter · flip */}
       <View style={{ position: 'absolute', left: 0, right: 0, bottom: 18 }}>
         <View style={{ alignItems: 'center', paddingBottom: 8, opacity: recording ? 0 : 1 }}>
-          <Pressable onPress={() => void openGallery()} disabled={recording} accessibilityRole="button" accessibilityLabel="Open gallery" hitSlop={12}>
+          <Pressable onPress={() => void openGallery()} disabled={recording} accessibilityRole="button" accessibilityLabel={t('status.openGallery')} hitSlop={12}>
             <ChevronUp size={22} color={colors.white} />
           </Pressable>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18 }}>
           <View style={{ opacity: recording ? 0 : 1 }}>
-            <Round label="Gallery" onPress={() => void openGallery()} size={52} disabled={recording}><GalleryIcon size={23} color={colors.white} /></Round>
+            <Round label={t('status.gallery')} onPress={() => void openGallery()} size={52} disabled={recording}><GalleryIcon size={23} color={colors.white} /></Round>
           </View>
           {video ? (
-            <Pressable onPress={() => void record()} disabled={!ready} accessibilityRole="button" accessibilityLabel={recording ? 'Stop recording' : 'Record video'}
+            <Pressable onPress={() => void record()} disabled={!ready} accessibilityRole="button" accessibilityLabel={recording ? t('status.stopRecording') : t('status.recordVideo')}
               style={{ width: 82, height: 82, borderRadius: 41, borderWidth: 4, borderColor: colors.white, alignItems: 'center', justifyContent: 'center' }}>
               {recording ? (
                 <View style={{ width: 30, height: 30, borderRadius: 7, backgroundColor: colors.danger }} />
@@ -245,13 +258,13 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
               )}
             </Pressable>
           ) : (
-            <Pressable onPress={() => void shoot()} disabled={!ready || busy} accessibilityRole="button" accessibilityLabel="Take photo"
+            <Pressable onPress={() => void shoot()} disabled={!ready || busy} accessibilityRole="button" accessibilityLabel={t('status.takePhoto')}
               style={{ width: 82, height: 82, borderRadius: 41, borderWidth: 4, borderColor: colors.white, alignItems: 'center', justifyContent: 'center' }}>
               {({ pressed }) => <View style={{ width: pressed ? 58 : 64, height: pressed ? 58 : 64, borderRadius: 32, backgroundColor: colors.white }} />}
             </Pressable>
           )}
           <View style={{ opacity: recording ? 0 : 1 }}>
-            <Round label={front ? 'Switch to back camera' : 'Switch to front camera'} onPress={() => setFront((f) => !f)} size={52} disabled={recording}>
+            <Round label={front ? t('status.switchBack') : t('status.switchFront')} onPress={() => setFront((f) => !f)} size={52} disabled={recording}>
               <RefreshCcw size={22} color={colors.white} />
             </Round>
           </View>

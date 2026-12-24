@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { useLatest } from '@/components/editor/EditCanvas';
 import { BackHandler, Pressable, ScrollView, TextInput, View } from 'react-native';
 import {
   ArrowDownLeft, ArrowLeft, ArrowUpRight, CalendarDays, Check, EllipsisVertical, Grid3x3, Heart, Info, Link as LinkIcon, Lock, MessageCircle, Phone, PhoneCall, Search, Trash2, Users, Video, X,
@@ -26,6 +27,7 @@ import { useContacts } from '@/lib/useContacts';
 import { usePeople } from '@/lib/usePeople';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { shortDateTime, t } from '@/i18n';
 
 const CIRCLE = 64;
 
@@ -58,8 +60,8 @@ function CallRow({ c, onCall, onOpen, onLongPress, selecting, selected }: {
         delayLongPress={350}
         accessibilityRole={selecting ? 'checkbox' : 'button'}
         accessibilityState={selecting ? { checked: selected } : undefined}
-        accessibilityLabel={`${name}, ${c.direction} ${c.media} call, ${c.when}`}
-        accessibilityHint={selecting ? undefined : 'Long-press to select'}
+        accessibilityLabel={t('calls.rowA11y', { name, kind: t(KIND_LABEL[c.direction][c.media]), when: c.when })}
+        accessibilityHint={selecting ? undefined : t('calls.longPressSelect')}
       >
         <View>
           {adhoc ? (
@@ -77,14 +79,21 @@ function CallRow({ c, onCall, onOpen, onLongPress, selecting, selected }: {
           </AppText>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
             <Arrow size={16} color={missed ? colors.danger : colors.textSecondary} strokeWidth={2.2} />
-            <AppText variant="caption" color={colors.textSecondary} numberOfLines={1} style={{ fontSize: 14 }}>{c.silenced ? `Silenced · ${c.when}` : c.when}</AppText>
+            <AppText variant="caption" color={colors.textSecondary} numberOfLines={1} style={{ fontSize: 14 }}>{c.silenced ? t('calls.silencedWhen', { when: c.when }) : c.when}</AppText>
           </View>
         </View>
       </Pressable>
-      {selecting ? null : <IconButton icon={c.media === 'video' ? Video : Phone} label={`Call ${name}`} onPress={onCall} />}
+      {selecting ? null : <IconButton icon={c.media === 'video' ? Video : Phone} label={t('calls.callName', { name })} onPress={onCall} />}
     </View>
   );
 }
+
+/** "Missed voice call" … by direction and media */
+const KIND_LABEL = {
+  missed: { voice: 'calls.missedVoice', video: 'calls.missedVideo' },
+  outgoing: { voice: 'calls.outgoingVoice', video: 'calls.outgoingVideo' },
+  incoming: { voice: 'calls.incomingVoice', video: 'calls.incomingVideo' },
+} as const;
 
 type Row = CallLog & { ids: string[] };
 const rowKey = (c: Row) => c.ids.join('|');
@@ -93,7 +102,9 @@ const rowKey = (c: Row) => c.ids.join('|');
 export default function Calls() {
   const { state, toast, clearCallLogs, refreshCalls, callControls } = useApp();
   // seeing the Calls tab clears the missed-call notifications (and their share of the app icon badge)
-  useFocusEffect(useCallback(() => { refreshCalls(); nativeNotify.cancelMissedCalls(); }, [refreshCalls]));
+  // (through a ref: refreshCalls changes with every store update, and this must run once per visit)
+  const latest = useLatest({ refreshCalls });
+  useFocusEffect(useCallback(() => { latest().refreshCalls(); nativeNotify.cancelMissedCalls(); }, [latest]));
   const [searching, setSearching] = useState(false);
   const [q, setQ] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -139,7 +150,7 @@ export default function Calls() {
   }, [searching]);
 
   const call = (personId: string, media: 'voice' | 'video') =>
-    state.blocked.includes(personId) ? toast(`Unblock ${firstName(personId)} to call`) : startCall(personId, media);
+    state.blocked.includes(personId) ? toast(t('calls.unblockToCall', { name: firstName(personId) })) : startCall(personId, media);
   const callAgain = (c: CallLog) => {
     if (c.isGroup && !c.chatId && c.participants?.length) return startGroupCall(c.participants, c.media);
     call(c.personId, c.media);
@@ -171,7 +182,7 @@ export default function Calls() {
       }
       refreshCalls();
     }
-    toast(ids.length === 1 ? 'Call deleted' : `${ids.length} calls deleted`);
+    toast(t('calls.deleted', { count: ids.length }));
   };
   const infoCalls = info ? state.callLogs.filter((c) => info.ids.includes(c.id)) : [];
   const people = term ? found.filter((id) => id !== 'me' && !isGroupId(id)).slice(0, 8) : [];
@@ -181,59 +192,59 @@ export default function Calls() {
       <Screen>
         {selecting ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8, marginBottom: 6, paddingHorizontal: 8, height: 54 }}>
-            <IconButton icon={X} label="Cancel selection" onPress={() => setSelected([])} />
+            <IconButton icon={X} label={t('calls.cancelSelection')} onPress={() => setSelected([])} />
             <AppText style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 18 }} accessibilityLiveRegion="polite">{selected.length}</AppText>
-            {selectedRows.length === 1 ? <IconButton icon={Info} label="Call info" onPress={() => { setInfo(selectedRows[0]); setSelected([]); }} /> : null}
-            <IconButton icon={Trash2} label="Delete selected calls" onPress={() => setConfirmDelete(true)} />
+            {selectedRows.length === 1 ? <IconButton icon={Info} label={t('calls.callInfo')} onPress={() => { setInfo(selectedRows[0]); setSelected([]); }} /> : null}
+            <IconButton icon={Trash2} label={t('calls.deleteSelected')} onPress={() => setConfirmDelete(true)} />
           </View>
         ) : searching ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginHorizontal: 12, marginTop: 8, marginBottom: 6, paddingLeft: 4, paddingRight: 6, height: 54, borderRadius: 27, backgroundColor: colors.raised }}>
-            <IconButton icon={ArrowLeft} label="Close search" onPress={() => { setSearching(false); setQ(''); }} />
+            <IconButton icon={ArrowLeft} label={t('calls.closeSearch')} onPress={() => { setSearching(false); setQ(''); }} />
             <TextInput
               value={q}
               onChangeText={setQ}
               autoFocus
-              placeholder="Name, number, @username"
+              placeholder={t('calls.searchPlaceholder')}
               placeholderTextColor={colors.textTertiary}
               style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 16, paddingVertical: 0 }}
-              accessibilityLabel="Search calls"
+              accessibilityLabel={t('calls.searchCalls')}
               returnKeyType="search"
             />
-            {q ? <IconButton icon={X} label="Clear" onPress={() => setQ('')} /> : null}
+            {q ? <IconButton icon={X} label={t('calls.clear')} onPress={() => setQ('')} /> : null}
           </View>
         ) : (
           <Header
-            large title="Calls"
+            large title={t('common.calls')}
             right={
               <View style={{ flexDirection: 'row' }}>
-                <IconButton icon={Search} label="Search calls" onPress={() => setSearching(true)} />
-                <IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenuOpen(true)} />
+                <IconButton icon={Search} label={t('calls.searchCalls')} onPress={() => setSearching(true)} />
+                <IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenuOpen(true)} />
               </View>
             }
           />
         )}
         <ScrollView contentContainerStyle={{ paddingBottom: 120, flexGrow: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           {!term ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 10, gap: 6, paddingTop: 6, paddingBottom: 14 }}>
-              <Shortcut icon={LinkIcon} label="Call link" onPress={() => nav.push('/call-link')} />
-              <Shortcut icon={CalendarDays} label="Schedule" onPress={() => nav.push('/schedule-call')} />
-              <Shortcut icon={Grid3x3} label="Keypad" onPress={() => nav.push('/keypad')} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 10, gap: 6, paddingTop: 6, paddingBottom: 14 }}>
+              <Shortcut icon={LinkIcon} label={t('calls.callLink')} onPress={() => nav.push('/call-link')} />
+              <Shortcut icon={CalendarDays} label={t('calls.schedule')} onPress={() => nav.push('/schedule-call')} />
+              <Shortcut icon={Grid3x3} label={t('calls.keypad')} onPress={() => nav.push('/keypad')} />
               {favourites.map((id) => (
-                <PressableScale key={id} onPress={() => call(id, 'voice')} onLongPress={() => call(id, 'video')} accessibilityLabel={`Call ${favName(id)}. Long-press for a video call`} style={{ alignItems: 'center', gap: 8, width: 76 }}>
+                <PressableScale key={id} onPress={() => call(id, 'voice')} onLongPress={() => call(id, 'video')} accessibilityLabel={t('calls.callFavA11y', { name: favName(id) })} style={{ alignItems: 'center', gap: 8, width: 76 }}>
                   <Avatar id={id} size={CIRCLE} />
                   <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{isGroupId(id) ? favName(id) : favName(id).split(' ')[0]}</AppText>
                 </PressableScale>
               ))}
-              <Shortcut icon={Heart} label="Favourites" onPress={() => nav.push('/favourites')} />
+              <Shortcut icon={Heart} label={t('calls.favourites')} onPress={() => nav.push('/favourites')} />
             </ScrollView>
           ) : null}
 
           {!term && upcoming.length ? (
             <>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4 }}>
-                <AppText style={{ fontFamily: fonts.semibold, fontSize: 20 }}>Scheduled</AppText>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 20 }}>{t('calls.scheduled')}</AppText>
                 <Pressable onPress={() => nav.push({ pathname: '/events', params: { kind: 'scheduled' } })} accessibilityRole="button" hitSlop={10}>
-                  <AppText style={{ fontFamily: fonts.semibold }} color={colors.accentText}>See all</AppText>
+                  <AppText style={{ fontFamily: fonts.semibold }} color={colors.accentText}>{t('calls.seeAll')}</AppText>
                 </Pressable>
               </View>
               {upcoming.map((ev) => <EventRow key={ev.id} ev={ev} onPress={() => nav.push({ pathname: '/event/[id]', params: { id: ev.id } })} />)}
@@ -242,19 +253,19 @@ export default function Calls() {
 
           {people.length ? (
             <>
-              <AppText style={{ fontFamily: fonts.semibold, fontSize: 20, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 }}>Contacts</AppText>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 20, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 }}>{t('calls.contacts')}</AppText>
               {people.map((id) => (
                 <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 16, paddingRight: 8, paddingVertical: 8 }}>
                   <Avatar id={id} size={50} />
                   <AppText style={{ flex: 1, fontFamily: fonts.medium, fontSize: 16.5 }} numberOfLines={1}>{getPerson(id).name}</AppText>
-                  <IconButton icon={Phone} label={`Voice call ${getPerson(id).name}`} onPress={() => call(id, 'voice')} />
-                  <IconButton icon={Video} label={`Video call ${getPerson(id).name}`} onPress={() => call(id, 'video')} />
+                  <IconButton icon={Phone} label={t('calls.voiceCallName', { name: getPerson(id).name })} onPress={() => call(id, 'voice')} />
+                  <IconButton icon={Video} label={t('calls.videoCallName', { name: getPerson(id).name })} onPress={() => call(id, 'video')} />
                 </View>
               ))}
             </>
           ) : null}
 
-          {logs.length ? <AppText style={{ fontFamily: fonts.semibold, fontSize: 20, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 }}>Recent</AppText> : null}
+          {logs.length ? <AppText style={{ fontFamily: fonts.semibold, fontSize: 20, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 }}>{t('calls.recent')}</AppText> : null}
           {logs.map((c) => (
             <CallRow
               key={rowKey(c)}
@@ -267,38 +278,38 @@ export default function Calls() {
             />
           ))}
           {!logs.length && !people.length ? (
-            <EmptyState icon={Phone} title={term ? `No calls match “${q.trim()}”` : 'No calls yet'} sub={term ? undefined : 'Start a call with the button below.'} />
+            <EmptyState icon={Phone} title={term ? t('calls.noMatch', { q: q.trim() }) : t('calls.noCalls')} sub={term ? undefined : t('calls.noCallsSub')} />
           ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 16, paddingHorizontal: 32 }}>
             <Lock size={13} color={colors.textSecondary} />
-            <AppText variant="caption" color={colors.textSecondary} style={{ flexShrink: 1, textAlign: 'center' }}>Calls are encrypted in transit, phone to phone</AppText>
+            <AppText variant="caption" color={colors.textSecondary} style={{ flexShrink: 1, textAlign: 'center' }}>{t('calls.encrypted')}</AppText>
           </View>
         </ScrollView>
       </Screen>
-      {selecting ? null : <Fab icon={PhoneCall} label="New call" onPress={() => nav.push('/new-call')} style={{ position: 'absolute', right: 16, bottom: 16 }} />}
+      {selecting ? null : <Fab icon={PhoneCall} label={t('calls.newCall')} onPress={() => nav.push('/new-call')} style={{ position: 'absolute', right: 16, bottom: 16 }} />}
       <ConfirmDialog
         visible={confirmDelete}
-        title={selectedRows.reduce((n, c) => n + c.ids.length, 0) === 1 ? 'Delete this call?' : 'Delete these calls?'}
-        message="They’re removed from your call log only. It can’t be undone."
-        confirmLabel="Delete"
+        title={selectedRows.reduce((n, c) => n + c.ids.length, 0) === 1 ? t('calls.deleteOneTitle') : t('calls.deleteManyTitle')}
+        message={t('calls.deleteMsg')}
+        confirmLabel={t('common.delete')}
         onConfirm={() => void deleteSelected()}
         onCancel={() => setConfirmDelete(false)}
       />
-      <BottomSheet visible={!!info} onClose={() => setInfo(null)} title="Call info">
+      <BottomSheet visible={!!info} onClose={() => setInfo(null)} title={t('calls.callInfo')}>
         {info ? (
           <View style={{ paddingBottom: 12 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 8 }}>
               <Avatar id={info.personId} size={48} />
               <AppText style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 17 }} numberOfLines={1}>{callLogName(info)}</AppText>
-              {info.chatId ? <IconButton icon={MessageCircle} label="Message" onPress={() => { const c = info; setInfo(null); open(c); }} /> : null}
-              <IconButton icon={Phone} label="Voice call" onPress={() => { const c = info; setInfo(null); if (c.isGroup && !c.chatId && c.participants?.length) startGroupCall(c.participants, 'voice'); else call(c.personId, 'voice'); }} />
-              <IconButton icon={Video} label="Video call" onPress={() => { const c = info; setInfo(null); if (c.isGroup && !c.chatId && c.participants?.length) startGroupCall(c.participants, 'video'); else call(c.personId, 'video'); }} />
+              {info.chatId ? <IconButton icon={MessageCircle} label={t('common.message')} onPress={() => { const c = info; setInfo(null); open(c); }} /> : null}
+              <IconButton icon={Phone} label={t('calls.voiceCall')} onPress={() => { const c = info; setInfo(null); if (c.isGroup && !c.chatId && c.participants?.length) startGroupCall(c.participants, 'voice'); else call(c.personId, 'voice'); }} />
+              <IconButton icon={Video} label={t('calls.videoCall')} onPress={() => { const c = info; setInfo(null); if (c.isGroup && !c.chatId && c.participants?.length) startGroupCall(c.participants, 'video'); else call(c.personId, 'video'); }} />
             </View>
             {(infoCalls.length ? infoCalls : [info]).map((c) => {
               const missed = c.direction === 'missed';
               const Arrow = c.direction === 'outgoing' ? ArrowUpRight : ArrowDownLeft;
-              const label = missed ? `Missed ${c.media} call` : `${c.direction === 'outgoing' ? 'Outgoing' : 'Incoming'} ${c.media} call`;
-              const when = c.at ? new Date(c.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : c.when;
+              const label = t(KIND_LABEL[c.direction][c.media]);
+              const when = c.at ? shortDateTime(c.at) : c.when;
               return (
                 <View key={c.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 8 }}>
                   <Arrow size={18} color={missed ? colors.danger : colors.textSecondary} />
@@ -306,7 +317,7 @@ export default function Calls() {
                     <AppText color={missed ? colors.danger : colors.text}>{label}</AppText>
                     <AppText variant="caption" color={colors.textSecondary}>{when}</AppText>
                   </View>
-                  <AppText variant="caption" color={colors.textSecondary}>{c.durationSec ? fmtCallDuration(c.durationSec) : missed ? '' : 'Not answered'}</AppText>
+                  <AppText variant="caption" color={colors.textSecondary}>{c.durationSec ? fmtCallDuration(c.durationSec) : missed ? '' : t('calls.notAnswered')}</AppText>
                 </View>
               );
             })}
@@ -317,18 +328,18 @@ export default function Calls() {
         visible={menuOpen}
         onClose={() => setMenuOpen(false)}
         items={[
-          { label: 'Clear call log', onPress: () => (state.callLogs.length ? setConfirmClear(true) : toast('Your call log is already empty')) },
-          { label: 'Scheduled calls', onPress: () => nav.push({ pathname: '/events', params: { kind: 'scheduled' } }) },
-          { label: 'Events', onPress: () => nav.push('/events') },
-          { label: 'Settings', onPress: () => nav.push('/call-settings') },
+          { label: t('calls.clearLog'), onPress: () => (state.callLogs.length ? setConfirmClear(true) : toast(t('calls.logEmpty'))) },
+          { label: t('calls.scheduledCalls'), onPress: () => nav.push({ pathname: '/events', params: { kind: 'scheduled' } }) },
+          { label: t('calls.events'), onPress: () => nav.push('/events') },
+          { label: t('common.settings'), onPress: () => nav.push('/call-settings') },
         ]}
       />
       <ConfirmDialog
         visible={confirmClear}
-        title="Clear call log?"
-        message="This removes your whole call history from this account. It can’t be undone."
-        confirmLabel="Clear"
-        onConfirm={() => { setConfirmClear(false); clearCallLogs(); toast('Call log cleared'); }}
+        title={t('calls.clearTitle')}
+        message={t('calls.clearMsg')}
+        confirmLabel={t('calls.clear')}
+        onConfirm={() => { setConfirmClear(false); clearCallLogs(); toast(t('calls.logCleared')); }}
         onCancel={() => setConfirmClear(false)}
       />
     </View>

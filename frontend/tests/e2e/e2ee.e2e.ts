@@ -187,6 +187,8 @@ describe('E2EE against the real backend (plaintext refused)', { skip: !HAS_BACKE
     await signIn(carol, users.Carol);
     chatId = (await alice.live.openDirect(users.Bob.id))!;
     assert.ok(chatId);
+    // Bob doesn't know Alice: he accepts her message request, as a person would
+    assert.equal(await bob.live.acceptChat(chatId), true);
   });
 
   after(async () => {
@@ -270,6 +272,19 @@ describe('E2EE against the real backend (plaintext refused)', { skip: !HAS_BACKE
     assert.equal((await fetch(mine.media!.url!)).status, 404);
   });
 
+  it('a 20 MB file goes in parts under 10 MB, arrives identical, and every part is deleted afterwards', async () => {
+    const big = new Uint8Array(20 * 1024 * 1024).map((_, i) => (i * 13 + (i >> 9)) & 255);
+    picked.set('file:///big.mp4', big);
+    const m = alice.sendPhoto(chatId, 'file:///big.mp4');
+    const mine = await until('big file sent', () => alice.msgs(chatId).find((x) => x.id === m.id && x.status !== 'pending' && x.media?.url), 40_000);
+    const keys = [mine.media!.key!, ...mine.media!.enc!.parts!.map((p) => p.storageKey!)];
+    assert.equal(keys.length, 3);
+    const got = await until('bob has the file', () => bob.media.localUri({ id: m.id }), 40_000);
+    assert.ok(Buffer.from(big).equals(fs.readFileSync(fileURLToPath(got))), 'byte-identical on bob’s phone');
+    await until('all parts deleted from the server', () => keys.every((k) => !fs.existsSync(path.join(mediaDir, k))));
+    picked.delete('file:///big.mp4');
+  });
+
   it('camera photo that can’t be read: never spins forever — ends "failed" with the photo kept; Retry sends it', async () => {
     const uri = 'file:///camera/IMG_0001.jpg'; // not readable yet (like a camera file the phone can’t open)
     const m = alice.sendPhoto(chatId, uri);
@@ -321,6 +336,43 @@ describe('E2EE against the real backend (plaintext refused)', { skip: !HAS_BACKE
     const m = alice.send(chatId, 'still there?');
     await until('restarted bob decrypts', () => bob2.msgs(chatId).find((x) => x.id === m.id && x.text === 'still there?'));
     bob = bob2;
+  });
+
+  it('opening a chat after a restart sends a read receipt for every unread message, not only the newest', async () => {
+    const sent: Message[] = [];
+    for (const text of ['first', 'second', 'third']) {
+      sent.push(alice.send(chatId, text));
+      await new Promise((r) => setTimeout(r, 20)); // three separate moments
+    }
+    await until('bob has all three', () => sent.every((m) => bob.msgs(chatId).some((x) => x.id === m.id)));
+    await bob.persister.flush();
+    bob.shutdown();
+    bob = phone(server.url, bob);
+    await signIn(bob, users.Bob);
+    await until('only the preview is loaded', () => bob.msgs(chatId).some((x) => x.id === sent[2].id));
+    assert.ok(!bob.msgs(chatId).some((x) => x.id === sent[0].id), 'history is not loaded yet');
+    bob.live.markRead(chatId); // the chat screen marks it read while its history is still loading
+    void bob.live.loadMessages(chatId);
+    await until('alice: all three blue', () => sent.every((m) => alice.msgs(chatId).find((x) => x.id === m.id)?.status === 'read'), 6000);
+    // nothing new: opening it again sends nothing
+    bob.live.markRead(chatId);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal((await bob.db.controls()).length, 0);
+  });
+
+  it('a message read while read receipts are off never sends one later', async () => {
+    const readReceipts = (value: boolean) => bob.dispatch({ type: 'SET_SETTING', key: 'readReceipts', value });
+    readReceipts(false);
+    const quiet = alice.send(chatId, 'read in secret');
+    await until('bob has it', () => bob.msgs(chatId).some((x) => x.id === quiet.id));
+    bob.live.markRead(chatId);
+    await new Promise((r) => setTimeout(r, 400));
+    readReceipts(true);
+    const open = alice.send(chatId, 'read openly');
+    await until('bob has the next one', () => bob.msgs(chatId).some((x) => x.id === open.id));
+    bob.live.markRead(chatId);
+    await until('alice: the next one is blue', () => alice.msgs(chatId).find((x) => x.id === open.id)?.status === 'read');
+    assert.equal(alice.msgs(chatId).find((x) => x.id === quiet.id)?.status, 'delivered');
   });
 
   it('safety numbers: 60 digits, identical on both phones', async () => {
@@ -416,7 +468,7 @@ describe('E2EE against the real backend (plaintext refused)', { skip: !HAS_BACKE
     const bobNew = phone(server.url); // cleared data: new keys, empty database
     await signIn(bobNew, users.Bob);
     const notice = await until('alice gets the notice', () => alice.msgs(chatId).find((x) => x.notice === 'security_code_changed'));
-    assert.match(notice.text!, /security code with .* changed/);
+    assert.match(notice.text!, /security code changed\. Tap to verify\./);
     const after = await alice.live.security!.safetyNumber(users.Bob.id);
     assert.notEqual(after, before);
     assert.equal(after, await bobNew.live.security!.safetyNumber(users.Alice.id));

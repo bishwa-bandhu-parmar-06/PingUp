@@ -1,6 +1,7 @@
 /** Chats › Search: the filter pills and how each one matches. Pure — the screen feeds it messages from the phone's
  *  own database (or memory in demo mode); message content never goes to the server. */
 import type { Message, MessageKind } from '@/data/types';
+import { t, type TKey } from '@/i18n';
 import { messageText } from './contactSearch';
 
 /** Filters that pick messages (photos, links…) vs. ones that pick chats / people. */
@@ -10,18 +11,16 @@ export type SearchFilter = MessageFilter | PeopleFilter;
 
 /** The pills, in WhatsApp's order. Stickers and Events aren't message types PingUp has yet, so they're left out
  *  rather than shown as pills that can never match anything. */
-export const SEARCH_FILTERS: { key: SearchFilter; label: string }[] = [
-  { key: 'unread', label: 'Unread' },
-  { key: 'photos', label: 'Photos' },
-  { key: 'videos', label: 'Videos' },
-  { key: 'links', label: 'Links' },
-  { key: 'gifs', label: 'GIFs' },
-  { key: 'audio', label: 'Audio' },
-  { key: 'documents', label: 'Documents' },
-  { key: 'polls', label: 'Polls' },
-  { key: 'contacts', label: 'Contacts' },
-  { key: 'nonContacts', label: 'Non-contacts' },
-];
+const FILTER_LABEL: Record<SearchFilter, TKey> = {
+  unread: 'contacts.presetUnread', photos: 'contacts.filterPhotos', videos: 'contacts.filterVideos', links: 'contacts.filterLinks',
+  gifs: 'contacts.filterGifs', audio: 'groups.audio', documents: 'contacts.filterDocuments', polls: 'contacts.filterPolls',
+  contacts: 'contacts.contacts', nonContacts: 'contacts.filterNonContacts',
+};
+const filter = (key: SearchFilter) => ({ key, get label() { return t(FILTER_LABEL[key]); } });
+// `label` is read at render, so it follows the app language
+export const SEARCH_FILTERS: { readonly key: SearchFilter; readonly label: string }[] = (
+  ['unread', 'photos', 'videos', 'links', 'gifs', 'audio', 'documents', 'polls', 'contacts', 'nonContacts'] as const
+).map(filter);
 
 export const isMessageFilter = (f: SearchFilter | null | undefined): f is MessageFilter =>
   !!f && f !== 'unread' && f !== 'contacts' && f !== 'nonContacts';

@@ -1,10 +1,10 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FlatList, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import {
   Ban, Bell, BellOff, BookUser, CircleMinus, Contact, EllipsisVertical, Flag, Heart, HeartOff, ListPlus, Lock, LogOut, Pencil,
-  QrCode, Search, Settings, Share2, Timer, UserCheck, UserPlus, Users, Video, Phone, Camera, Image as GalleryIcon, Trash2, X, type LucideIcon,
+  QrCode, Search, Settings, Share2, Timer, UserCheck, UserPlus, Users, UsersRound, Video, Phone, Camera, Image as GalleryIcon, Trash2, X, type LucideIcon,
 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
@@ -14,31 +14,34 @@ import { IconButton } from '@/components/IconButton';
 import { MediaVisibilitySheet, useMediaVisibilityLabel } from '@/components/MediaVisibilitySheet';
 import { ReportSheet, type ReportTarget } from '@/components/ReportSheet';
 import { BottomInset, Screen } from '@/components/Screen';
+import { groupSizeText, membersHidden } from '@/components/screenLogic';
 import { BottomSheet, ConfirmDialog, PopupMenu } from '@/components/Sheets';
 import { MuteChatDialog } from '@/components/MuteChatDialog';
 import { mutedLabel } from '@/lib/muteUntil';
 import { nowMs } from '@/lib/time';
 import { getPerson } from '@/data/people';
 import { startCall } from '@/lib/calls';
-import { useChatLock } from '@/lib/chatLock';
+import { chatLock, useChatLock, useLockHold } from '@/lib/chatLock';
 import { chatListStore, useChatLists } from '@/lib/chatListStore';
 import { allowed, disappearingLabel, MEMBER_CHANGE } from '@/lib/groupDraft';
+import { canLabel, canRemove, isStaff, roleBadge, roleOf } from '@/lib/groupRoles';
 import { nav } from '@/lib/nav';
 import { useChatExport } from '@/lib/useChatExport';
 import { useContacts } from '@/lib/useContacts';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
+import { withSystemUi } from '@/lib/appLock';
 import { colors, fonts } from '@/theme';
+import { clockTime, compareText, mediumDate, t } from '@/i18n';
 
 const fmtCreated = (ms?: number) => {
   if (!ms) return '';
   const d = new Date(ms);
-  const time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+  const time = clockTime(ms);
   const today = new Date();
   const y = new Date(today.getTime() - 86_400_000);
   const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  const day = same(d, today) ? 'today' : same(d, y) ? 'yesterday' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-  return `${day} at ${time}`;
+  return same(d, today) ? t('groups.atToday', { time }) : same(d, y) ? t('groups.atYesterday', { time }) : t('groups.atDate', { date: mediumDate(ms), time });
 };
 
 /** WhatsApp group info: header, actions, Members / Settings tabs, and every group control. */
@@ -64,18 +67,33 @@ export default function GroupInfo() {
   const mediaLabel = useMediaVisibilityLabel(chat?.id ?? '');
   const lockState = useChatLock();
   const groupLocked = !!chat && lockState.locked.has(chat.id);
+  // same gate as the chat: a link to a locked group's info asks first (and waits for the locked list)
+  const lockKnown = chatLock.known(app.callControls.myId, app.state.live);
+  const mustUnlock = groupLocked && !lockState.unlocked;
+  useEffect(() => {
+    if (chat && mustUnlock) nav.replace({ pathname: '/chat-unlock', params: { then: chat.id } });
+  }, [chat, mustUnlock]);
+  useLockHold(groupLocked && lockState.unlocked, () => {});
   // turning Chat lock on or off asks for the phone's lock (or the secret code) first
   const toggleGroupLock = (on: boolean) => { if (chat) nav.push({ pathname: '/chat-unlock', params: on ? { lock: chat.id } : { unlock: chat.id } }); };
 
   const saved = useMemo(() => new Set((contacts.book?.onPingUp ?? []).map((r) => r.user.id)), [contacts.book]);
-  if (!chat) return <Screen><Header title="Group" /><EmptyState title="Group not found" sub="It may have been deleted or the link is invalid." /></Screen>;
+  if (!lockKnown || mustUnlock) return <Screen>{null}</Screen>;
+  if (!chat) return <Screen><Header title={t('common.group')} /><EmptyState title={t('groups.notFound')} sub={t('groups.notFoundSub')} /></Screen>;
 
   const iAmAdmin = !!chat.adminIds?.includes('me') && !chat.left;
   const active = !chat.left;
-  const canEdit = active && allowed(chat.adminOnlyEdit, iAmAdmin);
-  const canAdd = active && allowed(chat.adminOnlyAdd, iAmAdmin);
+  const noList = membersHidden(chat);
+  // a community's announcement group is run from Community info
+  const ann = !!chat.announcement;
+  const canEdit = active && !ann && allowed(chat.adminOnlyEdit, iAmAdmin);
+  const canAdd = active && !ann && allowed(chat.adminOnlyAdd, iAmAdmin);
   const canShare = active && !!chat.inviteLink && allowed(chat.adminOnlyInvite, iAmAdmin);
   const isAdmin = (m: string) => !!chat.adminIds?.includes(m);
+  const roleIn = (m: string) => roleOf(chat, m);
+  const myRole = active ? roleIn('me') : 'member';
+  const iAmStaff = isStaff(myRole);
+  const rank = (m: string) => ({ admin: 2, moderator: 1, member: 0 })[roleIn(m)];
   const tags = chat.memberTags ?? {};
   const requests = chat.joinRequests ?? [];
   const messages = state.messages[chat.id] ?? [];
@@ -84,12 +102,12 @@ export default function GroupInfo() {
 
   // You first, then admins, then everyone else by name
   const members = [...chat.memberIds]
-    .sort((a, b) => (a === 'me' ? -1 : b === 'me' ? 1 : Number(isAdmin(b)) - Number(isAdmin(a)) || getPerson(a).name.localeCompare(getPerson(b).name)))
+    .sort((a, b) => (a === 'me' ? -1 : b === 'me' ? 1 : rank(b) - rank(a) || compareText(getPerson(a).name, getPerson(b).name)))
     .filter((m) => {
-      const t = find.trim().toLowerCase();
-      if (!t) return true;
+      const term = find.trim().toLowerCase();
+      if (!term) return true;
       const p = getPerson(m);
-      return (m === 'me' ? 'you' : p.name.toLowerCase()).includes(t) || (tags[m] ?? '').toLowerCase().includes(t);
+      return (m === 'me' ? t('common.you').toLowerCase() : p.name.toLowerCase()).includes(term) || (tags[m] ?? '').toLowerCase().includes(term);
     });
 
   const run = async <T,>(fn: Parameters<typeof groupAction<T>>[0], ok?: string) => {
@@ -97,45 +115,81 @@ export default function GroupInfo() {
     if (r !== null && ok) toast(ok);
     return r;
   };
-  const editField = (field: 'name' | 'description' | 'tag') => {
-    if (field !== 'tag' && !canEdit) return toast('Only admins can edit this group’s info');
-    nav.push({ pathname: '/group-edit', params: { id: chat.id, field } });
+  const editField = (field: 'name' | 'description' | 'tag', user = 'me') => {
+    if (field !== 'tag' && !canEdit) return toast(t('groups.onlyAdminsEditInfo'));
+    if (field === 'tag' && !(active && canLabel(chat, user))) return toast(active ? t('groups.labelsAdminOnly') : t('groups.noLongerIn'));
+    nav.push({ pathname: '/group-edit', params: { id: chat.id, field, ...(user !== 'me' ? { user } : {}) } });
   };
   const pickIcon = async (from: 'camera' | 'gallery') => {
     setSheet(null);
-    if (from === 'camera' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) return toast('Allow camera access to take a group icon');
+    if (from === 'camera' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) return toast(t('groups.allowCameraIcon'));
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 1 };
-    const r = await (from === 'camera' ? ImagePicker.launchCameraAsync(opts) : ImagePicker.launchImageLibraryAsync(opts)).catch(() => null);
+    const r = await withSystemUi(() => (from === 'camera' ? ImagePicker.launchCameraAsync(opts) : ImagePicker.launchImageLibraryAsync(opts))).catch(() => null);
     const a = r && !r.canceled ? r.assets[0] : undefined;
-    if (a && (await setGroupIcon(chat.id, a.uri, { width: a.width, height: a.height }))) toast('Group icon updated');
+    if (a && (await setGroupIcon(chat.id, a.uri, { width: a.width, height: a.height }))) toast(t('groups.iconUpdated'));
   };
   const openChat = (m: string) => void openChatWith(m).then((cid) => { if (cid) nav.push({ pathname: '/chat/[id]', params: { id: cid } }); });
-  const share = () => (canShare ? nav.push({ pathname: '/group-qr', params: { id: chat.id } }) : toast(chat.left ? 'You’re no longer in this group' : 'Only admins can share this group’s invite'));
+  const share = () => (canShare ? nav.push({ pathname: '/group-qr', params: { id: chat.id } }) : toast(chat.left ? t('groups.noLongerIn') : t('groups.onlyAdminsShare')));
 
   // a group I left can't be called; Search looks inside this group's chat (not the global search)
-  const notMember = () => toast('You’re no longer in this group');
+  const notMember = () => toast(t('groups.noLongerIn'));
   const actions: { label: string; icon: LucideIcon; onPress: () => void; disabled?: boolean }[] = [
-    { label: 'Audio', icon: Phone, onPress: () => (chat.left ? notMember() : startCall(chat.avatarId, 'voice')), disabled: !!chat.left },
-    { label: 'Video', icon: Video, onPress: () => (chat.left ? notMember() : startCall(chat.avatarId, 'video')), disabled: !!chat.left },
-    { label: 'Share', icon: Share2, onPress: share, disabled: !canShare },
-    { label: 'Search', icon: Search, onPress: () => nav.push({ pathname: '/chat/[id]', params: { id: chat.id, search: '1' } }) },
+    { label: t('groups.audio'), icon: Phone, onPress: () => (chat.left ? notMember() : startCall(chat.avatarId, 'voice')), disabled: !!chat.left },
+    { label: t('common.video'), icon: Video, onPress: () => (chat.left ? notMember() : startCall(chat.avatarId, 'video')), disabled: !!chat.left },
+    { label: t('common.share'), icon: Share2, onPress: share, disabled: !canShare },
+    { label: t('common.search'), icon: Search, onPress: () => nav.push({ pathname: '/chat/[id]', params: { id: chat.id, search: '1' } }) },
   ];
 
   const pm = member ? getPerson(member) : null;
   const memberActions = member
     ? [
-        { label: `Message ${pm!.name}`, onPress: () => openChat(member) },
-        ...(iAmAdmin
+        { label: t('groups.messageName', { name: pm!.name }), onPress: () => openChat(member) },
+        ...(iAmAdmin && !ann
           ? [
               isAdmin(member)
-                ? { label: 'Dismiss as admin', onPress: () => void run((l) => l.setGroupAdmin(chat.id, member, false), `${pm!.name} is no longer an admin`) }
-                : { label: 'Make group admin', onPress: () => void run((l) => l.setGroupAdmin(chat.id, member, true), `${pm!.name} is now an admin`) },
-              { label: `Remove ${pm!.name}`, danger: true, onPress: () => setConfirm({ remove: member }) },
+                ? { label: t('groups.dismissAdmin'), onPress: () => void run((l) => l.setGroupAdmin(chat.id, member, false), t('groups.noLongerAdmin', { name: pm!.name })) }
+                : { label: t('groups.makeAdmin'), onPress: () => void run((l) => l.setGroupAdmin(chat.id, member, true), t('groups.nowAdmin', { name: pm!.name })) },
+              ...(isAdmin(member) ? [] : roleIn(member) === 'moderator'
+                ? [{ label: t('groups.dismissMod'), onPress: () => void run((l) => l.setGroupRole(chat.id, member, 'member'), t('groups.noLongerMod', { name: pm!.name })) }]
+                : [{ label: t('groups.makeMod'), onPress: () => void run((l) => l.setGroupRole(chat.id, member, 'moderator'), t('groups.nowMod', { name: pm!.name })) }]),
+              { label: tags[member] ? t('groups.editLabel') : t('groups.addLabel'), onPress: () => editField('tag', member) },
             ]
           : []),
-        ...(!saved.has(member) ? [{ label: 'Add to contacts', onPress: () => nav.push({ pathname: '/new-contact', params: { name: pm!.name } }) }] : []),
+        ...(!ann && canRemove(myRole, roleIn(member)) ? [{ label: t('groups.removeName', { name: pm!.name }), danger: true, onPress: () => setConfirm({ remove: member }) }] : []),
+        ...(!saved.has(member) ? [{ label: t('groups.addToContacts'), onPress: () => nav.push({ pathname: '/new-contact', params: { name: pm!.name } }) }] : []),
       ]
     : [];
+
+  const memberRow = (m: string) => {
+      const p = getPerson(m);
+      const me = m === 'me';
+      return (
+        <Pressable
+          onPress={me ? () => editField('tag') : () => setMember(m)}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? colors.pressed : 'transparent' })}
+          accessibilityRole="button"
+        >
+          <Avatar id={m} size={50} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <AppText style={{ fontSize: 16.5 }} numberOfLines={1}>{me ? t('common.you') : p.name}</AppText>
+            {me ? (
+              tags.me ? <AppText variant="caption" color={colors.textSecondary}>{active && canLabel(chat, 'me') ? t('groups.tagTapToChange', { tag: tags.me }) : tags.me}</AppText>
+                : active && canLabel(chat, 'me') ? <AppText color={colors.accentText} style={{ fontFamily: fonts.semibold, fontSize: 14 }}>{t('groups.addLabel')}</AppText> : null
+            ) : p.about ? (
+              <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{p.about}</AppText>
+            ) : null}
+          </View>
+          <View style={{ alignItems: 'flex-end', gap: 4 }}>
+            {roleBadge(roleIn(m)) ? (
+              <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: colors.accentTint }}>
+                <AppText style={{ fontSize: 12 }} color={colors.accentText}>{roleIn(m) === 'admin' ? t('groups.groupAdmin') : t('groups.moderator')}</AppText>
+              </View>
+            ) : null}
+            {!me && tags[m] ? <AppText variant="caption" color={colors.textSecondary} numberOfLines={1} style={{ maxWidth: 110 }}>{tags[m]}</AppText> : null}
+          </View>
+        </Pressable>
+      );
+  };
 
   return (
     <Screen>
@@ -143,8 +197,8 @@ export default function GroupInfo() {
         flat
         right={
           <View style={{ flexDirection: 'row' }}>
-            <IconButton icon={QrCode} label="Group QR code" onPress={share} />
-            <IconButton icon={EllipsisVertical} label="More options" onPress={() => setMenuOpen(true)} />
+            <IconButton icon={QrCode} label={t('groups.groupQr')} onPress={share} />
+            <IconButton icon={EllipsisVertical} label={t('common.moreOptions')} onPress={() => setMenuOpen(true)} />
           </View>
         }
       />
@@ -152,33 +206,53 @@ export default function GroupInfo() {
         visible={menuOpen}
         onClose={() => setMenuOpen(false)}
         items={[
-          ...(canAdd ? [{ label: 'Add members', icon: UserPlus, onPress: () => nav.push({ pathname: '/create-group', params: { add: chat.id } }) }] : []),
-          ...(canEdit ? [{ label: 'Change group name', icon: Pencil, onPress: () => editField('name') }] : []),
-          { label: 'Group permissions', icon: Settings, onPress: () => nav.push({ pathname: '/group-permissions', params: { id: chat.id } }) },
-          ...(canShare ? [{ label: 'Invite via link or QR code', icon: QrCode, onPress: share }] : []),
+          ...(canAdd ? [{ label: t('groups.addMembers'), icon: UserPlus, onPress: () => nav.push({ pathname: '/create-group', params: { add: chat.id } }) }] : []),
+          ...(canEdit ? [{ label: t('groups.changeName'), icon: Pencil, onPress: () => editField('name') }] : []),
+          { label: t('groups.permissions'), icon: Settings, onPress: () => nav.push({ pathname: '/group-permissions', params: { id: chat.id } }) },
+          ...(canShare ? [{ label: t('groups.inviteViaLink'), icon: QrCode, onPress: share }] : []),
         ]}
       />
 
-      <ScrollView keyboardShouldPersistTaps="handled">
+      {/* only the members near the screen are drawn (big groups on small phones) */}
+      <FlatList
+        data={tab === 'members' && !noList ? members : NO_MEMBERS}
+        keyExtractor={(m) => m}
+        renderItem={({ item }) => memberRow(item)}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={(
+        <>
         <View style={{ alignItems: 'center', paddingHorizontal: 24 }}>
-          <Pressable onPress={() => (canEdit ? setSheet('icon') : undefined)} accessibilityRole={canEdit ? 'button' : undefined} accessibilityLabel={canEdit ? 'Change group icon' : undefined}>
+          <Pressable onPress={() => (canEdit ? setSheet('icon') : undefined)} accessibilityRole={canEdit ? 'button' : undefined} accessibilityLabel={canEdit ? t('groups.changeIcon') : undefined}>
             <Avatar id={chat.avatarId} size={128} />
           </Pressable>
-          <Pressable onPress={() => editField('name')} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16 }} accessibilityRole="button" accessibilityLabel={`Group name ${chat.title}`}>
+          <Pressable onPress={() => editField('name')} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16 }} accessibilityRole="button" accessibilityLabel={t('groups.groupNameA11y', { name: chat.title })}>
             <AppText variant="h2" style={{ textAlign: 'center', flexShrink: 1 }} numberOfLines={2}>{chat.title}</AppText>
             {canEdit ? <Pencil size={20} color={colors.textSecondary} /> : null}
           </Pressable>
-          <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 4, fontSize: 14 }}>Group · {chat.memberIds.length} member{chat.memberIds.length === 1 ? '' : 's'}</AppText>
+          <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 4, fontSize: 14 }}>{groupSizeText(chat)}</AppText>
           {chat.description ? (
-            <Pressable onPress={() => editField('description')} style={{ marginTop: 10 }}>
+            <Pressable accessibilityRole="button" onPress={() => editField('description')} style={{ marginTop: 10 }}>
               <AppText style={{ textAlign: 'center', fontSize: 15 }} numberOfLines={4}>{chat.description}</AppText>
             </Pressable>
           ) : canEdit ? (
             <Pressable onPress={() => editField('description')} style={{ marginTop: 10 }} accessibilityRole="button">
-              <AppText color={colors.accentText} style={{ fontSize: 16 }}>Add group description</AppText>
+              <AppText color={colors.accentText} style={{ fontSize: 16 }}>{t('groups.addDescription')}</AppText>
             </Pressable>
           ) : null}
         </View>
+
+        {chat.communityId && active ? (
+          <Pressable
+            onPress={() => nav.push({ pathname: '/community/[id]', params: { id: chat.communityId! } })}
+            accessibilityRole="button"
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 16, marginHorizontal: 16, padding: 12, borderRadius: 14, backgroundColor: pressed ? colors.raised : colors.surface })}
+          >
+            <UsersRound size={20} color={colors.accentText} />
+            <AppText style={{ flex: 1, fontSize: 15 }} numberOfLines={2}>
+              {ann ? t('communities.announcementsOf', { name: chat.communityName ?? chat.title }) : t('communities.partOf', { name: chat.communityName ?? t('communities.community') })}
+            </AppText>
+          </Pressable>
+        ) : null}
 
         <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 16, marginTop: 20 }}>
           {actions.map((a) => (
@@ -198,167 +272,153 @@ export default function GroupInfo() {
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 40, marginTop: 22, borderBottomWidth: 1, borderBottomColor: colors.border }}>
           {(['members', 'settings'] as const).map((k) => (
             <Pressable key={k} onPress={() => setTab(k)} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} style={{ paddingVertical: 12, alignItems: 'center' }}>
-              <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color={tab === k ? colors.text : colors.textSecondary}>{k === 'members' ? 'Members' : 'Settings'}</AppText>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color={tab === k ? colors.text : colors.textSecondary}>{k === 'members' ? t('groups.members') : t('common.settings')}</AppText>
               <View style={{ position: 'absolute', bottom: -1, left: -6, right: -6, height: 3, borderRadius: 2, backgroundColor: tab === k ? colors.accentText : 'transparent' }} />
             </Pressable>
           ))}
         </View>
 
-        {tab === 'members' ? (
+        {tab === 'members' && noList ? (
+          <AppText color={colors.textSecondary} style={{ textAlign: 'center', paddingHorizontal: 32, paddingTop: 24, paddingBottom: 8 }}>{t('groups.membersHiddenLeft')}</AppText>
+        ) : tab === 'members' ? (
           <View style={{ paddingTop: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 6 }}>
               {findOpen ? (
                 <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, height: 42, borderRadius: 21, backgroundColor: colors.surface, paddingHorizontal: 14 }}>
                   <Search size={18} color={colors.textSecondary} />
-                  <TextInput value={find} onChangeText={setFind} autoFocus placeholder="Search members" placeholderTextColor={colors.textTertiary} style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 15 }} />
-                  <Pressable onPress={() => { setFind(''); setFindOpen(false); }} hitSlop={8} accessibilityLabel="Close search"><X size={18} color={colors.textSecondary} /></Pressable>
+                  <TextInput value={find} onChangeText={setFind} autoFocus placeholder={t('groups.searchMembers')} placeholderTextColor={colors.textTertiary} style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 15 }} />
+                  <Pressable accessibilityRole="button" onPress={() => { setFind(''); setFindOpen(false); }} hitSlop={8} accessibilityLabel={t('misc.closeSearch')}><X size={18} color={colors.textSecondary} /></Pressable>
                 </View>
               ) : (
                 <>
-                  <AppText color={colors.textSecondary} style={{ flex: 1, fontFamily: fonts.medium }}>{chat.memberIds.length} member{chat.memberIds.length === 1 ? '' : 's'}</AppText>
-                  <IconButton icon={Search} label="Search members" size={20} color={colors.textSecondary} onPress={() => setFindOpen(true)} />
+                  <AppText color={colors.textSecondary} style={{ flex: 1, fontFamily: fonts.medium }}>{t('groups.memberCount', { count: chat.memberIds.length })}</AppText>
+                  <IconButton icon={Search} label={t('groups.searchMembers')} size={20} color={colors.textSecondary} onPress={() => setFindOpen(true)} />
                 </>
               )}
             </View>
 
-            {canAdd ? <ActionRow icon={UserPlus} label="Add members" onPress={() => nav.push({ pathname: '/create-group', params: { add: chat.id } })} /> : null}
-            {active && notSaved.length ? <ActionRow icon={BookUser} label="Add members to contacts" onPress={() => setSheet('contacts')} /> : null}
-            {iAmAdmin && (chat.approvalRequired || requests.length) ? (
-              <ActionRow icon={UserCheck} label={`Pending requests${requests.length ? ` (${requests.length})` : ''}`} onPress={() => setSheet('requests')} />
+            {canAdd ? <ActionRow icon={UserPlus} label={t('groups.addMembers')} onPress={() => nav.push({ pathname: '/create-group', params: { add: chat.id } })} /> : null}
+            {active && notSaved.length ? <ActionRow icon={BookUser} label={t('groups.addMembersToContacts')} onPress={() => setSheet('contacts')} /> : null}
+            {iAmStaff && (chat.approvalRequired || requests.length) ? (
+              <ActionRow icon={UserCheck} label={requests.length ? t('groups.pendingRequestsN', { count: requests.length }) : t('groups.pendingRequests')} onPress={() => setSheet('requests')} />
             ) : null}
 
-            {members.map((m) => {
-              const p = getPerson(m);
-              const me = m === 'me';
-              return (
-                <Pressable
-                  key={m}
-                  onPress={me ? () => editField('tag') : () => setMember(m)}
-                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? colors.pressed : 'transparent' })}
-                  accessibilityRole="button"
-                >
-                  <Avatar id={m} size={50} />
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <AppText style={{ fontSize: 16.5 }} numberOfLines={1}>{me ? 'You' : p.name}</AppText>
-                    {me ? (
-                      tags.me ? <AppText variant="caption" color={colors.textSecondary}>{tags.me} · tap to change</AppText>
-                        : active ? <AppText color={colors.accentText} style={{ fontFamily: fonts.semibold, fontSize: 14 }}>Add member tag</AppText> : null
-                    ) : p.about ? (
-                      <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{p.about}</AppText>
-                    ) : null}
-                  </View>
-                  <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                    {isAdmin(m) ? (
-                      <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: colors.accentTint }}>
-                        <AppText style={{ fontSize: 12 }} color={colors.accentText}>Group Admin</AppText>
-                      </View>
-                    ) : null}
-                    {!me && tags[m] ? <AppText variant="caption" color={colors.textSecondary} numberOfLines={1} style={{ maxWidth: 110 }}>{tags[m]}</AppText> : null}
-                  </View>
-                </Pressable>
-              );
-            })}
+          </View>
+        ) : null}
+        </>
+        )}
+        ListFooterComponent={(
+        <>
+        {tab === 'members' ? (
+          <View>
             <Pressable onPress={() => setSheet('changes')} style={{ alignItems: 'center', paddingVertical: 16 }} accessibilityRole="button">
-              <AppText color={colors.accentText} style={{ fontSize: 16 }}>View member changes</AppText>
+              <AppText color={colors.accentText} style={{ fontSize: 16 }}>{t('groups.viewMemberChanges')}</AppText>
             </Pressable>
           </View>
         ) : null}
 
         {tab === 'settings' ? (
         <>
-        <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4, fontSize: 14 }}>Settings</AppText>
-        <SetRow icon={Settings} title="Group permissions" onPress={() => nav.push({ pathname: '/group-permissions', params: { id: chat.id } })} />
-        <SetRow icon={chat.muted ? BellOff : Bell} title="Notifications" sub={mutedLabel(chat, nowMs()) ?? 'All'}
-          right={<Toggle value={!chat.muted} onChange={() => (chat.muted ? muteChats([chat.id], false) : setMuteAsk(true))} label="Notifications" />}
+        <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4, fontSize: 14 }}>{t('common.settings')}</AppText>
+        <SetRow icon={Settings} title={t('groups.permissions')} onPress={() => nav.push({ pathname: '/group-permissions', params: { id: chat.id } })} />
+        <SetRow icon={chat.muted ? BellOff : Bell} title={t('groups.notifications')} sub={mutedLabel(chat, nowMs()) ?? t('groups.notifAll')}
+          right={<Toggle value={!chat.muted} onChange={() => (chat.muted ? muteChats([chat.id], false) : setMuteAsk(true))} label={t('groups.notifications')} />}
           onPress={() => (chat.muted ? muteChats([chat.id], false) : setMuteAsk(true))} />
-        <SetRow icon={Contact} title="Media visibility" sub={mediaLabel} onPress={() => setSheet('media')} />
+        <SetRow icon={Contact} title={t('groups.mediaVisibility')} sub={mediaLabel} onPress={() => setSheet('media')} />
         <Divider />
-        <SetRow icon={Lock} title="Encryption" sub="Messages are end-to-end encrypted. Learn more" onPress={() => setSheet('encryption')} />
-        <SetRow icon={Timer} title="Disappearing messages" sub={disappearingLabel(chat.disappearingSeconds)} onPress={() => nav.push({ pathname: '/disappearing', params: { chatId: chat.id } })} />
-        <SetRow icon={Lock} title="Chat lock" sub="Lock and hide this chat on this device. Use your phone’s lock (fingerprint / PIN) or your secret code to open it."
-          right={<Toggle value={groupLocked} onChange={toggleGroupLock} label="Chat lock" />} onPress={() => toggleGroupLock(!groupLocked)} />
+        <SetRow icon={Lock} title={t('groups.encryption')} sub={t('groups.encryptionSub')} onPress={() => setSheet('encryption')} />
+        <SetRow icon={Timer} title={t('groups.disappearing')} sub={disappearingLabel(chat.disappearingSeconds)} onPress={() => nav.push({ pathname: '/disappearing', params: { chatId: chat.id } })} />
+        <SetRow icon={Lock} title={t('groups.chatLock')} sub={t('groups.chatLockSub')}
+          right={<Toggle value={groupLocked} onChange={toggleGroupLock} label={t('groups.chatLock')} />} onPress={() => toggleGroupLock(!groupLocked)} />
         <Divider />
-        <ActionRow icon={Users} label="Create a similar group" sub="Start with the same members that you can add or remove." onPress={() => nav.push({ pathname: '/create-group', params: { similar: chat.id } })} />
+        {noList ? null : <ActionRow icon={Users} label={t('groups.similarGroup')} sub={t('groups.similarGroupSub')} onPress={() => nav.push({ pathname: '/create-group', params: { similar: chat.id } })} />}
         <Divider />
-        <SetRow icon={chat.favorite ? HeartOff : Heart} title={chat.favorite ? 'Remove from Favourites' : 'Add to Favourites'} onPress={() => { favoriteChats([chat.id], !chat.favorite); toast(chat.favorite ? 'Removed from Favourites' : 'Added to Favourites'); }} />
-        <SetRow icon={ListPlus} title="Add to list" onPress={() => (lists.length ? setSheet('lists') : nav.push({ pathname: '/new-list', params: { add: chat.id } }))} />
-        <SetRow icon={Share2} title="Export chat" sub={exporting ? 'Preparing…' : 'Save the messages as a text file (media not included)'} onPress={() => void exportChat(chat)} />
-        <SetRow icon={CircleMinus} title="Clear chat" danger onPress={() => setConfirm('clear')} />
+        <SetRow icon={chat.favorite ? HeartOff : Heart} title={chat.favorite ? t('groups.removeFav') : t('groups.addFav')} onPress={() => { favoriteChats([chat.id], !chat.favorite); toast(chat.favorite ? t('groups.removedFav') : t('groups.addedFav')); }} />
+        <SetRow icon={ListPlus} title={t('groups.addToList')} onPress={() => (lists.length ? setSheet('lists') : nav.push({ pathname: '/new-list', params: { add: chat.id } }))} />
+        <SetRow icon={Share2} title={t('groups.exportChat')} sub={exporting ? t('groups.preparing') : t('groups.exportSub')} onPress={() => void exportChat(chat)} />
+        <SetRow icon={CircleMinus} title={t('groups.clearChat')} danger onPress={() => setConfirm('clear')} />
         </>
         ) : null}
         <Divider />
-        {active ? <SetRow icon={LogOut} title="Exit group" danger onPress={() => setConfirm('exit')} /> : <SetRow icon={Ban} title="You’re no longer a member" sub="Delete this group from the chat’s ⋮ menu" />}
-        <SetRow icon={Flag} title="Report group" danger onPress={() => setReport({ type: 'group', chatId: chat.id, name: chat.title, messages })} />
+        {active && ann && chat.communityId ? <SetRow icon={LogOut} title={t('communities.exit')} danger onPress={() => nav.push({ pathname: '/community-info/[id]', params: { id: chat.communityId! } })} />
+          : active ? <SetRow icon={LogOut} title={t('groups.exitGroup')} danger onPress={() => setConfirm('exit')} /> : <SetRow icon={Ban} title={t('groups.noLongerMember')} sub={t('groups.noLongerMemberSub')} />}
+        <SetRow icon={Flag} title={t('groups.reportGroup')} danger onPress={() => setReport({ type: 'group', chatId: chat.id, name: chat.title, messages })} />
         <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingVertical: 14, fontSize: 13.5 }}>
-          Created by {chat.createdBy === 'me' ? 'You' : getPerson(chat.createdBy ?? '').name}{chat.createdAtMs ? `, ${fmtCreated(chat.createdAtMs)}` : chat.createdOn ? `, ${chat.createdOn}` : ''}
+          {(() => {
+            const name = chat.createdBy === 'me' ? t('common.you') : getPerson(chat.createdBy ?? '').name;
+            const when = chat.createdAtMs ? fmtCreated(chat.createdAtMs) : chat.createdOn;
+            return when ? t('groups.createdByAt', { name, when }) : t('groups.createdBy', { name });
+          })()}
         </AppText>
         <BottomInset extra={24} />
-      </ScrollView>
+        </>
+        )}
+      />
 
       <PopupMenu visible={!!member} onClose={() => setMember(null)} items={memberActions} />
 
       <MuteChatDialog visible={muteAsk} onPick={(until) => { setMuteAsk(false); muteChat(chat.id, until); }} onCancel={() => setMuteAsk(false)} />
       <ConfirmDialog
         visible={confirm === 'exit'}
-        title={`Exit “${chat.title}”?`}
-        message="Only group admins will be notified that you left the group."
-        confirmLabel="Exit group"
+        title={t('groups.exitTitle', { name: chat.title })}
+        message={t('groups.exitMsg')}
+        confirmLabel={t('groups.exitGroup')}
         onCancel={() => setConfirm(null)}
         onConfirm={() => { exitGroup(chat.id); setConfirm(null); }}
       />
       <ConfirmDialog
         visible={confirm === 'clear'}
-        title="Clear this chat?"
-        confirmLabel="Clear chat"
-        option={{ label: 'Keep starred messages', value: keepStarred, onChange: setKeepStarred }}
+        title={t('groups.clearTitle')}
+        confirmLabel={t('groups.clearChat')}
+        option={{ label: t('groups.keepStarred'), value: keepStarred, onChange: setKeepStarred }}
         onCancel={() => setConfirm(null)}
         onConfirm={() => { clearChat(chat.id, keepStarred); setConfirm(null); }}
       />
       <ConfirmDialog
         visible={typeof confirm === 'object' && !!confirm}
-        title={confirm && typeof confirm === 'object' ? `Remove ${getPerson(confirm.remove).name} from “${chat.title}”?` : ''}
-        confirmLabel="Remove"
+        title={confirm && typeof confirm === 'object' ? t('groups.removeTitle', { name: getPerson(confirm.remove).name, group: chat.title }) : ''}
+        confirmLabel={t('common.remove')}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
           const who = confirm && typeof confirm === 'object' ? confirm.remove : '';
           setConfirm(null);
-          if (who) void run((l) => l.removeGroupMember(chat.id, who), `Removed ${getPerson(who).name}`);
+          if (who) void run((l) => l.removeGroupMember(chat.id, who), t('groups.removedName', { name: getPerson(who).name }));
         }}
       />
 
-      <BottomSheet visible={sheet === 'icon'} onClose={() => setSheet(null)} title="Group icon">
+      <BottomSheet visible={sheet === 'icon'} onClose={() => setSheet(null)} title={t('groups.groupIcon')}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 12 }}>
-          <SheetChoice label="Camera" icon={Camera} onPress={() => void pickIcon('camera')} />
-          <SheetChoice label="Gallery" icon={GalleryIcon} onPress={() => void pickIcon('gallery')} />
+          <SheetChoice label={t('groups.camera')} icon={Camera} onPress={() => void pickIcon('camera')} />
+          <SheetChoice label={t('groups.gallery')} icon={GalleryIcon} onPress={() => void pickIcon('gallery')} />
           {getPerson(chat.avatarId).avatarUrl ? (
-            <SheetChoice label="Remove" icon={Trash2} danger onPress={() => { setSheet(null); void run((l) => l.updateGroup(chat.id, { avatarUrl: null }), 'Group icon removed'); }} />
+            <SheetChoice label={t('common.remove')} icon={Trash2} danger onPress={() => { setSheet(null); void run((l) => l.updateGroup(chat.id, { avatarUrl: null }), t('groups.iconRemoved')); }} />
           ) : null}
         </View>
       </BottomSheet>
 
 
       <MediaVisibilitySheet chatId={chat.id} visible={sheet === 'media'} onClose={() => setSheet(null)} />
-      <BottomSheet visible={sheet === 'encryption'} onClose={() => setSheet(null)} title="Encryption">
+      <BottomSheet visible={sheet === 'encryption'} onClose={() => setSheet(null)} title={t('groups.encryption')}>
         <AppText style={{ paddingHorizontal: 20, paddingBottom: 16, lineHeight: 21 }}>
-          Messages in this group are end-to-end encrypted. Only people in the group can read them — not even PingUp. Group calls are encrypted between the phones in the call. Each member’s phone holds the keys, and when someone leaves or is removed, the keys change so they can’t read new messages.
+          {t('groups.encryptionBody')}
         </AppText>
       </BottomSheet>
 
-      <BottomSheet visible={sheet === 'changes'} onClose={() => setSheet(null)} title="Member changes">
+      <BottomSheet visible={sheet === 'changes'} onClose={() => setSheet(null)} title={t('groups.memberChanges')}>
         <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 12, gap: 12 }}>
           {changes.length ? changes.map((m) => (
             <View key={m.id}>
-              <AppText>{m.senderId === 'me' ? 'You' : m.senderId && m.senderId !== 'system' ? getPerson(m.senderId).name : ''} {m.text}</AppText>
+              <AppText>{m.senderId === 'me' ? t('common.you') : m.senderId && m.senderId !== 'system' ? getPerson(m.senderId).name : ''} {m.text}</AppText>
               {m.dayLabel ? <AppText variant="caption" color={colors.textSecondary}>{m.dayLabel}</AppText> : null}
             </View>
-          )) : <AppText color={colors.textSecondary}>No member changes on this phone yet.</AppText>}
+          )) : <AppText color={colors.textSecondary}>{t('groups.noMemberChanges')}</AppText>}
         </ScrollView>
       </BottomSheet>
 
-      <BottomSheet visible={sheet === 'contacts'} onClose={() => setSheet(null)} title="Add members to contacts">
+      <BottomSheet visible={sheet === 'contacts'} onClose={() => setSheet(null)} title={t('groups.addMembersToContacts')}>
         <View style={{ paddingBottom: 8 }}>
           {notSaved.map((m) => (
-            <Pressable key={m} onPress={() => { setSheet(null); nav.push({ pathname: '/new-contact', params: { name: getPerson(m).name } }); }} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? colors.raised : 'transparent' })}>
+            <Pressable accessibilityRole="button" key={m} onPress={() => { setSheet(null); nav.push({ pathname: '/new-contact', params: { name: getPerson(m).name } }); }} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? colors.raised : 'transparent' })}>
               <Avatar id={m} size={42} />
               <AppText style={{ flex: 1 }} numberOfLines={1}>{getPerson(m).name}</AppText>
               <UserPlus size={20} color={colors.accentText} />
@@ -367,38 +427,38 @@ export default function GroupInfo() {
         </View>
       </BottomSheet>
 
-      <BottomSheet visible={sheet === 'requests'} onClose={() => setSheet(null)} title="Pending requests">
+      <BottomSheet visible={sheet === 'requests'} onClose={() => setSheet(null)} title={t('groups.pendingRequests')}>
         <View style={{ paddingBottom: 8 }}>
           {requests.length ? requests.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 10 }}>
               <Avatar id={r.id} size={42} />
               <AppText style={{ flex: 1 }} numberOfLines={1}>{getPerson(r.id).name}</AppText>
-              <Pressable onPress={() => void run((l) => l.answerJoinRequest(chat.id, r.id, false), 'Request declined')} hitSlop={6} style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
-                <AppText color={colors.textSecondary}>Decline</AppText>
+              <Pressable accessibilityRole="button" onPress={() => void run((l) => l.answerJoinRequest(chat.id, r.id, false), t('groups.requestDeclined'))} hitSlop={6} style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
+                <AppText color={colors.textSecondary}>{t('groups.decline')}</AppText>
               </Pressable>
-              <Pressable onPress={() => void run((l) => l.answerJoinRequest(chat.id, r.id, true), `${getPerson(r.id).name} joined`)} style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, backgroundColor: colors.accent }}>
-                <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>Approve</AppText>
+              <Pressable accessibilityRole="button" onPress={() => void run((l) => l.answerJoinRequest(chat.id, r.id, true), t('groups.joinedName', { name: getPerson(r.id).name }))} style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, backgroundColor: colors.accent }}>
+                <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{t('groups.approve')}</AppText>
               </Pressable>
             </View>
-          )) : <AppText color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingBottom: 12 }}>No one is waiting to join.</AppText>}
+          )) : <AppText color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingBottom: 12 }}>{t('groups.noOneWaiting')}</AppText>}
         </View>
       </BottomSheet>
 
-      <BottomSheet visible={sheet === 'lists'} onClose={() => setSheet(null)} title="Add to list">
+      <BottomSheet visible={sheet === 'lists'} onClose={() => setSheet(null)} title={t('groups.addToList')}>
         <View style={{ paddingBottom: 8 }}>
           {lists.map((l) => {
             const inList = l.chatIds.includes(chat.id);
             return (
-              <Pressable key={l.id} onPress={() => { void chatListStore.save({ ...l, chatIds: inList ? l.chatIds.filter((c) => c !== chat.id) : [...l.chatIds, chat.id] }); toast(inList ? `Removed from ${l.name}` : `Added to ${l.name}`); }}
+              <Pressable accessibilityRole="button" key={l.id} onPress={() => { void chatListStore.save({ ...l, chatIds: inList ? l.chatIds.filter((c) => c !== chat.id) : [...l.chatIds, chat.id] }); toast(inList ? t('groups.removedFromList', { name: l.name }) : t('groups.addedToList', { name: l.name })); }}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 12, backgroundColor: pressed ? colors.raised : 'transparent' })}>
                 <ListPlus size={20} color={colors.textSecondary} />
                 <AppText style={{ flex: 1 }}>{l.name}</AppText>
-                {inList ? <AppText color={colors.accentText}>Added</AppText> : null}
+                {inList ? <AppText color={colors.accentText}>{t('groups.added')}</AppText> : null}
               </Pressable>
             );
           })}
-          <Pressable onPress={() => { setSheet(null); nav.push('/new-list'); }} style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
-            <AppText color={colors.accentText}>+ New list</AppText>
+          <Pressable accessibilityRole="button" onPress={() => { setSheet(null); nav.push('/new-list'); }} style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
+            <AppText color={colors.accentText}>{t('groups.newListPlus')}</AppText>
           </Pressable>
         </View>
       </BottomSheet>
@@ -407,6 +467,8 @@ export default function GroupInfo() {
     </Screen>
   );
 }
+
+const NO_MEMBERS: string[] = [];
 
 function ActionRow({ icon: Icon, label, sub, onPress }: { icon: LucideIcon; label: string; sub?: string; onPress: () => void }) {
   return (

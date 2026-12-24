@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pingup_push_new_message">नवीन मेसेज</string>
+  <string name="pingup_push_photo">📷 फोटो</string>
+  <string name="pingup_push_video">🎥 व्हिडिओ</string>
+  <string name="pingup_push_voice">🎤 व्हॉइस मेसेज</string>
+  <string name="pingup_push_document">📄 दस्तऐवज</string>
+  <string name="pingup_push_poll">📊 पोल</string>
+  <string name="pingup_push_reacted_message">तुमच्या मेसेजवर रिअ‍ॅक्ट केले</string>
+  <string name="pingup_push_summary" formatted="true">%2$d चॅटमधून %1$d मेसेज</string>
+  <string name="pingup_push_reply">उत्तर द्या</string>
+  <string name="pingup_push_mark_read">वाचले म्हणून खूण करा</string>
+  <string name="pingup_push_you">तुम्ही</string>
+  <string name="pingup_push_event_invited">तुम्हाला कॉलसाठी आमंत्रित केले</string>
+  <string name="pingup_push_event_updated">शेड्यूल केलेला कॉल बदलला</string>
+  <string name="pingup_push_event_cancelled">शेड्यूल केलेला कॉल रद्द केला</string>
+  <string name="pingup_push_event_removed">तुम्हाला शेड्यूल केलेल्या कॉलमधून काढले</string>
+  <string name="pingup_push_status_mention">त्यांच्या स्टेटसमध्ये तुम्हाला मेन्शन केले</string>
+  <string name="pingup_push_status_reaction" formatted="true">तुमच्या स्टेटसवर %1$s रिअ‍ॅक्ट केले</string>
+  <string name="pingup_push_requests_title">मेसेज विनंत्या</string>
+  <string name="pingup_push_request_body">तुमच्यासाठी एक नवीन मेसेज विनंती आहे</string>
+  <string name="pingup_push_sched_failed_title">शेड्यूल केलेला मेसेज पाठवला नाही</string>
+  <string name="pingup_push_sched_failed_body">एक शेड्यूल केलेला मेसेज पाठवता आला नाही</string>
+  <string name="pingup_push_sched_failed_to" formatted="true">%1$s यांना शेड्यूल केलेला तुमचा मेसेज पाठवता आला नाही</string>
+  <string name="pingup_push_status_failed_title">शेड्यूल केलेले स्टेटस पोस्ट झाले नाही</string>
+  <string name="pingup_push_status_failed_body">तुमचे शेड्यूल केलेले स्टेटस पोस्ट करता आले नाही</string>
+  <string name="pingup_push_ch_messages">मेसेज</string>
+  <string name="pingup_push_ch_groups">ग्रुप मेसेज</string>
+  <string name="pingup_push_ch_status">स्टेटस अपडेट</string>
+  <string name="pingup_push_ch_other">मिस्ड कॉल आणि रिमाइंडर</string>
+  <plurals name="pingup_push_new_messages">
+    <item quantity="one">%d नवीन मेसेज</item>
+    <item quantity="other">%d नवीन मेसेज</item>
+  </plurals>
+</resources>

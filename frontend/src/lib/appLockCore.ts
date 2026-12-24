@@ -2,6 +2,7 @@
  *  timing and the lock session's state machine. */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import { t, type TKey } from '@/i18n/core';
 
 /* ---------------- PIN ---------------- */
 
@@ -49,7 +50,8 @@ export function parsePinRecord(raw: string | null | undefined): PinRecord | null
 export type AutoLockDelay = 'immediate' | '1m' | '30m';
 export const AUTO_LOCK_MS: Record<AutoLockDelay, number> = { immediate: 0, '1m': 60_000, '30m': 30 * 60_000 };
 export const DEFAULT_AUTO_LOCK: AutoLockDelay = '1m';
-export const AUTO_LOCK_LABEL: Record<AutoLockDelay, string> = { immediate: 'Immediately', '1m': 'After 1 minute', '30m': 'After 30 minutes' };
+const AUTO_LOCK_LABEL: Record<AutoLockDelay, TKey> = { immediate: 'auth.autoLockImmediate', '1m': 'auth.autoLock1m', '30m': 'auth.autoLock30m' };
+export const autoLockLabel = (d: AutoLockDelay) => t(AUTO_LOCK_LABEL[d]);
 export const AUTO_LOCK_OPTIONS: readonly AutoLockDelay[] = ['immediate', '1m', '30m'];
 
 export const parseAutoLock = (raw: string | null | undefined): AutoLockDelay =>

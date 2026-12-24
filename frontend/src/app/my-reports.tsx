@@ -8,9 +8,11 @@ import { Screen } from '@/components/Screen';
 import { complianceApi, REPORT_REASONS, REPORT_STATUS_LABEL, type MyReport } from '@/lib/legal';
 import { api, ApiError } from '@/services/api';
 import { colors, fonts } from '@/theme';
+import { fmtDate, t } from '@/i18n';
 
 const legal = complianceApi(api);
 const reasonLabel = (r: string) => REPORT_REASONS.find((x) => x.value === r)?.label ?? r;
+const targetLabel = (k: string) => (k === 'user' ? t('notify.targetUser') : k === 'message' ? t('common.message') : k === 'group' ? t('common.group') : k);
 const statusColor = (s: MyReport['status']) => (s === 'actioned' ? colors.success : s === 'dismissed' ? colors.textSecondary : colors.accentText);
 
 /** Help › My reports — grievance tracking: every report's reference number and status. */
@@ -25,27 +27,27 @@ export default function MyReports() {
       setError(null);
     } catch (e) {
       setItems((cur) => cur ?? []);
-      setError(e instanceof ApiError ? e.message : 'Couldn’t load your reports');
+      setError(e instanceof ApiError ? e.message : t('notify.reportsLoadFailed'));
     }
   }, []);
   useEffect(() => {
     let alive = true;
     legal.myReports().then(
       (r) => { if (alive) setItems(r); },
-      (e: unknown) => { if (alive) { setItems([]); setError(e instanceof ApiError ? e.message : 'Couldn’t load your reports'); } },
+      (e: unknown) => { if (alive) { setItems([]); setError(e instanceof ApiError ? e.message : t('notify.reportsLoadFailed')); } },
     );
     return () => { alive = false; };
   }, []);
 
   return (
     <Screen>
-      <Header title="My reports" />
+      <Header title={t('notify.myReports')} />
       <FlatList
         data={items ?? []}
         keyExtractor={(r) => r.id}
         contentContainerStyle={{ padding: 16, gap: 10, flexGrow: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} tintColor={colors.accentText} />}
-        ListEmptyComponent={items ? <EmptyState icon={Flag} title={error ?? 'No reports yet'} sub="Report a person, message or group from its chat menu." /> : undefined}
+        ListEmptyComponent={items ? <EmptyState icon={Flag} title={error ?? t('notify.noReports')} sub={t('notify.noReportsSub')} /> : undefined}
         renderItem={({ item }) => (
           <View style={{ padding: 14, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 4 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -53,14 +55,14 @@ export default function MyReports() {
               <AppText variant="label" color={statusColor(item.status)}>{REPORT_STATUS_LABEL[item.status]}</AppText>
             </View>
             <AppText variant="caption" color={colors.textSecondary}>
-              {reasonLabel(item.reason)} · {item.targetType} · {new Date(item.createdAt).toLocaleDateString()}
+              {reasonLabel(item.reason)} · {targetLabel(item.targetType)} · {fmtDate(new Date(item.createdAt), { day: 'numeric', month: 'short', year: 'numeric' })}
             </AppText>
             {item.resolutionNote ? <AppText variant="caption" style={{ marginTop: 4 }}>{item.resolutionNote}</AppText> : null}
           </View>
         )}
         ListFooterComponent={items?.length ? (
           <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', marginTop: 10 }}>
-            Quote the reference when you contact the Grievance Officer.
+            {t('notify.quoteReference')}
           </AppText>
         ) : undefined}
       />

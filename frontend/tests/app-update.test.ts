@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { isOlder, parseLater, REMIND_AFTER_MS, shouldOffer, updateStatus } from '@/lib/appUpdateCore';
+import { isOlder, parseLater, REMIND_AFTER_MS, shouldOffer, updateRoute, updateStatus, type PlayUpdateInfo } from '@/lib/appUpdateCore';
 
 const info = (latest: string | null, minimum: string | null) => ({ latest, minimum, url: 'https://play.google.com', notes: null });
 
@@ -87,12 +87,36 @@ describe('saving local builds', () => {
       }
       assert.deepEqual(fs.readdirSync(path.join(project, 'release', '1.0.1')).sort(), ['PingUp-1.0.1-4.aab', 'PingUp-1.0.1-5.aab', 'mapping-1.0.1-4.txt', 'mapping-1.0.1-5.txt']);
       assert.equal(fs.readdirSync(path.join(project, 'release', '1.0.2')).length, 2);
-      assert.deepEqual(fs.readdirSync(path.join(project, 'apk')), ['PingUp.apk']);
+      assert.deepEqual(fs.readdirSync(path.join(project, 'apk')).sort(), ['PingUp-mapping.txt', 'PingUp.apk']);
       assert.equal(fs.readFileSync(path.join(project, 'apk', 'PingUp.apk'), 'utf8'), 'apk 6');
       fs.rmSync(path.join(outputs, 'mapping'), { recursive: true });
       assert.throws(() => saveBuild({ kind: 'aab', version: '1.0.3', versionCode: 7, outputs, project }), /mapping/);
     } finally {
       fs.rmSync(project, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Google Play in-app updates (the server still decides)', () => {
+  const play = (p: Partial<PlayUpdateInfo> = {}): PlayUpdateInfo => ({ available: true, inProgress: false, flexible: true, immediate: true, status: 'unknown', ...p });
+  it('no update from the server: nothing, whatever Play says', () => {
+    assert.equal(updateRoute('none', play()), 'none');
+  });
+  it('optional: flexible download in the app', () => {
+    assert.equal(updateRoute('optional', play()), 'flexible');
+    assert.equal(updateRoute('optional', play({ flexible: false })), 'immediate');
+  });
+  it('required: immediate, resumed when interrupted', () => {
+    assert.equal(updateRoute('required', play()), 'immediate');
+    assert.equal(updateRoute('required', play({ available: false, inProgress: true })), 'immediate');
+    assert.equal(updateRoute('required', play({ immediate: false })), 'store');
+  });
+  it('sideloaded / dev builds and Play not knowing the update yet: the store link', () => {
+    assert.equal(updateRoute('optional', null), 'store');
+    assert.equal(updateRoute('required', null), 'store');
+    assert.equal(updateRoute('optional', play({ available: false })), 'store');
+  });
+  it('a finished download restarts instead of downloading again', () => {
+    assert.equal(updateRoute('optional', play({ status: 'downloaded', available: false })), 'downloaded');
   });
 });

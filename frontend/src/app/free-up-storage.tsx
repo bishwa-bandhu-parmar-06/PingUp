@@ -11,6 +11,7 @@ import { logOutThisPhone } from '@/components/LogoutDialog';
 import { BottomInset, Screen } from '@/components/Screen';
 import { ConfirmDialog } from '@/components/Sheets';
 import { getPerson } from '@/data/people';
+import { t, type TKey } from '@/i18n';
 import { spaceByChat, type ChatSpace } from '@/lib/dataSettingsCore';
 import { nav } from '@/lib/nav';
 import { getMediaStore, log } from '@/lib/storage/expo';
@@ -21,7 +22,7 @@ import { colors, fonts } from '@/theme';
 
 type Bucket = 'sent' | 'received' | 'recordings' | 'logs';
 const BAR: Record<Bucket, string> = { sent: '#E0577F', received: '#60A5FA', recordings: '#FBBF24', logs: '#94A3B8' };
-const BAR_LABEL: Record<Bucket, string> = { sent: 'Sent media', received: 'Received media', recordings: 'Call recordings', logs: 'Diagnostic logs' };
+const BAR_LABEL: Record<Bucket, TKey> = { sent: 'storage.sentMedia', received: 'storage.receivedMedia', recordings: 'storage.callRecordings', logs: 'storage.diagnosticLogs' };
 const chevron = <ChevronRight size={16} color={colors.textSecondary} />;
 
 /** Settings › Storage and data › Free up storage: what PingUp uses on this phone, the chats that take the most
@@ -59,10 +60,10 @@ export default function FreeUpStorage() {
       const rows = (await store.listMedia()).filter((r) => r.chat_id === c.chatId && !!r.message_id);
       let freed = 0;
       for (const r of rows) if (await store.deleteMedia(r.id)) freed += r.size;
-      toast(`${formatBytes(freed)} freed`);
+      toast(t('storage.freed', { size: formatBytes(freed) }));
     } catch (e) {
       log.warn('storage_clear_chat_failed', { err: e });
-      toast('Couldn’t delete all the files — try again');
+      toast(t('storage.deleteFilesFailed'));
     }
     await refresh();
   };
@@ -70,17 +71,17 @@ export default function FreeUpStorage() {
   const clearLogs = async () => {
     setConfirm(null);
     await log.clear().catch(() => undefined);
-    toast('Diagnostic logs cleared');
+    toast(t('storage.logsCleared'));
     await refresh();
   };
 
   return (
     <Screen>
-      <Header title="Free up storage" />
+      <Header title={t('storage.freeUp')} />
       <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
         <View style={{ paddingHorizontal: 20, paddingTop: 12 }}>
           <AppText style={{ fontFamily: fonts.headingBold, fontSize: 30 }}>{store ? formatBytes(total) : '—'}</AppText>
-          <AppText color={colors.textSecondary}>used by PingUp on this phone</AppText>
+          <AppText color={colors.textSecondary}>{t('storage.usedByPingUp')}</AppText>
           <View style={{ flexDirection: 'row', height: 10, borderRadius: 5, overflow: 'hidden', backgroundColor: colors.raised, marginTop: 14 }} accessibilityElementsHidden>
             {buckets.map((b) => (usage && total ? <View key={b} style={{ flex: usage[b].bytes / total, backgroundColor: BAR[b] }} /> : null))}
           </View>
@@ -88,27 +89,27 @@ export default function FreeUpStorage() {
             {buckets.map((b) => (
               <View key={b} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: BAR[b] }} />
-                <AppText variant="caption" color={colors.textSecondary}>{`${BAR_LABEL[b]} · ${usage ? formatBytes(usage[b].bytes) : '…'}`}</AppText>
+                <AppText variant="caption" color={colors.textSecondary}>{`${t(BAR_LABEL[b])} · ${usage ? formatBytes(usage[b].bytes) : '…'}`}</AppText>
               </View>
             ))}
           </View>
         </View>
 
-        <SectionLabel>{`Chats · ${chats.length}`}</SectionLabel>
+        <SectionLabel>{t('storage.chatsCount', { count: chats.length })}</SectionLabel>
         {chats.length ? (
           <Card>
             {chats.map((c) => {
               const chat = chatOf(c.chatId);
-              const name = chat ? (chat.isSelf ? `${getPerson('me').name} (You)` : chat.title) : 'Deleted chat';
+              const name = chat ? (chat.isSelf ? t('storage.selfName', { name: getPerson('me').name }) : chat.title) : t('storage.deletedChat');
               return (
                 <Row
                   key={c.chatId}
                   leading={<View style={{ marginLeft: 12, marginRight: 2 }}><Avatar id={chat?.avatarId ?? c.chatId} size={40} /></View>}
                   title={name}
-                  subtitle={`${formatBytes(c.bytes)} · ${c.count} file${c.count === 1 ? '' : 's'}`}
+                  subtitle={t('storage.chatFiles', { size: formatBytes(c.bytes), count: c.count })}
                   right={(
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <IconButton icon={Trash2} label={`Delete ${name}’s files from this phone`} color={colors.danger} onPress={() => setClearChat(c)} />
+                      <IconButton icon={Trash2} label={t('storage.deleteChatFilesLabel', { name })} color={colors.danger} onPress={() => setClearChat(c)} />
                       {chat ? chevron : null}
                     </View>
                   )}
@@ -119,27 +120,27 @@ export default function FreeUpStorage() {
             })}
           </Card>
         ) : (
-          <AppText variant="caption" color={colors.textSecondary} style={{ marginHorizontal: 20 }}>No chat files on this phone yet.</AppText>
+          <AppText variant="caption" color={colors.textSecondary} style={{ marginHorizontal: 20 }}>{t('storage.noChatFiles')}</AppText>
         )}
 
-        <SectionLabel>Other</SectionLabel>
+        <SectionLabel>{t('storage.other')}</SectionLabel>
         <Card>
-          <Row icon={Mic} title="Call recordings" subtitle={usage ? `${formatBytes(usage.recordings.bytes)} · ${usage.recordings.count}` : '…'} right={chevron} onPress={() => nav.push('/recordings')} />
-          <Row icon={FileText} title="Diagnostic logs" subtitle={usage ? formatBytes(usage.logs.bytes) : '…'}
-            right={usage?.logs.count ? <IconButton icon={Trash2} label="Clear diagnostic logs" color={colors.danger} onPress={() => setConfirm('logs')} /> : undefined} />
+          <Row icon={Mic} title={t('storage.callRecordings')} subtitle={usage ? `${formatBytes(usage.recordings.bytes)} · ${usage.recordings.count}` : '…'} right={chevron} onPress={() => nav.push('/recordings')} />
+          <Row icon={FileText} title={t('storage.diagnosticLogs')} subtitle={usage ? formatBytes(usage.logs.bytes) : '…'}
+            right={usage?.logs.count ? <IconButton icon={Trash2} label={t('storage.clearLogsLabel')} color={colors.danger} onPress={() => setConfirm('logs')} /> : undefined} />
         </Card>
 
         <View style={{ flexDirection: 'row', gap: 12, marginHorizontal: 20, marginTop: 14 }}>
           <FolderLock size={18} color={colors.accentText} />
           <AppText variant="caption" color={colors.textSecondary} style={{ flex: 1, lineHeight: 18 }}>
-            Files are kept in PingUp’s private folder. The bin next to a chat removes only this phone’s copy of its files — the messages stay, and media can be downloaded again while it’s still available.
+            {t('storage.filesNote')}
           </AppText>
         </View>
 
         <View style={{ marginHorizontal: 20, marginTop: 28 }}>
-          <Button title="Clear all app data" icon={Trash2} variant="danger" onPress={() => setConfirm('all')} />
+          <Button title={t('storage.clearAllData')} icon={Trash2} variant="danger" onPress={() => setConfirm('all')} />
           <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 8, lineHeight: 18, textAlign: 'center' }}>
-            Deletes every chat, file and backup PingUp keeps on this phone, and logs you out.
+            {t('storage.clearAllNote')}
           </AppText>
         </View>
         <BottomInset />
@@ -147,25 +148,25 @@ export default function FreeUpStorage() {
 
       <ConfirmDialog
         visible={confirm === 'logs'}
-        title="Clear diagnostic logs?"
-        message="Logs help us fix problems you report. They’re deleted from this phone."
-        confirmLabel="Clear"
+        title={t('storage.clearLogsTitle')}
+        message={t('storage.clearLogsMsg')}
+        confirmLabel={t('storage.clear')}
         onCancel={() => setConfirm(null)}
         onConfirm={() => void clearLogs()}
       />
       <ConfirmDialog
         visible={!!clearChat}
-        title="Delete files from this phone?"
-        message={clearChat ? `${clearChat.count} file${clearChat.count === 1 ? '' : 's'} (${formatBytes(clearChat.bytes)}) will be deleted from this phone. The messages stay in the chat.` : ''}
-        confirmLabel="Delete"
+        title={t('storage.deleteFilesTitle')}
+        message={clearChat ? t('storage.deleteFilesMsg', { count: clearChat.count, size: formatBytes(clearChat.bytes) }) : ''}
+        confirmLabel={t('common.delete')}
         onCancel={() => setClearChat(null)}
         onConfirm={() => { if (clearChat) void clearChatFiles(clearChat); }}
       />
       <ConfirmDialog
         visible={confirm === 'all'}
-        title="Clear all app data?"
-        message="All chat history, photos, videos, documents, voice messages, call recordings and this account’s chat backup will be deleted from this phone and can’t be recovered. You’ll be logged out. Your account isn’t deleted."
-        confirmLabel="Clear all"
+        title={t('storage.clearAllTitle')}
+        message={t('storage.clearAllMsg')}
+        confirmLabel={t('storage.clearAllConfirm')}
         onCancel={() => setConfirm(null)}
         onConfirm={() => { setConfirm(null); void logOutThisPhone(true, toast); }}
       />

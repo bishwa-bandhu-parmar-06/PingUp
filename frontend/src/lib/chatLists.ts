@@ -1,5 +1,6 @@
 /** Custom chat lists (WhatsApp "Lists"): a name plus the chats in it. Each list becomes a filter pill on the Chats
  *  tab. Pure rules here (unit-tested); the saved copy lives in `chatListStore`. */
+import { t } from '@/i18n';
 import { sanitizeText } from './validation';
 
 export interface ChatList { id: string; name: string; chatIds: string[] }
@@ -20,12 +21,12 @@ export const listNameLength = (raw: string) => Array.from(sanitizeText(raw, 10_0
 /** Why a name can't be used ('' = fine). */
 export function listNameProblem(raw: string, lists: ChatList[], editingId?: string): string {
   const name = cleanListName(raw);
-  if (!name) return 'Give the list a name';
+  if (!name) return t('contacts.listNameEmpty');
   // never cut a name silently on save: say it's too long while it's being typed
-  if (listNameLength(raw) > LIST_NAME_MAX) return `List names can be up to ${LIST_NAME_MAX} characters`;
+  if (listNameLength(raw) > LIST_NAME_MAX) return t('contacts.listNameLong', { max: LIST_NAME_MAX });
   const lower = name.toLocaleLowerCase();
-  if (RESERVED.includes(lower)) return `“${name}” is already a filter`;
-  if (lists.some((l) => l.id !== editingId && l.name.toLocaleLowerCase() === lower)) return 'You already have a list with this name';
+  if (RESERVED.includes(lower)) return t('contacts.listNameReserved', { name });
+  if (lists.some((l) => l.id !== editingId && l.name.toLocaleLowerCase() === lower)) return t('contacts.listNameDup');
   return '';
 }
 
@@ -70,10 +71,11 @@ export const serializeLists = (lists: ChatList[]) => JSON.stringify(lists.map(({
 /* ---------------- filter order + presets (WhatsApp "Reorder lists") ---------------- */
 
 export type PresetKey = 'unread' | 'favorites' | 'groups';
-export const PRESETS: { key: PresetKey; label: string }[] = [
-  { key: 'unread', label: 'Unread' },
-  { key: 'favorites', label: 'Favorites' },
-  { key: 'groups', label: 'Groups' },
+// `label` is read at render, so it follows the app language
+export const PRESETS: { readonly key: PresetKey; readonly label: string }[] = [
+  { key: 'unread', get label() { return t('contacts.presetUnread'); } },
+  { key: 'favorites', get label() { return t('contacts.presetFavorites'); } },
+  { key: 'groups', get label() { return t('contacts.presetGroups'); } },
 ];
 /** presets the user can take off the Chats tab (and add back from "Available presets"); Favorites stays */
 export const REMOVABLE: PresetKey[] = ['unread', 'groups'];
@@ -116,11 +118,10 @@ export function orderFavorites<T extends { id: string }>(chats: T[], favOrder: s
 export function listMuteState(chats: { muted?: boolean }[]): { on: boolean; muted: number; label: string } {
   const n = chats.length;
   const muted = chats.filter((c) => c.muted).length;
-  const s = (k: number) => `${k} chat${k === 1 ? '' : 's'}`;
-  const label = !n ? 'No chats in this list yet'
-    : muted === n ? `All ${s(n)} in this list are muted`
-      : muted ? `${muted} of ${s(n)} muted · turn on to mute them all`
-        : `For all ${s(n)} in this list`;
+  const label = !n ? t('contacts.muteNone')
+    : muted === n ? t('contacts.muteAll', { count: n })
+      : muted ? t('contacts.muteSome', { muted, count: n })
+        : t('contacts.muteFor', { count: n });
   return { on: n > 0 && muted === n, muted, label };
 }
 

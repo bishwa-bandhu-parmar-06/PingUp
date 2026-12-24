@@ -6,7 +6,10 @@ import { Phone, Video, X } from 'lucide-react-native';
 import { getPerson } from '@/data/people';
 import type { Banner } from '@/data/types';
 import { permissionsOnboardingDone } from '@/lib/appPermissions';
+import { waitingChoice } from '@/lib/callWaiting';
+import { useGroupCall } from '@/lib/groupCall';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 import { Avatar } from './Avatar';
@@ -53,7 +56,7 @@ export function NotificationBanner() {
           <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} numberOfLines={1}>{shown.title}</AppText>
           <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{shown.body}</AppText>
         </View>
-        <Pressable onPress={dismissBanner} hitSlop={10} accessibilityLabel="Dismiss notification">
+        <Pressable onPress={dismissBanner} hitSlop={10} accessibilityLabel={t('onboarding.dismissNotification')}>
           <X size={18} color={colors.textSecondary} />
         </Pressable>
       </Pressable>
@@ -89,14 +92,14 @@ export function ActiveCallBanner() {
     <Pressable
       onPress={back}
       accessibilityRole="button"
-      accessibilityLabel={`Return to call with ${p.name}`}
+      accessibilityLabel={t('onboarding.returnToCall', { name: p.name })}
       style={{ position: 'absolute', top: insets.top + 4, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999, backgroundColor: '#14532D', borderWidth: 1, borderColor: '#22C55E66' }}
     >
       <Animated.View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.online, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }) }} />
       <Icon size={14} color="#fff" />
       <AppText style={{ fontFamily: fonts.semibold, fontSize: 12.5, maxWidth: 160 }} color="#fff" numberOfLines={1}>{p.name}</AppText>
       <CallTimer since={call.startedAt} style={{ fontFamily: fonts.medium, fontSize: 12.5 }} color="#DCFCE7" />
-      <AppText style={{ fontSize: 12 }} color="#BBF7D0">· Tap to return</AppText>
+      <AppText style={{ fontSize: 12 }} color="#BBF7D0">{t('onboarding.tapToReturn')}</AppText>
     </Pressable>
   );
 }
@@ -107,10 +110,13 @@ export function IncomingCallWatcher() {
   const pathname = usePathname();
   const inc = state.incomingCall;
   const callId = inc?.callId;
+  const { room } = useGroupCall();
+  // already on a call: the call-waiting sheet shows instead (CallWaiting); the ringing screen once that call ends
+  const waiting = waitingChoice(inc, state.activeCall, state.heldCall, !!room).waiting;
   useEffect(() => {
-    if (!inc || pathname.startsWith('/call/incoming')) return;
+    if (!inc || waiting || pathname.startsWith('/call/incoming')) return;
     router.push({ pathname: '/call/incoming', params: { id: inc.personId, media: inc.media, callId: inc.callId } });
-  }, [callId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [callId, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 

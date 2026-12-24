@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { usePreventRemove } from 'expo-router';
+import { useLeaveGuard } from './leaveGuard';
 import { ConfirmDialog } from './Sheets';
+import { t } from '@/i18n';
 
 /** "Discard changes?" guard for edit screens (Edit profile, New contact, Group edit, New list, …). */
 export function useDiscardGuard(dirty: boolean, opts: { title?: string; message?: string; confirmLabel?: string } = {}) {
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [left, setLeft] = useState(false);
-  const disable = usePreventRemove(dirty && !left, ({ repeat }) => setPending(() => repeat));
+  const disable = useLeaveGuard(dirty && !left, (repeat) => setPending(() => repeat));
   const leave = (go: () => void) => {
     setLeft(true);
     disable();
@@ -15,9 +16,9 @@ export function useDiscardGuard(dirty: boolean, opts: { title?: string; message?
   const dialog = (
     <ConfirmDialog
       visible={!!pending}
-      title={opts.title ?? 'Discard changes?'}
-      message={opts.message ?? 'You have unsaved changes. If you leave now, they’ll be lost.'}
-      confirmLabel={opts.confirmLabel ?? 'Discard'}
+      title={opts.title ?? t('misc.discardTitle')}
+      message={opts.message ?? t('misc.discardMsg')}
+      confirmLabel={opts.confirmLabel ?? t('misc.discard')}
       onConfirm={() => { const go = pending; setPending(null); setLeft(true); go?.(); }}
       onCancel={() => setPending(null)}
     />

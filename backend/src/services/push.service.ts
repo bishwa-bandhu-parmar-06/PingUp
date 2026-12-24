@@ -13,8 +13,6 @@ export interface PushPayload {
   data?: Record<string, string>;
   /** drop it if it can't be delivered in time (calls: ~ring time) */
   ttlSeconds?: number;
-  /** a newer push with the same key replaces an undelivered older one (e.g. one per chat) */
-  collapseKey?: string;
 }
 export interface PushService { readonly enabled: boolean; sendToUser(userId: string, payload: PushPayload): Promise<void> }
 
@@ -32,7 +30,8 @@ export class MemoryPush implements PushService {
 
 const DEFAULT_TTL = 28 * 86_400;
 
-/** The FCM HTTP v1 request body for one device. Pure (unit-tested). */
+/** The FCM HTTP v1 request body for one device. Pure (unit-tested). No collapse_key: Google lets only 20 of those
+ *  through at once per phone, then one every 3 minutes, which held back calls and messages. */
 export function fcmMessage(token: string, p: PushPayload) {
   const data: Record<string, string> = {};
   for (const [k, v] of Object.entries(p.data ?? {})) if (typeof v === 'string' && k !== 'title' && k !== 'message' && k !== 'body') data[k] = v;
@@ -45,7 +44,6 @@ export function fcmMessage(token: string, p: PushPayload) {
       android: {
         priority: 'HIGH' as const,
         ttl: `${Math.max(0, Math.round(p.ttlSeconds ?? DEFAULT_TTL))}s`,
-        ...(p.collapseKey ? { collapse_key: p.collapseKey.slice(0, 64) } : {}),
       },
     },
   };

@@ -11,6 +11,7 @@ import type { CallEvent } from '@/lib/callLinks';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
+import { t } from '@/i18n';
 
 /** Calls ⋮ → Events (upcoming / past) and Scheduled calls (`?kind=scheduled`: upcoming only): calls you host or are
  *  invited to. */
@@ -33,22 +34,22 @@ export default function Events() {
     let cancelled = false;
     port.request<{ events: CallEvent[] }>(`/calls/events${past ? '?past=1' : ''}`)
       .then((r) => { if (!cancelled) { lastLoaded[slot] = r.events; setEvents(r.events); } })
-      .catch(() => { if (!cancelled) { setEvents(lastLoaded[slot] ?? []); toast('Couldn’t load events'); } });
+      .catch(() => { if (!cancelled) { setEvents(lastLoaded[slot] ?? []); toast(t('events.loadFail')); } });
     return () => { cancelled = true; };
   }, [state.live, past, offline, hasPort])); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Screen>
-      <Header title={scheduledOnly ? 'Scheduled calls' : 'Events'} />
+      <Header title={scheduledOnly ? t('events.scheduledCalls') : t('events.events')} />
       {!scheduledOnly ? (
-        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 8 }}>
-          <Chip label="Upcoming" active={!past} onPress={() => { setEvents(null); setPast(false); }} />
-          <Chip label="Past" active={past} onPress={() => { setEvents(null); setPast(true); }} />
+        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 }}>
+          <Chip label={t('events.upcoming')} active={!past} onPress={() => { setEvents(null); setPast(false); }} />
+          <Chip label={t('events.past')} active={past} onPress={() => { setEvents(null); setPast(true); }} />
         </View>
       ) : null}
       {offline ? (
         <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', paddingHorizontal: 20, paddingBottom: 6 }}>
-          {events?.length ? 'You’re offline — showing the last events loaded' : 'You’re offline — events load when you’re connected'}
+          {events?.length ? t('events.offlineShowing') : t('events.offlineLoad')}
         </AppText>
       ) : null}
       {events === null ? (
@@ -62,13 +63,13 @@ export default function Events() {
           ListEmptyComponent={
             <EmptyState
               icon={CalendarDays}
-              title={past ? 'No past events' : scheduledOnly ? 'No scheduled calls' : 'No upcoming events'}
-              sub={past ? undefined : 'Schedule a call and share the link — it shows up here for you and your guests.'}
+              title={past ? t('events.noPast') : scheduledOnly ? t('events.noScheduled') : t('events.noUpcoming')}
+              sub={past ? undefined : t('events.emptySub')}
             />
           }
         />
       )}
-      <Fab icon={Plus} label="Schedule call" onPress={() => nav.push('/schedule-call')} style={{ position: 'absolute', right: 16, bottom: 16 }} />
+      <Fab icon={Plus} label={t('events.scheduleCall')} onPress={() => nav.push('/schedule-call')} style={{ position: 'absolute', right: 16, bottom: 16 }} />
     </Screen>
   );
 }

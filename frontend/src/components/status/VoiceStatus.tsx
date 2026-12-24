@@ -9,6 +9,7 @@ import { ChevronLeft, Mic, Pause, Play, Trash2 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { useLatest } from '@/components/editor/EditCanvas';
+import { t } from '@/i18n';
 import { openAppSettings } from '@/lib/appPermissions';
 import { toBars, voiceTime, waveFor } from '@/lib/voiceWave';
 import { colors, fonts } from '@/theme';
@@ -48,6 +49,8 @@ class VoiceSession {
   private started = 0;
   private levels: number[] = [];
   private active = false;
+  /** pressed, but the recorder isn't running yet */
+  private starting = false;
   /** released (or cancelled) before the recorder had started */
   private ended: 'keep' | 'cancel' | null = null;
 
@@ -56,24 +59,32 @@ class VoiceSession {
   }
 
   async start(rec: AudioRecorder) {
-    if (this.active) return;
+    if (this.active || this.starting) return;
+    this.starting = true;
     this.ended = null;
+    try {
+      await this.begin(rec);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async begin(rec: AudioRecorder) {
     // first time: ask, and let them hold again once allowed (the dialog breaks the press)
     const had = await getRecordingPermissionsAsync();
     if (!had.granted) {
       // "Don't allow" for good: the system won't ask again — send them to the app's settings page
       if (!had.canAskAgain) {
-        this.ui.toast('Turn on Microphone in Settings › Permissions to record a voice status');
+        this.ui.toast(t('status.micSettings'));
         openAppSettings();
         return;
       }
       const p = await requestRecordingPermissionsAsync();
-      this.ui.toast(p.granted ? 'Now hold the mic to record' : 'Allow microphone access to record a voice status');
+      this.ui.toast(p.granted ? t('status.nowHold') : t('status.allowMic'));
       return;
     }
     if (this.ended) return; // a quick tap: already let go
     try {
-      this.active = true;
       this.levels = [];
       this.ui.setClip(null);
       this.ui.setLevels([]);
@@ -82,8 +93,17 @@ class VoiceSession {
       this.ui.setPhase('recording');
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      await rec.prepareToRecordAsync();
+      if (!this.ended) await rec.prepareToRecordAsync();
+      // let go (or left the screen) while it was starting: the microphone never opens
+      if (this.ended) {
+        await rec.stop().catch(() => {}); // a prepared recorder can't be prepared again until it is stopped
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+        this.ui.setPhase('idle');
+        if (this.ended === 'keep') this.ui.toast(t('status.holdThenLetGo'));
+        return;
+      }
       rec.record();
+      this.active = true;
       this.started = Date.now();
       this.timer = setInterval(() => {
         const st = rec.getStatus();
@@ -93,11 +113,12 @@ class VoiceSession {
         this.ui.setElapsed(secs);
         if (secs >= MAX_VOICE_STATUS_SEC) void this.end(rec, 'keep');
       }, 100);
-      if (this.ended) void this.end(rec, this.ended);
     } catch {
       this.active = false;
+      await rec.stop().catch(() => {});
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       this.ui.setPhase('idle');
-      this.ui.toast('Couldn’t start recording');
+      this.ui.toast(t('status.couldntStartRec'));
     }
   }
 
@@ -130,7 +151,7 @@ class VoiceSession {
       return;
     }
     if (!rec.uri || secs < MIN_VOICE_SEC) {
-      this.ui.toast('Hold the mic to record, then let go');
+      this.ui.toast(t('status.holdThenLetGo'));
       return;
     }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -183,7 +204,7 @@ export function VoiceCard({ personId, children }: { personId: string; children: 
 /** Not recorded yet: a dotted line. */
 export function VoiceDots() {
   return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingRight: 6 }} accessibilityLabel="No recording yet">
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingRight: 6 }} accessibilityLabel={t('status.noRecording')}>
       {Array.from({ length: 34 }, (_, i) => <View key={i} style={{ width: 3, height: 3, borderRadius: 1.5, backgroundColor: 'rgba(0,0,0,0.35)' }} />)}
     </View>
   );
@@ -193,7 +214,7 @@ export function VoiceDots() {
 export function VoiceLive({ elapsed, levels }: { elapsed: number; levels: number[] }) {
   const bars = levels.length >= BARS ? levels : [...Array.from({ length: BARS - levels.length }, () => 0), ...levels];
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} accessibilityLabel={`Recording, ${voiceTime(elapsed)}`}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} accessibilityLabel={t('status.recordingA11y', { time: voiceTime(elapsed) })}>
       <AppText color="#fff" style={{ fontFamily: fonts.semibold, fontSize: 15, minWidth: 36 }}>{voiceTime(elapsed)}</AppText>
       <View style={{ flex: 1, height: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         {bars.map((v, i) => <View key={i} style={{ width: 2.5, height: Math.max(3, v * 34), borderRadius: 2, backgroundColor: v ? '#fff' : 'rgba(255,255,255,0.3)' }} />)}
@@ -238,7 +259,7 @@ export function VoicePlayer({ uri, durationSec, levels, seed, onDelete, autoPlay
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <Pressable onPress={toggle} hitSlop={10} accessibilityRole="button" accessibilityLabel={status.playing ? 'Pause' : `Play, ${voiceTime(dur)}`}>
+      <Pressable onPress={toggle} hitSlop={10} accessibilityRole="button" accessibilityLabel={status.playing ? t('status.pause') : t('status.playDur', { time: voiceTime(dur) })}>
         {status.playing ? <Pause size={26} color="#fff" fill="#fff" /> : <Play size={26} color="#fff" fill="#fff" />}
       </Pressable>
       <View style={{ flex: 1 }}>
@@ -251,7 +272,7 @@ export function VoicePlayer({ uri, durationSec, levels, seed, onDelete, autoPlay
         <AppText color="rgba(255,255,255,0.85)" style={{ fontSize: 12, marginTop: 2 }}>{voiceTime(status.playing || pos > 0 ? pos : dur)}</AppText>
       </View>
       {onDelete ? (
-        <Pressable onPress={() => { player.pause(); onDelete(); }} hitSlop={10} accessibilityRole="button" accessibilityLabel="Delete recording">
+        <Pressable onPress={() => { player.pause(); onDelete(); }} hitSlop={10} accessibilityRole="button" accessibilityLabel={t('status.deleteRecording')}>
           <Trash2 size={23} color="#fff" />
         </Pressable>
       ) : null}
@@ -269,7 +290,7 @@ export function VoiceRecordingStrip({ elapsed, slide }: { elapsed: number; slide
       <View style={{ flex: 1, alignItems: 'center', transform: [{ translateX: slide * 0.6 }] }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, opacity: near ? 0.5 : 1 }}>
           <ChevronLeft size={18} color="rgba(255,255,255,0.8)" />
-          <AppText color="rgba(255,255,255,0.8)" style={{ fontSize: 14.5 }}>Slide to cancel</AppText>
+          <AppText color="rgba(255,255,255,0.8)" style={{ fontSize: 14.5 }}>{t('status.slideCancel')}</AppText>
         </View>
       </View>
     </View>

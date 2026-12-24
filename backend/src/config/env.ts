@@ -45,6 +45,7 @@ const schema = z.object({
   /** Google Play review account: "Email OTP" login with exactly this email accepts this fixed code, and nothing is
    *  emailed to the address. Both must be set, otherwise the feature is off. No other account is affected. */
   REVIEW_TEST_EMAIL: z.string().trim().toLowerCase().pipe(z.email()).optional(),
+  REVIEW_TEST_PASSWORD: opt,
   REVIEW_TEST_OTP: z.string().trim().regex(/^\d{6}$/, 'must be 6 digits').optional(),
 
   MAIL_PROVIDER: z.enum(['console', 'smtp']).default('console'),
@@ -67,6 +68,14 @@ const schema = z.object({
 
   /** Google sign-in: OAuth client id(s), comma-separated (web, Android) — tokens must be issued for one of them */
   GOOGLE_CLIENT_ID: opt,
+
+  /** Passkeys: relying-party id = the website domain serving /.well-known/assetlinks.json. Unset = passkeys off */
+  PASSKEY_RP_ID: z.string().trim().toLowerCase().regex(/^[a-z0-9.-]+$/, 'a bare domain, e.g. pingup.app').optional(),
+  PASSKEY_RP_NAME: z.string().trim().min(1).max(64).default('PingUp'),
+  /** extra accepted origins, comma-separated (https://<rp id> and the Android app's are always accepted) */
+  PASSKEY_ORIGINS: opt,
+  /** SHA-256 fingerprints of the app's signing certificates (AA:BB:…, comma-separated): the Android passkey origins */
+  ANDROID_CERT_SHA256: opt,
 
   /** Push notifications (Firebase Cloud Messaging, HTTP v1). A Firebase service-account key: either the JSON itself
    *  (raw or base64) in FIREBASE_SERVICE_ACCOUNT, or a path to the .json file. Unset → push off. */
@@ -94,6 +103,14 @@ const schema = z.object({
   ALLOW_PLAINTEXT_MESSAGES: z.enum(['true', 'false']).default('false'),
   /** undelivered encrypted envelopes are deleted after this many days */
   RELAY_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+  /** control envelopes (receipts, reactions, edits) per sender per chat per minute; RESTRICTED: non-admins in
+   *  admin-only or slow-mode groups */
+  CONTROL_RATE_PER_MIN: z.coerce.number().int().min(10).max(100_000).default(300),
+  CONTROL_RATE_RESTRICTED_PER_MIN: z.coerce.number().int().min(5).max(100_000).default(60),
+
+  /** GIF and sticker search, proxied so the provider never sees phones' IPs. No key = the GIF tab is hidden */
+  GIF_PROVIDER: z.enum(['giphy', 'klipy']).default('giphy'),
+  GIF_API_KEY: opt,
 
   /** App updates (GET /app/version). LATEST = newest version people can install (older apps offer the update); MIN
    *  = oldest version still allowed (older apps must update). Unset = no prompts. */
@@ -123,7 +140,7 @@ export interface Config {
   jwt: { accessSecret: string; accessTtlSeconds: number; refreshTtlDays: number };
   otp: { secret: string; ttlMinutes: number; maxAttempts: number; resendCooldownSeconds: number };
   /** Google Play review account (see REVIEW_TEST_EMAIL); undefined = off */
-  review?: { email: string; otp: string };
+  review?: { email: string; otp: string; password?: string };
   /** per-account brute-force lockout for password login */
   login: { maxFailures: number; lockoutMinutes: number; singleDevice: boolean };
   mail: { provider: Env['MAIL_PROVIDER']; from: string; smtp: { host: string; port: number; user?: string; pass?: string } };
@@ -138,6 +155,8 @@ export interface Config {
   };
   cloudinary?: { cloudName: string; apiKey: string; apiSecret: string };
   google?: { clientIds: string[] };
+  /** WebAuthn relying party; undefined = passkeys off */
+  passkeys?: { rpId: string; rpName: string; origins: string[] };
   /** FCM service account (never logged) */
   fcm?: { projectId: string; clientEmail: string; privateKey: string };
   defaultCountry: string;
@@ -149,7 +168,9 @@ export interface Config {
     turnSecret?: { urls: string[]; secret: string; ttlSeconds: number };
   };
   mediaRetention: { deleteAfterDownload: boolean; ttlDays: number; keepSelfChat: boolean };
-  e2ee: { allowPlaintext: boolean; relayTtlDays: number };
+  e2ee: { allowPlaintext: boolean; relayTtlDays: number; controlPerMinute: number; controlPerMinuteRestricted: number };
+  /** GIF search proxy; undefined = off */
+  gifs?: { provider: 'giphy' | 'klipy'; apiKey: string };
   /** what GET /app/version answers; null = that prompt is off */
   appVersion: { latest: string | null; minimum: string | null; url: string; notes: string | null };
 }
@@ -225,7 +246,7 @@ export function loadConfig(input: NodeJS.ProcessEnv = process.env): Config {
     storage: { provider, mediaDir: e.MEDIA_DIR, localSecret: `${secret('OTP_SECRET')}:media` },
     cloudinary: hasCloudinary ? { cloudName: e.CLOUDINARY_CLOUD_NAME!, apiKey: e.CLOUDINARY_API_KEY!, apiSecret: e.CLOUDINARY_API_SECRET! } : undefined,
     otp: { secret: secret('OTP_SECRET'), ttlMinutes: e.OTP_TTL_MINUTES, maxAttempts: e.OTP_MAX_ATTEMPTS, resendCooldownSeconds: e.OTP_RESEND_COOLDOWN_SECONDS },
-    review: e.REVIEW_TEST_EMAIL && e.REVIEW_TEST_OTP ? { email: e.REVIEW_TEST_EMAIL, otp: e.REVIEW_TEST_OTP } : undefined,
+    review: e.REVIEW_TEST_EMAIL && e.REVIEW_TEST_OTP ? { email: e.REVIEW_TEST_EMAIL, otp: e.REVIEW_TEST_OTP, password: e.REVIEW_TEST_PASSWORD } : undefined,
     login: { maxFailures: e.LOGIN_MAX_FAILURES, lockoutMinutes: e.LOGIN_LOCKOUT_MINUTES, singleDevice: e.SINGLE_DEVICE_LOGIN === 'true' },
     mail: { provider: e.MAIL_PROVIDER, from: e.MAIL_FROM, smtp: { host: e.SMTP_HOST, port: e.SMTP_PORT, user: e.SMTP_USER, pass: e.SMTP_PASS } },
     grievanceEmail: e.GRIEVANCE_EMAIL,
@@ -233,14 +254,33 @@ export function loadConfig(input: NodeJS.ProcessEnv = process.env): Config {
       ? { clientIds: e.GOOGLE_CLIENT_ID.split(',').map((s) => s.trim()).filter(Boolean) }
       : undefined,
     fcm: fcmAccount(e),
+    passkeys: passkeyConfig(e),
     defaultCountry: e.DEFAULT_COUNTRY.toUpperCase(),
     callRingTimeoutMs: e.CALL_RING_TIMEOUT_SECONDS * 1000,
     callReconnectGraceMs: e.CALL_RECONNECT_GRACE_SECONDS * 1000,
     ice: { iceServers: iceServers(e), turnSecret: turnSecret(e) },
     mediaRetention: { deleteAfterDownload: e.MEDIA_DELETE_AFTER_DOWNLOAD === 'true', ttlDays: e.MEDIA_TTL_DAYS, keepSelfChat: e.MEDIA_KEEP_SELF_CHAT === 'true' },
-    e2ee: { allowPlaintext: e.ALLOW_PLAINTEXT_MESSAGES === 'true', relayTtlDays: e.RELAY_TTL_DAYS },
+    e2ee: {
+      allowPlaintext: e.ALLOW_PLAINTEXT_MESSAGES === 'true', relayTtlDays: e.RELAY_TTL_DAYS,
+      controlPerMinute: e.CONTROL_RATE_PER_MIN, controlPerMinuteRestricted: e.CONTROL_RATE_RESTRICTED_PER_MIN,
+    },
+    gifs: e.GIF_API_KEY ? { provider: e.GIF_PROVIDER, apiKey: e.GIF_API_KEY } : undefined,
     appVersion: { latest: e.APP_LATEST_VERSION ?? null, minimum: e.APP_MIN_VERSION ?? null, url: e.APP_UPDATE_URL, notes: e.APP_UPDATE_NOTES ?? null },
   };
+}
+
+/** Android signs passkey requests with origin android:apk-key-hash:<base64url sha256 of the signing cert>. */
+export function apkKeyHashOrigin(fingerprint: string): string {
+  const hex = fingerprint.trim().replace(/:/g, '');
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error(`ANDROID_CERT_SHA256: "${fingerprint}" is not a SHA-256 fingerprint`);
+  return `android:apk-key-hash:${Buffer.from(hex, 'hex').toString('base64url')}`;
+}
+
+function passkeyConfig(e: Env): Config['passkeys'] {
+  if (!e.PASSKEY_RP_ID) return undefined;
+  const list = (v?: string) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const origins = [`https://${e.PASSKEY_RP_ID}`, ...list(e.PASSKEY_ORIGINS), ...list(e.ANDROID_CERT_SHA256).map(apkKeyHashOrigin)];
+  return { rpId: e.PASSKEY_RP_ID, rpName: e.PASSKEY_RP_NAME, origins: [...new Set(origins)] };
 }
 
 /** a > b, for two x.y.z versions */

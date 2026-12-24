@@ -7,10 +7,11 @@ import { BottomInset, Screen } from '@/components/Screen';
 import { nativeNotify } from '@/lib/nativeNotify';
 import { notifySettings, useNotifySettings, type BadgeMode } from '@/lib/notifySettings';
 import { colors } from '@/theme';
+import { t, type TKey } from '@/i18n';
 
-const OPTIONS: { key: BadgeMode; label: string; sub: string }[] = [
-  { key: 'viewed', label: 'Clears when you’ve viewed all messages and calls', sub: 'The badge stays until you open each chat and your missed calls' },
-  { key: 'open', label: 'Clears when you open PingUp', sub: 'Opening the app clears the badge and its notifications' },
+const OPTIONS: { key: BadgeMode; label: TKey; sub: TKey }[] = [
+  { key: 'viewed', label: 'notify.badgeViewed', sub: 'notify.badgeViewedSub' },
+  { key: 'open', label: 'notify.badgeOpen', sub: 'notify.badgeOpenSub' },
 ];
 
 /** Settings › Notifications › App icon badge: when the number / dot on PingUp's icon goes away. */
@@ -22,13 +23,13 @@ export default function NotificationBadgeScreen() {
   };
   return (
     <Screen>
-      <Header title="App icon badge" />
+      <Header title={t('notify.badge')} />
       <ScrollView contentContainerStyle={{ paddingTop: 8 }}>
         <Card>
-          {OPTIONS.map((o) => <RadioRow key={o.key} label={o.label} sub={o.sub} selected={badge === o.key} onPress={() => pick(o.key)} />)}
+          {OPTIONS.map((o) => <RadioRow key={o.key} label={t(o.label)} sub={t(o.sub)} selected={badge === o.key} onPress={() => pick(o.key)} />)}
         </Card>
         <AppText variant="caption" color={colors.textTertiary} style={{ paddingHorizontal: 24, paddingTop: 14, lineHeight: 18 }}>
-          The badge counts PingUp’s notifications. Some phones show a dot instead of a number; you can turn badges off in your phone’s settings.
+          {t('notify.badgeNote')}
         </AppText>
         <BottomInset extra={24} />
       </ScrollView>

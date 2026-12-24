@@ -69,8 +69,8 @@ export default function HomePage() {
               {SITE.tagline}
             </h1>
             <p className="mt-6 max-w-xl text-lg leading-relaxed text-ink-2 text-pretty">
-              PingUp is a fast, offline-first messenger for Android. Chat, call and share with end-to-end encryption,
-              and decide exactly who sees what, with nothing to read on our servers.
+              PingUp is a fast, private chat and video calling app for Android. Chat, call and share with end-to-end encryption,
+              and decide exactly who sees what. We can’t read your messages or the files you send.
             </p>
             <div id="download" className="mt-9 flex scroll-mt-24 flex-col gap-3 sm:flex-row sm:items-center">
               <span

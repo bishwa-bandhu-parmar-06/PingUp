@@ -2,10 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { like } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
-import { relayMedia } from '../db/schema.js';
+import { callEvents, chats, relayMedia, users } from '../db/schema.js';
 import { hmacHex, safeEqual } from '../utils/crypto.js';
 import { AppError, badRequest, unavailable } from '../utils/errors.js';
+import { logger } from '../utils/logger.js';
 
 const MB = 1024 * 1024;
 export const ENC_MIME = 'application/octet-stream';
@@ -38,6 +40,8 @@ export const MEDIA_RULES: Record<string, { ext: string; max: number; kind: 'imag
 };
 const AVATAR_MAX = 5 * MB;
 export const UPLOAD_URL_TTL_SECONDS = 300;
+/** Cloudinary accepts a signed upload for an hour; the real size is checked once that is over. */
+const SIZE_CHECK_AFTER_MS = 65 * 60_000;
 
 export interface UploadTicket {
   provider: 'local' | 'cloudinary';
@@ -98,10 +102,14 @@ export async function createUploadUrl(ctx: AppContext, me: string, input: { purp
   // Cloudinary refuses some extensions of the sent file name (older apps send "upload.bin"): use ours instead
   const fileName = `upload.${rule.ext}`;
   const signature = createHash('sha1').update(`filename_override=${fileName}&public_id=${publicId}&timestamp=${timestamp}${c.apiSecret}`).digest('hex');
+  const publicUrl = `https://res.cloudinary.com/${c.cloudName}/${resource}/upload/${resource === 'raw' ? publicId : `${publicId}.${rule.ext}`}`;
+  setTimeout(() => {
+    void removeIfOversized(ctx, { key, mimeType: input.mimeType, url: publicUrl, max }).catch((e: unknown) => logger.warn('upload size check failed', { err: (e as Error).message }));
+  }, SIZE_CHECK_AFTER_MS).unref();
   return {
     provider, method: 'POST', uploadUrl: `https://api.cloudinary.com/v1_1/${c.cloudName}/${resource}/upload`,
     headers: {}, fields: { api_key: c.apiKey, timestamp, public_id: publicId, filename_override: fileName, signature },
-    key, publicUrl: `https://res.cloudinary.com/${c.cloudName}/${resource}/upload/${resource === 'raw' ? publicId : `${publicId}.${rule.ext}`}`,
+    key, publicUrl,
     kind: rule.kind, expiresIn: UPLOAD_URL_TTL_SECONDS,
   };
 }
@@ -186,6 +194,29 @@ export function keyFromMediaUrl(url: string | null | undefined): string | undefi
   }
   const m = decodeURIComponent(u.pathname).match(/\/(?:media|upload)\/(?:v\d+\/)?(.+)$/);
   return m && LOCAL_KEY.test(m[1]) ? m[1] : undefined;
+}
+
+/** Delete a profile or group photo that was replaced or removed, unless something else still shows the same upload. */
+export async function releasePhoto(ctx: AppContext, url: string | null | undefined) {
+  const key = keyFromMediaUrl(url);
+  if (!key?.startsWith('avatar/')) return;
+  const same = `%${key}`;
+  const [groups, people, events] = await Promise.all([
+    ctx.db.select({ id: chats.id }).from(chats).where(like(chats.avatarUrl, same)).limit(1),
+    ctx.db.select({ id: users.id }).from(users).where(like(users.avatarUrl, same)).limit(1),
+    ctx.db.select({ id: callEvents.id }).from(callEvents).where(like(callEvents.cover, same)).limit(1),
+  ]);
+  if (groups.length || people.length || events.length) return;
+  // whoever uploaded it: a group's photo may be another admin's file
+  await deleteOwnedObject(ctx, key.split('/')[1], key, 'image/jpeg');
+}
+
+/** The signed upload can't carry a size limit, so a file bigger than its type allows is deleted afterwards. */
+export async function removeIfOversized(ctx: AppContext, f: { key: string; mimeType: string; url: string; max: number }, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const res = await fetchImpl(f.url, { method: 'HEAD', headers: { 'Accept-Encoding': 'identity' } });
+  if (!res.ok || !(Number(res.headers.get('content-length')) > f.max)) return false;
+  logger.security('oversized_upload_deleted', { userId: f.key.split('/')[1] });
+  return destroyObject(ctx, f.key, f.mimeType, fetchImpl);
 }
 
 async function destroyObject(ctx: AppContext, key: string, mimeType: string, fetchImpl: typeof fetch): Promise<boolean> {

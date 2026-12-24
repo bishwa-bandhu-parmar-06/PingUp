@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pingup_widget_bg" android:orientation="vertical" android:padding="14dp">
+  <LinearLayout android:id="@+id/header" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="PingUp" android:textColor="@color/pingup_widget_brand" android:textSize="17sp" android:textStyle="bold" />
+    <TextView android:id="@+id/total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/pingup_widget_muted" android:textSize="12sp" />
+  </LinearLayout>
+  <TextView android:id="@+id/message" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="@color/pingup_widget_muted" android:textSize="14sp" android:visibility="gone" />
+  <LinearLayout android:id="@+id/rows" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="vertical">
+    <LinearLayout android:id="@+id/row0" android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
+      <TextView android:id="@+id/initial0" android:layout_width="30dp" android:layout_height="30dp" android:background="@drawable/pingup_widget_avatar" android:gravity="center" android:textColor="@color/pingup_widget_text" android:textSize="14sp" android:textStyle="bold" />
+      <TextView android:id="@+id/name0" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:textColor="@color/pingup_widget_text" android:textSize="14sp" />
+      <TextView android:id="@+id/count0" android:layout_width="wrap_content" android:layout_height="20dp" android:minWidth="20dp" android:paddingStart="6dp" android:paddingEnd="6dp" android:background="@drawable/pingup_widget_badge" android:gravity="center" android:textColor="@color/pingup_widget_text" android:textSize="11sp" android:textStyle="bold" android:visibility="gone" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/row1" android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
+      <TextView android:id="@+id/initial1" android:layout_width="30dp" android:layout_height="30dp" android:background="@drawable/pingup_widget_avatar" android:gravity="center" android:textColor="@color/pingup_widget_text" android:textSize="14sp" android:textStyle="bold" />
+      <TextView android:id="@+id/name1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:textColor="@color/pingup_widget_text" android:textSize="14sp" />
+      <TextView android:id="@+id/count1" android:layout_width="wrap_content" android:layout_height="20dp" android:minWidth="20dp" android:paddingStart="6dp" android:paddingEnd="6dp" android:background="@drawable/pingup_widget_badge" android:gravity="center" android:textColor="@color/pingup_widget_text" android:textSize="11sp" android:textStyle="bold" android:visibility="gone" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/row2" android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
+      <TextView android:id="@+id/initial2" android:layout_width="30dp" android:layout_height="30dp" android:background="@drawable/pingup_widget_avatar" android:gravity="center" android:textColor="@color/pingup_widget_text" android:textSize="14sp" android:textStyle="bold" />
+      <TextView android:id="@+id/name2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:textColor="@color/pingup_widget_text" android:textSize="14sp" />
+      <TextView android:id="@+id/count2" android:layout_width="wrap_content" android:layout_height="20dp" android:minWidth="20dp" android:paddingStart="6dp" android:paddingEnd="6dp" android:background="@drawable/pingup_widget_badge" android:gravity="center" android:textColor="@color/pingup_widget_text" android:textSize="11sp" android:textStyle="bold" android:visibility="gone" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/row3" android:layout_width="match_parent" android:layout_height="40dp" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
+      <TextView android:id="@+id/initial3" android:layout_width="30dp" android:layout_height="30dp" android:background="@drawable/pingup_widget_avatar" android:gravity="center" android:textColor="@color/pingup_widget_text" android:textSize="14sp" android:textStyle="bold" />
+      <TextView android:id="@+id/name3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:textColor="@color/pingup_widget_text" android:textSize="14sp" />
+      <TextView android:id="@+id/count3" android:layout_width="wrap_content" android:layout_height="20dp" android:minWidth="20dp" android:paddingStart="6dp" android:paddingEnd="6dp" android:background="@drawable/pingup_widget_badge" android:gravity="center" android:textColor="@color/pingup_widget_text" android:textSize="11sp" android:textStyle="bold" android:visibility="gone" />
+    </LinearLayout>
+  </LinearLayout>
+</LinearLayout>

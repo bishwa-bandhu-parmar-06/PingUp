@@ -1,10 +1,14 @@
 import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
+import { crashEntries } from '@/lib/crashReport';
+import { noteJsCrash, noteNativeCrashes } from '@/lib/crashUpload';
+import { nativeNotify } from '@/lib/nativeNotify';
 import { createLogger, type LogSink } from '@/lib/logger';
 import { createCatalog, type SqlDb } from './catalog';
 import { createMediaStore, type FileStore, type MediaStore } from './mediaStore';
 import { FOLDERS, ROOT_NAME } from './paths';
+import { withBatch } from './sqlBatch';
 import { recordUsage } from '@/lib/dataSettingsCore';
 
 /** The real thing: PingUp/ inside the app's private document directory (expo-file-system) and a local SQLite
@@ -72,6 +76,13 @@ export const expoLogSink: LogSink = {
     if (!f.exists) f.create();
     await f.write(line, { append: true });
   },
+  appendNow(name, line) {
+    const dir = logsDir();
+    if (!dir.exists) dir.create({ intermediates: true });
+    const f = new File(dir, name);
+    if (!f.exists) f.create();
+    f.writeSync(line, { append: true });
+  },
   list() {
     const dir = logsDir();
     return dir.exists ? dir.list().filter((x): x is File => x instanceof File).map((f) => ({ name: f.name, size: f.size })) : [];
@@ -87,7 +98,7 @@ export const expoLogSink: LogSink = {
 /** expo-sqlite opened on first use (the catalogue's own init creates the tables). */
 let sqlDb: SqlDb | undefined;
 /** The app's one SQLite database (media catalogue, message history, sealed E2EE keys). */
-export const getSqlDb = () => (sqlDb ??= lazyDb());
+export const getSqlDb = () => (sqlDb ??= withBatch(lazyDb()));
 function lazyDb(): SqlDb {
   let db: Promise<SQLiteDatabase> | undefined;
   const get = () => (db ??= openDatabaseAsync('pingup.db'));
@@ -121,14 +132,32 @@ export function getMediaStore(): MediaStore | undefined {
   return store;
 }
 
+type RejectionTracker = { enablePromiseRejectionTracker?: (o: { allRejections: boolean; onUnhandled: (id: number, e: unknown) => void; onHandled: () => void }) => void };
+/** a broken loop must not fill the log */
+const MAX_REJECTIONS = 20;
+
 let crashHooked = false;
-/** Uncaught JS errors → the diagnostics log (then the default handler runs as before). */
+/** Uncaught errors, and why the app last stopped (crash, freeze, killed) → the diagnostics log. */
 export function installCrashLogging() {
   if (crashHooked || typeof ErrorUtils === 'undefined') return;
   crashHooked = true;
   const prev = ErrorUtils.getGlobalHandler();
   ErrorUtils.setGlobalHandler((error, isFatal) => {
-    log.error(isFatal ? 'js_fatal' : 'js_error', { err: error });
+    if (isFatal) { log.fatal('js_fatal', { err: error }); noteJsCrash(error, true); }
+    else log.error('js_error', { err: error });
     prev(error, isFatal);
   });
+  // development already shows these; release builds would drop them silently
+  if (!__DEV__) {
+    let left = MAX_REJECTIONS;
+    (globalThis as { HermesInternal?: RejectionTracker }).HermesInternal?.enablePromiseRejectionTracker?.({
+      allRejections: true,
+      onUnhandled: (_id, e) => { if (left-- > 0) log.warn('js_unhandled_rejection', { err: e }); },
+      onHandled: () => {},
+    });
+  }
+  const stops = crashEntries(nativeNotify.takeCrashes(), Date.now());
+  for (const c of stops) log[c.level](c.event, c.data);
+  // Settings › Help › Send crash reports automatically (opt-in)
+  noteNativeCrashes(stops);
 }

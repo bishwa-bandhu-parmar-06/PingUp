@@ -1,5 +1,6 @@
 import type { ActiveCall } from '@/data/types';
 import type { CallPrefs } from '@/store/reducer';
+import { t } from '@/i18n';
 
 /** Consented call recording — what this phone does when the call state changes (pure, unit tested). */
 export interface RecordingStep {
@@ -38,5 +39,5 @@ export function shouldAutoRecord(call: ActiveCall | null | undefined, prefs: Cal
 /** Text for the red pill both people see. */
 export function recordingLabel(rec: ActiveCall['recording'], peerFirstName: string): string | null {
   if (!rec) return null;
-  return rec.by === 'me' ? 'Recording · you started it' : `Recording · ${peerFirstName} started it`;
+  return rec.by === 'me' ? t('callScreen.recMine') : t('callScreen.recPeer', { name: peerFirstName });
 }

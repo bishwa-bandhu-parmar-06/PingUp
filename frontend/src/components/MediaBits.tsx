@@ -16,8 +16,10 @@ import { AppText } from './AppText';
 import { ParkScene } from './Illustrations';
 import { LiveVoiceNote, PendingVoiceNote, VoiceNote } from './VoiceNote';
 import { MediaLoader, type LoaderState } from './MediaLoader';
+import { t } from '@/i18n';
 import { requireOnline } from '@/lib/connectivity';
 import { autoDownloadAllowed } from '@/lib/dataSettingsCore';
+import { isQuietChat } from '@/lib/messageRequests';
 
 const noop = () => () => {};
 const zero = () => 0;
@@ -32,7 +34,8 @@ type Fetch = 'idle' | 'busy' | 'failed' | 'cancelled';
 /** Where to show a message's file from: the phone's PingUp folder first, then the network. */
 export function useLocalMedia(m: Message, { auto: wanted = true }: { auto?: boolean } = {}) {
   // Settings › Storage and data › Media auto-download decides, per network and type
-  const [auto] = useState(() => wanted && autoDownloadAllowed(m.media?.mimeType));
+  // never in a message request (until it's accepted)
+  const [auto] = useState(() => wanted && autoDownloadAllowed(m.media?.mimeType) && !isQuietChat(m.chatId));
   const store = getMediaStore();
   useSyncExternalStore(store?.subscribe ?? noop, store?.version ?? zero);
   const media = m.media;
@@ -48,7 +51,7 @@ export function useLocalMedia(m: Message, { auto: wanted = true }: { auto?: bool
     const enc = media.enc;
     const mine = ++gen.current;
     void store
-      .ensureReceived({ messageId: m.id, chatId: m.chatId, url: media.url, mimeType: media.mimeType, fileName: media.fileName, decrypt: enc ? (blob) => decryptMedia(blob, enc) : undefined })
+      .ensureReceived({ messageId: m.id, chatId: m.chatId, url: media.url, mimeType: media.mimeType, fileName: media.fileName, moreUrls: enc?.parts?.map((p) => p.url), decrypt: enc ? (blob) => decryptMedia(blob, enc) : undefined })
       .then((uri) => { if (gen.current === mine) setFetch(uri ? 'idle' : 'failed'); }, () => { if (gen.current === mine) setFetch('failed'); });
   }, [canFetch, store, media, m.id, m.chatId]);
   const download = useCallback(() => {
@@ -98,9 +101,9 @@ export function useMediaLoader(m: Message, local: ReturnType<typeof useLocalMedi
 
 export function ForwardedLabel({ color }: { color?: string }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 4, paddingBottom: 2 }} accessibilityLabel="Forwarded">
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 4, paddingBottom: 2 }} accessibilityLabel={t('bubble.forwarded')}>
       <CornerUpRight size={12} color={color ?? colors.textSecondary} />
-      <AppText style={{ fontSize: 12, fontStyle: 'italic' }} color={color ?? colors.textSecondary}>Forwarded</AppText>
+      <AppText style={{ fontSize: 12, fontStyle: 'italic' }} color={color ?? colors.textSecondary}>{t('bubble.forwarded')}</AppText>
     </View>
   );
 }
@@ -127,7 +130,7 @@ export function PhotoBody({ m, onOpen, onLongPress, disabled, overlay, width = P
   const local = useLocalMedia(m);
   const loader = useMediaLoader(m, local);
   const { uri, expired } = local;
-  if (expired) return <ExpiredMedia width={width} label="Photo no longer available — it was only kept until everyone downloaded it" />;
+  if (expired) return <ExpiredMedia width={width} label={t('bubble.photoExpired')} />;
   const media = m.media;
   const h = photoHeight(width, media);
   const r = radii.bubble - PHOTO_PAD;
@@ -138,7 +141,7 @@ export function PhotoBody({ m, onOpen, onLongPress, disabled, overlay, width = P
       onLongPress={onLongPress}
       delayLongPress={LONG_PRESS_MS}
       accessibilityRole="imagebutton"
-      accessibilityLabel={m.caption ? `Photo: ${m.caption}. Open` : 'Photo. Open'}
+      accessibilityLabel={m.caption ? t('bubble.photoCaptionOpen', { caption: m.caption }) : t('bubble.photoOpen')}
       style={{ width, height: h, borderRadius: r, overflow: 'hidden', backgroundColor: colors.raised }}
     >
       {uri ? <Image source={{ uri }} style={{ width, height: h }} resizeMode="cover" /> : <ParkScene width={width} height={h} radius={r} />}
@@ -179,7 +182,7 @@ function AlbumTile({ m, w, h, more, onOpen, onLongPress, onSelect, selecting, se
       delayLongPress={LONG_PRESS_MS}
       accessibilityRole={selecting ? 'checkbox' : 'imagebutton'}
       accessibilityState={selecting ? { checked: !!selected } : undefined}
-      accessibilityLabel={more ? `Photo, and ${more} more photos` : 'Photo. Open'}
+      accessibilityLabel={more ? t('bubble.photoAndMore', { count: more }) : t('bubble.photoOpen')}
       style={{ width: w, height: h, borderRadius: 4, overflow: 'hidden', backgroundColor: colors.raised }}>
       {uri ? <Image source={{ uri }} style={{ width: w, height: h }} resizeMode="cover" /> : null}
       {meta && !more ? (
@@ -257,7 +260,7 @@ export function AlbumBody({ album, onOpen, onLongPress, onLongPressTile, onSelec
       </View>
     );
   return (
-    <View style={{ width, borderRadius: radii.bubble - PHOTO_PAD, overflow: 'hidden' }} accessibilityLabel={`Album, ${album.length} photos`}>
+    <View style={{ width, borderRadius: radii.bubble - PHOTO_PAD, overflow: 'hidden' }} accessibilityLabel={t('bubble.albumA11y', { count: album.length })}>
       {grid}
       {overlay ? (
         <LinearGradient colors={['transparent', 'rgba(0,0,0,0.55)']} pointerEvents="none"
@@ -277,7 +280,7 @@ export function VideoBody({ m, onOpen, onLongPress, disabled, overlay, width = P
   const local = useLocalMedia(m);
   const loader = useMediaLoader(m, local);
   const { uri, expired } = local;
-  if (expired) return <ExpiredMedia width={width} label="Video no longer available — it was only kept until everyone downloaded it" />;
+  if (expired) return <ExpiredMedia width={width} label={t('bubble.videoExpired')} />;
   const h = photoHeight(width, m.media);
   const r = radii.bubble - PHOTO_PAD;
   const thumb = m.media?.thumb;
@@ -289,7 +292,7 @@ export function VideoBody({ m, onOpen, onLongPress, disabled, overlay, width = P
       onLongPress={onLongPress}
       delayLongPress={LONG_PRESS_MS}
       accessibilityRole="button"
-      accessibilityLabel={`${m.media?.gif ? 'GIF' : `Video, ${Math.floor(len / 60)}:${String(Math.round(len % 60)).padStart(2, '0')}`}${m.caption ? `: ${m.caption}` : ''}. Play`}
+      accessibilityLabel={t('bubble.playA11y', { what: `${m.media?.gif ? 'GIF' : t('bubble.videoLength', { time: `${Math.floor(len / 60)}:${String(Math.round(len % 60)).padStart(2, '0')}` })}${m.caption ? `: ${m.caption}` : ''}` })}
       style={{ width, height: h, borderRadius: r, overflow: 'hidden', backgroundColor: '#000' }}
     >
       {thumb ? <Image source={{ uri: thumb }} style={{ width, height: h }} resizeMode="cover" blurRadius={uri ? 0 : 2} /> : <View style={{ width, height: h, backgroundColor: colors.raised }} />}
@@ -326,27 +329,37 @@ export function ViewOnceBody({ m, onOpen, onLongPress, disabled }: { m: Message;
   const local = useLocalMedia(m, { auto: !mine && !m.opened });
   const loader = useMediaLoader(m, local);
   const ready = !mine && !m.opened && !!local.uri;
-  const sub = mine ? 'View once' : m.opened ? 'Opened' : local.expired ? 'No longer available' : ready ? 'View once · tap to open' : loader ? 'Downloading…' : 'View once';
+  const sub = mine ? t('bubble.viewOnce') : m.opened ? t('bubble.opened') : local.expired ? t('bubble.noLongerAvailable') : ready ? t('bubble.viewOnceTap') : loader ? t('bubble.downloading') : t('bubble.viewOnce');
   return (
-    <Pressable onPress={() => ready && local.uri && onOpen(local.uri)} onLongPress={onLongPress} delayLongPress={LONG_PRESS_MS} disabled={disabled} accessibilityRole="button" accessibilityLabel={`View once ${m.kind === 'video' ? 'video' : 'photo'}. ${sub}`}
+    <Pressable onPress={() => ready && local.uri && onOpen(local.uri)} onLongPress={onLongPress} delayLongPress={LONG_PRESS_MS} disabled={disabled} accessibilityRole="button" accessibilityLabel={`${m.kind === 'video' ? t('bubble.viewOnceVideo') : t('bubble.viewOncePhoto')}. ${sub}`}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 2, paddingRight: 4 }}>
       <View style={{ width: 36, height: 36, borderRadius: 18, borderWidth: 2, borderStyle: m.opened || mine ? 'solid' : 'dashed', borderColor: m.opened ? colors.textTertiary : colors.accentText, alignItems: 'center', justifyContent: 'center' }}>
         <AppText style={{ fontFamily: fonts.headingBold, fontSize: 13 }} color={m.opened ? colors.textTertiary : colors.accentText}>1</AppText>
       </View>
       <View>
-        <AppText style={{ fontFamily: fonts.medium, fontSize: 15 }}>{m.kind === 'video' ? 'Video' : 'Photo'}</AppText>
+        <AppText style={{ fontFamily: fonts.medium, fontSize: 15 }}>{m.kind === 'video' ? t('common.video') : t('common.photo')}</AppText>
         <AppText variant="caption" color={colors.textSecondary}>{sub}</AppText>
       </View>
     </Pressable>
   );
 }
 
-export function DocumentCard({ m }: { m: Message }) {
+/** The small picture in a quote: the real photo / video frame when this phone has it, else nothing. */
+export function QuoteThumb({ m }: { m: Message }) {
+  const { uri } = useLocalMedia(m, { auto: false });
+  if (m.viewOnce || m.deleted) return null;
+  // demo photos have no file
+  if (!m.media) return m.kind === 'image' ? <ParkScene width={36} height={36} radius={6} /> : null;
+  const src = m.media.thumb ?? (m.kind === 'image' ? uri : undefined);
+  return src ? <Image source={{ uri: src }} style={{ width: 36, height: 36, borderRadius: 6 }} resizeMode="cover" /> : null;
+}
+
+export function DocumentCard({ m, onLongPress }: { m: Message; onLongPress?: () => void }) {
   const { toast, retrySend } = useBubbleApp();
   const local = useLocalMedia(m, { auto: false });
   const { uri, expired, downloading, needsDownload, downloadFailed, download } = local;
   const loader = useMediaLoader(m, local);
-  const name = m.media?.fileName ?? 'Document';
+  const name = m.media?.fileName ?? t('common.document');
   const mime = m.media?.mimeType ?? 'application/octet-stream';
   const badge = docBadge(name, mime);
   const mine = m.senderId === 'me';
@@ -354,28 +367,28 @@ export function DocumentCard({ m }: { m: Message }) {
   const ready = !!uri && uri.startsWith('file:');
 
   const open = async () => {
-    if (expired) return toast('This file is no longer available');
+    if (expired) return toast(t('bubble.fileExpired'));
     if (m.failed) return retrySend(m.chatId, m.id);
     if (needsDownload || downloadFailed) return download();
-    if (!ready) return toast(downloading ? 'Downloading…' : 'Still uploading…');
+    if (!ready) return toast(downloading ? t('bubble.downloading') : t('bubble.stillUploading'));
     const r = await openWithDefaultApp(uri, mime).catch((e) => { log.warn('document_open_failed', { err: e }); return 'error' as const; });
     if (r === 'opened') return;
     Alert.alert(
-      r === 'no_app' ? `No app to open ${badge.label} files` : 'Couldn’t open the file',
-      r === 'no_app' ? 'Install a viewer for this file type, or send it to another app.' : 'You can send it to another app instead.',
-      [{ text: 'Cancel', style: 'cancel' }, { text: 'Share…', onPress: () => void shareFile(uri, mime, name).catch(() => {}) }],
+      r === 'no_app' ? t('bubble.noAppTitle', { type: badge.label }) : t('bubble.couldntOpenFile'),
+      r === 'no_app' ? t('bubble.noAppMessage') : t('bubble.sendToOtherApp'),
+      [{ text: t('common.cancel'), style: 'cancel' }, { text: t('bubble.shareEllipsis'), onPress: () => void shareFile(uri, mime, name).catch(() => {}) }],
     );
   };
 
-  const status = expired ? 'No longer available'
-    : m.failed ? 'Upload failed · tap to retry'
-      : downloadFailed ? 'Download failed · tap to retry'
-        : uploading ? 'Sending…'
-          : downloading ? 'Downloading…'
+  const status = expired ? t('bubble.noLongerAvailable')
+    : m.failed ? t('bubble.uploadFailed')
+      : downloadFailed ? t('bubble.downloadFailed')
+        : uploading ? t('bubble.sending')
+          : downloading ? t('bubble.downloading')
             : [badge.label, m.media?.size ? formatBytes(m.media.size) : ''].filter(Boolean).join(' · ');
 
   return (
-    <Pressable onPress={() => void open()} accessibilityRole="button" accessibilityLabel={`${badge.label} document ${name}. ${status}`}
+    <Pressable onPress={() => void open()} onLongPress={onLongPress} delayLongPress={LONG_PRESS_MS} accessibilityRole="button" accessibilityLabel={t('bubble.documentA11y', { type: badge.label, name, status })}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, width: 260, borderRadius: 12, backgroundColor: pressed ? 'rgba(0,0,0,0.3)' : 'rgba(0,0,0,0.18)' })}>
       <View style={{ width: 40, height: 48, borderRadius: 6, backgroundColor: badge.color, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 6 }}>
         <View style={{ position: 'absolute', top: 0, right: 0, width: 12, height: 12, borderBottomLeftRadius: 4, backgroundColor: 'rgba(255,255,255,0.35)' }} />
@@ -399,7 +412,7 @@ export function VoiceBody({ m, bubbleColor, meta, onLongPress }: { m: Message; b
   if (local.expired) {
     return (
       <View style={{ width: 268 }}>
-        <AppText variant="caption" color={colors.textSecondary} style={{ paddingVertical: 6 }}>Voice message no longer available</AppText>
+        <AppText variant="caption" color={colors.textSecondary} style={{ paddingVertical: 6 }}>{t('bubble.voiceExpired')}</AppText>
         <View style={{ flexDirection: 'row' }}>{meta}</View>
       </View>
     );
@@ -434,7 +447,7 @@ export function QuickForward({ list, onPress }: { list: readonly Message[]; onPr
       onPress={onPress}
       hitSlop={8}
       accessibilityRole="button"
-      accessibilityLabel={list.length > 1 ? `Forward ${list.length} photos` : 'Forward'}
+      accessibilityLabel={list.length > 1 ? t('bubble.forwardPhotos', { count: list.length }) : t('common.forward')}
       style={({ pressed }) => ({
         alignSelf: 'center', width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center',
         backgroundColor: pressed ? rgba(colors.text, 0.22) : colors.pressedStrong,

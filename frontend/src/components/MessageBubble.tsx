@@ -1,6 +1,6 @@
-import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Linking, PanResponder, Pressable, View, useAnimatedValue } from 'react-native';
-import { AlertCircle, Ban, Image as ImageIcon, Lock, Reply, ShieldAlert, Star, Timer } from 'lucide-react-native';
+import { AlertCircle, Ban, Bookmark, FileText, Image as ImageIcon, Lock, Mic, Reply, ShieldAlert, Star, Timer, Video } from 'lucide-react-native';
 import { nav } from '@/lib/nav';
 import type { ChatId, Message, MessageStatus } from '@/data/types';
 import { firstName, getPerson, namesVersion } from '@/data/people';
@@ -9,14 +9,23 @@ import { formatTime, useBubbleApp } from '@/store/AppStore';
 import { jumboEmojiCount } from '@/lib/chatSettings';
 import { BubbleInkProvider, useBubbleInk, useBubbles } from '@/lib/bubbleTheme';
 import { splitMessageText } from '@/lib/chatLinks';
-import { colors, fonts, memberColors, radii } from '@/theme';
+import { parseFormatted, type FmtRun } from '@/lib/textFormat';
+import { colors, fonts, memberNameColor, radii } from '@/theme';
 import { AppText } from './AppText';
 import { Avatar } from './Avatar';
 import { ParkScene } from './Illustrations';
 import { PollCard } from './PollCard';
+import { ContactCard, ContactSheet, LocationCard } from './ShareCards';
 import { TickIcon } from './TickIcon';
-import { AlbumBody, DocumentCard, ForwardedLabel, PHOTO_PAD, PhotoBody, QuickForward, VideoBody, ViewOnceBody, VoiceBody } from './MediaBits';
+import { AlbumBody, DocumentCard, ForwardedLabel, PHOTO_PAD, PhotoBody, QuickForward, QuoteThumb, VideoBody, ViewOnceBody, VoiceBody } from './MediaBits';
 import { EnterView, PopOnChange } from './Motion';
+import { kindLabel } from './screenLogic';
+import { LinkPreviewCard, StickerBody, StickerPackCard } from './ChatExtras';
+import { PACK_MIME } from '@/lib/stickers';
+import { noticeText, senderExtra } from '@/lib/messageExtras';
+import { linkInText } from '@/lib/linkPreview';
+import { t } from '@/i18n';
+import { TranslatedBody, VoiceTranscript } from './LanguageBits';
 
 export interface MessageBubbleProps {
   message: Message;
@@ -43,6 +52,8 @@ export interface MessageBubbleProps {
   onReact?: (m: Message, emoji: string) => void;
   /** tap on the quoted message: jump to it */
   onQuotePress?: (id: string) => void;
+  /** the photo / video this message replies to, when it's loaded (shown small in the quote) */
+  quoted?: Message;
   /** one-tap forward beside photos, albums and documents (WhatsApp) */
   onQuickForward?: (m: Message, album?: Message[]) => void;
   /** open a photo full screen */
@@ -51,6 +62,8 @@ export interface MessageBubbleProps {
   album?: Message[];
   /** swipe the bubble to the right to reply to it (WhatsApp) */
   onSwipeReply?: (m: Message) => void;
+  /** groups: the sender's label and role ("Teacher · Moderator"), shown after their name */
+  senderTag?: string;
 }
 
 /** how far (px) a bubble must be dragged to the right to start a reply */
@@ -58,19 +71,54 @@ export const SWIPE_REPLY_PX = 64;
 
 const RANK: Record<MessageStatus, number> = { pending: 0, sent: 1, delivered: 2, read: 3 };
 
-const nameColor = (id: string) => memberColors[Math.abs([...id].reduce((a, c) => a + c.charCodeAt(0), 0)) % memberColors.length];
+const QUOTE_ICON: Partial<Record<Message['kind'], typeof ImageIcon>> = { image: ImageIcon, viewOnce: ImageIcon, video: Video, voice: Mic, document: FileText };
 
 /** how long "Show in chat" / a jump tints the message */
 export const FLASH_MS = 2000;
 
-/** @mentions highlighted, links tappable (opened in the browser / mail app; no previews are fetched). */
+const MONO = 'monospace';
+function runStyle(r: FmtRun) {
+  return {
+    ...(r.bold ? { fontFamily: fonts.bold } : null),
+    ...(r.italic ? { fontStyle: 'italic' as const } : null),
+    ...(r.strike ? { textDecorationLine: 'line-through' as const } : null),
+    ...(r.code || r.mono ? { fontFamily: MONO, backgroundColor: 'rgba(0,0,0,0.18)' } : null),
+  };
+}
+
+/** *bold* _italic_ ~strike~ ```mono``` `code` ||spoiler|| (tap to reveal), @mentions highlighted, links tappable
+ *  (opened in the browser / mail app; no previews are fetched). */
 function RichText({ text, style, onLongPress }: { text: string; style?: { fontSize: number; lineHeight: number }; onLongPress?: () => void }) {
   const ink = useBubbleInk();
+  const [shown, setShown] = useState<readonly number[]>([]);
+  const runs = useMemo(() => parseFormatted(text), [text]);
   return (
     <AppText variant="message" style={style}>
+      {runs.map((r, k) => {
+        if (r.spoiler && !shown.includes(r.spoiler)) {
+          const veil = ink?.secondary ?? colors.textSecondary;
+          return (
+            <AppText key={k} variant="message" color={veil} style={{ backgroundColor: veil }} accessibilityRole="button" accessibilityLabel={t('bubble.spoilerA11y')}
+              onPress={() => setShown((s) => [...s, r.spoiler!])} onLongPress={onLongPress}>
+              {r.text}
+            </AppText>
+          );
+        }
+        // nothing inside code is a link or a mention
+        if (r.code || r.mono) return <AppText key={k} variant="message" style={runStyle(r)}>{r.text}</AppText>;
+        return <AppText key={k} variant="message" style={runStyle(r)}><Linked text={r.text} onLongPress={onLongPress} /></AppText>;
+      })}
+    </AppText>
+  );
+}
+
+function Linked({ text, onLongPress }: { text: string; onLongPress?: () => void }) {
+  const ink = useBubbleInk();
+  return (
+    <>
       {splitMessageText(text).map((p, i) =>
         p.type === 'mention' ? (
-          <AppText key={i} variant="message" color={colors.accentText} style={{ fontFamily: fonts.semibold, backgroundColor: 'rgba(224,87,127,0.13)' }}>
+          <AppText key={i} variant="message" color={ink?.accent ?? colors.accentText} style={{ fontFamily: fonts.semibold, backgroundColor: colors.accentTint }}>
             {p.text}
           </AppText>
         ) : p.type === 'link' ? (
@@ -89,7 +137,7 @@ function RichText({ text, style, onLongPress }: { text: string; style?: { fontSi
           p.text
         ),
       )}
-    </AppText>
+    </>
   );
 }
 
@@ -115,7 +163,7 @@ export function EncryptionNotice({ peerId }: { peerId?: string }) {
       >
         <Lock size={11} color={colors.accentText} />
         <AppText style={{ fontSize: 11.5, fontFamily: fonts.medium, textAlign: 'center', flexShrink: 1 }} color={colors.textSecondary}>
-          Messages are end-to-end encrypted. No one outside this chat, not even PingUp, can read them.{peerId ? ' Tap to verify.' : ''}
+          {peerId ? t('bubble.e2eeNoticeVerify') : t('bubble.e2eeNotice')}
         </AppText>
       </Pressable>
     </View>
@@ -144,9 +192,10 @@ export function MessageBubble(props: MessageBubbleProps) {
 /** `names` only makes the bubble redraw when someone's name changes. */
 const Bubble = memo(BubbleView, sameBubble);
 
-function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVote, preview, animateIn, selecting, selected, onPress, onQuickForward, onOpenMedia, album, highlight = 0, onQuotePress, onReact, selectedIds, onSwipeReply }: MessageBubbleProps & { names: number }) {
+function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVote, preview, animateIn, selecting, selected, onPress, onQuickForward, onOpenMedia, album, highlight = 0, onQuotePress, quoted, onReact, selectedIds, onSwipeReply, senderTag }: MessageBubbleProps & { names: number }) {
   const bubbleRef = useRef<React.ComponentRef<typeof View>>(null);
   const flash = useAnimatedValue(0);
+  const [contactOpen, setContactOpen] = useState(false);
   // Settings › Chats › Font size: message text and captions
   // Settings › Appearance › Default chat theme › Chat bubble (sent + received colours)
   const bubbles = useBubbles();
@@ -183,7 +232,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
     : first0;
   if (m.kind === 'system' && m.notice === 'timer') {
     // "You turned on disappearing messages. New messages will disappear from this chat after 24 hours."
-    const actor = m.actorId === 'me' ? 'You' : m.actorId ? getPerson(m.actorId).name : '';
+    const actor = m.actorId === 'me' ? t('common.you') : m.actorId ? getPerson(m.actorId).name : '';
     return (
       <View style={{ alignItems: 'center', marginVertical: 4 }}>
         <View accessibilityRole="text" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 5, borderRadius: radii.chip, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, maxWidth: 320 }}>
@@ -205,7 +254,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
           style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 5, borderRadius: radii.chip, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, maxWidth: 320 }}
         >
           <Icon size={12} color={colors.accentText} />
-          <AppText style={{ fontSize: 11.5, fontFamily: fonts.medium, textAlign: 'center' }} color={colors.textSecondary}>{m.text}</AppText>
+          <AppText style={{ fontSize: 11.5, fontFamily: fonts.medium, textAlign: 'center' }} color={colors.textSecondary}>{noticeText(m, (id) => getPerson(id).name)}</AppText>
         </Pressable>
       </View>
     );
@@ -221,14 +270,15 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
   }
 
   const mine = m.senderId === 'me';
-  const bg = mine ? bubbles.sent : bubbles.recv;
+  const sticker = m.kind === 'image' && !!m.sticker && !!m.media && !m.deleted && !m.viewOnce && !album;
+  const bg = sticker ? 'transparent' : mine ? bubbles.sent : bubbles.recv;
   const ink = mine
     ? { text: bubbles.sentText, secondary: bubbles.sentMeta, accent: bubbles.sentAccent }
     : { text: bubbles.recvText, secondary: bubbles.recvMeta, accent: bubbles.recvAccent };
   const showGroupMeta = isGroup && !mine;
   // an album shows each photo's reactions on its own tile
   const hasReactions = !album && !!m.reactions?.length;
-  const isImage = (m.kind === 'image' || m.kind === 'video') && !m.deleted && !m.viewOnce;
+  const isImage = (m.kind === 'image' || m.kind === 'video') && !m.deleted && !m.viewOnce && !sticker;
   /** photo without caption: time + ticks sit on the photo */
   const metaOnPhoto = isImage && !m.caption;
 
@@ -242,9 +292,18 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
 
   const meta = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, marginLeft: 'auto', paddingLeft: 10, marginTop: 2, marginBottom: -2 }}>
+      {m.kept ? <Bookmark size={11} color={ink.secondary} fill={ink.secondary} accessibilityLabel={t('bubble.keptInChat')} /> : null}
       {m.starred ? <Star size={11} color={ink.secondary} fill={ink.secondary} /> : null}
       <AppText style={{ fontSize: 11, fontFamily: fonts.regular }} color={ink.secondary}>
-        {m.edited ? 'Edited · ' : ''}{formatTime(m.createdAt)}
+        {m.edited ? (
+          // earlier versions are kept on this phone: tap "Edited" to see them
+          <AppText style={{ fontSize: 11, fontFamily: fonts.regular }} color={ink.secondary}
+            onPress={m.editHistory?.length && !preview && !selecting ? () => nav.push({ pathname: '/message-info', params: { chatId: m.chatId, id: m.id } }) : undefined}
+            accessibilityRole={m.editHistory?.length ? 'button' : undefined} accessibilityHint={m.editHistory?.length ? t('bubble.editHistoryHint') : undefined}>
+            {t('bubble.edited')} ·{' '}
+          </AppText>
+        ) : null}
+        {formatTime(m.createdAt)}
       </AppText>
       {mine ? <TickIcon status={m.status} /> : null}
     </View>
@@ -255,16 +314,18 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
     body = (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Ban size={14} color={colors.textSecondary} />
-        <AppText variant="message" color={colors.textSecondary} style={{ fontStyle: 'italic' }}>This message was deleted</AppText>
+        <AppText variant="message" color={colors.textSecondary} style={{ fontStyle: 'italic' }}>{t('bubble.deleted')}</AppText>
       </View>
     );
   } else if (m.kind === 'video' && !m.viewOnce) {
     body = (
       <View>
         <VideoBody m={m} disabled={preview || selecting} onOpen={(uri) => onOpenMedia?.(m, uri)} onLongPress={longPress} overlay={metaOnPhoto ? overlayMeta : null} />
-        {m.caption ? <AppText variant="message" style={[textSize, { paddingHorizontal: 6, paddingTop: 6 }]}>{m.caption}</AppText> : null}
+        {m.caption ? <View style={{ paddingHorizontal: 6, paddingTop: 6 }}><RichText text={m.caption} style={textSize} onLongPress={longPress} /></View> : null}
       </View>
     );
+  } else if (sticker) {
+    body = <StickerBody m={m} onLongPress={longPress} />;
   } else if ((m.kind === 'image' || m.kind === 'video') && m.viewOnce) {
     body = <ViewOnceBody m={m} disabled={!!preview || !!selecting} onOpen={(uri) => onOpenMedia?.(m, uri)} onLongPress={longPress} />;
   } else if (m.kind === 'image') {
@@ -293,16 +354,16 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
         ) : (
           <ParkScene width={240} height={180} />
         )}
-        {m.caption ? <AppText variant="message" style={[textSize, { paddingHorizontal: 6, paddingTop: 6 }]}>{m.caption}</AppText> : null}
+        {m.caption ? <View style={{ paddingHorizontal: 6, paddingTop: 6 }}><RichText text={m.caption} style={textSize} onLongPress={longPress} /></View> : null}
       </View>
     );
   } else if (m.kind === 'voice') {
-    body = <VoiceBody m={m} bubbleColor={bg} meta={meta} onLongPress={longPress} />;
+    body = <View><VoiceBody m={m} bubbleColor={bg} meta={meta} onLongPress={longPress} />{preview ? null : <VoiceTranscript m={m} ink={ink.text} />}</View>;
   } else if (m.kind === 'document') {
     body = (
       <View>
-        <DocumentCard m={m} />
-        {m.caption ? <AppText variant="message" style={[textSize, { paddingTop: 6 }]}>{m.caption}</AppText> : null}
+        {m.media?.mimeType === PACK_MIME ? <StickerPackCard m={m} onLongPress={longPress} /> : <DocumentCard m={m} onLongPress={longPress} />}
+        {m.caption ? <View style={{ paddingTop: 6 }}><RichText text={m.caption} style={textSize} onLongPress={longPress} /></View> : null}
       </View>
     );
   } else if (m.kind === 'viewOnce') {
@@ -312,13 +373,24 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
           <AppText style={{ fontFamily: fonts.headingBold, fontSize: 13 }} color={colors.accentText}>1</AppText>
         </View>
         <View>
-          <AppText style={{ fontFamily: fonts.medium, fontSize: 15 }}>Photo</AppText>
-          <AppText variant="caption" color={colors.textSecondary}>View once · tap to open</AppText>
+          <AppText style={{ fontFamily: fonts.medium, fontSize: 15 }}>{t('common.photo')}</AppText>
+          <AppText variant="caption" color={colors.textSecondary}>{t('bubble.viewOnceTap')}</AppText>
         </View>
       </View>
     );
   } else if (m.kind === 'poll' && m.poll) {
-    body = <PollCard poll={m.poll} bubbleColor={bg} onVote={(opt) => onVote?.(m.chatId, m.id, opt)} />;
+    body = <PollCard poll={m.poll} bubbleColor={bg} onVote={(opt) => onVote?.(m.chatId, m.id, opt)} onLongPress={longPress} />;
+  } else if (m.kind === 'contact' && m.contact) {
+    const c = m.contact;
+    // while selecting, a tap picks the message instead of opening the card
+    body = (
+      <View>
+        <ContactCard contact={c} onLongPress={longPress} onOpen={() => (selecting ? onPress?.(m) : preview ? undefined : setContactOpen(true))} />
+        {contactOpen ? <ContactSheet contact={c} onClose={() => setContactOpen(false)} /> : null}
+      </View>
+    );
+  } else if (m.kind === 'location' && m.location) {
+    body = <LocationCard location={m.location} onLongPress={longPress} onPress={selecting ? () => onPress?.(m) : preview ? () => {} : undefined} />;
   } else {
     // 1–3 emoji on their own render large, like a sticker (a sent sticker suggestion, a status reaction)
     const t = m.text ?? '';
@@ -326,7 +398,14 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
     const big = jumbo === 1 ? 40 : jumbo === 2 ? 34 : 30;
     body = jumbo
       ? <AppText style={{ fontSize: big, lineHeight: Math.round(big * 1.22) }}>{t.replace(/\s+/g, '')}</AppText>
-      : <RichText text={t} style={textSize} onLongPress={longPress} />;
+      : m.linkPreview && linkInText(m.linkPreview.url, t)
+        ? (
+          <View style={{ flexShrink: 1 }}>
+            <LinkPreviewCard preview={m.linkPreview} inBubble onLongPress={longPress} />
+            {preview ? <RichText text={t} style={textSize} onLongPress={longPress} /> : <TranslatedBody m={m} ink={ink.text} textStyle={textSize}><RichText text={t} style={textSize} onLongPress={longPress} /></TranslatedBody>}
+          </View>
+        )
+        : preview ? <RichText text={t} style={textSize} onLongPress={longPress} /> : <TranslatedBody m={m} ink={ink.text} textStyle={textSize}><RichText text={t} style={textSize} onLongPress={longPress} /></TranslatedBody>;
   }
 
   /** long press on one album tile: just that photo (the reaction bar sits on the album) */
@@ -344,6 +423,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
     el.measureInWindow((x, y, width, height) => onLongPress?.(target, album, { x, y, width, height, mine }));
   }
 
+  const QuoteIcon = m.replyTo ? QUOTE_ICON[m.replyTo.kind] : undefined;
   const bubble = (
     <BubbleInkProvider value={ink}>
     <Pressable
@@ -359,8 +439,8 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
       }}
     >
       {showGroupMeta && first ? (
-        <AppText style={{ fontFamily: fonts.semibold, fontSize: 12.5, marginBottom: 2, paddingHorizontal: isImage ? 6 : 0 }} color={nameColor(m.senderId)}>
-          {firstName(m.senderId)} <AppText style={{ fontSize: 11 }} color={colors.textSecondary}>~ {getPerson(m.senderId).name.split(' ')[1] ?? ''}</AppText>
+        <AppText style={{ fontFamily: fonts.semibold, fontSize: 12.5, marginBottom: 2, paddingHorizontal: isImage ? 6 : 0 }} color={memberNameColor(m.senderId, bg)}>
+          {firstName(m.senderId)}{senderExtra(getPerson(m.senderId).name, senderTag) ? <AppText style={{ fontSize: 11 }} color={colors.textSecondary}>{` ${senderExtra(getPerson(m.senderId).name, senderTag)}`}</AppText> : null}
         </AppText>
       ) : null}
       {m.replyTo && !m.deleted ? (
@@ -369,19 +449,21 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
           onLongPress={longPress}
           delayLongPress={350}
           accessibilityRole={onQuotePress ? 'button' : undefined}
-          accessibilityHint={onQuotePress ? 'Goes to the original message' : undefined}
+          accessibilityHint={onQuotePress ? t('bubble.quoteHint') : undefined}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderLeftWidth: 3, borderLeftColor: ink.accent, backgroundColor: 'rgba(0,0,0,0.22)', borderRadius: 10, paddingVertical: 6, paddingLeft: 9, paddingRight: 8, marginBottom: 5 }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 12.5 }} color={colors.accentText}>
-              {m.replyTo.senderId === 'me' ? 'You' : getPerson(m.replyTo.senderId).name}
-              {m.replyTo.id.startsWith('status-') ? <AppText style={{ fontSize: 12 }} color={colors.textSecondary}> · Status</AppText> : null}
+              {m.replyTo.senderId === 'me' ? t('common.you') : getPerson(m.replyTo.senderId).name}
+              {m.replyTo.fromTitle ? <AppText style={{ fontSize: 12 }} color={colors.textSecondary}>{` · ${m.replyTo.fromTitle}`}</AppText> : null}
+
+              {m.replyTo.id.startsWith('status-') ? <AppText style={{ fontSize: 12 }} color={colors.textSecondary}>{` · ${t('bubble.status')}`}</AppText> : null}
             </AppText>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              {m.replyTo.kind === 'image' ? <ImageIcon size={13} color={ink.secondary} /> : null}
+              {QuoteIcon ? <QuoteIcon size={13} color={ink.secondary} /> : null}
               <AppText numberOfLines={1} style={{ fontSize: 13, flexShrink: 1 }} color={ink.secondary}>{m.replyTo.text}</AppText>
             </View>
           </View>
-          {m.replyTo.kind === 'image' ? <ParkScene width={36} height={36} radius={6} /> : null}
+          {quoted ? <QuoteThumb m={quoted} /> : null}
         </Pressable>
       ) : null}
       {m.forwarded && !m.deleted ? <ForwardedLabel /> : null}
@@ -405,7 +487,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
                 onPress={() => onReact(m, r.emoji)}
                 hitSlop={10}
                 accessibilityRole="button"
-                accessibilityLabel={`Your reaction ${r.emoji}. Tap to remove`}
+                accessibilityLabel={t('bubble.yourReactionA11y', { emoji: r.emoji })}
                 style={({ pressed }) => ({ borderRadius: 999, paddingHorizontal: 2, backgroundColor: pressed ? colors.pressedStrong : colors.pressed })}
               >
                 <AppText style={{ fontSize: 13 }}>{r.emoji}</AppText>
@@ -474,7 +556,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
       delayLongPress={350}
       accessibilityRole="checkbox"
       accessibilityState={{ checked: !!selected }}
-      accessibilityLabel={`${mine ? 'You' : firstName(m.senderId)}: ${m.text || m.caption || (album ? `${album.length} photos` : m.kind)}`}
+      accessibilityLabel={`${mine ? t('common.you') : firstName(m.senderId)}: ${m.text || m.caption || (album ? t('bubble.photos', { count: album.length }) : kindLabel(m))}`}
       style={{ marginHorizontal: -12, paddingHorizontal: 12, paddingBottom: 1, backgroundColor: selected ? colors.selection : 'transparent' }}
     >
       {/* an album's tiles stay tappable: each picks just its own photo */}
@@ -492,11 +574,11 @@ function SendFailed({ m }: { m: Message }) {
       onPress={() => retrySend(m.chatId, m.id)}
       hitSlop={12}
       accessibilityRole="button"
-      accessibilityLabel="Message not sent. Tap to retry"
+      accessibilityLabel={t('bubble.notSentA11y')}
       style={{ alignSelf: 'center', alignItems: 'center', minWidth: 48, minHeight: 48, justifyContent: 'center' }}
     >
       <AlertCircle size={20} color={colors.danger} strokeWidth={2.4} />
-      <AppText style={{ fontSize: 10.5, fontFamily: fonts.medium, marginTop: 2 }} color={colors.danger}>Retry</AppText>
+      <AppText style={{ fontSize: 10.5, fontFamily: fonts.medium, marginTop: 2 }} color={colors.danger}>{t('common.retry')}</AppText>
     </Pressable>
   );
 }

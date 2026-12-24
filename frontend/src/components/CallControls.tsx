@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Mic, MicOff, Phone, ScreenShare, SwitchCamera, Video, VideoOff, type LucideIcon } from 'lucide-react-native';
 import { callColors } from '@/lib/callsTheme';
+import { t } from '@/i18n';
 
 function Btn({ icon: Icon, on, onPress, label, danger, wide }: { icon: LucideIcon; on?: boolean; onPress: () => void; label: string; danger?: boolean; wide?: boolean }) {
   const colors = callColors();
@@ -10,7 +11,7 @@ function Btn({ icon: Icon, on, onPress, label, danger, wide }: { icon: LucideIco
       onPress={onPress}
       accessibilityLabel={label}
       style={({ pressed }) => ({
-        width: wide ? 62 : 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center',
+        width: wide ? 62 : 52, flexShrink: 1, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center',
         backgroundColor: danger ? (pressed ? '#F2555A' : colors.endCall) : on ? '#fff' : 'rgba(255,255,255,0.14)',
       })}
     >
@@ -37,13 +38,13 @@ export function VideoControls({ onEnd, extra, onCameraChange, onMute, onSwitchCa
   const sharing = sharingProp ?? localSharing;
   const front = frontProp ?? localFront;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 12, borderRadius: 30, backgroundColor: 'rgba(15,15,18,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
-      <Btn icon={SwitchCamera} label={front ? 'Switch to back camera' : 'Switch to front camera'} on={!front} onPress={() => { setFront(!front); onSwitchCamera?.(); }} />
-      <Btn icon={camOff ? VideoOff : Video} label="Camera on/off" on={camOff} onPress={() => { setCamOff(!camOff); onCameraChange?.(!camOff); }} />
-      <Btn icon={muted ? MicOff : Mic} label="Mute" on={muted} onPress={() => { setMuted(!muted); onMute?.(!muted); }} />
-      <Btn icon={ScreenShare} label={sharing ? 'Stop sharing screen' : 'Share screen'} on={sharing} onPress={() => (onShare ? onShare() : setSharing((s) => !s))} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 30, backgroundColor: 'rgba(15,15,18,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
+      <Btn icon={SwitchCamera} label={front ? t('callScreen.toBack') : t('callScreen.toFront')} on={!front} onPress={() => { setFront(!front); onSwitchCamera?.(); }} />
+      <Btn icon={camOff ? VideoOff : Video} label={t('callScreen.camToggle')} on={camOff} onPress={() => { setCamOff(!camOff); onCameraChange?.(!camOff); }} />
+      <Btn icon={muted ? MicOff : Mic} label={t('common.mute')} on={muted} onPress={() => { setMuted(!muted); onMute?.(!muted); }} />
+      <Btn icon={ScreenShare} label={sharing ? t('callScreen.stopShare') : t('callScreen.shareScreen')} on={sharing} onPress={() => (onShare ? onShare() : setSharing((s) => !s))} />
       {extra}
-      <Btn icon={Phone} label="End call" danger wide onPress={onEnd} />
+      <Btn icon={Phone} label={t('callScreen.endCall')} danger wide onPress={onEnd} />
     </View>
   );
 }

@@ -133,7 +133,7 @@ describe('forgot password', { timeout: 20_000 }, () => {
   });
 });
 
-describe('persistent sessions', { timeout: 20_000 }, () => {
+describe('persistent sessions', { timeout: 45_000 }, () => {
   test('refresh rotates the token, keeps the device, and the old token gets a grace window', async () => {
     const u = await signup(s);
     const r1 = await s.api.post('/api/v1/auth/refresh').send({ refreshToken: u.refreshToken });

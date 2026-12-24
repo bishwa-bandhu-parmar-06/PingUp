@@ -1,5 +1,5 @@
 /** Where the private keys live — only ever on this phone. */
-import type { SqlDb } from '@/lib/storage/catalog';
+import type { SqlDb, SqlStmt } from '@/lib/storage/catalog';
 import { fromB64, fromUtf8, randomBytes, toB64, utf8 } from './bytes';
 import { open, seal } from './primitives';
 
@@ -9,6 +9,8 @@ export interface SecretKV {
   set(key: string, value: string): Promise<void>;
   delete(key: string): Promise<void>;
   list(prefix: string): Promise<string[]>;
+  /** these writes (null = delete) as SQL, so they can be saved in one transaction with something else */
+  statements?(writes: [string, string | null][]): Promise<SqlStmt[]>;
 }
 
 /** The subset of expo-secure-store we use. */
@@ -56,6 +58,12 @@ export function createDeviceKV(deps: { secure: SecureStoreLike; db: SqlDb; owner
       return k;
     })());
   const ad = (k: string) => utf8(`${owner}|${k}`);
+  const setStmt = async (k: string, v: string): Promise<SqlStmt> => {
+    const iv = randomBytes(12);
+    const sealed = `${toB64(iv)}.${toB64(seal(await vaultKey(), iv, utf8(v), ad(k)))}`;
+    return { sql: 'INSERT INTO e2ee_kv (owner, k, v) VALUES (?, ?, ?) ON CONFLICT(owner, k) DO UPDATE SET v = excluded.v', params: [owner, k, sealed] };
+  };
+  const deleteStmt = (k: string): SqlStmt => ({ sql: 'DELETE FROM e2ee_kv WHERE owner = ? AND k = ?', params: [owner, k] });
 
   return {
     async get(k) {
@@ -69,14 +77,18 @@ export function createDeviceKV(deps: { secure: SecureStoreLike; db: SqlDb; owner
     async set(k, v) {
       if (IN_SECURE_STORE.has(k)) return secure.setItemAsync(secureKey(k), v);
       await init();
-      const iv = randomBytes(12);
-      const sealed = `${toB64(iv)}.${toB64(seal(await vaultKey(), iv, utf8(v), ad(k)))}`;
-      await db.runAsync('INSERT INTO e2ee_kv (owner, k, v) VALUES (?, ?, ?) ON CONFLICT(owner, k) DO UPDATE SET v = excluded.v', [owner, k, sealed]);
+      const s = await setStmt(k, v);
+      await db.runAsync(s.sql, s.params);
     },
     async delete(k) {
       if (IN_SECURE_STORE.has(k)) return secure.deleteItemAsync(secureKey(k));
       await init();
-      await db.runAsync('DELETE FROM e2ee_kv WHERE owner = ? AND k = ?', [owner, k]);
+      const s = deleteStmt(k);
+      await db.runAsync(s.sql, s.params);
+    },
+    async statements(writes) {
+      await init();
+      return Promise.all(writes.map(([k, v]) => (v === null ? deleteStmt(k) : setStmt(k, v))));
     },
     async list(prefix) {
       await init();

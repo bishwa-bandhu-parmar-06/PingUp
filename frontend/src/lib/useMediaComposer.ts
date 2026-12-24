@@ -10,6 +10,7 @@ import { photoMime, setPendingPhotos, setPendingVideo } from '@/lib/pendingMedia
 import { canUseVideo } from '@/lib/videoKit';
 import { MAX_BATCH_PHOTOS, useApp } from '@/store/AppStore';
 import { withSystemUi } from '@/lib/appLock';
+import { t } from '@/i18n';
 
 const MIN_VOICE_MS = 700;
 
@@ -43,12 +44,12 @@ export function useMediaComposer(chatId: ChatId | undefined) {
       const a = r.canceled ? undefined : r.assets[0];
       if (!a) return;
       const mimeType = a.mimeType && DOC_TYPES.includes(a.mimeType as (typeof DOC_TYPES)[number]) ? a.mimeType : undefined;
-      if (!mimeType) return toast('PingUp can send PDF, Word, Excel, PowerPoint, text and zip files');
+      if (!mimeType) return toast(t('msgScreens.docTypes'));
       // the phone encrypts the whole file in memory before upload: bigger files would fail after sending
-      if (a.size && a.size > MAX_ENCRYPTED_MEDIA_BYTES) return toast(`Files up to ${MAX_ENCRYPTED_MEDIA_BYTES / (1024 * 1024)} MB can be sent`);
+      if (a.size && a.size > MAX_ENCRYPTED_MEDIA_BYTES) return toast(t('msgScreens.docMaxSize', { size: MAX_ENCRYPTED_MEDIA_BYTES / (1024 * 1024) }));
       sendMedia(chatId, { kind: 'document', uri: a.uri, mimeType, fileName: a.name });
     } catch {
-      toast('Couldn’t open that file');
+      toast(t('msgScreens.fileOpenFailed'));
     } finally {
       setBusy(false);
     }
@@ -67,7 +68,7 @@ export function useMediaComposer(chatId: ChatId | undefined) {
       // the gallery is Android's own photo picker: it needs no permission
       const perm = source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : null;
       if (perm && !perm.granted) {
-        toast('Allow camera access to take a photo');
+        toast(t('msgScreens.allowCameraPhoto'));
         return;
       }
       // full quality from the picker: PingUp resizes + compresses once, after the preview (or keeps HD)
@@ -77,18 +78,18 @@ export function useMediaComposer(chatId: ChatId | undefined) {
       if (r.canceled || !r.assets.length) return;
       const first = r.assets[0];
       if (first.type === 'video') {
-        if (r.assets.length > 1) toast('Videos are sent one at a time');
+        if (r.assets.length > 1) toast(t('msgScreens.videosOneAtATime'));
         setPendingVideo(chatId, { uri: first.uri, durationSec: first.duration ? first.duration / 1000 : undefined, width: first.width, height: first.height, size: first.fileSize });
         nav.push({ pathname: '/video-preview', params: { chatId } });
         return;
       }
       const photos = r.assets.filter((a) => a.type !== 'video');
-      if (photos.length < r.assets.length) toast('Videos are sent one at a time — sending the photos');
+      if (photos.length < r.assets.length) toast(t('msgScreens.videosOneSendingPhotos'));
       // WhatsApp-style preview: swipe, remove, caption, HD, then send all
       setPendingPhotos(chatId, photos.map((a) => ({ uri: a.uri, width: a.width, height: a.height, mimeType: photoMime(a.mimeType) })));
       nav.push({ pathname: '/media-preview', params: { chatId } });
     } catch {
-      toast('Couldn’t open the picker');
+      toast(t('msgScreens.pickerFailed'));
     } finally {
       setBusy(false);
     }
@@ -100,7 +101,7 @@ export function useMediaComposer(chatId: ChatId | undefined) {
     const run = (async () => {
       const perm = await requestRecordingPermissionsAsync();
       if (!perm.granted) {
-        toast('Allow microphone access to record a voice note');
+        toast(t('msgScreens.allowMicVoice'));
         return;
       }
       try {
@@ -109,7 +110,10 @@ export function useMediaComposer(chatId: ChatId | undefined) {
         recorder.record();
         live.current = { recording: true, ms: 0 };
       } catch {
-        toast('Couldn’t start recording');
+        // a recorder left prepared can't be prepared again
+        await recorder.stop().catch(() => {});
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+        toast(t('msgScreens.recordFailed'));
       }
     })();
     starting.current = run;
@@ -138,7 +142,7 @@ export function useMediaComposer(chatId: ChatId | undefined) {
     if (mode === 'cancel' || !chatId) return;
     const uri = recorder.uri;
     if (!uri || ms < MIN_VOICE_MS) {
-      toast('Hold on a little longer to record');
+      toast(t('msgScreens.holdLonger'));
       return;
     }
     if (mode === 'review') setDraft({ uri, ms });

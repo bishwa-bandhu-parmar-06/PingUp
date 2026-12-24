@@ -1,11 +1,15 @@
 import type { FolderKey } from './paths';
 
+export interface SqlStmt { sql: string; params: (string | number | null)[] }
+
 /** The subset of expo-sqlite's async API we use (node:sqlite is adapted to it in tests). */
 export interface SqlDb {
   execAsync(sql: string): Promise<void>;
   runAsync(sql: string, params: (string | number | null)[]): Promise<{ changes: number; lastInsertRowId: number }>;
   getAllAsync<T>(sql: string, params: (string | number | null)[]): Promise<T[]>;
   getFirstAsync<T>(sql: string, params: (string | number | null)[]): Promise<T | null>;
+  /** all of these or none (see sqlBatch.ts) */
+  batch?(stmts: SqlStmt[]): Promise<void>;
 }
 
 export type MediaStatus = 'local' | 'downloading' | 'done' | 'failed';
@@ -88,6 +92,8 @@ export function createCatalog(db: SqlDb) {
     /** a file we already have for this URL (forwarded copies share the stored file) */
     byUrl: (url: string) => one<MediaRow>(`SELECT * FROM media_files WHERE url = ? AND status IN ('local', 'done') ORDER BY id DESC LIMIT 1`, [url]),
     byId: (id: number) => one<MediaRow>(`SELECT * FROM media_files WHERE id = ?`, [id]),
+    byPath: (rel: string) => one<MediaRow>(`SELECT * FROM media_files WHERE rel_path = ?`, [rel]),
+    byChat: (chatId: string) => q<MediaRow>(`SELECT * FROM media_files WHERE chat_id = ?`, [chatId]),
     listMedia: (folder?: FolderKey) =>
       folder ? q<MediaRow>(`SELECT * FROM media_files WHERE folder = ? ORDER BY created_at DESC`, [folder]) : q<MediaRow>(`SELECT * FROM media_files ORDER BY created_at DESC`),
     removeMedia: (id: number) => run(`DELETE FROM media_files WHERE id = ?`, [id]).then(() => undefined),

@@ -1,12 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { useLatest } from '@/components/editor/EditCanvas';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
-import { ChevronRight, CircleDashed, Info, Repeat2, SendHorizontal, User, UserCheck, UserX, X, type LucideIcon } from 'lucide-react-native';
+import { ChevronRight, CircleDashed, Clock, Info, Repeat2, SendHorizontal, User, UserCheck, UserX, X, type LucideIcon } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { PressableScale } from '@/components/Motion';
 import { BottomSheet } from '@/components/Sheets';
+import { ScheduleSheet } from '@/components/status/ScheduleSheet';
+import { scheduleProblem, scheduleWhen } from '@/lib/statusSchedule';
+import { nowMs } from '@/lib/time';
 import { getPerson } from '@/data/people';
+import { t } from '@/i18n';
 import type { UserId } from '@/data/types';
 import { nav } from '@/lib/nav';
 import { getCatalog } from '@/lib/storage/expo';
@@ -34,8 +39,8 @@ function AudiencePill({ on, label, lead, onPress, onLongPress, hint }: { on: boo
 /** "Allow sharing" is remembered on this phone for the next status. */
 const ALLOW_SHARE_KEY = 'status.allowShare';
 let allowShareSaved: boolean | null = null;
-export const ALLOW_SHARE_ON = 'Your contacts who can see this status will be able to share it: forward it in a chat or add it to their own status.';
-export const ALLOW_SHARE_OFF = 'Sharing is off: people who see this status can’t forward it or add it to their status.';
+export const ALLOW_SHARE_ON = () => t('status.allowShareOn');
+export const ALLOW_SHARE_OFF = () => t('status.allowShareOff');
 
 /** Who sees a status being composed and who's mentioned, shared by the status composer and the photo editor. */
 export function useStatusShare() {
@@ -63,18 +68,22 @@ export function useStatusShare() {
     allowShareSaved = next;
     setAllowShareState(next);
     setShareNotice(true);
-    toast(next ? 'Your contacts will be able to share your status' : 'People won’t be able to share your status');
+    toast(next ? t('status.shareOnToast') : t('status.shareOffToast'));
     void getCatalog().setPref(ALLOW_SHARE_KEY, next ? '1' : '0').catch(() => undefined);
   };
   const mentions = useStatusMentions();
+  /** post later: the server keeps it until then */
+  const [scheduleAt, setScheduleAt] = useState<number | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
 
   // close friends + privacy: loaded on open, and again when coming back from editing a list
+  const latest = useLatest({ getCloseFriends, getStatusAudience });
   useFocusEffect(useCallback(() => {
     let live = true;
-    void getCloseFriends().then((ids) => { if (live) setCloseFriends(ids ?? []); });
-    void getStatusAudience().then((a) => { if (live && a) setPrivacy(a); });
+    void latest().getCloseFriends().then((ids) => { if (live && ids) setCloseFriends(ids); }).catch(() => {});
+    void latest().getStatusAudience().then((a) => { if (live && a) setPrivacy(a); }).catch(() => {});
     return () => { live = false; };
-  }, [getCloseFriends, getStatusAudience]));
+  }, [latest]));
 
   const savedName = useMemo(() => new Map((book?.onPingUp ?? []).map((r) => [r.user.id, r.contactName.trim() || r.user.name])), [book]);
   const nameOf = useCallback((id: UserId) => savedName.get(id) ?? getPerson(id).name, [savedName]);
@@ -86,7 +95,7 @@ export function useStatusShare() {
       const dropped = mentions.filter((id) => !cfSet.has(id));
       if (dropped.length) {
         statusMentions.set(mentions.filter((id) => cfSet.has(id)));
-        toast(`${dropped.length === 1 ? nameOf(dropped[0]) : `${dropped.length} people`} removed from mentions — not on your close friends list`);
+        toast(dropped.length === 1 ? t('status.droppedCFOne', { name: nameOf(dropped[0]) }) : t('status.droppedCFMany', { count: dropped.length }));
       }
     }
     setAudience(a);
@@ -97,22 +106,29 @@ export function useStatusShare() {
     const r = await setStatusAudience({ audience: a });
     if (r) setPrivacy(r);
   };
-  const privacyLabel = privacy?.audience === 'except' ? `Status (${privacy.except.length} excluded)` : privacy?.audience === 'only' ? `Status (${privacy.only.length} included)` : 'Status (Contacts)';
+  const privacyLabel = privacy?.audience === 'except' ? t('status.privacyExcluded', { count: privacy.except.length }) : privacy?.audience === 'only' ? t('status.privacyIncluded', { count: privacy.only.length }) : t('status.privacyContacts');
 
   /** Before posting: only people who'll see it can be mentioned. false = some were dropped (say so, don't post yet). */
   const checkMentions = (): boolean => {
+    // the chosen time may have come too close while editing
+    const late = scheduleAt ? scheduleProblem(scheduleAt, nowMs()) : null;
+    if (late) {
+      toast(late);
+      setScheduleOpen(true);
+      return false;
+    }
     const hidden = audience === 'contacts' && privacy
       ? mentions.filter((id) => (privacy.audience === 'except' && privacy.except.includes(id)) || (privacy.audience === 'only' && !privacy.only.includes(id)))
       : [];
     if (!hidden.length) return true;
     statusMentions.set(mentions.filter((id) => !hidden.includes(id)));
-    toast(`${hidden.length === 1 ? nameOf(hidden[0]) : `${hidden.length} people`} can’t see this status, so they were removed from mentions. Tap send again.`);
+    toast(hidden.length === 1 ? t('status.hiddenMentionOne', { name: nameOf(hidden[0]) }) : t('status.hiddenMentionMany', { count: hidden.length }));
     return false;
   };
   const postedToast = (count = 1) => {
-    const who = audience === 'close_friends' ? 'your close friends' : 'your contacts';
-    const what = count > 1 ? `${count} statuses posted` : 'Status posted';
-    toast(mentions.length ? `${what} · ${mentions.length} mentioned · ${who} can see ${count > 1 ? 'them' : 'it'} for 24 hours` : `${what} · ${who} can see ${count > 1 ? 'them' : 'it'} for 24 hours`);
+    if (scheduleAt) return toast(count > 1 ? t('status.scheduledToastMany', { count, when: scheduleWhen(scheduleAt, nowMs()) }) : t('status.scheduledToastOne', { when: scheduleWhen(scheduleAt, nowMs()) }));
+    const cf = audience === 'close_friends';
+    toast(mentions.length ? t(cf ? 'status.postedCFMentioned' : 'status.postedContactsMentioned', { count, mentioned: mentions.length }) : t(cf ? 'status.postedCF' : 'status.postedContacts', { count }));
   };
 
   const openMentions = () => nav.push({ pathname: '/status-mentions', params: { audience } });
@@ -122,7 +138,7 @@ export function useStatusShare() {
   const mentionChips = mentions.length ? (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, paddingHorizontal: 20, paddingTop: 14 }}>
       {mentions.map((id) => (
-        <Pressable key={id} onPress={() => removeMention(id)} accessibilityRole="button" accessibilityLabel={`Remove mention of ${nameOf(id)}`}
+        <Pressable key={id} onPress={() => removeMention(id)} accessibilityRole="button" accessibilityLabel={t('status.removeMentionA11y', { name: nameOf(id) })}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 12, paddingRight: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.38)' }}>
           <AppText color="#fff" style={{ fontFamily: fonts.semibold, fontSize: 14 }}>@{nameOf(id).split(' ')[0]}</AppText>
           <X size={14} color="#fff" />
@@ -135,31 +151,34 @@ export function useStatusShare() {
   const renderBar = ({ canPost, posting, onPost, bottomInset }: { canPost: boolean; posting: boolean; onPost: () => void; bottomInset: number }) => (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: bottomInset + 10, backgroundColor: BAR }}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={{ flex: 1 }} contentContainerStyle={{ gap: 8 }} accessibilityRole="radiogroup">
-        <AudiencePill on={audience === 'contacts'} label={privacyLabel} lead={allowShare ? <Repeat2 size={18} color="#fff" /> : <CircleDashed size={18} color="#fff" />} onPress={() => { pickAudience('contacts'); setSheetOpen(true); }} hint="Choose who sees your status" />
+        <AudiencePill on={!!scheduleAt} label={scheduleAt ? scheduleWhen(scheduleAt, nowMs()) : t('status.schedule')} lead={<Clock size={18} color="#fff" />} onPress={() => setScheduleOpen(true)} hint={t('status.scheduleHint')} />
+        <AudiencePill on={audience === 'contacts'} label={privacyLabel} lead={allowShare ? <Repeat2 size={18} color="#fff" /> : <CircleDashed size={18} color="#fff" />} onPress={() => { pickAudience('contacts'); setSheetOpen(true); }} hint={t('status.audienceHint')} />
         <AudiencePill
           on={audience === 'close_friends'}
-          label={audience === 'close_friends' && closeFriends ? `Close friends (${closeFriends.length})` : 'Close friends'}
+          label={audience === 'close_friends' && closeFriends ? t('status.cfCount', { count: closeFriends.length }) : t('status.closeFriends')}
           lead={<AppText style={{ fontSize: 15 }}>💜</AppText>}
           onPress={() => pickAudience('close_friends')}
           onLongPress={() => nav.push('/close-friends')}
-          hint="Long-press to edit your close friends list"
+          hint={t('status.cfHint')}
         />
       </ScrollView>
-      <PressableScale onPress={onPost} disabled={!canPost} accessibilityLabel="Post status" accessibilityState={{ disabled: !canPost }}
+      <PressableScale onPress={onPost} disabled={!canPost} accessibilityLabel={scheduleAt ? t('status.scheduleStatus') : t('status.postStatus')} accessibilityState={{ disabled: !canPost }}
         style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: canPost || posting ? 1 : 0.6 }}>
-        {posting ? <ActivityIndicator color="#fff" /> : <SendHorizontal size={23} color="#fff" />}
+        {posting ? <ActivityIndicator color="#fff" /> : scheduleAt ? <Clock size={23} color="#fff" /> : <SendHorizontal size={23} color="#fff" />}
       </PressableScale>
     </View>
   );
 
   const rows: { key: StatusAudience['audience']; title: string; icon: LucideIcon; sub?: string; list?: 'except' | 'only' }[] = [
-    { key: 'contacts', title: 'My contacts', icon: User },
-    { key: 'except', title: 'My contacts except…', icon: UserX, sub: `${privacy?.except.length ?? 0} excluded`, list: 'except' },
-    { key: 'only', title: 'Only share with…', icon: UserCheck, sub: `${privacy?.only.length ?? 0} included`, list: 'only' },
+    { key: 'contacts', title: t('status.myContacts'), icon: User },
+    { key: 'except', title: t('status.myContactsExcept'), icon: UserX, sub: t('status.excludedCount', { count: privacy?.except.length ?? 0 }), list: 'except' },
+    { key: 'only', title: t('status.onlyShareWith'), icon: UserCheck, sub: t('status.includedCount', { count: privacy?.only.length ?? 0 }), list: 'only' },
   ];
   /** Choose audience (from the Status (Contacts) pill) */
   const renderSheet = ({ canPost, onPost }: { canPost: boolean; onPost: () => void }) => (
-    <BottomSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} title="Choose audience">
+    <>
+    <ScheduleSheet visible={scheduleOpen} value={scheduleAt} onClose={() => setScheduleOpen(false)} onDone={(at) => { setScheduleAt(at); setScheduleOpen(false); }} />
+    <BottomSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} title={t('status.chooseAudience')}>
       {rows.map((r) => {
         const on = (privacy?.audience ?? 'contacts') === r.key;
         const Icon = r.icon;
@@ -172,8 +191,8 @@ export function useStatusShare() {
             <View style={{ flex: 1, minWidth: 0 }}>
               <AppText style={{ fontSize: 16.5 }}>{r.title}</AppText>
               {r.list ? (
-                <Pressable onPress={() => nav.push({ pathname: '/status-audience', params: { kind: r.list! } })} hitSlop={8} accessibilityRole="button" accessibilityLabel={`${r.sub}. Edit`} style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 4, alignSelf: 'flex-start' }}>
-                  <AppText color={colors.accentText} style={{ fontFamily: fonts.semibold, fontSize: 14.5 }}>{`${r.sub} · Edit`}</AppText>
+                <Pressable onPress={() => nav.push({ pathname: '/status-audience', params: { kind: r.list! } })} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('status.editA11y', { sub: r.sub ?? '' })} style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 4, alignSelf: 'flex-start' }}>
+                  <AppText color={colors.accentText} style={{ fontFamily: fonts.semibold, fontSize: 14.5 }}>{t('status.editSuffix', { sub: r.sub ?? '' })}</AppText>
                   <ChevronRight size={16} color={colors.accentText} />
                 </Pressable>
               ) : null}
@@ -184,36 +203,46 @@ export function useStatusShare() {
           </Pressable>
         );
       })}
-      {!privacy ? <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 4 }}>Status privacy needs the PingUp server.</AppText> : null}
+      {!privacy ? <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingTop: 4 }}>{t('status.privacyNeedsServer')}</AppText> : null}
       {shareNotice ? (
         <Animated.View key={allowShare ? 'on' : 'off'} entering={FadeInDown.duration(180)} exiting={FadeOut.duration(120)} accessibilityLiveRegion="polite"
           style={{ flexDirection: 'row', gap: 12, marginHorizontal: 20, marginTop: 14, padding: 14, borderRadius: 16, backgroundColor: allowShare ? colors.accentTint : colors.raised }}>
           {allowShare ? <Repeat2 size={20} color={colors.accentText} /> : <Info size={20} color={colors.textSecondary} />}
           <View style={{ flex: 1, minWidth: 0 }}>
-            <AppText style={{ fontFamily: fonts.semibold, fontSize: 15 }}>{allowShare ? 'Sharing allowed' : 'Sharing off'}</AppText>
-            <AppText color={colors.textSecondary} style={{ fontSize: 14, marginTop: 2 }}>{allowShare ? ALLOW_SHARE_ON : ALLOW_SHARE_OFF}</AppText>
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 15 }}>{allowShare ? t('status.sharingAllowed') : t('status.sharingOff')}</AppText>
+            <AppText color={colors.textSecondary} style={{ fontSize: 14, marginTop: 2 }}>{allowShare ? ALLOW_SHARE_ON() : ALLOW_SHARE_OFF()}</AppText>
           </View>
-          <Pressable onPress={() => setShareNotice(false)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close notice"><X size={18} color={colors.textSecondary} /></Pressable>
+          <Pressable onPress={() => setShareNotice(false)} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('status.closeNotice')}><X size={18} color={colors.textSecondary} /></Pressable>
         </Animated.View>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingTop: 16, marginTop: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
         <Pressable
           onPress={toggleAllowShare}
-          accessibilityRole="switch" accessibilityState={{ checked: allowShare }} accessibilityLabel="Allow sharing"
-          accessibilityHint={allowShare ? ALLOW_SHARE_ON : 'Let the people who see this status share it'}
+          accessibilityRole="switch" accessibilityState={{ checked: allowShare }} accessibilityLabel={t('status.allowSharing')}
+          accessibilityHint={allowShare ? ALLOW_SHARE_ON() : t('status.allowSharingHint')}
           style={({ pressed }) => ({ width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: allowShare ? colors.accentTint : pressed ? colors.border : colors.raised, borderWidth: allowShare ? 1.5 : 0, borderColor: colors.accentText })}>
           <Repeat2 size={23} color={allowShare ? colors.accentText : colors.text} />
         </Pressable>
-        <Pressable onPress={() => { setSheetOpen(false); onPost(); }} disabled={!canPost} accessibilityRole="button" accessibilityLabel="Share status"
+        <Pressable onPress={() => { setSheetOpen(false); onPost(); }} disabled={!canPost} accessibilityRole="button" accessibilityLabel={t('status.shareStatus')}
           style={({ pressed }) => ({ flex: 1, height: 54, borderRadius: 27, flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.accentTint : colors.accent, opacity: canPost ? 1 : 0.5 })}>
-          <AppText color={colors.white} style={{ fontFamily: fonts.semibold, fontSize: 16 }}>Share</AppText>
-          <SendHorizontal size={20} color={colors.white} />
+          <AppText color={colors.white} style={{ fontFamily: fonts.semibold, fontSize: 16 }}>{scheduleAt ? t('status.schedule') : t('common.share')}</AppText>
+          {scheduleAt ? <Clock size={20} color={colors.white} /> : <SendHorizontal size={20} color={colors.white} />}
         </Pressable>
       </View>
     </BottomSheet>
+    </>
   );
 
-  return { audience, mentions, allowShare, nameOf, checkMentions, postedToast, openMentions, removeMention, mentionChips, renderBar, renderSheet };
+  return { audience, mentions, allowShare, scheduleAt: scheduleAt ?? undefined, nameOf, checkMentions, postedToast, openMentions, removeMention, mentionChips, renderBar, renderSheet };
+}
+
+type StatusShare = ReturnType<typeof useStatusShare>;
+/** The bar and sheet as components, for screens whose onPost reads refs (not allowed in a call made while rendering). */
+export function StatusShareBar({ share, ...p }: { share: StatusShare } & Parameters<StatusShare['renderBar']>[0]) {
+  return share.renderBar(p);
+}
+export function StatusShareSheet({ share, ...p }: { share: StatusShare } & Parameters<StatusShare['renderSheet']>[0]) {
+  return share.renderSheet(p);
 }
 
 /** Status posted from a screen above the composer (the photo editor): the composer closes too. */

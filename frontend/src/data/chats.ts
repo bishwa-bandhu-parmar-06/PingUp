@@ -1,3 +1,4 @@
+import { WEB_URL } from '@/lib/webUrl';
 import type { Chat } from './types';
 
 export const seedChats: Chat[] = [
@@ -6,7 +7,7 @@ export const seedChats: Chat[] = [
     id: 'goa', type: 'group', avatarId: 'goa', title: 'Goa Trip 2027 🌴',
     memberIds: ['me', 'rohan', 'ananya', 'kabir', 'sneha', 'dev', 'ishita', 'tanvi'],
     adminIds: ['me', 'rohan'], description: 'Jan trip planning — tickets, villa, budget & memes only 🏖️',
-    createdBy: 'rohan', createdOn: '12 Dec 2026', inviteLink: 'pingup.app/g/Gx7Kq2Lm',
+    createdBy: 'rohan', createdOn: '12 Dec 2026', inviteLink: `${WEB_URL}/g/Gx7Kq2Lm`,
     pinned: true, unread: 12, preview: 'Villa confirmed!! 🎉', previewSender: 'Rohan', time: '10:09',
   },
   { id: 'mom', type: 'direct', avatarId: 'mom', title: 'Mom', memberIds: ['me', 'mom'], muted: true, favorite: true, unread: 2, preview: 'Khana khaya? 🍛 Call me when free', time: '9:48' },
@@ -15,7 +16,7 @@ export const seedChats: Chat[] = [
   {
     id: 'core', type: 'group', avatarId: 'core', title: 'PingUp Core Team',
     memberIds: ['me', 'dev', 'ananya', 'vikram'], adminIds: ['me'], description: 'Build, ship, repeat 🚀',
-    createdBy: 'me', createdOn: '2 Nov 2026', inviteLink: 'pingup.app/g/Core9Ab',
+    createdBy: 'me', createdOn: '2 Nov 2026', inviteLink: `${WEB_URL}/g/Core9Ab`,
     muted: true, unread: 3, preview: 'Pushed build 0.9.3 to internal testing 🚀', previewSender: 'Dev', time: '8:55',
   },
   { id: 'kabir', type: 'direct', avatarId: 'kabir', title: 'Kabir Singh', memberIds: ['me', 'kabir'], unread: 0, preview: 'Photo', previewKind: 'photo', previewFromMe: true, previewStatus: 'sent', time: 'Yesterday' },

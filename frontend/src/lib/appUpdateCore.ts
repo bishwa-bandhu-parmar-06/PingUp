@@ -31,6 +31,13 @@ export function isOlder(a: string, b: string | null | undefined): boolean {
   return i >= 0 && x[i] < y[i];
 }
 
+/** the first version that shows shared contacts and locations; older ones lose them */
+export const NEW_KINDS_VERSION = '1.1.0';
+/** Is every app still allowed new enough for the newer message kinds? Not known (yet) = no. */
+export function peersCanRead(info: Pick<VersionInfo, 'minimum'> | null | undefined): boolean {
+  return !!parse(info?.minimum) && !isOlder(info!.minimum!, NEW_KINDS_VERSION);
+}
+
 export function updateStatus(installed: string, info: VersionInfo | null): UpdateStatus {
   if (!info) return 'none';
   if (isOlder(installed, info.minimum)) return 'required';
@@ -51,4 +58,18 @@ export function parseLater(raw: string | null): UpdateLater | null {
   } catch {
     return null;
   }
+}
+
+/** What Google Play's in-app updates can do on this phone (null: not a Play install, or Play unreachable). */
+export interface PlayUpdateInfo { available: boolean; inProgress: boolean; flexible: boolean; immediate: boolean; status: string }
+export type UpdateRoute = 'none' | 'immediate' | 'flexible' | 'downloaded' | 'store';
+
+/** The server decides whether there is an update; Play only decides how it's installed. */
+export function updateRoute(status: UpdateStatus, play: PlayUpdateInfo | null): UpdateRoute {
+  if (status === 'none') return 'none';
+  if (play?.status === 'downloaded') return 'downloaded';
+  if (!play) return 'store';
+  if (status === 'required') return (play.available || play.inProgress) && play.immediate ? 'immediate' : 'store';
+  if (play.available && play.flexible) return 'flexible';
+  return play.available && play.immediate ? 'immediate' : 'store';
 }

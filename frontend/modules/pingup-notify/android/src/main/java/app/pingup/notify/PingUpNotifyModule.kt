@@ -6,8 +6,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.ConnectivityManager
@@ -36,6 +34,8 @@ class PingUpNotifyModule : Module() {
   private var pickRingtone = false
   private var playing: Ringtone? = null
   private val pickRequest = 7311
+  private var play: PlayUpdates? = null
+  private fun playUpdates() = play ?: PlayUpdates(context) { sendEvent("onPlayUpdateState", bundleOf(*it.toList().toTypedArray())) }.also { play = it }
 
   private fun defaultUri(ringtone: Boolean): Uri = if (ringtone) Settings.System.DEFAULT_RINGTONE_URI else Settings.System.DEFAULT_NOTIFICATION_URI
   private fun toUri(uri: String, ringtone: Boolean): Uri? = when (uri) {
@@ -56,10 +56,7 @@ class PingUpNotifyModule : Module() {
     val call = intent.getStringExtra(Notifier.EXTRA_CALL) ?: return null
     intent.removeExtra(Notifier.EXTRA_ACTION)
     intent.removeExtra(Notifier.EXTRA_CALL)
-    if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-      activity.setShowWhenLocked(true)
-      activity.setTurnScreenOn(true)
-    }
+    activity?.let { CallWindow.open(it) }
     Notifier.cancelCall(context, null)
     val j = try { JSONObject(call) } catch (_: Exception) { JSONObject() }
     val out = mapOf("action" to action, "callId" to j.optString("callId"), "chatId" to j.optString("chatId"), "media" to j.optString("media"), "callerId" to j.optString("callerId"), "group" to j.optBoolean("group"))
@@ -76,7 +73,15 @@ class PingUpNotifyModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("PingUpNotify")
-    Events("onCallAction")
+    Events("onCallAction", "onPlayUpdateState")
+
+    OnCreate {
+      appContext.reactContext?.let { CrashLog.install(it) }
+      // channel names follow the app language (it may have changed since they were made)
+      appContext.reactContext?.let { try { Notifier.refreshChannelNames(it) } catch (_: Exception) {} }
+    }
+    /** Why PingUp stopped since the last call: JSON for the diagnostics log. */
+    Function("takeCrashes") { CrashLog.take(context) }
 
     /** Settings › Notifications changed (or the app started): save + rebuild channels. */
     Function("sync") { json: String -> Notifier.sync(context, json) }
@@ -99,35 +104,11 @@ class PingUpNotifyModule : Module() {
     // Ongoing-call foreground service: keeps the mic (and camera) alive while PingUp is in the background
     // on Android 14+, and shows the "Ongoing call" notification.
     Function("startCallService") { title: String, video: Boolean -> PingUpCallService.start(context, title, video) }
-    Function("stopCallService") { PingUpCallService.stop(context) }
+    Function("stopCallService") { PingUpCallService.stop() }
 
     /** Call audio: "speaker", "auto" (speaker unless a headset is connected), "earpiece" (a headset wins) or
      *  "off" once no call is left. */
-    Function("setCallAudio") { route: String ->
-      val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@Function
-      if (route == "off") {
-        if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
-        @Suppress("DEPRECATION") am.setSpeakerphoneOn(false)
-        am.mode = AudioManager.MODE_NORMAL
-        return@Function
-      }
-      am.mode = AudioManager.MODE_IN_COMMUNICATION
-      val headsets = setOf(
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET,
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
-      )
-      if (Build.VERSION.SDK_INT >= 31) {
-        val devices = am.availableCommunicationDevices
-        val builtIn = if (route == "earpiece") AudioDeviceInfo.TYPE_BUILTIN_EARPIECE else AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-        val headset = if (route == "speaker") null else devices.firstOrNull { it.type in headsets }
-        val pick = headset ?: devices.firstOrNull { it.type == builtIn }
-        if (pick != null) am.setCommunicationDevice(pick) else am.clearCommunicationDevice()
-      } else {
-        val plugged = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in headsets }
-        @Suppress("DEPRECATION") am.setSpeakerphoneOn(route == "speaker" || (route == "auto" && !plugged))
-      }
-      Unit
-    }
+    Function("setCallAudio") { route: String -> CallAudio.set(context, route) }
     Function("cancelChat") { chatId: String -> Notifier.cancelChat(context, chatId) }
     Function("cancelMissedCalls") { Notifier.cancelMissedCalls(context) }
     Function("cancelAll") { Notifier.cancelAll(context) }
@@ -143,6 +124,7 @@ class PingUpNotifyModule : Module() {
     OnActivityEntersForeground {
       val a = appContext.currentActivity ?: return@OnActivityEntersForeground
       applySecure(a, Notifier.secure(a))
+      CallWindow.uncoverIfUnlocked(a)
     }
 
     /** The app was opened from a call notification (Answer / tap) — read once. */
@@ -155,13 +137,33 @@ class PingUpNotifyModule : Module() {
     /** While a call rings / runs it may show over the lock screen; afterwards the lock screen comes back. */
     Function("setShowWhenLocked") { on: Boolean ->
       val a = appContext.currentActivity ?: return@Function
-      a.runOnUiThread {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-          a.setShowWhenLocked(on)
-          a.setTurnScreenOn(on)
-        }
+      CallWindow.setOverLock(a, on)
+    }
+    /** The call screen is up: remove "Connecting call…" (shown on a locked phone so chats stay hidden). */
+    Function("hideCallCover") { appContext.currentActivity?.let { CallWindow.uncover(it) } }
+    /** Home-screen shortcuts for chosen chats; chat shortcuts not in `keep` are disabled. */
+    /** Google Play in-app updates (see PlayUpdates). */
+    AsyncFunction("checkPlayUpdate") { promise: Promise ->
+      try {
+        playUpdates().check { info, err -> if (info != null) promise.resolve(info) else promise.reject(CodedException("PLAY_UNAVAILABLE", err?.message ?: "Play updates unavailable", err)) }
+      } catch (e: Exception) {
+        promise.reject(CodedException("PLAY_UNAVAILABLE", e.message ?: "Play updates unavailable", e))
       }
     }
+    AsyncFunction("startPlayUpdate") { immediate: Boolean, promise: Promise ->
+      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "PingUp isn’t open", null))
+      try {
+        playUpdates().start(activity, immediate) { ok, err -> if (ok != null) promise.resolve(ok) else promise.reject(CodedException("PLAY_UNAVAILABLE", err?.message ?: "Play updates unavailable", err)) }
+      } catch (e: Exception) {
+        promise.reject(CodedException("PLAY_UNAVAILABLE", e.message ?: "Play updates unavailable", e))
+      }
+    }
+    Function("completePlayUpdate") { try { playUpdates().complete() } catch (_: Exception) {} }
+
+    Function("syncChatShortcuts") { json: String, keep: List<String>? -> AppShortcuts.sync(context, json, keep) }
+    Function("clearChatShortcuts") { AppShortcuts.disableExcept(context, emptySet()) }
+    /** Video calls: the screen doesn't turn off by itself. */
+    Function("setKeepScreenOn") { on: Boolean -> appContext.currentActivity?.let { CallWindow.keepScreenOn(it, on) } }
 
     /** Is the phone on mobile data while roaming? Wi-Fi is never roaming. */
     Function("isRoaming") {
@@ -286,6 +288,9 @@ class PingUpNotifyModule : Module() {
     }
 
     OnDestroy {
+      play?.stop()
+      // JavaScript is gone, and the call with it
+      PingUpCallService.stop()
       playing?.stop()
       pickPromise?.resolve(null)
       pickPromise = null

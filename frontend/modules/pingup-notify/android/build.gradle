@@ -18,6 +18,10 @@ dependencies {
   // PingUpMessagingService extends expo-notifications' Firebase service (expo keeps the push token + JS events).
   // expo-notifications ships prebuilt (its local-maven-repo); the app bundles it, so compile against it only.
   compileOnly 'host.exp.exponent:expo.modules.notifications:+'
+  // the call service's headless task (React Native's own plugin sets the version)
+  implementation 'com.facebook.react:react-android'
   implementation 'com.google.firebase:firebase-messaging:25.0.1'
   implementation 'androidx.core:core-ktx:1.16.0'
+  // Google Play in-app updates (flexible download / immediate)
+  implementation 'com.google.android.play:app-update:2.1.0'
 }

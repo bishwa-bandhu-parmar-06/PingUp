@@ -13,7 +13,10 @@ import { bubbleLabel, useBubbles, useBubbleThemeId } from '@/lib/bubbleTheme';
 import { nav } from '@/lib/nav';
 import { useChatWallpaper } from '@/lib/useChatWallpaper';
 import { wallpaperLabel } from '@/lib/wallpaper';
-import { accentById, colors, themeLabel } from '@/theme';
+import { t } from '@/i18n';
+import { accentById, colors } from '@/theme';
+
+const modeLabel = (m: string) => (m === 'dark' ? t('prefs.themeDark') : m === 'light' ? t('prefs.themeLight') : t('common.systemDefault'));
 
 /** Settings › Appearance: Default chat theme, App icon, App theme. */
 export default function Appearance() {
@@ -26,14 +29,14 @@ export default function Appearance() {
 
   return (
     <Screen>
-      <Header title="Appearance" />
+      <Header title={t('prefs.apTitle')} />
       <ScrollView contentContainerStyle={{ paddingTop: 12 }}>
         <Card>
-          <Item title="Default chat theme" sub={`${bubbleLabel(bubbleId)} bubbles · ${wallpaperLabel(wall.setting.choice)}`} onPress={() => nav.push('/chat-theme')}
-            lead={<View style={{ width: 52, height: 72 }}><ChatThemePreview compact height={72} wallpaper={wall.setting} scheme={wall.scheme} bubbles={bubbles} /></View>} />
-          <Item title="App icon" sub={iconById(icon).label} onPress={() => nav.push('/app-icon')}
+          <Item title={t('prefs.apChatTheme')} sub={t('prefs.apChatThemeSub', { bubble: bubbleLabel(bubbleId), wallpaper: wallpaperLabel(wall.setting.choice) })} onPress={() => nav.push('/chat-theme')}
+            lead={<View style={{ width: 52, height: 72 }}><ChatThemePreview mini height={72} wallpaper={wall.setting} scheme={wall.scheme} bubbles={bubbles} /></View>} />
+          <Item title={t('prefs.apAppIcon')} sub={iconById(icon).label} onPress={() => nav.push('/app-icon')}
             lead={<View style={{ width: 52, alignItems: 'center' }}><AppIconPreview icon={iconById(icon)} size={46} /></View>} />
-          <Item title="App theme" sub={`${themeLabel(setting.mode)} · ${accent.label.replace('PingUp ', '')}`} onPress={() => nav.push('/app-theme')}
+          <Item title={t('prefs.apAppTheme')} sub={`${modeLabel(setting.mode)} · ${accent.label.replace('PingUp ', '')}`} onPress={() => nav.push('/app-theme')}
             lead={(
               <View style={{ width: 52, alignItems: 'center' }}>
                 <View style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, flexDirection: 'row' }}>
@@ -51,7 +54,7 @@ export default function Appearance() {
 
 function Item({ title, sub, lead, onPress }: { title: string; sub: string; lead: React.ReactNode; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${title}, ${sub}`} android_ripple={{ color: colors.accentTint }}
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={t('prefs.apItemA11y', { title, sub })} android_ripple={{ color: colors.accentTint }}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 14 }}>
       {lead}
       <View style={{ flex: 1 }}>

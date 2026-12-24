@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { Image, KeyboardAvoidingView, Pressable, ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
 import { AtSign, ShieldCheck } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { FormError } from '@/components/AuthBits';
@@ -17,6 +16,8 @@ import { LIMITS, validateUsername } from '@/lib/validation';
 import { api, ApiError, auth, isApiConfigured, type ApiUser } from '@/services/api';
 import { disconnectSocket } from '@/services/socket';
 import { useApp } from '@/store/AppStore';
+import { goToLogin } from '@/components/leaveGuard';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 function Hint({ text, bad }: { text: string; bad?: boolean }) {
@@ -70,13 +71,13 @@ export default function CompleteProfile() {
     try {
       await auth.completeProfile(e164, username.trim() ? username.trim().replace(/^@/, '').toLowerCase() : undefined);
       setNeedsMobileSetup(false);
-      toast('You’re all set 🎉');
+      toast(t('auth.allSet'));
       nav.replace('/chats');
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'mobile_taken') setError({ field: 'mobile', text: 'That number is already linked to another PingUp account.' });
-      else if (e instanceof ApiError && e.code === 'username_taken') setError({ field: 'username', text: 'That username is taken — try another.' });
-      else if (e instanceof ApiError && e.status === 429) setError({ text: 'Too many attempts — wait a few minutes and try again.' });
-      else setError({ text: e instanceof ApiError ? e.message : 'Couldn’t save — try again.' });
+      if (e instanceof ApiError && e.code === 'mobile_taken') setError({ field: 'mobile', text: t('auth.mobileTaken') });
+      else if (e instanceof ApiError && e.code === 'username_taken') setError({ field: 'username', text: t('auth.usernameTakenTryAnother') });
+      else if (e instanceof ApiError && e.status === 429) setError({ text: t('auth.tooManyAttempts') });
+      else setError({ text: e instanceof ApiError ? e.message : t('auth.couldntSave') });
     } finally {
       setBusy(false);
     }
@@ -88,7 +89,7 @@ export default function CompleteProfile() {
     setNeedsMobileSetup(false);
     // don't carry this account's cached privacy choices over to the next sign-in
     privacy.reset();
-    router.replace('/login');
+    goToLogin();
   };
 
   return (
@@ -96,24 +97,24 @@ export default function CompleteProfile() {
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingTop: 28 }} keyboardShouldPersistTaps="handled">
           <Logo size={54} />
-          <AppText variant="h1" style={{ marginTop: 32 }}>Create your PingUp account</AppText>
+          <AppText variant="h1" style={{ marginTop: 32 }}>{t('auth.createPingUpAccount')}</AppText>
           <AppText color={colors.textSecondary} style={{ marginTop: 8 }}>
-            We’ve got your name and email from Google. Add your mobile number so friends who have it saved can find you.
+            {t('auth.googleIntro')}
           </AppText>
           <GoogleIdentity me={me} />
 
           <View style={{ marginTop: 32, gap: 16 }}>
             <PhoneField
-              label="Mobile number" value={mobile}
-              onChangeDigits={(t) => { setMobile(t); setError(null); }}
-              hint={<Hint text={error?.field === 'mobile' ? error.text : e164 ? `Saved as ${prettyE164(e164)}` : 'Indian mobile numbers only for now'} bad={error?.field === 'mobile'} />}
+              label={t('auth.mobileNumber')} value={mobile}
+              onChangeDigits={(v) => { setMobile(v); setError(null); }}
+              hint={<Hint text={error?.field === 'mobile' ? error.text : e164 ? t('auth.savedAs', { number: prettyE164(e164) }) : t('auth.indianOnly')} bad={error?.field === 'mobile'} />}
               autoFocus returnKeyType="next"
             />
             <Field
-              label="Username (optional)" icon={AtSign} value={username}
-              onChangeText={(t) => { setUsername(t); setError(null); }}
-              placeholder="Keep the one we picked" autoCapitalize="none" autoCorrect={false} maxLength={LIMITS.username.max + 1}
-              hint={<Hint text={error?.field === 'username' ? error.text : !userCheck.ok ? userCheck.reason : 'Others can find you by @username'} bad={error?.field === 'username' || !userCheck.ok} />}
+              label={t('auth.usernameOptional')} icon={AtSign} value={username}
+              onChangeText={(v) => { setUsername(v); setError(null); }}
+              placeholder={t('auth.keepPicked')} autoCapitalize="none" autoCorrect={false} maxLength={LIMITS.username.max + 1}
+              hint={<Hint text={error?.field === 'username' ? error.text : !userCheck.ok ? userCheck.reason : t('auth.findByUsername')} bad={error?.field === 'username' || !userCheck.ok} />}
               returnKeyType="go" onSubmitEditing={submit}
             />
           </View>
@@ -122,14 +123,14 @@ export default function CompleteProfile() {
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 20, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
             <ShieldCheck size={18} color={colors.accentText} />
             <AppText variant="caption" color={colors.textSecondary} style={{ flex: 1 }}>
-              No SMS code needed. Your number is only used to let people who already have it find you — it’s never shown publicly.
+              {t('auth.noSmsNote')}
             </AppText>
           </View>
 
-          <Button title={busy ? 'Saving…' : 'Continue'} disabled={!valid || busy} onPress={submit} style={{ marginTop: 28 }} />
+          <Button title={busy ? t('auth.saving') : t('common.continue')} disabled={!valid || busy} onPress={submit} style={{ marginTop: 28 }} />
           <View style={{ flex: 1, minHeight: 24 }} />
           <Pressable onPress={logOut} hitSlop={8} accessibilityRole="button" style={{ alignSelf: 'center', paddingVertical: 16 }}>
-            <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={colors.textSecondary}>Use a different account</AppText>
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={colors.textSecondary}>{t('auth.useDifferentAccount')}</AppText>
           </Pressable>
           <BottomInset />
         </ScrollView>

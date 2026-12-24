@@ -1,4 +1,5 @@
 /** Settings › Chats — the pure rules (unit-tested). The saved copy and the hook live in `chatSettings.ts`. */
+import { t } from '@/i18n/core';
 import { EMOJI_GROUPS, QUICK_REACTIONS } from './emoji';
 
 export type FontSize = 'small' | 'medium' | 'large';
@@ -21,14 +22,14 @@ export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
   stickerSuggestions: true,
 };
 
-export const FONT_SIZES: { key: FontSize; label: string }[] = [
-  { key: 'small', label: 'Small' },
-  { key: 'medium', label: 'Medium' },
-  { key: 'large', label: 'Large' },
+export const FONT_SIZES: { key: FontSize; readonly label: string }[] = [
+  { key: 'small', get label() { return t('prefs.fontSmall'); } },
+  { key: 'medium', get label() { return t('prefs.fontMedium'); } },
+  { key: 'large', get label() { return t('prefs.fontLarge'); } },
 ];
 /** message text size in chats */
 export const FONT_SCALE: Record<FontSize, number> = { small: 0.87, medium: 1, large: 1.2 };
-export const fontLabel = (f: FontSize) => FONT_SIZES.find((x) => x.key === f)?.label ?? 'Medium';
+export const fontLabel = (f: FontSize) => FONT_SIZES.find((x) => x.key === f)?.label ?? t('prefs.fontMedium');
 
 const EMOJI_ONE = /^\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\uFE0F\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*\uFE0F?$/u;
 const EMOJI_ALL = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*\uFE0F?|\p{Regional_Indicator}{2}/gu;

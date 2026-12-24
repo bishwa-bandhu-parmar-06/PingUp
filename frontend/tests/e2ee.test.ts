@@ -281,6 +281,7 @@ describe('Sender Keys', () => {
       const to = env.to === 'b' ? b : c;
       assert.equal(textOf(await deliver(to, 'a', 'g', env)), 'hello all');
     }
+    await a.e2ee.distributed('g', m1); // the server took them
     const m2 = await a.e2ee.encryptGroup('g', ['b', 'c'], text('g', 'm2', 'second'));
     assert.ok(m2.every((e) => !JSON.parse(e.body).d), 'key already shared: no re-distribution');
 
@@ -433,7 +434,9 @@ describe('Recovery and hygiene', () => {
     const b = device(server, 'b');
     await a.e2ee.ensureKeys();
     await b.e2ee.ensureKeys();
-    await deliver(b, 'a', 'g', (await a.e2ee.encryptGroup('g', ['b'], text('g', 'm1', 'one')))[0]);
+    const m1 = await a.e2ee.encryptGroup('g', ['b'], text('g', 'm1', 'one'));
+    await deliver(b, 'a', 'g', m1[0]);
+    await a.e2ee.distributed('g', m1);
     for (const k of await b.kv.list('skin:')) await b.kv.delete(k); // lost it
     const [lost] = await a.e2ee.encryptGroup('g', ['b'], text('g', 'm2', 'two'));
     await assert.rejects(() => deliver(b, 'a', 'g', lost), /unknown_sender_key/);

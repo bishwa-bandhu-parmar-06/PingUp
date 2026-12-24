@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import Module, { createRequire } from 'node:module';
-import { beforeEach, describe, it } from 'node:test';
+import { after, beforeEach, describe, it } from 'node:test';
 
 const load = createRequire(__filename);
 const tick = () => new Promise<void>((r) => setTimeout(r, 5));
@@ -33,7 +33,11 @@ class PC {
   closed = false;
   offers: unknown[] = [];
   constructor() { pcs.push(this); }
-  addEventListener() {}
+  connectionState = 'new';
+  listeners: Record<string, ((e: object) => void)[]> = {};
+  addEventListener(ev: string, cb: (e: object) => void) { (this.listeners[ev] ??= []).push(cb); }
+  fire(ev: string, e: object = {}) { for (const l of this.listeners[ev] ?? []) l(e); }
+  become(state: string) { this.connectionState = state; this.fire('connectionstatechange'); }
   addTrack() { return { getParameters: () => ({ encodings: [] }) }; }
   async createOffer(o: unknown) { this.offers.push(o); return { type: 'offer', sdp: `offer${this.offers.length}` }; }
   async createAnswer() { return { type: 'answer', sdp: 'answer' }; }
@@ -76,17 +80,22 @@ let sent: { event: string; data: Record<string, unknown> }[] = [];
 let replies: Record<string, unknown> = {};
 let fire: (event: string, data: Record<string, unknown>) => void = () => {};
 let toasts: string[] = [];
+let logs: { level: string; event: string; data?: Record<string, unknown> }[] = [];
+const keep = (level: string) => (event: string, data?: Record<string, unknown>) => { logs.push({ level, event, data }); };
+const logged = (event: string) => logs.filter((l) => l.event === event);
+// open calls hold a 20-second timer
+after(() => groupCall.leave());
 const offersTo = (id: string) => sent.filter((s) => s.event === 'gcall:signal' && s.data.kind === 'offer' && s.data.to === id);
 
 async function reset() {
   auto = true;
   await groupCall.leave();
-  captures = []; pcs = []; sent = []; toasts = [];
+  captures = []; pcs = []; sent = []; toasts = []; logs = [];
   replies = { 'gcall:start': { ok: true, data: ROOM } };
   groupCall.attach({
     emit: async (event, data) => { sent.push({ event, data }); return (replies[event] ?? { ok: true, data: {} }) as never; },
     on: (cb) => { fire = cb; return () => {}; },
-  }, { myId: 'm', iceServers: async () => { await tick(); return []; }, toast: (m) => toasts.push(m) });
+  }, { myId: 'm', iceServers: async () => { await tick(); return []; }, toast: (m) => toasts.push(m), log: { warn: keep('warn'), event: keep('event') } });
 }
 
 describe('group call media', () => {
@@ -171,6 +180,50 @@ describe('group call after a network change', () => {
     await tick();
     // "m" gives way to "a" (answers), and holds its offer against "z" (sends it again)
     assert.deepEqual(sent.map((s) => [s.data.to, s.data.kind]).sort(), [['a', 'answer'], ['z', 'offer']]);
+  });
+});
+
+describe('group call log', () => {
+  beforeEach(async () => {
+    await reset();
+    await groupCall.start({ userIds: ['alice-id'], media: 'voice' });
+    fire('gcall:signal', { roomId: 'room', from: 'alice-id', kind: 'offer', sdp: { type: 'offer', sdp: 'x' } });
+    await tick(); await tick(); await tick();
+  });
+
+  it('says how a connection went, with the routes tried and without ids or addresses', () => {
+    pcs[0].fire('icecandidate', { candidate: { candidate: 'candidate:1 1 udp 1 192.168.1.7 5000 typ host' } });
+    pcs[0].fire('icecandidate', { candidate: { candidate: 'candidate:2 1 udp 1 203.0.113.9 5000 typ srflx' } });
+    pcs[0].become('failed');
+    const [f] = logged('gcall_connection_failed');
+    assert.equal(f.level, 'warn');
+    assert.equal(f.data?.peer, 'p1');
+    assert.equal(f.data?.routes, 'host srflx');
+    assert.equal(f.data?.answered, true);
+    assert.doesNotMatch(JSON.stringify(logs), /alice|192\.168|203\.0/);
+    pcs[0].become('connected');
+    assert.equal(logged('gcall_connected').length, 1);
+  });
+
+  it('a connection we closed ourselves is not a failure', async () => {
+    fire('gcall:left', { roomId: 'room', userId: 'alice-id' });
+    pcs[0].become('failed');
+    assert.equal(logged('gcall_connection_failed').length, 0);
+  });
+
+  it('records a refused microphone, a refused signal and why the call ended', async () => {
+    assert.equal(logged('gcall_entered').length, 1);
+    fire('gcall:ended', { roomId: 'room', reason: 'no_answer' });
+    assert.equal(logged('gcall_ended')[0].data?.reason, 'no_answer');
+
+    auto = false;
+    replies['gcall:signal'] = { ok: false, error: { code: 'not_in_call', message: '' } };
+    await groupCall.start({ userIds: ['bob-id'], media: 'voice' });
+    captures.at(-1)!.refuse();
+    fire('gcall:signal', { roomId: 'room', from: 'bob-id', kind: 'offer', sdp: { type: 'offer', sdp: 'x' } });
+    await tick(); await tick(); await tick();
+    assert.equal(logged('gcall_media_failed').length, 1);
+    assert.equal(logged('gcall_signal_refused')[0].data?.errorCode, 'not_in_call');
   });
 });
 

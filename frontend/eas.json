@@ -20,7 +20,7 @@
       "environment": "production",
       "android": {
         "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true"
+        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a -Pexpo.useLegacyPackaging=true"
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://pingup-l3dl.onrender.com"

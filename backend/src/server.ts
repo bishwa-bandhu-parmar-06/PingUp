@@ -8,18 +8,20 @@ import type { AppContext } from './context.js';
 import { createDatabase, type Database } from './db/index.js';
 import { cancelledSends, otps, reports, sessions } from './db/schema.js';
 import { REPORT_RETENTION_DAYS } from './legal.js';
-import { CallManager } from './services/call.service.js';
+import { CallManager, closeStaleCalls } from './services/call.service.js';
 import { GroupCallManager } from './services/groupcall.service.js';
 import { createMailer, type Mailer } from './services/mail.service.js';
 import { purgeExpired } from './services/message.service.js';
 import { cleanupMedia } from './services/mediaLifecycle.service.js';
-import { cleanupRelayMedia, purgeRelay } from './services/relay.service.js';
+import { cleanupRelayMedia, purgeRelay, pushLeftWaiting } from './services/relay.service.js';
 import { MemoryPresence } from './services/presence.js';
 import { FcmPush, NoPush, type PushService } from './services/push.service.js';
 import { createGoogleVerifier, type GoogleVerifier } from './services/google.service.js';
 import { RealtimeHub } from './services/realtime.js';
-import { purgeExpiredStatuses } from './services/status.service.js';
+import { armStatusScheduler, publishDueStatuses, purgeExpiredStatuses, stopStatusScheduler } from './services/status.service.js';
+import { armScheduledMessages, purgeScheduledMessages, releaseDueMessages, stopScheduledMessages } from './services/scheduled.service.js';
 import { persistLoginGuard, purgeLoginLockouts } from './services/loginGuard.js';
+import { purgeCrashReports } from './services/crashReport.service.js';
 import { registerSockets } from './sockets/index.js';
 import { logger } from './utils/logger.js';
 
@@ -42,6 +44,10 @@ const CLEANUP_EVERY_MS = 15 * 60_000;
 async function cleanup(ctx: AppContext) {
   const now = new Date();
   const [messages, statuses] = await Promise.all([purgeExpired(ctx), purgeExpiredStatuses(ctx)]);
+  // backstop for the scheduled-status timer (the database is awake now anyway)
+  await publishDueStatuses(ctx);
+  await releaseDueMessages(ctx);
+  await purgeScheduledMessages(ctx, now);
   // cloud media past MEDIA_TTL_DAYS (download ACKs clean up immediately; this catches the rest)
   const media = await cleanupMedia(ctx, { now, limit: 50 });
   // E2EE relay: undelivered envelopes past RELAY_TTL_DAYS, encrypted blobs past MEDIA_TTL_DAYS
@@ -50,6 +56,8 @@ async function cleanup(ctx: AppContext) {
   if (media || relay || encMedia) logger.info('cleanup', { media, relay, encMedia });
   await ctx.db.delete(otps).where(lt(otps.expiresAt, new Date(now.getTime() - 86_400_000)));
   await purgeLoginLockouts(ctx, now);
+  await purgeCrashReports(ctx, now);
+  await closeStaleCalls(ctx, now);
   await ctx.db.delete(cancelledSends).where(lt(cancelledSends.createdAt, new Date(now.getTime() - 7 * 86_400_000)));
   await ctx.db
     .delete(sessions)
@@ -119,8 +127,18 @@ export async function startServer(opts: {
   const interval = setInterval(runCleanup, opts.cleanupIntervalMs ?? CLEANUP_EVERY_MS);
   interval.unref();
   // a free host may sleep before the first interval is up: also run once, soon after waking
-  const firstCleanup = opts.cleanupIntervalMs === undefined ? setTimeout(runCleanup, 60_000) : undefined;
+  const startedAt = new Date();
+  const firstCleanup = opts.cleanupIntervalMs === undefined ? setTimeout(() => {
+    runCleanup();
+    // by now the phones that are awake have reconnected
+    void pushLeftWaiting(ctx, startedAt).catch((e) => logger.warn('waiting push sweep failed', { err: (e as Error).message }));
+  }, 60_000) : undefined;
   firstCleanup?.unref();
+
+  // scheduled statuses: one timer for the next one due
+  void armStatusScheduler(ctx);
+  // scheduled messages: the same, one timer for the next one due
+  void armScheduledMessages(ctx);
 
   let closed = false;
   return {
@@ -136,14 +154,15 @@ export async function startServer(opts: {
       closed = true;
       clearInterval(interval);
       clearTimeout(firstCleanup);
-      calls.close();
-      groupCalls.close();
+      stopStatusScheduler(ctx);
+      stopScheduledMessages(ctx);
+      const callsClosed = Promise.all([calls.close(), groupCalls.close()]);
       io.disconnectSockets(true);
       const closing = new Promise<void>((resolve) => io.close(() => resolve()));
       // drop idle keep-alive connections so http.close() can't hang on them
       http.closeIdleConnections();
       setTimeout(() => http.closeAllConnections(), 2_000).unref();
-      await closing;
+      await Promise.all([closing, callsClosed]);
       await database.close();
     },
   };

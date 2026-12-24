@@ -19,6 +19,7 @@ import type { UserId } from '@/data/types';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 import { EmojiField } from '@/components/EmojiInput';
+import { t } from '@/i18n';
 
 /** "New contact": first / last name, country code + number (with "is on PingUp" as you type), optional username /
  *  note. */
@@ -47,7 +48,7 @@ export default function NewContact() {
   const uname = cleanUsername(usernameRaw);
   const userHit = useUsernameLookup(uname.problem ? '' : uname.value);
   const nameProblem = contactNameProblem(first, last);
-  const numberProblem = !digits ? 'Enter a phone number' : !cc ? 'Enter a country code' : !e164 ? 'Check the number' : '';
+  const numberProblem = !digits ? t('contacts.enterPhone') : !cc ? t('contacts.enterCc') : !e164 ? t('contacts.checkNumber') : '';
   const save = async () => {
     setTried(true);
     if (nameProblem || numberProblem || uname.problem || !e164 || saving) return;
@@ -57,13 +58,13 @@ export default function NewContact() {
     const result = await openNewContact({ phone: e164, name, notes });
     if (result !== 'saved') {
       setSaving(false);
-      if (result === 'unavailable') toast('Couldn’t open your phone’s Contacts app');
+      if (result === 'unavailable') toast(t('contacts.cantOpenContactsApp'));
       return; // cancelled there: the form stays as it was
     }
     // pick the new contact up so they appear in Select contact
     if (state.live && contacts.enabled) await contacts.refresh().catch(() => {});
     setSaving(false);
-    toast('Contact saved');
+    toast(t('contacts.contactSaved'));
     // on PingUp (by number, else by username): offer the 1-to-1 chat
     const userId = hit?.state === 'found' ? hit.userId : userHit ?? undefined;
     if (userId) return setOffer({ userId, name: name || getPerson(userId).name });
@@ -81,23 +82,23 @@ export default function NewContact() {
   const status = (() => {
     if (!e164 || !hit) return null;
     switch (hit.state) {
-      case 'searching': return { text: 'Checking PingUp…', color: colors.textSecondary, spin: true };
-      case 'found': return { text: 'This phone number is on PingUp', color: colors.accentText };
-      case 'self': return { text: 'This is your own number', color: colors.textSecondary };
-      case 'invite': return { text: 'This phone number isn’t on PingUp yet', color: colors.textSecondary };
+      case 'searching': return { text: t('contacts.checkingPingUp'), color: colors.textSecondary, spin: true };
+      case 'found': return { text: t('contacts.numberOnPingUp'), color: colors.accentText };
+      case 'self': return { text: t('contacts.ownNumber'), color: colors.textSecondary };
+      case 'invite': return { text: t('contacts.numberNotOn'), color: colors.textSecondary };
       default: return null;
     }
   })();
 
   return (
     <Screen>
-      <Header title="New contact" />
+      <Header title={t('contacts.newContact')} />
       <KeyboardAvoidingView behavior="height" style={{ flex: 1 }}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 18 }}>
           <Row icon={User}>
             <View style={{ gap: 12 }}>
-              <EmojiField placeholder="First name" value={first} onChangeText={setFirst} autoFocus autoCapitalize="words" autoComplete="name-given" maxLength={60} returnKeyType="next" />
-              <EmojiField placeholder="Last name" value={last} onChangeText={setLast} autoCapitalize="words" autoComplete="name-family" maxLength={60}
+              <EmojiField placeholder={t('contacts.firstName')} value={first} onChangeText={setFirst} autoFocus autoCapitalize="words" autoComplete="name-given" maxLength={60} returnKeyType="next" />
+              <EmojiField placeholder={t('contacts.lastName')} value={last} onChangeText={setLast} autoCapitalize="words" autoComplete="name-family" maxLength={60}
                 hint={tried && nameProblem ? <AppText variant="caption" color={colors.danger}>{nameProblem}</AppText> : undefined} />
             </View>
           </Row>
@@ -105,10 +106,10 @@ export default function NewContact() {
           <Row icon={Phone}>
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <View style={{ width: 92 }}>
-                <Field label="Country" value={`+${cc}`} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 4))} keyboardType="phone-pad" maxLength={5} accessibilityLabel="Country code" />
+                <Field label={t('contacts.country')} value={`+${cc}`} onChangeText={(v) => setCode(v.replace(/\D/g, '').slice(0, 4))} keyboardType="phone-pad" maxLength={5} accessibilityLabel={t('contacts.countryCode')} />
               </View>
               <View style={{ flex: 1 }}>
-                <Field label="Phone" placeholder="98765 43210" value={number} onChangeText={(t) => setNumber(t.replace(/[^\d ]/g, ''))} keyboardType="phone-pad" autoComplete="tel" maxLength={18} />
+                <Field label={t('contacts.phone')} placeholder="98765 43210" value={number} onChangeText={(v) => setNumber(v.replace(/[^\d ]/g, ''))} keyboardType="phone-pad" autoComplete="tel" maxLength={18} />
               </View>
             </View>
             {tried && numberProblem ? (
@@ -123,36 +124,36 @@ export default function NewContact() {
 
           {showUsername ? (
             <Row icon={AtSign}>
-              <Field placeholder="PingUp username (optional)" value={usernameRaw} onChangeText={(t) => setUsernameRaw(t.replace(/\s/g, '').slice(0, 25))}
+              <Field placeholder={t('contacts.usernameOptional')} value={usernameRaw} onChangeText={(v) => setUsernameRaw(v.replace(/\s/g, '').slice(0, 25))}
                 autoCapitalize="none" autoCorrect={false} autoFocus maxLength={25}
                 hint={tried && uname.problem ? <AppText variant="caption" color={colors.danger}>{uname.problem}</AppText>
-                  : userHit ? <AppText variant="caption" color={colors.accentText}>@{uname.value} is on PingUp</AppText>
-                  : userHit === null ? <AppText variant="caption" color={colors.textSecondary}>No PingUp user with this username</AppText> : undefined} />
+                  : userHit ? <AppText variant="caption" color={colors.accentText}>{t('contacts.userOnPingUp', { username: uname.value })}</AppText>
+                  : userHit === null ? <AppText variant="caption" color={colors.textSecondary}>{t('contacts.noUser')}</AppText> : undefined} />
             </Row>
           ) : null}
           {showNote ? (
             <Row icon={NotebookPen}>
-              <Field placeholder="Note (optional)" value={note} onChangeText={setNote} multiline autoFocus maxLength={500} />
+              <Field placeholder={t('contacts.noteOptional')} value={note} onChangeText={setNote} multiline autoFocus maxLength={500} />
             </Row>
           ) : null}
           {!showUsername || !showNote ? (
             <View style={{ marginLeft: 44, flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              {!showUsername ? <AddChip icon={AtSign} label="Add username" onPress={() => setShowUsername(true)} /> : null}
-              {!showNote ? <AddChip icon={NotebookPen} label="Add note" onPress={() => setShowNote(true)} /> : null}
+              {!showUsername ? <AddChip icon={AtSign} label={t('contacts.addUsername')} onPress={() => setShowUsername(true)} /> : null}
+              {!showNote ? <AddChip icon={NotebookPen} label={t('contacts.addNote')} onPress={() => setShowNote(true)} /> : null}
             </View>
           ) : null}
 
-          {e164 ? <AppText variant="caption" color={colors.textTertiary} style={{ marginLeft: 44 }}>Saved as {prettyE164(e164)}</AppText> : null}
+          {e164 ? <AppText variant="caption" color={colors.textTertiary} style={{ marginLeft: 44 }}>{t('contacts.savedAs', { number: prettyE164(e164) })}</AppText> : null}
         </ScrollView>
         <View style={{ paddingHorizontal: 20, paddingBottom: 12, paddingTop: 8 }}>
-          <Button title={saving ? 'Opening Contacts…' : 'Save to phone contacts'} onPress={() => void save()} disabled={saving} />
+          <Button title={saving ? t('contacts.openingContacts') : t('contacts.saveToPhone')} onPress={() => void save()} disabled={saving} />
           <BottomInset />
         </View>
       </KeyboardAvoidingView>
 
-      <ConfirmDialog visible={!!offer} title={`${offer?.name ?? ''} is on PingUp`}
-        message="Start an end-to-end encrypted chat now?"
-        confirmLabel="Message" destructive={false}
+      <ConfirmDialog visible={!!offer} title={t('contacts.isOnPingUp', { name: offer?.name ?? '' })}
+        message={t('contacts.startE2ee')}
+        confirmLabel={t('common.message')} destructive={false}
         onConfirm={() => void openChat()} onCancel={() => { setOffer(null); nav.back(); }} />
     </Screen>
   );

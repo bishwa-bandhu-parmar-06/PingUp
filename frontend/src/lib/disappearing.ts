@@ -1,16 +1,17 @@
 /** Disappearing messages — one place for the timer rules (pure, unit-tested). */
 import type { Message } from '@/data/types';
+import { t } from '@/i18n/core';
 
 export const TIMER_SECONDS = [86_400, 604_800, 7_776_000] as const;
 export type TimerSeconds = 0 | (typeof TIMER_SECONDS)[number];
 export const TIMER_CHOICES: { seconds: TimerSeconds; label: string }[] = [
-  { seconds: 86_400, label: '24 hours' },
-  { seconds: 604_800, label: '7 days' },
-  { seconds: 7_776_000, label: '90 days' },
-  { seconds: 0, label: 'Off' },
+  { seconds: 86_400, get label() { return t('chat.hours', { count: 24 }); } },
+  { seconds: 604_800, get label() { return t('chat.days', { count: 7 }); } },
+  { seconds: 7_776_000, get label() { return t('chat.days', { count: 90 }); } },
+  { seconds: 0, get label() { return t('common.off'); } },
 ];
 export const isTimer = (s: unknown): s is TimerSeconds => s === 0 || (TIMER_SECONDS as readonly unknown[]).includes(s);
-export const timerLabel = (s?: number) => TIMER_CHOICES.find((c) => c.seconds === (s ?? 0))?.label ?? 'Off';
+export const timerLabel = (s?: number) => TIMER_CHOICES.find((c) => c.seconds === (s ?? 0))?.label ?? t('common.off');
 
 /** The Privacy › Default message timer setting ('24h' | '7d' | '90d' | 'off') ↔ seconds */
 const DEFAULTS = { off: 0, '24h': 86_400, '7d': 604_800, '90d': 7_776_000 } as const;

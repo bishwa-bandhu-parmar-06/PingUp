@@ -50,7 +50,9 @@ export async function createReport(ctx: AppContext, me: string, input: ReportInp
   if (input.targetType === 'user' && !input.targetUserId) throw badRequest('validation_failed', 'Pick the person you want to report');
   if (input.targetUserId) {
     const [u] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, input.targetUserId)).limit(1);
-    if (!u) throw notFound('User');
+    // they may have deleted their account since: a report with a chat or messages behind it still counts
+    if (!u && !input.chatId && !input.evidence.length) throw notFound('User');
+    if (!u) input = { ...input, targetUserId: undefined };
   }
   // reporting a person with only your own messages attached isn't evidence of anything
   if (input.targetType !== 'group' && input.evidence.length && input.evidence.every((e) => e.senderId === me)) {

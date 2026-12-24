@@ -24,11 +24,15 @@ export function createPersister(db: Pick<MessageDb, 'upsert' | 'remove' | 'clear
   }
 
   function apply(a: Action, prev: AppState, next: AppState) {
+    if (a.type === 'RESET') lastJson.clear(); // another account, or this one with an emptied database
     if (a.type === 'SET_MESSAGES' || a.type === 'PREPEND_MESSAGES') return known(a.messages);
     if (READ_ONLY.has(a.type) || prev === next) return;
 
     if (a.type === 'DELETE_CHATS') {
-      for (const id of a.ids) enqueue(() => db.clearChat(id, false));
+      for (const id of a.ids) {
+        enqueue(() => db.clearChat(id, false));
+        enqueue(() => db.setUnread(id, 0)); // if it comes back, it starts from zero
+      }
     }
     if (a.type === 'CLEAR_CHAT') enqueue(() => db.clearChat(a.chatId, a.keepStarred));
 

@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.pingup.mobile",
+      "sha256_cert_fingerprints": ["3B:F1:8E:E6:88:6B:91:85:41:0A:49:52:34:08:FD:67:0D:B7:56:B8:87:DE:63:FD:E3:3C:69:2D:BB:82:89:68"]
+    }
+  }
+]

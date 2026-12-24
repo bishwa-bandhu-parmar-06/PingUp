@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ChevronRight, Star } from 'lucide-react-native';
+import { Bookmark, ChevronRight, Star } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { EmptyState } from '@/components/Controls';
@@ -15,21 +15,80 @@ import { chatFocus } from '@/lib/chatExtras';
 import { useChatLock } from '@/lib/chatLock';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { starredMessages } from '@/store/reducer';
 import { colors, fonts, rgba } from '@/theme';
 
 /** Starred messages across every chat. Tap → open the chat at that message, long-press → unstar. Locked chats'
  *  messages never show here (like search). */
 export default function Starred() {
-  const { state, toggleStar, toast, security } = useApp();
   // chat ⋮ › Starred messages and Contact / Group info › Starred messages: just that chat's
-  const { chatId } = useLocalSearchParams<{ chatId?: string }>();
+  const { chatId, kept } = useLocalSearchParams<{ chatId?: string; kept?: string }>();
+  if (kept === '1' && chatId) return <Kept chatId={chatId} />;
+  return <StarredList chatId={chatId} />;
+}
+
+/** Chat ⋮ › Kept messages: messages someone kept in a disappearing-messages chat. Tap → the message in the chat. */
+function Kept({ chatId }: { chatId: string }) {
+  const { state, security } = useApp();
+  const chat = state.chats.find((c) => c.id === chatId);
+  const [stored, setStored] = useState<Message[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void security?.kept(chatId).then((list) => { if (alive) setStored(list); }).catch(() => { if (alive) setStored([]); });
+    return () => { alive = false; };
+  }, [security, chatId]);
+  const items = useMemo(() => {
+    const loaded = (state.messages[chatId] ?? []).filter((m) => m.kept && !m.deleted);
+    const ids = new Set(loaded.map((m) => m.id));
+    // the copy on screen is the newest (it may have been unkept a moment ago)
+    const onScreen = new Set((state.messages[chatId] ?? []).map((m) => m.id));
+    return [...loaded, ...(stored ?? []).filter((m) => !ids.has(m.id) && !onScreen.has(m.id) && !m.deleted)].sort((a, b) => b.createdAt - a.createdAt);
+  }, [state.messages, stored, chatId]);
+  const { locked } = useChatLock();
+  if (!chat || locked.has(chatId)) return <Screen><Header title={t('msgScreens.keptMessages')} /><EmptyState icon={Bookmark} title={t('msgScreens.nothingToShow')} sub={t('msgScreens.chatUnavailable')} /></Screen>;
+  return (
+    <Screen>
+      <Header title={t('msgScreens.keptIn', { name: chat.title })} subtitle={items.length ? t('msgScreens.messageCount', { count: items.length }) : undefined} />
+      <FlatList
+        data={items}
+        keyExtractor={(m) => m.id}
+        contentContainerStyle={{ paddingVertical: 8, flexGrow: 1 }}
+        ListEmptyComponent={security && stored === null ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.accentText} /> : <EmptyState icon={Bookmark} title={t('msgScreens.noKept')} sub={t('msgScreens.noKeptSub')} />}
+        renderItem={({ item: m }) => (
+          <Pressable
+            onPress={() => { chatFocus.request(chatId, m.id); nav.back(); }}
+            accessibilityRole="button"
+            accessibilityHint={t('msgScreens.showsInChat')}
+            style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4, marginBottom: 4 }}>
+              <Avatar id={m.senderId} size={24} />
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 13.5, flexShrink: 1 }} numberOfLines={1}>
+                {m.senderId === 'me' ? t('common.you') : getPerson(m.senderId).name}{' '}
+                <AppText variant="caption" color={colors.textSecondary}>{m.kept?.by === 'me' ? t('msgScreens.keptByYouShort') : t('msgScreens.keptByShort', { name: getPerson(m.kept?.by ?? '').name })}</AppText>
+              </AppText>
+            </View>
+            <View pointerEvents="none">
+              <MessageBubble message={m} preview />
+            </View>
+          </Pressable>
+        )}
+        ListFooterComponent={<BottomInset extra={12} />}
+      />
+    </Screen>
+  );
+}
+
+function StarredList({ chatId }: { chatId?: string }) {
+  const { state, toggleStar, toast, security } = useApp();
+
   const only = chatId ? state.chats.find((c) => c.id === chatId) : undefined;
   const { locked } = useChatLock();
   const [stored, setStored] = useState<Message[] | null>(null);
   useEffect(() => {
     let alive = true;
-    void security?.starred().then((list) => { if (alive) setStored(list); }).catch(() => {});
+    void security?.starred().then((list) => { if (alive) setStored(list); }).catch(() => { if (alive) setStored([]); });
     return () => { alive = false; };
   }, [security]);
   const items = useMemo(() => {
@@ -56,16 +115,16 @@ export default function Starred() {
   return (
     <Screen>
       <Header
-        title={only ? `Starred · ${only.title}` : 'Starred messages'}
-        subtitle={items.length ? `${items.length} message${items.length > 1 ? 's' : ''}` : undefined}
+        title={only ? t('msgScreens.starredIn', { name: only.title }) : t('msgScreens.starredMessages')}
+        subtitle={items.length ? t('msgScreens.messageCount', { count: items.length }) : undefined}
       />
       <FlatList
         data={items}
         keyExtractor={({ message }) => `${message.chatId}:${message.id}`}
         contentContainerStyle={{ paddingVertical: 8, flexGrow: 1 }}
-        ListEmptyComponent={<EmptyState icon={Star} title="No starred messages" sub="Long-press any message and tap Star to keep it here for later." />}
+        ListEmptyComponent={security && stored === null ? <ActivityIndicator style={{ marginTop: 40 }} color={colors.accentText} /> : <EmptyState icon={Star} title={t('msgScreens.noStarred')} sub={t('msgScreens.noStarredSub')} />}
         renderItem={({ item: { chat, message } }) => {
-          const from = message.senderId === 'me' ? 'You' : getPerson(message.senderId).name;
+          const from = message.senderId === 'me' ? t('common.you') : getPerson(message.senderId).name;
           return (
             <Pressable
               onPress={() => {
@@ -76,10 +135,10 @@ export default function Starred() {
               onLongPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 unstar(chat.id, message.id);
-                toast('Removed from starred');
+                toast(t('msgScreens.removedFromStarred'));
               }}
               accessibilityRole="button"
-              accessibilityHint="Opens the chat. Long-press to unstar."
+              accessibilityHint={t('msgScreens.starredHint')}
               style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4, marginBottom: 4 }}>

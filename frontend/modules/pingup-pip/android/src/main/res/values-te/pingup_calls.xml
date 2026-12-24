@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pingup_pip_mute">మ్యూట్</string>
+  <string name="pingup_pip_unmute">అన్‌మ్యూట్</string>
+  <string name="pingup_pip_end">కాల్ ముగించు</string>
+</resources>

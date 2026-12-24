@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { eq } from 'drizzle-orm';
-import { callEvents, callLinks, reports, statuses, users } from '../src/db/schema.js';
+import { callEvents, callLinks, reports, scheduledStatuses, statuses, users } from '../src/db/schema.js';
 import { TERMS_VERSION } from '../src/legal.js';
 import { keyFromMediaUrl } from '../src/services/media.service.js';
 import { CONSENT, PASSWORD, auth, signup, startTestServer, type TestServer } from './helpers.js';
@@ -120,6 +120,31 @@ describe('account deletion (Play policy, right to erasure)', T, () => {
     assert.equal((await api().delete('/api/v1/users/me').set(auth(u)).send({ password: u.password })).status, 200);
     for (const [name, f] of Object.entries({ media, music, overlay, cover })) assert.equal(existsSync(f.at), false, `${name} deleted`);
     assert.equal(existsSync(someoneElses.at), true, 'other people’s files are untouched');
+  });
+
+  test('files of a scheduled status go too, but not a reshared file owned by someone else', async () => {
+    const u = await signup(s);
+    const file = (ext: string, owner = u.id) => {
+      const key = `status/${owner}/2026/12/${randomUUID()}.${ext}`;
+      const at = path.join(mediaDir, key);
+      mkdirSync(path.dirname(at), { recursive: true });
+      writeFileSync(at, 'x');
+      return { key, at, url: `http://localhost/media/${key}` };
+    };
+    const [media, music, sticker, reshared] = [file('jpg'), file('mp3'), file('png'), file('mp4', randomUUID())];
+    const at = new Date(Date.now() + 3600_000);
+    await s.ctx.db.insert(scheduledStatuses).values([
+      { userId: u.id, publishAt: at, clientId: 'del1', payload: {
+        kind: 'photo',
+        media: { url: media.url, key: media.key, mimeType: 'image/jpeg', size: 1 },
+        music: { url: music.url, key: music.key, mimeType: 'audio/mpeg', size: 1, title: 'Song', startSec: 0, durationSec: 5 },
+        overlay: { url: sticker.url, key: sticker.key, mimeType: 'image/png', size: 1 },
+      } },
+      { userId: u.id, publishAt: at, clientId: 'del2', payload: { kind: 'video', media: { url: reshared.url, key: reshared.key, mimeType: 'video/mp4', size: 1 } } },
+    ]);
+    assert.equal((await api().delete('/api/v1/users/me').set(auth(u)).send({ password: u.password })).status, 200);
+    for (const [name, f] of Object.entries({ media, music, sticker })) assert.equal(existsSync(f.at), false, `${name} deleted`);
+    assert.equal(existsSync(reshared.at), true, 'someone else’s file is untouched');
   });
 
   test('a login code cannot be used to delete', async () => {

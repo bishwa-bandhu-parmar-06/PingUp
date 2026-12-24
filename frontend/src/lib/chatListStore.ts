@@ -1,4 +1,4 @@
-/** The user's chat lists, pill order and removed presets, saved in this phone's local prefs (`chatLists`) — lists
+/** The user's chat lists, pill order and removed presets, saved in this phone's local prefs per account — lists
  *  never leave the phone. Observable: the Chats tab, the list pages and the reorder screen update together. */
 import { useSyncExternalStore } from 'react';
 import { getCatalog } from '@/lib/storage/expo';
@@ -9,6 +9,9 @@ const listeners = new Set<() => void>();
 let prefs: ListPrefs = EMPTY_PREFS;
 let loaded = false;
 let loading = false;
+/** the signed-in account (undefined: nobody yet, or demo mode) */
+let owner: string | undefined;
+const key = () => (owner ? `${KEY}:${owner}` : KEY);
 
 function emit() {
   listeners.forEach((f) => f());
@@ -16,11 +19,10 @@ function emit() {
 async function load() {
   if (loaded || loading) return;
   loading = true;
-  try {
-    prefs = parsePrefs(await getCatalog().getPref(KEY));
-  } catch {
-    prefs = EMPTY_PREFS;
-  }
+  const of = key();
+  const saved = await getCatalog().getPref(of).then(parsePrefs).catch(() => EMPTY_PREFS);
+  if (of !== key()) return; // the account changed meanwhile: its own load is running
+  prefs = saved;
   loaded = true;
   loading = false;
   emit();
@@ -28,10 +30,28 @@ async function load() {
 function commit(next: ListPrefs) {
   prefs = next;
   emit();
-  void getCatalog().setPref(KEY, serializePrefs(prefs)).catch(() => undefined);
+  void getCatalog().setPref(key(), serializePrefs(prefs)).catch(() => undefined);
 }
 
 export const chatListStore = {
+  /** Show this account's lists. `adopt`: the phone was already signed in, so lists saved before they were kept per
+   *  account are theirs. */
+  async setOwner(id: string | undefined, adopt = false) {
+    if (owner === id && !adopt) return;
+    if (id && adopt) {
+      const c = getCatalog();
+      const old = await c.getPref(KEY).catch(() => undefined);
+      if (old) {
+        if (!(await c.getPref(`${KEY}:${id}`).catch(() => undefined))) await c.setPref(`${KEY}:${id}`, old).catch(() => undefined);
+        await c.setPref(KEY, '').catch(() => undefined);
+      } else if (owner === id) return;
+    }
+    owner = id;
+    prefs = EMPTY_PREFS;
+    loaded = loading = false;
+    emit();
+    await load();
+  },
   subscribe(fn: () => void) {
     listeners.add(fn);
     void load();

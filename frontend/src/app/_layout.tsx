@@ -1,4 +1,5 @@
-// first: reads the saved app theme and fills the colour tokens before anything renders
+// first: the app language, then the saved app theme (colour tokens) before anything renders
+import '@/lib/appLanguage';
 import { ThemeRefresh, useAppTheme } from '@/lib/appTheme';
 import React, { useEffect } from 'react';
 import { View } from 'react-native';
@@ -20,21 +21,42 @@ import { ActiveCallBanner, ConsentWatcher, IncomingCallWatcher, MobileSetupWatch
 import { AppLockOverlay } from '@/components/AppLockOverlay';
 import { BackupPrompts } from '@/components/BackupPrompts';
 import { Toast } from '@/components/Feedback';
+import { goToLogin } from '@/components/leaveGuard';
 import { UpdatePrompt } from '@/components/UpdatePrompt';
+import { PipHidden } from '@/components/PipHidden';
 import { api, onSessionEnded } from '@/services/api';
 import { disconnectSocket } from '@/services/socket';
 import { CallMediaHost } from '@/components/CallMediaHost';
+import { CallWaiting } from '@/components/CallWaiting';
+import { CallFeaturesHost } from '@/components/CallFeaturesHost';
 import { GroupCallHost } from '@/components/GroupCallHost';
+import { AppShortcutsHost } from '@/components/AppShortcutsHost';
+import { DriveBackupHost } from '@/components/DriveBackupHost';
+import { ShareIntentHost } from '@/components/ShareIntentHost';
+import { TwoStepReminderHost } from '@/components/TwoStepReminderHost';
+import { WidgetHost } from '@/components/WidgetHost';
+import { forgetDrive } from '@/lib/backup/drive';
+import { takeSessionOwner } from '@/lib/sessionOwner';
+import { clearCooldowns } from '@/lib/useCooldown';
+import { shareIntake } from '@/lib/share/shareIntake';
+import { clearReminder } from '@/lib/twoStep';
+import { homeWidget } from '@/lib/widget';
+import { nativeNotify } from '@/lib/nativeNotify';
+import { sendCrashReportsSoon } from '@/lib/crashSend';
+import { crashAutoSend } from '@/lib/crashUpload';
 import { appLock, startAppLock } from '@/lib/appLock';
+import { CrashScreen } from '@/components/CrashScreen';
 import { installCrashLogging } from '@/lib/storage/expo';
 import { installSecureRandom } from '@/lib/e2ee/device';
 import { resetMyAccount } from '@/lib/myAccount';
-import { chatDrafts } from '@/lib/chatExtras';
+import { chatDrafts, chatFocus } from '@/lib/chatExtras';
 import { onCallEventAlarmTap } from '@/lib/callEventAlarms';
+import { onMessageReminderTap } from '@/lib/messageReminders';
 import { AppProvider } from '@/store/AppStore';
 import '@/lib/netUsage';
 import '@/lib/callSilence';
 import { colors } from '@/theme';
+import { useOrientationPolicy } from '@/lib/splitChat';
 
 SplashScreen.preventAutoHideAsync();
 installCrashLogging();
@@ -42,6 +64,8 @@ installCrashLogging();
 installSecureRandom();
 // App lock (4-digit PIN): reads the keystore now so a cold start is covered before any chat shows
 startAppLock();
+
+export { CrashScreen as ErrorBoundary };
 
 export default function RootLayout() {
   const theme = useAppTheme();
@@ -60,17 +84,43 @@ export default function RootLayout() {
     disconnectSocket();
     resetMyAccount();
     chatDrafts.clear();
+    // long-press chat shortcuts belong to this account
+    nativeNotify.clearChatShortcuts();
+    // so are the home-screen widget, shared files waiting to be sent, the Drive link and the two-step reminder
+    void homeWidget.clear();
+    void shareIntake.clearAll();
+    // resend-code countdowns must not carry over to the next account
+    clearCooldowns();
+    const owner = takeSessionOwner();
+    if (owner) { void forgetDrive(owner); void clearReminder(owner); }
+    // crash-report opt-in and its queue belong to this person too
+    crashAutoSend.set(false);
     // any session end forgets the App lock PIN: the next sign-in may be a different account, which
     // must not inherit this PIN (Forgot PIN → log out → sign back in still works the same)
     void appLock.reset();
     // the Login screen explains why (e.g. "signed in on another device" — single-device login)
-    if (reason !== 'logged_out') router.replace({ pathname: '/login', params: { ended: reason } });
+    if (reason !== 'logged_out') goToLogin(reason);
   }), []);
+
+  // opt-in crash reports from the last run, once the app has settled
+  useEffect(() => sendCrashReportsSoon(20_000), []);
+  // phones stay portrait; tablets and unfolded foldables rotate
+  useOrientationPolicy();
 
   // a tapped scheduled-call reminder opens its event (only when signed in; otherwise the splash decides)
   useEffect(() => onCallEventAlarmTap((eventId) => {
     void api.hasSession().then((ok) => { if (ok) router.push(`/event/${eventId}`); }, () => {});
   }), []);
+  // a message reminder opens its chat at that message (a locked chat asks to unlock first)
+  useEffect(() => onMessageReminderTap((chatId, messageId) => {
+    void api.hasSession().then((ok) => {
+      if (!ok) return;
+      chatFocus.request(chatId, messageId);
+      // reminder=1: the chat screen toasts and goes back when this chat no longer exists
+      router.push({ pathname: '/chat/[id]', params: { id: chatId, reminder: '1' } });
+    }, () => {});
+  }), []);
+
 
   if (!loaded && !error) return null;
 
@@ -110,6 +160,7 @@ export default function RootLayout() {
               <Stack.Screen name="group-edit" />
               <Stack.Screen name="group-qr" />
               <Stack.Screen name="g/[code]" />
+              <Stack.Screen name="u/[username]" />
               <Stack.Screen name="new-call" options={{ animation: 'slide_from_bottom' }} />
               <Stack.Screen name="keypad" options={{ animation: 'slide_from_bottom' }} />
               <Stack.Screen name="call-link" />
@@ -130,15 +181,24 @@ export default function RootLayout() {
             </Stack>
             <ActiveCallBanner />
             <IncomingCallWatcher />
+            <CallWaiting />
             <ConsentWatcher />
             <MobileSetupWatcher />
             <PermissionsWatcher />
             <NotificationBanner />
             <BackupPrompts />
-            <UpdatePrompt />
-            <Toast />
+            <PipHidden>
+              <UpdatePrompt />
+              <Toast />
+            </PipHidden>
             <CallMediaHost />
+            <CallFeaturesHost />
             <GroupCallHost />
+            <AppShortcutsHost />
+            <WidgetHost />
+            <ShareIntentHost />
+            <DriveBackupHost />
+            <TwoStepReminderHost />
             {/* last: above every screen, banner and toast */}
             <AppLockOverlay />
           </View>

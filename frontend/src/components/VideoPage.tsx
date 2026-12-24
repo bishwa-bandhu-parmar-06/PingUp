@@ -4,6 +4,7 @@ import type { VideoPlayer } from 'expo-video';
 import { AppText } from '@/components/AppText';
 import { getVideoKit } from '@/lib/videoKit';
 import { colors } from '@/theme';
+import { t } from '@/i18n';
 
 function setupVideo(p: VideoPlayer) {
   p.loop = false;
@@ -24,7 +25,7 @@ export function VideoPage({ uri, gif, active, width, height, onTap }: { uri: str
   if (!kit) {
     return (
       <Pressable onPress={onTap} style={{ width, height, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-        <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Playing videos needs the latest version of PingUp.</AppText>
+        <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('msgScreens.playVideoNeedsUpdate')}</AppText>
       </Pressable>
     );
   }
@@ -44,7 +45,7 @@ function Player({ kit, uri, gif, active, width, height, onTap }: { kit: NonNulla
   }
   return (
     // the strips above / below the video hide or show the viewer's bars (the video itself keeps its own controls)
-    <Pressable onPress={onTap} style={{ width, height }} accessibilityLabel="Video. Tap the edges to show or hide the controls">
+    <Pressable onPress={onTap} style={{ width, height }} accessibilityLabel={t('msgScreens.videoA11y')}>
       <VideoView player={player} nativeControls contentFit="contain" style={{ width, height: height - 120, marginTop: 60 }} />
     </Pressable>
   );

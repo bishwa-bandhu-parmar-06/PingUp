@@ -125,7 +125,7 @@ describe('Google Play permissions and honest UI', () => {
       const ui = readFileSync(`src/${f}`, 'utf8').replace(/^\s*(\/\/|\*|\/\*).*$/gm, ''); // comments may mention it
       assert.doesNotMatch(ui, /coming soon|not available yet/i, f);
     }
-    for (const gone of ['proxy', 'live-location', 'app-language']) assert.ok(!files.some((f) => f.replace(/\\/g, '/') === `app/${gone}.tsx`), gone);
+    for (const gone of ['proxy', 'live-location']) assert.ok(!files.some((f) => f.replace(/\\/g, '/') === `app/${gone}.tsx`), gone);
   });
 
   it('a store build without an https server is refused (it would ship as the offline demo)', async () => {
@@ -138,6 +138,6 @@ describe('Google Play permissions and honest UI', () => {
   });
 
   it('other people’s status updates can be reported', () => {
-    assert.match(readFileSync('src/app/status/[id].tsx', 'utf8'), /label="Report this status"/);
+    assert.match(readFileSync('src/app/status/[id].tsx', 'utf8'), /label=\{t\('status\.reportThis'\)\}/);
   });
 });

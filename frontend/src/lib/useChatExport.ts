@@ -1,18 +1,22 @@
 import { useState } from 'react';
+import { contactText, locationText } from '@/lib/shareCards';
 import * as Sharing from 'expo-sharing';
 import { Directory, File, Paths } from 'expo-file-system';
 import type { Chat, Message } from '@/data/types';
 import { getPerson } from '@/data/people';
+import { withSystemUi } from '@/lib/appLock';
 import { exportFileName, formatChatExport, type ExportLine } from '@/lib/chatSettings';
 import { log } from '@/lib/storage/expo';
 import { nowMs } from '@/lib/time';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 
 const toLine = (m: Message, myName: string, isGroup: boolean, title: string): ExportLine => ({
   createdAt: m.createdAt,
   sender: m.senderId === 'me' ? myName : isGroup ? getPerson(m.senderId)?.name ?? 'Unknown' : title,
-  kind: m.kind,
-  text: m.text,
+  // cards are written out in full as text (they have no media to omit)
+  kind: m.kind === 'contact' || m.kind === 'location' ? 'text' : m.kind,
+  text: m.kind === 'contact' && m.contact ? contactText(m.contact) : m.kind === 'location' && m.location ? locationText(m.location) : m.text,
   caption: m.caption,
   fileName: m.media?.fileName,
   deleted: m.deleted,
@@ -32,7 +36,7 @@ export function useChatExport() {
     try {
       const messages = await chatHistory(chat.id);
       if (!messages.length) {
-        toast('This chat has no messages to export');
+        toast(t('msgScreens.exportEmpty'));
         return false;
       }
       const myName = state.profile.name || 'You';
@@ -44,14 +48,14 @@ export function useChatExport() {
       file.create();
       file.write(text);
       if (!(await Sharing.isAvailableAsync())) {
-        toast('Sharing isn’t available on this phone');
+        toast(t('msgScreens.sharingUnavailable'));
         return false;
       }
-      await Sharing.shareAsync(file.uri, { mimeType: 'text/plain', dialogTitle: `Export chat with ${chat.title}` });
+      await withSystemUi(() => Sharing.shareAsync(file.uri, { mimeType: 'text/plain', dialogTitle: t('msgScreens.exportDialogTitle', { name: chat.title }) }));
       return true;
     } catch (e) {
       log.warn('chat_export_failed', { err: e });
-      toast('Couldn’t export this chat');
+      toast(t('msgScreens.exportFailed'));
       return false;
     } finally {
       setExporting(null);

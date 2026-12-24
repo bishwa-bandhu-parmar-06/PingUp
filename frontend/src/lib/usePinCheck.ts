@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
+import { t } from '@/i18n';
 import { attemptsLeft, formatCooldown, initialLockout, isLocked, remainingMs, type LockoutState } from '@/lib/pinLockout';
 import { getLockout, type VerifyResult } from '@/services/pinVault';
 
 /** "Incorrect PIN", with a heads-up when the cooldown is close. */
 export function incorrectPinMessage(l: LockoutState): string {
   const left = attemptsLeft(l);
-  return left > 0 && left <= 2 ? `Incorrect PIN · ${left} attempt${left === 1 ? '' : 's'} left` : 'Incorrect PIN';
+  return left > 0 && left <= 2 ? t('accountExtras.incorrectPinLeft', { count: left }) : t('accountExtras.incorrectPin');
 }
 
 /** Wraps an App-lock PIN check with the persisted cooldown: 5 wrong PINs → 30 s with a live countdown (then it
@@ -41,6 +42,6 @@ export function usePinCheck(check: (pin: string) => Promise<VerifyResult>) {
     return false;
   };
 
-  const cooldown = locked ? `Too many attempts. Try again in ${formatCooldown(remainingMs(lockout, now))}` : undefined;
+  const cooldown = locked ? t('accountExtras.tooManyTryIn', { time: formatCooldown(remainingMs(lockout, now)) }) : undefined;
   return { locked, attempt, error: cooldown ?? error };
 }

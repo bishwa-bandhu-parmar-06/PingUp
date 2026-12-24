@@ -77,7 +77,8 @@ export function onBackgroundEvent(kind: 'missed_call' | 'status_reaction' | 'sta
 
 /* ------------------------------ calls ------------------------------ */
 
-type RingingCall = RingingNotice & { since: number };
+/** waiting: it rings during another call — no ringtone in the open app (the call-waiting sheet beeps softly) */
+type RingingCall = RingingNotice & { since: number; waiting?: boolean };
 let ringing: RingingCall | null = null;
 const RING_MS = 35_000;
 
@@ -85,8 +86,9 @@ const RING_MS = 35_000;
 export function onIncomingCall(c: Omit<RingingCall, 'since'>) {
   if (ringing?.callId === c.callId) return;
   ringing = { ...c, since: Date.now() };
-  if (appActive()) startRinging();
-  else nativeNotify.showCall(c, RING_MS);
+  const { waiting: _w, ...notice } = c;
+  if (appActive()) { if (!c.waiting) startRinging(); }
+  else nativeNotify.showCall(notice, RING_MS);
 }
 
 /** The call stopped ringing (answered, declined, cancelled, timed out). */
@@ -104,10 +106,10 @@ function moveRinging(active: boolean) {
   if (left <= 0) return;
   if (active) {
     nativeNotify.cancelCall(ringing.callId);
-    startRinging();
+    if (!ringing.waiting) startRinging();
   } else {
     stopRinging();
-    const { since: _since, ...c } = ringing;
+    const { since: _since, waiting: _w, ...c } = ringing;
     nativeNotify.showCall(c, left);
   }
 }

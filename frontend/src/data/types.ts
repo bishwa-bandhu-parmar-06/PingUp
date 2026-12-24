@@ -1,3 +1,4 @@
+import type { SharedContact, SharedLocation } from '@/lib/shareCards';
 /** Domain types shared by mock data, the store and (later) the Socket.io / SQLite layer. Keep these stable — the
  *  real API should return the same shapes. */
 export type UserId = string;
@@ -24,7 +25,7 @@ export interface Person {
 /** Offline queue → server ack → device ack → opened */
 export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read';
 /** call: a call shown in the chat (derived from the call log, never stored or sent) */
-export type MessageKind = 'text' | 'image' | 'video' | 'voice' | 'document' | 'viewOnce' | 'poll' | 'system' | 'call';
+export type MessageKind = 'text' | 'image' | 'video' | 'voice' | 'document' | 'viewOnce' | 'poll' | 'contact' | 'location' | 'system' | 'call';
 
 export interface Reaction {
   emoji: string;
@@ -54,6 +55,9 @@ export interface QuotedMessage {
   senderId: UserId;
   text: string;
   kind: MessageKind;
+  /** "Reply privately": the group the quoted message came from */
+  fromChatId?: ChatId;
+  fromTitle?: string;
 }
 
 export interface Message {
@@ -65,6 +69,10 @@ export interface Message {
   caption?: string;
   durationSec?: number;
   poll?: Poll;
+  /** kind 'contact': a phone-book card */
+  contact?: SharedContact;
+  /** kind 'location': a one-time pin */
+  location?: SharedLocation;
   replyTo?: QuotedMessage;
   reactions?: Reaction[];
   createdAt: number; // epoch ms
@@ -73,6 +81,13 @@ export interface Message {
   status?: MessageStatus; // only for my messages
   starred?: boolean;
   edited?: boolean;
+  /** edits: when the current text was written, and the versions before it (oldest first, this phone only) */
+  editedAt?: number;
+  editHistory?: { text: string; at: number }[];
+  /** "Keep in chat": doesn't disappear while kept; `expiresAt` is restored when un-kept */
+  kept?: { by: UserId; at: number; expiresAt: number };
+  /** an admin's @everyone (only honoured from admins) */
+  everyone?: boolean;
   deleted?: boolean;
   /** Render a "Today"/"Yesterday" divider before this message */
   dayLabel?: string;
@@ -100,10 +115,29 @@ export interface Message {
   statusAt?: { sent?: number; delivered?: number; read?: number };
   /** my media message couldn't be encrypted/uploaded — the bubble shows Retry (the local copy is kept) */
   failed?: boolean;
+  /** my photo still has to be resized (which also cuts out its location) before it may be sent */
+  prepare?: 'standard' | 'hd' | 'original';
   /** a security notice in the thread ("Your security code with … changed") — tap to verify */
   notice?: 'security_code_changed' | 'undecryptable' | 'timer';
   /** the person a notice is about (opens their security code) */
   noticeFor?: UserId;
+  /** voice note: its on-device transcript (this phone only, kept with the message) */
+  transcript?: { text: string; lang: string; at: number };
+  /** a link's card, made on the sender's phone (travels inside the encryption) */
+  linkPreview?: LinkPreview;
+  /** kind 'image' shown as a sticker (no bubble); `pack` names the pack it came from */
+  sticker?: { pack?: string };
+  /** my copy of a broadcast: which list it went out to */
+  broadcastId?: string;
+}
+
+export interface LinkPreview {
+  url: string;
+  title?: string;
+  description?: string;
+  siteName?: string;
+  /** small JPEG thumbnail (data: URI) */
+  image?: string;
 }
 
 export interface Chat {
@@ -116,6 +150,8 @@ export interface Chat {
   title: string;
   memberIds: UserId[];
   adminIds?: UserId[];
+  /** group moderators: remove members, delete messages for everyone, answer join requests */
+  moderatorIds?: UserId[];
   description?: string;
   createdBy?: UserId;
   createdOn?: string;
@@ -128,11 +164,13 @@ export interface Chat {
   adminOnlyInvite?: boolean;
   /** people joining by invite wait for an admin */
   approvalRequired?: boolean;
+  /** group slow mode: seconds non-admins wait between messages (0 / unset = off) */
+  slowModeSeconds?: number;
   /** false = created without a name (title shows the members) — "Name this group" */
   named?: boolean;
   /** disappearing-messages timer in seconds, 1-to-1 and groups (0 / unset = off) */
   disappearingSeconds?: number;
-  /** group: member tags ("Sweety"), by member id */
+  /** group: member labels ("Teacher"), by member id */
   memberTags?: Record<UserId, string>;
   /** group: people waiting for admin approval (admins only) */
   joinRequests?: { id: UserId; at: number }[];
@@ -164,6 +202,12 @@ export interface Chat {
   lastActivity?: number;
   /** live: messages in this chat are end-to-end encrypted on this phone (drives the lock labels) */
   e2ee?: boolean;
+  /** false = a message request (a stranger started it); see lib/messageRequests.ts */
+  accepted?: boolean;
+  /** group in a community ("Part of …"); announcement = that community's announcement group */
+  communityId?: string;
+  communityName?: string;
+  announcement?: boolean;
 }
 
 export type CallDirection = 'incoming' | 'outgoing' | 'missed';
@@ -213,6 +257,10 @@ export interface StatusItem {
   background?: string;
   /** text statuses: typeface key (lib/statusStyle.ts) */
   font?: string;
+  /** text statuses: gradient + alignment (checked by cleanStatusStyle) */
+  style?: { gradient?: [string, string]; align?: 'center' | 'left' | 'right' };
+  /** my own statuses: the phone's post id (matches the archive) */
+  clientId?: string;
   /** a song that plays with the status */
   music?: { url: string; title: string; artist?: string; startSec: number; durationSec: number };
   /** video statuses: stickers / text / drawing drawn over the video (PNG) */
@@ -267,6 +315,9 @@ export interface ActiveCall {
   peerVideoPaused?: boolean;
   /** why the last recording ended — "declined" means the other person said no (the partial file is discarded) */
   recordingEnded?: 'stopped' | 'declined';
+  /** call waiting: I put this call on hold / the other person did */
+  heldByMe?: boolean;
+  heldByPeer?: boolean;
 }
 
 /** Live: someone is calling me right now. */
@@ -277,6 +328,8 @@ export interface IncomingCall {
   media: 'voice' | 'video';
   /** decline token: Decline on the call notification works while the app is in the background */
   dt?: string;
+  /** it rang while I was already on a call (the call-waiting sheet, not the ringing screen) */
+  waiting?: boolean;
 }
 
 /** In-app notification banner (status reactions, incoming calls, …). */
@@ -305,7 +358,7 @@ export interface MessageMedia {
   /** the cloud copy was cleaned up after everyone downloaded it — only a saved copy can be shown */
   expired?: boolean;
   /** E2EE: the blob in storage is encrypted; these open it (kept only on the phones in the chat) */
-  enc?: { key: string; iv: string; sha256: string };
+  enc?: { key: string; iv: string; sha256: string; parts?: { url: string; storageKey?: string }[] };
   /** video: a tiny first-frame JPEG (data: URI) that travels inside the encrypted message */
   thumb?: string;
   /** video sent as a GIF: no sound, loops */

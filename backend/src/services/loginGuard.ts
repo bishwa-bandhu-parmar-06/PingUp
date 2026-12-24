@@ -12,7 +12,8 @@ export interface LoginGuardOptions {
 }
 
 export interface GuardEntry { failures: number; firstAt: number; lockedUntil: number }
-type Entry = GuardEntry;
+/** local: counted per internet address, kept in memory only (never written to the database) */
+type Entry = GuardEntry & { local?: boolean };
 
 /** stored / map key: never the identifier itself */
 export const guardKey = (key: string) => createHash('sha256').update(key).digest('hex');
@@ -39,23 +40,23 @@ export class LoginGuard {
   }
 
   /** Records a failed attempt; returns the lockout in seconds if this failure triggered one. */
-  fail(id: string): number {
+  fail(id: string, { max = this.opts.maxFailures, local = false } = {}): number {
     const key = guardKey(id);
     const t = this.now();
     let e = this.entries.get(key);
     if (!e || (e.lockedUntil <= t && t - e.firstAt > this.opts.lockoutMs)) {
-      e = { failures: 0, firstAt: t, lockedUntil: 0 };
+      e = { failures: 0, firstAt: t, lockedUntil: 0, ...(local ? { local } : {}) };
       this.entries.set(key, e);
     }
     e.failures++;
-    if (e.failures >= this.opts.maxFailures) {
+    if (e.failures >= max) {
       e.lockedUntil = t + this.opts.lockoutMs;
       e.failures = 0;
       e.firstAt = t;
-      this.onChange?.(key, { ...e });
+      this.changed(key, e);
       return Math.ceil(this.opts.lockoutMs / 1000);
     }
-    this.onChange?.(key, { ...e });
+    this.changed(key, e);
     this.prune(t);
     return 0;
   }
@@ -74,8 +75,13 @@ export class LoginGuard {
     }
   }
 
+  private changed(key: string, e: Entry) {
+    if (!e.local) this.onChange?.(key, { ...e });
+  }
+
   private forget(key: string) {
-    if (this.entries.delete(key)) this.onChange?.(key, null);
+    const e = this.entries.get(key);
+    if (this.entries.delete(key) && !e?.local) this.onChange?.(key, null);
   }
 
   /** Keep memory bounded under a spray of random identifiers. */

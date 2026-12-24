@@ -1,19 +1,21 @@
 /** Legal helpers: documents, the consent / deletion / report API calls, and a report's evidence. */
+import { contactText, locationText } from '@/lib/shareCards';
 import type { Message } from '@/data/types';
 import type { ApiClient, ApiUser } from '@/services/api/client';
 import { LEGAL_CONTACT, LEGAL_DOCS, LEGAL_MIN_AGE, LEGAL_VERSION } from './legalDocs.generated';
 import type { LegalDocId } from './legalTypes';
+import { t } from '@/i18n/core';
 
 export { LEGAL_CONTACT, LEGAL_DOCS, LEGAL_MIN_AGE, LEGAL_VERSION };
 export type { LegalDocId };
 
 /** In-app order on Settings › Legal & policies */
 export const LEGAL_INDEX: { id: LegalDocId; subtitle: string }[] = [
-  { id: 'privacy', subtitle: 'What PingUp collects, why, and for how long' },
-  { id: 'terms', subtitle: 'The rules for using PingUp' },
-  { id: 'guidelines', subtitle: 'What isn’t allowed, and how to stay safe' },
-  { id: 'grievance', subtitle: 'Grievance Officer, complaints and timelines' },
-  { id: 'deletion', subtitle: 'What deleting your account removes' },
+  { id: 'privacy', get subtitle() { return t('misc.legalPrivacySub'); } },
+  { id: 'terms', get subtitle() { return t('misc.legalTermsSub'); } },
+  { id: 'guidelines', get subtitle() { return t('misc.legalGuidelinesSub'); } },
+  { id: 'grievance', get subtitle() { return t('misc.legalGrievanceSub'); } },
+  { id: 'deletion', get subtitle() { return t('misc.legalDeletionSub'); } },
 ];
 
 /* ------------------------------- reports -------------------------------- */
@@ -43,7 +45,8 @@ export function evidenceFrom(messages: Message[], myId: string | undefined, max 
     .filter((m) => !m.deleted && m.kind !== 'system')
     .slice(-max)
     .map((m) => {
-      const text = (m.text ?? m.caption ?? '').slice(0, 4096);
+      const card = m.kind === 'contact' && m.contact ? contactText(m.contact) : m.kind === 'location' && m.location ? locationText(m.location) : undefined;
+      const text = (card ?? m.text ?? m.caption ?? '').slice(0, 4096);
       const fileName = (m.media as { fileName?: string } | undefined)?.fileName;
       return {
         messageId: String(m.id).slice(0, 80),

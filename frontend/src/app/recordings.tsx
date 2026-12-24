@@ -14,6 +14,8 @@ import type { RecordingRow } from '@/lib/storage/catalog';
 import { getMediaStore, log } from '@/lib/storage/expo';
 import { formatBytes } from '@/lib/storage/paths';
 import { useApp } from '@/store/AppStore';
+import { withSystemUi } from '@/lib/appLock';
+import { shortDateTime, t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 const dur = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -50,14 +52,14 @@ export default function Recordings() {
   const share = async (r: RecordingRow) => {
     if (!store) return;
     try {
-      await Sharing.shareAsync(store.recordingUri(r), { mimeType: r.mime_type, dialogTitle: r.title });
+      await withSystemUi(() => Sharing.shareAsync(store.recordingUri(r), { mimeType: r.mime_type, dialogTitle: r.title }));
     } catch (e) {
       log.warn('recording_share_failed', { err: e });
     }
   };
   const saveTitle = async () => {
     if (!store || !renaming) return;
-    if (await store.renameRecording(renaming.id, title)) toast('Renamed');
+    if (await store.renameRecording(renaming.id, title)) toast(t('storage.renamed'));
     setRenaming(null);
     await refresh();
   };
@@ -66,48 +68,48 @@ export default function Recordings() {
     if (current === deleting.id) { player.pause(); setPlaying(null); }
     await store.deleteRecording(deleting.id);
     setDeleting(null);
-    toast('Recording deleted');
+    toast(t('storage.recDeleted'));
     await refresh();
   };
 
   return (
     <Screen>
-      <Header title="Call recordings" subtitle="Private to this phone" />
+      <Header title={t('storage.callRecordings')} subtitle={t('storage.recSub')} />
       <FlatList
         contentContainerStyle={{ flexGrow: 1 }}
         data={rows}
         keyExtractor={(r) => String(r.id)}
-        ListEmptyComponent={<EmptyState title="No recordings" sub="Recordings you make during calls (with the other person told) appear here." />}
+        ListEmptyComponent={<EmptyState title={t('storage.noRecordings')} sub={t('storage.noRecordingsSub')} />}
         renderItem={({ item: r }) => (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 }}>
-            <IconButton icon={current === r.id && status.playing ? Pause : Play} label={current === r.id ? 'Pause' : `Play ${r.title}`} onPress={() => toggle(r)} bg={colors.accent} color={colors.white} />
+            <IconButton icon={current === r.id && status.playing ? Pause : Play} label={current === r.id ? t('storage.pause') : t('storage.playName', { name: r.title })} onPress={() => toggle(r)} bg={colors.accent} color={colors.white} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 {r.media === 'video' ? <Video size={13} color={colors.textSecondary} /> : null}
                 <AppText style={{ fontFamily: fonts.semibold, fontSize: 15, flexShrink: 1 }} numberOfLines={1}>{r.title}</AppText>
               </View>
               <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>
-                {`${r.peer_name ? `${r.peer_name} · ` : ''}${dur(r.duration_sec)} · ${formatBytes(r.size)} · ${new Date(r.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`}
+                {`${r.peer_name ? `${r.peer_name} · ` : ''}${dur(r.duration_sec)} · ${formatBytes(r.size)} · ${shortDateTime(r.created_at)}`}
               </AppText>
             </View>
-            <IconButton icon={Pencil} label={`Rename ${r.title}`} size={18} color={colors.textSecondary} onPress={() => { setTitle(r.title); setRenaming(r); }} />
-            <IconButton icon={Share2} label={`Share ${r.title}`} size={18} color={colors.textSecondary} onPress={() => void share(r)} />
-            <IconButton icon={Trash2} label={`Delete ${r.title}`} size={18} color={colors.danger} onPress={() => setDeleting(r)} />
+            <IconButton icon={Pencil} label={t('storage.renameName', { name: r.title })} size={18} color={colors.textSecondary} onPress={() => { setTitle(r.title); setRenaming(r); }} />
+            <IconButton icon={Share2} label={t('storage.shareName', { name: r.title })} size={18} color={colors.textSecondary} onPress={() => void share(r)} />
+            <IconButton icon={Trash2} label={t('storage.deleteName', { name: r.title })} size={18} color={colors.danger} onPress={() => setDeleting(r)} />
           </View>
         )}
         ListFooterComponent={<BottomInset extra={16} />}
       />
-      <BottomSheet visible={!!renaming} onClose={() => setRenaming(null)} title="Rename recording">
+      <BottomSheet visible={!!renaming} onClose={() => setRenaming(null)} title={t('storage.renameTitle')}>
         <View style={{ paddingHorizontal: 20, gap: 14, paddingBottom: 8 }}>
-          <Field value={title} onChangeText={setTitle} maxLength={60} autoFocus placeholder="Recording name" returnKeyType="done" onSubmitEditing={() => void saveTitle()} />
-          <Button title="Save" onPress={() => void saveTitle()} disabled={!title.trim()} />
+          <Field value={title} onChangeText={setTitle} maxLength={60} autoFocus placeholder={t('storage.recName')} returnKeyType="done" onSubmitEditing={() => void saveTitle()} />
+          <Button title={t('common.save')} onPress={() => void saveTitle()} disabled={!title.trim()} />
         </View>
       </BottomSheet>
       <ConfirmDialog
         visible={!!deleting}
-        title="Delete this recording?"
-        message="It’s removed from this phone and can’t be recovered."
-        confirmLabel="Delete"
+        title={t('storage.deleteRecTitle')}
+        message={t('storage.deleteRecMsg')}
+        confirmLabel={t('common.delete')}
         onCancel={() => setDeleting(null)}
         onConfirm={() => void remove()}
       />

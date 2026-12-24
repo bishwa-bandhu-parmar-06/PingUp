@@ -9,7 +9,10 @@ export const MAX_VIDEO_STATUS_SEC = 90;
 /** How much of a song plays on a status. */
 export const MAX_MUSIC_SEC = 30;
 
-export const STATUS_FONTS = ['bold', 'display', 'serif', 'mono', 'light'] as const;
+export const STATUS_FONTS = ['bold', 'display', 'serif', 'mono', 'light', 'script'] as const;
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+/** Text statuses: a two-colour gradient (old apps draw `background`, its first colour) and alignment. */
+export const statusStyleSchema = z.object({ gradient: z.tuple([hex, hex]).optional(), align: z.enum(['left', 'center', 'right']).optional() });
 
 export const postStatusSchema = z.object({
   kind: z.enum(['text', 'image', 'video', 'voice']),
@@ -22,6 +25,7 @@ export const postStatusSchema = z.object({
   background: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   /** text statuses: the typeface the app draws the text in (a fixed set, nothing free-form) */
   font: z.enum(STATUS_FONTS).optional(),
+  style: statusStyleSchema.optional(),
   /** a song (uploaded like other status media) and which part plays: photo, text and video statuses */
   music: z
     .object({
@@ -45,6 +49,8 @@ export const postStatusSchema = z.object({
   audience: z.enum(['contacts', 'close_friends']).optional(),
   /** people to mention (@) — each must be able to see this status */
   mentions: z.array(uuid).max(MAX_STATUS_MENTIONS).optional(),
+  /** the phone's id for this post, so a retry never posts it twice */
+  clientId: z.string().min(1).max(64).optional(),
 });
 
 export const closeFriendsSchema = z.object({ userIds: z.array(uuid).max(1000) });
@@ -62,3 +68,8 @@ export const audienceSchema = z.object({
   except: z.array(uuid).max(1000).optional(),
   only: z.array(uuid).max(1000).optional(),
 });
+
+/** Most scheduled statuses one account can have waiting. */
+export const MAX_SCHEDULED_STATUSES = 30;
+export const scheduleStatusSchema = postStatusSchema.extend({ publishAt: z.iso.datetime({ offset: true }) });
+export const rescheduleStatusSchema = z.object({ publishAt: z.iso.datetime({ offset: true }) });

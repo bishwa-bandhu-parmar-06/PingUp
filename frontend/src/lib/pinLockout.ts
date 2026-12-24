@@ -1,4 +1,5 @@
 /** Pure PIN-attempt lockout policy (no storage, no React → unit-testable). */
+import { intlTag, t } from '@/i18n/core';
 export interface LockoutState {
   failures: number;
   lockedUntil: number; // epoch ms, 0 = not locked
@@ -77,5 +78,8 @@ export function parseLockout(raw: string | null): LockoutState {
 
 export function formatCooldown(ms: number): string {
   const s = Math.ceil(ms / 1000);
-  return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+  if (s < 60) return t('auth.cooldownSec', { s });
+  let sec: string;
+  try { sec = new Intl.NumberFormat(intlTag(), { minimumIntegerDigits: 2 }).format(s % 60); } catch { sec = String(s % 60).padStart(2, '0'); }
+  return t('auth.cooldownMinSec', { m: Math.floor(s / 60), s: sec });
 }

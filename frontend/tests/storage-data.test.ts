@@ -109,6 +109,6 @@ test('free up storage lists chats biggest first', () => {
 
 test('clear all app data asks first', () => {
   const src = readFileSync('src/app/free-up-storage.tsx', 'utf8');
-  assert.match(src, /title="Clear all app data\?"/);
+  assert.match(src, /title=\{t\('storage\.clearAllTitle'\)\}/);
   assert.match(src, /onConfirm=\{\(\) => \{ setConfirm\(null\); void logOutThisPhone\(true/);
 });

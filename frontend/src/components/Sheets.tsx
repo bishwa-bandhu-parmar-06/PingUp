@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Modal, PanResponder, Pressable, ScrollView, StyleSheet, View, useAnimatedValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BarChart3, Camera, Check, FileText, Image as ImageIcon, type LucideIcon } from 'lucide-react-native';
+import { BarChart3, Camera, Check, FileText, Image as ImageIcon, MapPin, UserRound, type LucideIcon } from 'lucide-react-native';
 import { colors, fonts, radii, rgba } from '@/theme';
 import { AppText } from './AppText';
 import { motionOff, PressableScale } from './Motion';
 import { useKeyboardHeight } from '@/lib/useKeyboardVisible';
 import { useSticky } from '@/lib/useSticky';
+import { t, type TKey } from '@/i18n';
 
 /** Height of the on-screen keyboard. A sheet lives in its own (edge-to-edge) Modal window, which Android does not
  *  resize for the keyboard — so the sheet lifts itself by this much. */
@@ -65,7 +66,7 @@ export function BottomSheet({ visible, onClose, children, above, title }: { visi
     <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={{ flex: 1, justifyContent: 'flex-end', paddingBottom: kb }}>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.7)', opacity: p }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
+          <Pressable accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t('common.close')} />
         </Animated.View>
         {above ? (
           <Animated.View pointerEvents="box-none" style={{ opacity: p, transform: [{ translateY: p.interpolate({ inputRange: [0, 1], outputRange: [40, 0] }) }] }}>
@@ -80,7 +81,7 @@ export function BottomSheet({ visible, onClose, children, above, title }: { visi
             transform: [{ translateY: Animated.add(p.interpolate({ inputRange: [0, 1], outputRange: [520, 0], extrapolateLeft: 'clamp' }), drag) }],
           }}
         >
-          <View {...pan.panHandlers} accessibilityHint="Swipe down to close">
+          <View {...pan.panHandlers} accessibilityHint={t('chat.swipeDownToClose')}>
             <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: colors.borderStrong, alignSelf: 'center', marginTop: 10, marginBottom: title ? 6 : 12 }} />
             {title ? <AppText variant="title" style={{ paddingHorizontal: 20, paddingBottom: 10 }}>{title}</AppText> : null}
           </View>
@@ -134,7 +135,7 @@ export function PopupMenu({ visible, onClose, items, top }: { visible: boolean; 
   if (!mounted) return null;
   return (
     <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close menu" />
+      <Pressable accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t('chat.closeMenu')} />
       <Animated.View
         accessibilityViewIsModal
         style={{
@@ -167,12 +168,13 @@ export function PopupMenu({ visible, onClose, items, top }: { visible: boolean; 
 /* ------------------------------------------------------------------ */
 /* Attachment sheet                                                     */
 /* ------------------------------------------------------------------ */
-const ATTACH: { key: string; label: string; icon: LucideIcon; c: string }[] = [
-  { key: 'document', label: 'Document', icon: FileText, c: '#7C3AED' },
-  { key: 'camera', label: 'Camera', icon: Camera, c: '#E11D48' },
-  { key: 'gallery', label: 'Gallery', icon: ImageIcon, c: '#2563EB' },
-  { key: 'poll', label: 'Poll', icon: BarChart3, c: '#D97706' },
-  // (Location and Contact aren't built yet: no tiles that only say "coming soon")
+const ATTACH: { key: string; label: TKey; icon: LucideIcon; c: string }[] = [
+  { key: 'document', label: 'common.document', icon: FileText, c: '#7C3AED' },
+  { key: 'camera', label: 'composer.camera', icon: Camera, c: '#E11D48' },
+  { key: 'gallery', label: 'composer.gallery', icon: ImageIcon, c: '#2563EB' },
+  { key: 'location', label: 'common.location', icon: MapPin, c: '#059669' },
+  { key: 'contact', label: 'common.contact', icon: UserRound, c: '#0891B2' },
+  { key: 'poll', label: 'common.poll', icon: BarChart3, c: '#D97706' },
 ];
 
 export function AttachSheet({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (key: string, label: string) => void }) {
@@ -183,11 +185,11 @@ export function AttachSheet({ visible, onClose, onPick }: { visible: boolean; on
           const Icon = a.icon;
           return (
             <View key={a.key} style={{ width: '33.33%', alignItems: 'center' }}>
-              <PressableScale onPress={() => onPick(a.key, a.label)} style={{ alignItems: 'center', gap: 8 }} accessibilityLabel={a.label} accessibilityRole="button">
+              <PressableScale onPress={() => onPick(a.key, t(a.label))} style={{ alignItems: 'center', gap: 8 }} accessibilityLabel={t(a.label)} accessibilityRole="button">
                 <LinearGradient colors={[a.c, `${a.c}99`]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center' }}>
                   <Icon size={25} color={colors.white} />
                 </LinearGradient>
-                <AppText style={{ fontFamily: fonts.medium, fontSize: 12.5 }} color={colors.textSecondary}>{a.label}</AppText>
+                <AppText style={{ fontFamily: fonts.medium, fontSize: 12.5 }} color={colors.textSecondary}>{t(a.label)}</AppText>
               </PressableScale>
             </View>
           );
@@ -202,7 +204,7 @@ export function AttachSheet({ visible, onClose, onPick }: { visible: boolean; on
 /* ------------------------------------------------------------------ */
 export interface ConfirmOption { label: string; value: boolean; onChange: (v: boolean) => void }
 
-export function ConfirmDialog({ visible, title, message, confirmLabel, cancelLabel = 'Cancel', destructive = true, option, onConfirm, onCancel }: {
+export function ConfirmDialog({ visible, title, message, confirmLabel, cancelLabel = t('common.cancel'), destructive = true, option, onConfirm, onCancel }: {
   visible: boolean;
   title: string;
   message?: string;
@@ -221,7 +223,7 @@ export function ConfirmDialog({ visible, title, message, confirmLabel, cancelLab
     <Modal visible transparent animationType="none" onRequestClose={onCancel} statusBarTranslucent navigationBarTranslucent>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 }}>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.7)', opacity: p }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onCancel} accessibilityLabel="Cancel" />
+          <Pressable accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={onCancel} accessibilityLabel={t('common.cancel')} />
         </Animated.View>
         <Animated.View
           accessibilityViewIsModal
@@ -281,7 +283,7 @@ export function ChoiceDialog({ visible, title, message, choices, onCancel }: {
     <Modal visible transparent animationType="none" onRequestClose={onCancel} statusBarTranslucent navigationBarTranslucent>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 }}>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.7)', opacity: p }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onCancel} accessibilityLabel="Cancel" />
+          <Pressable accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={onCancel} accessibilityLabel={t('common.cancel')} />
         </Animated.View>
         <Animated.View
           accessibilityViewIsModal
@@ -298,7 +300,7 @@ export function ChoiceDialog({ visible, title, message, choices, onCancel }: {
             {sticky.message ? <AppText color={colors.textSecondary} style={{ marginTop: 8, fontSize: 14.5, lineHeight: 21 }}>{sticky.message}</AppText> : null}
           </ScrollView>
           <View style={{ alignItems: 'flex-end', marginTop: 14 }}>
-            {[...sticky.choices, { label: 'Cancel', onPress: onCancel }].map((c: DialogChoice) => (
+            {[...sticky.choices, { label: t('common.cancel'), onPress: onCancel }].map((c: DialogChoice) => (
               <Pressable key={c.label} onPress={c.onPress} accessibilityRole="button"
                 style={({ pressed }) => ({ paddingHorizontal: 14, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
                 <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={c.danger ? colors.danger : colors.accentText}>{c.label}</AppText>
@@ -335,7 +337,7 @@ export function RadioDialog<T extends string>({ visible, title, options, value, 
     <Modal visible transparent animationType="none" onRequestClose={cancel} statusBarTranslucent navigationBarTranslucent>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 }}>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.7)', opacity: p }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={cancel} accessibilityLabel="Cancel" />
+          <Pressable accessibilityRole="button" style={StyleSheet.absoluteFill} onPress={cancel} accessibilityLabel={t('common.cancel')} />
         </Animated.View>
         <Animated.View
           accessibilityViewIsModal
@@ -363,10 +365,10 @@ export function RadioDialog<T extends string>({ visible, title, options, value, 
           </ScrollView>
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 4, marginTop: 8, paddingHorizontal: 12 }}>
             <Pressable onPress={cancel} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
-              <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.accentText}>Cancel</AppText>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.accentText}>{t('common.cancel')}</AppText>
             </Pressable>
             <Pressable onPress={() => { setChoice(null); onOk(picked); }} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: pressed ? rgba(colors.accentText, 0.16) : 'transparent' })}>
-              <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.accentText}>OK</AppText>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} color={colors.accentText}>{t('common.ok')}</AppText>
             </Pressable>
           </View>
         </Animated.View>

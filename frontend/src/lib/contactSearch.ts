@@ -72,7 +72,7 @@ export function numberLookupTarget(
 
 /** Text a message can be found by (same fields the SQLite index stores). */
 export const messageText = (m: Message) =>
-  m.deleted || m.kind === 'system' ? '' : [m.text, m.caption, m.poll?.question, m.media?.fileName].filter(Boolean).join(' ');
+  m.deleted || m.kind === 'system' ? '' : [m.text, m.caption, m.poll?.question, m.media?.fileName, m.contact?.name].filter(Boolean).join(' ');
 
 /** "…ordered the cake for Saturday…" — a snippet around the first hit. */
 export function snippet(text: string, raw: string, width = 60): string {

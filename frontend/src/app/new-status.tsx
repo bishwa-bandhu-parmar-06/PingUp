@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
-import { AtSign, Check, Mic, Palette, X, type LucideIcon } from 'lucide-react-native';
+import { AlignCenter, AlignLeft, AlignRight, AtSign, Check, Mic, Palette, X, type LucideIcon } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { PressableScale } from '@/components/Motion';
 import { ConfirmDialog } from '@/components/Sheets';
@@ -11,13 +11,17 @@ import { StatusCamera, MAX_STATUS_VIDEO_SEC, type CapturedPhoto, type CapturedVi
 import { StatusVideo } from '@/components/status/StatusPlayback';
 import { useStatusPostedOnFocus, useStatusShare } from '@/components/status/StatusShare';
 import { VoiceCard, VoiceDots, VoiceLive, VoicePlayer, VoiceRecordingStrip, useVoiceStatusRecorder } from '@/components/status/VoiceStatus';
+import { t, type TKey } from '@/i18n';
 import { nav } from '@/lib/nav';
 import { photoMime, setPendingPhotos, setPendingVideo } from '@/lib/pendingMedia';
 import { getTrimmer, getVideoKit } from '@/lib/videoKit';
 import { statusMentions } from '@/lib/statusMentions';
-import { STATUS_BACKGROUNDS, STATUS_FONTS, statusFontStyle, type StatusFont } from '@/lib/statusStyle';
+import { STATUS_BACKGROUNDS, STATUS_FONT_LABEL, STATUS_FONTS, STATUS_LOOKS, fontPreview, nextAlign, statusFontStyle, styleToSend, type StatusAlign, type StatusFont } from '@/lib/statusStyle';
+import { StatusBackdrop } from '@/components/status/StatusLook';
 import { STATUS_EDITOR } from '@/lib/statusEditor';
 import { useApp } from '@/store/AppStore';
+import { useLeaveGuard } from '@/components/leaveGuard';
+import { withSystemUi } from '@/lib/appLock';
 import { colors, fonts } from '@/theme';
 import { useStatusBarStyle } from '@/components/Screen';
 
@@ -28,11 +32,11 @@ const BAR = 'rgba(0,0,0,0.35)';
 
 type Mode = 'video' | 'photo' | 'text' | 'voice';
 type Panel = 'none' | 'colors' | 'fonts';
-const MODES: { key: Mode; label: string }[] = [
-  { key: 'video', label: 'Video' },
-  { key: 'photo', label: 'Photo' },
-  { key: 'text', label: 'Text' },
-  { key: 'voice', label: 'Voice' },
+const MODES: { key: Mode; label: TKey; a11y: TKey }[] = [
+  { key: 'video', label: 'common.video', a11y: 'status.videoStatus' },
+  { key: 'photo', label: 'common.photo', a11y: 'status.photoStatus' },
+  { key: 'text', label: 'status.modeText', a11y: 'status.textStatus' },
+  { key: 'voice', label: 'status.modeVoice', a11y: 'status.voiceStatus' },
 ];
 
 /** Round translucent button on the background (×, Aa, palette, @). */
@@ -57,6 +61,8 @@ export default function NewStatus() {
   const [caption, setCaption] = useState('');
   const [bg, setBg] = useState(0);
   const [font, setFont] = useState<StatusFont>('bold');
+  const [align, setAlign] = useState<StatusAlign>('center');
+  const look = STATUS_LOOKS[bg] ?? STATUS_LOOKS[0];
   const [panel, setPanel] = useState<Panel>('none');
   const [video, setVideo] = useState<CapturedVideo | null>(null);
   const [mode, setMode] = useState<Mode>(() => (params.uri || params.source === 'camera' || params.source === 'gallery' ? 'photo' : 'text'));
@@ -82,7 +88,7 @@ export default function NewStatus() {
   /** a video opens the video editor (trim, music, stickers…) — or, in builds that can't edit video, the simple preview */
   const editVideo = useCallback((v: CapturedVideo) => {
     if (!getVideoKit() || !getTrimmer()) {
-      if (v.durationSec && v.durationSec > MAX_STATUS_VIDEO_SEC + 0.5) return toast(`Pick a video up to ${MAX_STATUS_VIDEO_SEC} seconds long`);
+      if (v.durationSec && v.durationSec > MAX_STATUS_VIDEO_SEC + 0.5) return toast(t('status.pickVideoUpTo', { count: MAX_STATUS_VIDEO_SEC }));
       setMode('video');
       setVideo(v);
       setCaption('');
@@ -101,7 +107,7 @@ export default function NewStatus() {
       editPhotos([{ uri: params.uri, mimeType: params.mime && /^image\/(jpeg|png|webp|heic)$/.test(params.mime) ? params.mime : 'image/jpeg' }]);
     } else {
       void (async () => {
-        const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.85, exif: false }).catch(() => null);
+        const r = await withSystemUi(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.85, exif: false })).catch(() => null);
         const a = r && !r.canceled ? r.assets[0] : undefined;
         if (!a) return;
         if (a.type === 'video') {
@@ -117,6 +123,7 @@ export default function NewStatus() {
   const choose = (m: Mode) => {
     if (camRecording || voice.recording) return;
     setPanel('none');
+    if (m === 'voice' && bg >= STATUS_BACKGROUNDS.length) setBg(0);
     setMode(m);
   };
 
@@ -126,7 +133,7 @@ export default function NewStatus() {
   const hasDraft = !posted && (text.trim().length > 0 || !!video || !!voice.clip || voice.recording || camRecording);
   const canPost = !posting && hasContent;
 
-  usePreventRemove(hasDraft, ({ repeat }) => setLeave(() => repeat));
+  useLeaveGuard(hasDraft, (repeat) => setLeave(() => repeat));
   // after posting: leave once the guard above has been lifted
   useEffect(() => {
     if (posted) nav.back();
@@ -135,11 +142,11 @@ export default function NewStatus() {
   async function post() {
     if (!canPost || !share.checkMentions()) return;
     setPosting(true);
-    const who = { audience: share.audience, mentions: share.mentions, allowShare: share.allowShare };
+    const who = { audience: share.audience, mentions: share.mentions, allowShare: share.allowShare, scheduleAt: share.scheduleAt };
     const ok = await postStatus(
       mode === 'video' && video ? { kind: 'video', uri: video.uri, mimeType: video.mimeType, caption: caption.trim() || undefined, durationSec: video.durationSec, ...who }
-        : mode === 'voice' && voice.clip ? { kind: 'voice', uri: voice.clip.uri, mimeType: 'audio/mp4', background: STATUS_BACKGROUNDS[bg], durationSec: voice.clip.durationSec, ...who }
-          : { kind: 'text', text: text.trim(), background: STATUS_BACKGROUNDS[bg], font, ...who },
+        : mode === 'voice' && voice.clip ? { kind: 'voice', uri: voice.clip.uri, mimeType: 'audio/mp4', background: look.background, durationSec: voice.clip.durationSec, ...who }
+          : { kind: 'text', text: text.trim(), background: look.background, font, style: styleToSend(look, align), ...who },
     );
     setPosting(false);
     if (!ok) return;
@@ -155,9 +162,9 @@ export default function NewStatus() {
       {MODES.map((m) => {
         const on = m.key === mode;
         return (
-          <Pressable key={m.key} onPress={() => choose(m.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${m.label} status`}
+          <Pressable key={m.key} onPress={() => choose(m.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={t(m.a11y)}
             style={({ pressed }) => ({ paddingHorizontal: 18, paddingVertical: 10, borderRadius: 22, backgroundColor: on ? 'rgba(255,255,255,0.2)' : pressed ? 'rgba(255,255,255,0.08)' : 'transparent' })}>
-            <AppText color="#fff" style={{ fontFamily: on ? fonts.semibold : fonts.medium, fontSize: 15.5 }}>{m.label}</AppText>
+            <AppText color="#fff" style={{ fontFamily: on ? fonts.semibold : fonts.medium, fontSize: 15.5 }}>{t(m.label)}</AppText>
           </Pressable>
         );
       })}
@@ -167,9 +174,9 @@ export default function NewStatus() {
   const discardDialog = (
     <ConfirmDialog
       visible={!!leave}
-      title="Discard status?"
-      message="Your status hasn’t been posted. If you leave now, it will be discarded."
-      confirmLabel="Discard"
+      title={t('status.discardTitle')}
+      message={t('status.discardMsg')}
+      confirmLabel={t('status.discard')}
       onConfirm={() => { const go = leave; setLeave(null); go?.(); }}
       onCancel={() => setLeave(null)}
     />
@@ -198,31 +205,33 @@ export default function NewStatus() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: coloured ? STATUS_BACKGROUNDS[bg] : '#000' }}>
-      {mode === 'video' && video ? <StatusVideo uri={video.uri} paused={posting} label="Selected video" /> : null}
+    <View style={{ flex: 1, backgroundColor: coloured ? look.background : '#000' }}>
+      {mode === 'text' ? <StatusBackdrop background={look.background} style={look} /> : null}
+      {mode === 'video' && video ? <StatusVideo uri={video.uri} paused={posting} label={t('status.selectedVideo')} /> : null}
 
       {/* top: Done + (Aa ⇄ palette) while picking a look · × Aa palette (text) · × palette (voice) · × (video) */}
       <View style={{ paddingTop: insets.top + 10, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         {editingLook ? (
-          <Pressable onPress={() => setPanel('none')} accessibilityRole="button" accessibilityLabel="Done"
+          <Pressable onPress={() => setPanel('none')} accessibilityRole="button" accessibilityLabel={t('common.done')}
             style={({ pressed }) => ({ height: 50, paddingHorizontal: 30, borderRadius: 25, backgroundColor: pressed ? 'rgba(255,255,255,0.85)' : '#fff', alignItems: 'center', justifyContent: 'center' })}>
-            <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color="#111">Done</AppText>
+            <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} color="#111">{t('common.done')}</AppText>
           </Pressable>
         ) : (
-          <RoundButton icon={X} label="Close" onPress={() => nav.back()} />
+          <RoundButton icon={X} label={t('common.close')} onPress={() => nav.back()} />
         )}
         <View style={{ flex: 1 }} />
         {mode === 'text' ? (
-          panel === 'colors' ? <RoundButton text="Aa" label="Choose a font" onPress={() => setPanel('fonts')} />
-            : panel === 'fonts' ? <RoundButton icon={Palette} label="Choose a background colour" onPress={() => setPanel('colors')} />
+          panel === 'colors' ? <RoundButton text="Aa" label={t('status.chooseFont')} onPress={() => setPanel('fonts')} />
+            : panel === 'fonts' ? <RoundButton icon={Palette} label={t('status.chooseBg')} onPress={() => setPanel('colors')} />
               : (
                 <>
-                  <RoundButton text="Aa" label="Choose a font" onPress={() => setPanel('fonts')} />
-                  <RoundButton icon={Palette} label="Choose a background colour" onPress={() => setPanel('colors')} />
+                  <RoundButton icon={align === 'left' ? AlignLeft : align === 'right' ? AlignRight : AlignCenter} label={t('status.alignA11y', { align: t(align === 'left' ? 'status.alignLeft' : align === 'right' ? 'status.alignRight' : 'status.alignCenter') })} onPress={() => setAlign(nextAlign)} />
+                  <RoundButton text="Aa" label={t('status.chooseFont')} onPress={() => setPanel('fonts')} />
+                  <RoundButton icon={Palette} label={t('status.chooseBg')} onPress={() => setPanel('colors')} />
                 </>
               )
         ) : mode === 'voice' && !editingLook ? (
-          <RoundButton icon={Palette} label="Choose a background colour" onPress={() => setPanel('colors')} />
+          <RoundButton icon={Palette} label={t('status.chooseBg')} onPress={() => setPanel('colors')} />
         ) : null}
       </View>
 
@@ -232,12 +241,12 @@ export default function NewStatus() {
             <TextInput
               value={caption}
               onChangeText={setCaption}
-              placeholder="Add a caption…"
+              placeholder={t('status.addCaption')}
               placeholderTextColor="rgba(255,255,255,0.7)"
               multiline
               maxLength={MAX_CAPTION}
               selectionColor="#fff"
-              accessibilityLabel="Caption"
+              accessibilityLabel={t('status.caption')}
               style={{ color: '#fff', fontFamily: fonts.regular, fontSize: 16, marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.5)' }}
             />
           ) : mode === 'voice' ? (
@@ -250,40 +259,42 @@ export default function NewStatus() {
             <TextInput
               value={text}
               onChangeText={setText}
-              placeholder="Type a status"
+              placeholder={t('status.typeStatus')}
               placeholderTextColor="rgba(255,255,255,0.55)"
               multiline
               maxLength={MAX_TEXT}
               autoFocus={!params.source}
               selectionColor="#fff"
-              accessibilityLabel="Status text"
-              style={[{ color: '#fff', fontSize: 32, lineHeight: 42, textAlign: 'center', paddingHorizontal: 28 }, statusFontStyle(font)]}
+              accessibilityLabel={t('status.statusText')}
+              style={[{ color: '#fff', fontSize: 32, lineHeight: 42, textAlign: align, paddingHorizontal: 28 }, statusFontStyle(font)]}
             />
           )}
           {mode === 'voice' && !voice.clip && !voice.recording ? (
-            <AppText color="rgba(255,255,255,0.8)" style={{ textAlign: 'center', marginTop: 14, fontSize: 14 }}>Hold the mic to record · up to 30 seconds</AppText>
+            <AppText color="rgba(255,255,255,0.8)" style={{ textAlign: 'center', marginTop: 14, fontSize: 14 }}>{t('status.holdMicHint')}</AppText>
           ) : null}
           {share.mentionChips}
         </View>
 
         {/* colour / font rows */}
         {panel === 'colors' ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 14, paddingHorizontal: 18, paddingVertical: 14 }}>
-            {STATUS_BACKGROUNDS.map((c, i) => (
-              <Pressable key={c} onPress={() => setBg(i)} accessibilityRole="radio" accessibilityState={{ checked: i === bg }} accessibilityLabel={`Background colour ${i + 1}`}
-                style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: c, borderWidth: i === bg ? 2.5 : 1, borderColor: i === bg ? '#fff' : 'rgba(255,255,255,0.35)', alignItems: 'center', justifyContent: 'center' }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ gap: 14, paddingHorizontal: 18, paddingVertical: 14 }}>
+            {/* voice statuses take a solid colour only */}
+            {(mode === 'voice' ? STATUS_LOOKS.slice(0, STATUS_BACKGROUNDS.length) : STATUS_LOOKS).map((l, i) => (
+              <Pressable key={l.gradient ? l.gradient.join('-') : l.background} onPress={() => setBg(i)} accessibilityRole="radio" accessibilityState={{ checked: i === bg }} accessibilityLabel={l.gradient ? t('status.gradientBg', { n: i + 1 - STATUS_BACKGROUNDS.length }) : t('status.bgColour', { n: i + 1 })}
+                style={{ width: 54, height: 54, borderRadius: 27, overflow: 'hidden', backgroundColor: l.background, borderWidth: i === bg ? 2.5 : 1, borderColor: i === bg ? '#fff' : 'rgba(255,255,255,0.35)', alignItems: 'center', justifyContent: 'center' }}>
+                {l.gradient ? <StatusBackdrop background={l.background} style={l} /> : null}
                 {i === bg ? <Check size={22} color="#fff" strokeWidth={3} /> : null}
               </Pressable>
             ))}
           </ScrollView>
         ) : panel === 'fonts' ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ gap: 14, paddingHorizontal: 18, paddingVertical: 14 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ gap: 14, paddingHorizontal: 18, paddingVertical: 14 }}>
             {STATUS_FONTS.map((f) => {
               const on = f === font;
               return (
-                <Pressable key={f} onPress={() => setFont(f)} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={`Font: ${f}`}
+                <Pressable key={f} onPress={() => setFont(f)} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={t('status.fontA11y', { name: t(STATUS_FONT_LABEL[f]) })}
                   style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: on ? '#fff' : SHADE, alignItems: 'center', justifyContent: 'center' }}>
-                  <AppText color={on ? '#111' : '#fff'} style={[{ fontSize: 19 }, statusFontStyle(f)]}>Aa</AppText>
+                  <AppText color={on ? '#111' : '#fff'} style={[{ fontSize: 19 }, statusFontStyle(f)]} numberOfLines={1}>{fontPreview(text)}</AppText>
                 </Pressable>
               );
             })}
@@ -293,7 +304,7 @@ export default function NewStatus() {
         {/* @ mention, once there's something to post */}
         {hasContent && !editingLook ? (
           <View style={{ alignItems: 'flex-end', paddingHorizontal: 16, paddingBottom: 10 }}>
-            <RoundButton icon={AtSign} label={share.mentions.length ? `Mentions: ${share.mentions.length}. Edit` : 'Mention someone'} onPress={share.openMentions} size={56} />
+            <RoundButton icon={AtSign} label={share.mentions.length ? t('status.mentionsEdit', { count: share.mentions.length }) : t('status.mentionSomeone')} onPress={share.openMentions} size={56} />
           </View>
         ) : null}
 
@@ -306,8 +317,8 @@ export default function NewStatus() {
                 {...voice.micHandlers}
                 accessible
                 accessibilityRole="button"
-                accessibilityLabel="Hold to record a voice status"
-                accessibilityHint="While holding, slide left to cancel"
+                accessibilityLabel={t('status.holdToRecordVoice')}
+                accessibilityHint={t('status.slideLeftCancel')}
                 style={{
                   width: voice.recording ? 66 : 56, height: voice.recording ? 66 : 56, borderRadius: 33,
                   backgroundColor: voice.recording ? colors.accent : 'rgba(0,0,0,0.6)',
@@ -323,7 +334,7 @@ export default function NewStatus() {
 
       {share.renderSheet({ canPost, onPost: () => void post() })}
       {discardDialog}
-      {posting ? <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Posting" /> : null}
+      {posting ? <Pressable style={StyleSheet.absoluteFill} accessibilityLabel={t('status.posting')} /> : null}
     </View>
   );
 }

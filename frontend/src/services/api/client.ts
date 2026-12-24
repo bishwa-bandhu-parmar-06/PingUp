@@ -1,4 +1,5 @@
 /** PingUp API client — framework-free so it can be unit-tested in Node. */
+import { getLocale, translate } from '@/i18n/core';
 
 export interface TokenStorage {
   get(): Promise<StoredSession | null>;
@@ -51,6 +52,42 @@ export class ApiError extends Error {
     if (this.details?.field === field) return this.message;
     return undefined;
   }
+}
+
+/** Server error codes shown in the app's language (the server's own text is English). */
+const CODE_TEXT: Record<string, string> = {
+  network: 'auth.cantReachPingUp',
+  rate_limited: 'errors.rateLimited',
+  pin_locked: 'errors.pinLocked',
+  not_found: 'errors.notFound',
+  payload_too_large: 'errors.tooLarge',
+  admins_only: 'errors.adminsOnly',
+  schedule_too_soon: 'errors.scheduleTooSoon',
+  schedule_too_far: 'errors.scheduleTooFar',
+  invalid_send_at: 'errors.scheduleTooSoon',
+  too_many_scheduled: 'errors.tooManyScheduled',
+  too_many_passkeys: 'errors.tooManyPasskeys',
+  passkey_invalid: 'errors.passkeyInvalid',
+  passkey_unknown: 'errors.passkeyInvalid',
+  passkey_challenge_expired: 'errors.tryAgainFresh',
+  two_step_expired: 'errors.twoStepExpired',
+  weak_pin: 'errors.weakPin',
+  community_full: 'errors.communityFull',
+  too_many_groups: 'errors.tooManyGroups',
+  group_full: 'errors.groupFull',
+  last_admin: 'errors.lastAdmin',
+  community_owner: 'errors.lastAdmin',
+  you_blocked: 'errors.youBlocked',
+};
+
+/** Text for a failed call: known codes translated; otherwise the server's reason on an English phone, else
+ *  `fallback` (default: a generic "something went wrong"). `local`: other errors carry the app's own (translated) text. */
+export function errorText(e: unknown, fallback?: string, opts?: { local?: boolean }): string {
+  const fb = fallback ?? translate('common.somethingWrong');
+  if (!(e instanceof ApiError)) return opts?.local && e instanceof Error && e.message ? e.message : fb;
+  const key = CODE_TEXT[e.code] ?? (e.isNetwork ? CODE_TEXT.network : undefined);
+  if (key) return translate(key);
+  return getLocale() === 'en' && e.message ? e.message : fb;
 }
 
 /** Codes meaning "this session is over" → clear it. Anything else keeps the user signed in. */
@@ -118,7 +155,7 @@ export function createApiClient(opts: ApiClientOptions) {
         signal: ctrl.signal,
       });
     } catch {
-      throw new ApiError(0, 'network', 'Can’t reach PingUp — check your connection');
+      throw new ApiError(0, 'network', translate('auth.cantReachPingUp'));
     } finally {
       clearTimeout(timer);
     }
@@ -126,7 +163,7 @@ export function createApiClient(opts: ApiClientOptions) {
     const json = (await res.json().catch(() => null)) as { error?: { code: string; message: string; details?: ApiError['details'] } } | null;
     if (!res.ok) {
       const e = json?.error;
-      throw new ApiError(res.status, e?.code ?? `http_${res.status}`, e?.message ?? 'Something went wrong', e?.details);
+      throw new ApiError(res.status, e?.code ?? `http_${res.status}`, e?.message ?? translate('common.somethingWrong'), e?.details);
     }
     return json as T;
   }

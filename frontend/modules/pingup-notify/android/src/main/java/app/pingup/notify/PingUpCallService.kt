@@ -11,31 +11,91 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.facebook.react.ReactApplication
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.jstasks.HeadlessJsTaskConfig
+import com.facebook.react.jstasks.HeadlessJsTaskContext
 
-/** Foreground service that keeps the mic / camera alive while PingUp is in the background (Android 14+).
- *  Camera is added only when its permission is granted: startForeground throws otherwise. */
+/** Foreground service that keeps the mic / camera alive while PingUp is in the background (Android 14+), and
+ *  JavaScript timers running with the screen off, so a call can reconnect. Its state is only used on the main thread. */
 class PingUpCallService : Service() {
+  private var task: Pair<HeadlessJsTaskContext, Int>? = null
+  private var wakeLock: PowerManager.WakeLock? = null
+
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    val title = intent?.getStringExtra(EXTRA_TITLE) ?: "PingUp call"
-    val video = intent?.getBooleanExtra(EXTRA_VIDEO, false) ?: false
-    try {
-      ServiceCompat.startForeground(this, NOTIFICATION_ID, build(title, video), types(video))
-    } catch (e: Exception) {
-      // not allowed right now (e.g. started from the background): the call still works while visible
-      stopSelf()
-    }
+    pending = false
+    running = this
+    // always shown first, even when the call is already over: Android closes the app otherwise
+    val shown = show()
+    if (!shown || !wanted) finish() else keepTimersRunning()
     return START_NOT_STICKY
+  }
+
+  /** Shows or updates the notification. */
+  private fun show(): Boolean = try {
+    ServiceCompat.startForeground(this, NOTIFICATION_ID, build(title, video), types(video))
+    true
+  } catch (e: Exception) {
+    // not allowed right now (e.g. started from the background): the call still works while visible
+    false
+  }
+
+  /** React Native stops timers while the app isn't visible, unless a headless task runs. */
+  private fun keepTimersRunning() {
+    if (task != null) return
+    try {
+      val react = (application as? ReactApplication)?.reactHost?.currentReactContext ?: return
+      val tasks = HeadlessJsTaskContext.getInstance(react)
+      task = Pair(tasks, tasks.startTask(HeadlessJsTaskConfig(TASK, Arguments.createMap(), 0, true)))
+      wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PingUp:call")
+        .apply { setReferenceCounted(false); acquire(MAX_AWAKE_MS) }
+    } catch (e: Exception) {
+      // the call goes on; it just can't reconnect with the screen off
+    }
+  }
+
+  private fun release() {
+    try {
+      task?.let { it.first.finishTask(it.second) }
+    } catch (e: Exception) {
+      // JavaScript was restarted meanwhile: its tasks are gone already
+    }
+    try {
+      wakeLock?.let { if (it.isHeld) it.release() }
+    } catch (e: Exception) {
+      // it ran out at the same moment
+    }
+    task = null
+    wakeLock = null
+  }
+
+  private fun finish() {
+    if (running === this) running = null
+    release()
+    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    stopSelf()
+  }
+
+  override fun onDestroy() {
+    if (running === this) running = null
+    release()
+    super.onDestroy()
   }
 
   /** The app was swiped away from recents: the call is over on this phone. */
   override fun onTaskRemoved(rootIntent: Intent?) {
-    stopSelf()
+    wanted = false
+    if (!pending) finish()
     super.onTaskRemoved(rootIntent)
   }
 
@@ -54,7 +114,7 @@ class PingUpCallService : Service() {
     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
       // low importance: no sound or pop-up, just the ongoing row (the call itself is already audible)
-      nm.createNotificationChannel(NotificationChannel(CHANNEL, "Ongoing calls", NotificationManager.IMPORTANCE_LOW).apply {
+      nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.pingup_call_channel_ongoing), NotificationManager.IMPORTANCE_LOW).apply {
         setShowBadge(false)
       })
     }
@@ -66,7 +126,7 @@ class PingUpCallService : Service() {
       .setSmallIcon(icon)
       .setColor(0xFF8B1E3F.toInt())
       .setContentTitle(title)
-      .setContentText(if (video) "Ongoing video call · tap to return" else "Ongoing voice call · tap to return")
+      .setContentText(getString(if (video) R.string.pingup_call_ongoing_video else R.string.pingup_call_ongoing_voice))
       .setCategory(NotificationCompat.CATEGORY_CALL)
       .setOngoing(true)
       .setUsesChronometer(true)
@@ -76,24 +136,53 @@ class PingUpCallService : Service() {
   }
 
   companion object {
-    private const val CHANNEL = "pingup_ongoing_call"
+    private const val CHANNEL = Notifier.ONGOING_CHANNEL
     private const val NOTIFICATION_ID = 7301
-    private const val EXTRA_TITLE = "title"
-    private const val EXTRA_VIDEO = "video"
+    /** registered in src/lib/rtc/callTask.ts */
+    private const val TASK = "PingUpCall"
+    /** a safety limit: the phone may sleep again even if a call never ends properly */
+    private const val MAX_AWAKE_MS = 6 * 60 * 60_000L
 
-    fun start(ctx: Context, title: String, video: Boolean) {
-      // no microphone permission → no media to protect (and startForeground would throw on Android 14+)
-      if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-      val i = Intent(ctx, PingUpCallService::class.java).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_VIDEO, video)
-      try {
-        ContextCompat.startForegroundService(ctx, i)
-      } catch (e: Exception) {
-        // background start not allowed: nothing to do, the call keeps running while the app is open
+    private val main = Handler(Looper.getMainLooper())
+    private var running: PingUpCallService? = null
+    /** Android was asked to start the service and hasn't yet: stopping it now would close the app */
+    private var pending = false
+    private var wanted = false
+    private var title = "PingUp call"
+    private var video = false
+
+    /** Starts the service, or updates the one that runs. */
+    fun start(context: Context, callTitle: String, isVideo: Boolean) {
+      val ctx = context.applicationContext
+      main.post {
+        title = callTitle
+        video = isVideo
+        val live = running
+        if (live != null) {
+          wanted = true
+          live.show()
+          return@post
+        }
+        // no microphone permission → no media to protect (and startForeground would throw on Android 14+)
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return@post
+        wanted = true
+        if (pending) return@post
+        pending = true
+        try {
+          ContextCompat.startForegroundService(ctx, Intent(ctx, PingUpCallService::class.java))
+        } catch (e: Exception) {
+          // background start not allowed: nothing to do, the call keeps running while the app is open
+          pending = false
+        }
       }
     }
 
-    fun stop(ctx: Context) {
-      ctx.stopService(Intent(ctx, PingUpCallService::class.java))
+    /** A service that is still starting stops itself as soon as its notification is up. */
+    fun stop() {
+      main.post {
+        wanted = false
+        if (!pending) running?.finish()
+      }
     }
   }
 }

@@ -1,6 +1,7 @@
 /** Calls shown inside a chat (WhatsApp's call bubbles): this chat's call history, turned into rows that sit between
  *  the messages in time order. */
 import type { CallLog, Chat, Message } from '@/data/types';
+import { t } from '@/i18n';
 
 export interface CallEvent {
   logId: string;
@@ -16,29 +17,28 @@ export interface CallEvent {
 /** "8 secs", "1 min", "10 mins", "1 hr 5 mins" */
 export function callDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
-  if (s < 60) return `${s} sec${s === 1 ? '' : 's'}`;
+  if (s < 60) return t('calls.secs', { count: s });
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min${m === 1 ? '' : 's'}`;
+  if (m < 60) return t('calls.mins', { count: m });
   const h = Math.floor(m / 60);
   const rest = m % 60;
-  return `${h} hr${h === 1 ? '' : 's'}${rest ? ` ${rest} min${rest === 1 ? '' : 's'}` : ''}`;
+  return `${t('calls.hrs', { count: h })}${rest ? ` ${t('calls.mins', { count: rest })}` : ''}`;
 }
 
 /** Title / subtitle of a call bubble, and whether it is shown as missed (red). */
 export function callEventText(c: CallEvent): { title: string; subtitle: string; missed: boolean } {
-  const what = c.media === 'video' ? 'video call' : 'voice call';
-  const What = c.media === 'video' ? 'Video call' : 'Voice call';
+  const What = t(c.media === 'video' ? 'calls.videoCall' : 'calls.voiceCall');
   if (!c.outgoing && (c.state === 'missed' || c.state === 'cancelled' || c.state === 'busy')) {
-    return { title: `Missed ${what}`, subtitle: 'Tap to call back', missed: true };
+    return { title: t(c.media === 'video' ? 'calls.missedVideo' : 'calls.missedVoice'), subtitle: t('calls.tapCallBack'), missed: true };
   }
-  if (!c.outgoing && c.state === 'declined') return { title: What, subtitle: 'Declined · tap to call back', missed: true };
-  if (c.state === 'ongoing' || c.state === 'ringing') return { title: What, subtitle: 'Ongoing', missed: false };
+  if (!c.outgoing && c.state === 'declined') return { title: What, subtitle: t('calls.declinedCallBack'), missed: true };
+  if (c.state === 'ongoing' || c.state === 'ringing') return { title: What, subtitle: t('calls.ongoing'), missed: false };
   if (c.outgoing) {
-    if (c.state === 'missed' || c.state === 'cancelled') return { title: What, subtitle: 'No answer', missed: false };
-    if (c.state === 'declined') return { title: What, subtitle: 'Declined', missed: false };
-    if (c.state === 'busy') return { title: What, subtitle: 'Busy', missed: false };
+    if (c.state === 'missed' || c.state === 'cancelled') return { title: What, subtitle: t('calls.noAnswer'), missed: false };
+    if (c.state === 'declined') return { title: What, subtitle: t('calls.declined'), missed: false };
+    if (c.state === 'busy') return { title: What, subtitle: t('calls.busy'), missed: false };
   }
-  return { title: What, subtitle: c.durationSec > 0 ? callDuration(c.durationSec) : 'Tap to call again', missed: false };
+  return { title: What, subtitle: c.durationSec > 0 ? callDuration(c.durationSec) : t('calls.tapCallAgain'), missed: false };
 }
 
 /** This chat's calls as rows for the message list (oldest first, only calls with a known time). */

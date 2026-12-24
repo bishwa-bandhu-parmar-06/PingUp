@@ -6,7 +6,9 @@ import { io as ioClient } from 'socket.io-client';
 import { fcmAccount } from '../src/config/env.js';
 import { declineToken, verifyDeclineToken } from '../src/services/call.service.js';
 import { fcmMessage, isDeadToken } from '../src/services/push.service.js';
-import { auth, cid, connect, emitAck, pair, sleep, startTestServer, waitFor, type TestServer } from './helpers.js';
+import { eq } from 'drizzle-orm';
+import { sessions } from '../src/db/schema.js';
+import { auth, cid, connect, emitAck, pair, signup, sleep, startTestServer, waitFor, type TestServer } from './helpers.js';
 
 let s: TestServer;
 before(async () => {
@@ -20,13 +22,13 @@ const sentTo = (id: string) => s.push.sent.filter((x) => x.userId === id);
 
 describe('FCM message', () => {
   test('data-only, high priority, title/body as h/b, reserved keys dropped', () => {
-    const m = fcmMessage('tok', { title: 'Asha', body: 'New message', data: { type: 'message', chatId: 'c1', title: 'x', message: 'y' }, collapseKey: 'chat:c1', ttlSeconds: 30 });
+    const m = fcmMessage('tok', { title: 'Asha', body: 'New message', data: { type: 'message', chatId: 'c1', title: 'x', message: 'y' }, ttlSeconds: 30 });
     assert.equal(m.message.token, 'tok');
     assert.equal((m.message as Record<string, unknown>).notification, undefined);
     assert.deepEqual(m.message.data, { type: 'message', chatId: 'c1', h: 'Asha', b: 'New message' });
     assert.equal(m.message.android.priority, 'HIGH');
     assert.equal(m.message.android.ttl, '30s');
-    assert.equal((m.message.android as { collapse_key?: string }).collapse_key, 'chat:c1');
+    assert.ok(!('collapse_key' in m.message.android), 'Google holds back pushes with a collapse key');
     assert.equal(fcmMessage('t', { title: 'a', body: 'b' }).message.android.ttl, `${28 * 86400}s`);
   });
 
@@ -66,7 +68,6 @@ describe('message pushes', () => {
       assert.equal(got[0].payload.title, a.name);
       assert.equal(got[0].payload.body, 'New message');
       assert.deepEqual(got[0].payload.data, { type: 'message', chatId, senderId: a.id, group: '0' });
-      assert.equal(got[0].payload.collapseKey, `chat:${chatId}`);
 
       // a receipt / edit (control) without notify: no push
       s.push.sent.length = 0;
@@ -162,9 +163,25 @@ describe('call pushes', () => {
       await sleep(80);
       const missed = sentTo(b.id).find((x) => x.payload.data?.type === 'missed_call');
       assert.ok(missed, 'missed-call push');
-      assert.equal(missed!.payload.collapseKey, `call:${callId}`);
     } finally {
       sa.disconnect();
     }
+  });
+});
+
+describe('push token registration', () => {
+  test('a token registered by a second account leaves the first account (one phone, one account)', async () => {
+    const a = await signup(s);
+    const b = await signup(s);
+    const token = `tok-${randomBytes(12).toString('hex')}`;
+    const tokenOf = async (userId: string) => (await s.ctx.db.select({ t: sessions.pushToken }).from(sessions).where(eq(sessions.userId, userId))).map((r) => r.t);
+    assert.equal((await s.api.put('/api/v1/users/me/push-token').set(auth(a)).send({ token })).status < 300, true);
+    assert.ok((await tokenOf(a.id)).includes(token));
+    assert.equal((await s.api.put('/api/v1/users/me/push-token').set(auth(b)).send({ token })).status < 300, true);
+    assert.ok((await tokenOf(b.id)).includes(token));
+    assert.ok(!(await tokenOf(a.id)).includes(token), 'the old account no longer gets this phone\'s pushes');
+    // the same session registering again keeps it
+    await s.api.put('/api/v1/users/me/push-token').set(auth(b)).send({ token });
+    assert.ok((await tokenOf(b.id)).includes(token));
   });
 });

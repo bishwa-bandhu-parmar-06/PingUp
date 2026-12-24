@@ -7,15 +7,18 @@ import { useChatSettings } from '@/lib/chatSettings';
 import { galleryAccess } from '@/lib/gallery';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
+import { t } from '@/i18n';
 
-export const MEDIA_LABEL: Record<MediaVis, string> = { default: 'Default', on: 'Yes', off: 'No' };
+const MEDIA_KEY = { default: 'privacy.mediaDefault', on: 'common.yes', off: 'common.no' } as const;
+export const mediaLabel = (v: MediaVis) => t(MEDIA_KEY[v]);
+const defaultWith = (on: boolean) => t('privacy.mediaDefaultWith', { value: on ? t('common.yes') : t('common.no') });
 
 /** This chat's Media visibility label: "Default (Yes)", "Yes" or "No". */
 export function useMediaVisibilityLabel(chatId: string): string {
   const prefs = useChatPrefs();
   const { mediaVisibility } = useChatSettings();
   const v = prefs.media[chatId] ?? 'default';
-  return v === 'default' ? `Default (${mediaVisibility ? 'Yes' : 'No'})` : MEDIA_LABEL[v];
+  return v === 'default' ? defaultWith(mediaVisibility) : mediaLabel(v);
 }
 
 /** Contact info / Group info › Media visibility: save new photos and videos from THIS chat to the gallery — Default
@@ -29,15 +32,15 @@ export function MediaVisibilitySheet({ chatId, visible, onClose }: { chatId: str
     chatPrefs.setMedia(chatId, v);
     onClose();
     const saves = v === 'on' || (v === 'default' && mediaVisibility);
-    if (saves && !(await galleryAccess(true))) toast('Allow storage access so PingUp can save media to your gallery');
+    if (saves && !(await galleryAccess(true))) toast(t('privacy.mediaStorageAccess'));
   };
   return (
-    <BottomSheet visible={visible} onClose={onClose} title="Media visibility">
+    <BottomSheet visible={visible} onClose={onClose} title={t('privacy.mediaVisibility')}>
       <AppText color={colors.textSecondary} style={{ paddingHorizontal: 24, paddingBottom: 8, fontSize: 14, lineHeight: 20 }}>
-        Save new photos and videos from this chat to your phone’s gallery (PingUp album)? View-once media is never saved.
+        {t('privacy.mediaVisNote')}
       </AppText>
       {(['default', 'on', 'off'] as const).map((v) => (
-        <Radio key={v} label={v === 'default' ? `Default (${mediaVisibility ? 'Yes' : 'No'})` : MEDIA_LABEL[v]} on={current === v} onPress={() => void pick(v)} />
+        <Radio key={v} label={v === 'default' ? defaultWith(mediaVisibility) : mediaLabel(v)} on={current === v} onPress={() => void pick(v)} />
       ))}
     </BottomSheet>
   );

@@ -5,7 +5,7 @@ import { pickApiUrl } from '../../lib/apiUrl';
 import { authApi } from './auth';
 import { createApiClient, type StoredSession, type TokenStorage } from './client';
 
-export { ApiError } from './client';
+export { ApiError, errorText } from './client';
 export type { ApiUser, AuthPayload } from './client';
 
 /** Base URL of the PingUp API. Development finds the PC running Expo by itself; release uses the live server.

@@ -1,11 +1,13 @@
-/* ---------------- call links: pingup://l/<code> ---------------- */
+import { linkCode, WEB_URL } from './webUrl';
+import { clockTime, fmtDate, getLocale, t } from '@/i18n';
+
+/* ---------------- call links: <website>/l/<code> ---------------- */
 const CODE = /^[A-Za-z0-9]{6,24}$/;
-export const callLinkUrl = (code: string) => `pingup://l/${code}`;
+export const callLinkUrl = (code: string) => `${WEB_URL}/l/${code}`;
 /** The code inside a shared / scanned call link, or null. */
 export function parseCallLink(raw: string): string | null {
-  if (!raw || raw.length > 100) return null;
-  const m = /^pingup:\/\/l\/([A-Za-z0-9]+)$/.exec(raw.trim());
-  return m && CODE.test(m[1]) ? m[1] : null;
+  const c = linkCode(raw, 'l');
+  return c && CODE.test(c) ? c : null;
 }
 export const isCallCode = (c: string | undefined): c is string => !!c && CODE.test(c);
 
@@ -15,14 +17,14 @@ export function callInviteText(media: 'voice' | 'video', code: string, title?: s
 
 /* ---------------- scheduled calls / events ---------------- */
 export type Reminder = 15 | 30 | 60 | 1440 | null;
-export const REMINDERS: { value: Reminder; label: string }[] = [
-  { value: 15, label: '15 minutes before' },
-  { value: 30, label: '30 minutes before' },
-  { value: 60, label: '1 hour before' },
-  { value: 1440, label: '1 day before' },
-  { value: null, label: 'Never' },
+export const REMINDERS: { value: Reminder; readonly label: string }[] = [
+  { value: 15, get label() { return t('events.remind15'); } },
+  { value: 30, get label() { return t('events.remind30'); } },
+  { value: 60, get label() { return t('events.remind60'); } },
+  { value: 1440, get label() { return t('events.remind1440'); } },
+  { value: null, get label() { return t('common.never'); } },
 ];
-export const reminderLabel = (r: Reminder) => REMINDERS.find((x) => x.value === r)?.label ?? 'Never';
+export const reminderLabel = (r: Reminder) => REMINDERS.find((x) => x.value === r)?.label ?? t('common.never');
 
 /** Built-in cover pictures (drawn, not photos): `preset:<key>` */
 export const COVERS = [
@@ -58,11 +60,11 @@ export interface CallEvent {
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** "Sun, 20 Dec" */
-export const dayLabel = (d: Date) => `${DAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+export const dayLabel = (d: Date) =>
+  getLocale() === 'en' ? `${DAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}` : fmtDate(d, { weekday: 'short', day: 'numeric', month: 'short' });
 /** "12:30 pm" */
 export function timeLabel(d: Date) {
-  const h = d.getHours();
-  return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+  return clockTime(d.getTime());
 }
 /** The next half hour from now (WhatsApp's default start). */
 export function nextHalfHour(now: number) {
@@ -78,7 +80,7 @@ export function eventWhen(startsAt: string, endsAt: string, now: number) {
   const today = new Date(now);
   const tomorrow = new Date(now + 86_400_000);
   const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  const day = same(s, today) ? 'Today' : same(s, tomorrow) ? 'Tomorrow' : dayLabel(s);
+  const day = same(s, today) ? t('common.today') : same(s, tomorrow) ? t('common.tomorrow') : dayLabel(s);
   return `${day}, ${timeLabel(s)} – ${same(s, e) ? '' : `${dayLabel(e)}, `}${timeLabel(e)}`;
 }
 /** guests can join from 15 minutes before the start until it ends */
@@ -91,13 +93,14 @@ export function reminderPlan(events: CallEvent[], now: number, horizonMs = 31 * 
   for (const ev of events) {
     if (ev.cancelled || ev.going === false) continue;
     const start = Date.parse(ev.startsAt);
-    const kind = ev.media === 'video' ? 'Video' : 'Voice';
+    const video = ev.media === 'video';
     if (ev.reminderMinutes) {
       const at = start - ev.reminderMinutes * 60_000;
-      if (at > now && at - now <= horizonMs) out.push({ ev, inMs: at - now, body: `${kind} call in ${reminderLabel(ev.reminderMinutes).replace(' before', '')}` });
+      const time = t(`events.in${ev.reminderMinutes}`);
+      if (at > now && at - now <= horizonMs) out.push({ ev, inMs: at - now, body: video ? t('events.videoCallIn', { time }) : t('events.voiceCallIn', { time }) });
     }
     // guests are always told when it starts
-    if (start > now && start - now <= horizonMs) out.push({ ev, inMs: start - now, body: `${kind} call starting now · tap to join` });
+    if (start > now && start - now <= horizonMs) out.push({ ev, inMs: start - now, body: video ? t('events.videoStartingNow') : t('events.voiceStartingNow') });
   }
   return out;
 }

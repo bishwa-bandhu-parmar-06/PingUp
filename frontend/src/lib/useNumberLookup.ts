@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { UserId } from '@/data/types';
-import { OFFLINE_MESSAGE } from '@/lib/connectivity';
+import { offlineMessage } from '@/lib/connectivity';
 import { ApiError } from '@/services/api/client';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 
 /** Wait this long after the last keystroke before asking the server about a typed number. */
 export const NUMBER_LOOKUP_DEBOUNCE_MS = 400;
@@ -47,8 +48,8 @@ export function useNumberLookup(target: string | undefined): NumberHit | null {
         },
         (e: unknown) => {
           const message = e instanceof ApiError && e.status === 429
-            ? 'Too many number lookups — try again in a few minutes'
-            : e instanceof ApiError && e.status === 400 ? 'That isn’t a valid phone number' : OFFLINE_MESSAGE;
+            ? t('contacts.tooManyLookups')
+            : e instanceof ApiError && e.status === 400 ? t('contacts.invalidNumber') : offlineMessage();
           if (!cancelled) setHit({ state: 'error', number: target, message });
         },
       );

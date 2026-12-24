@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pingup_push_new_message">പുതിയ മെസേജ്</string>
+  <string name="pingup_push_photo">📷 ഫോട്ടോ</string>
+  <string name="pingup_push_video">🎥 വീഡിയോ</string>
+  <string name="pingup_push_voice">🎤 വോയ്‌സ് മെസേജ്</string>
+  <string name="pingup_push_document">📄 ഡോക്യുമെന്റ്</string>
+  <string name="pingup_push_poll">📊 പോൾ</string>
+  <string name="pingup_push_reacted_message">നിങ്ങളുടെ മെസേജിന് റിയാക്റ്റ് ചെയ്തു</string>
+  <string name="pingup_push_summary" formatted="true">%2$d ചാറ്റുകളിൽ നിന്ന് %1$d മെസേജുകൾ</string>
+  <string name="pingup_push_reply">മറുപടി നൽകുക</string>
+  <string name="pingup_push_mark_read">വായിച്ചതായി അടയാളപ്പെടുത്തുക</string>
+  <string name="pingup_push_you">നിങ്ങൾ</string>
+  <string name="pingup_push_event_invited">നിങ്ങളെ ഒരു കോളിലേക്ക് ക്ഷണിച്ചു</string>
+  <string name="pingup_push_event_updated">ഷെഡ്യൂൾ ചെയ്ത കോൾ മാറ്റി</string>
+  <string name="pingup_push_event_cancelled">ഷെഡ്യൂൾ ചെയ്ത കോൾ റദ്ദാക്കി</string>
+  <string name="pingup_push_event_removed">ഷെഡ്യൂൾ ചെയ്ത കോളിൽ നിന്ന് നിങ്ങളെ നീക്കം ചെയ്തു</string>
+  <string name="pingup_push_status_mention">അവരുടെ സ്റ്റാറ്റസിൽ നിങ്ങളെ മെൻഷൻ ചെയ്തു</string>
+  <string name="pingup_push_status_reaction" formatted="true">നിങ്ങളുടെ സ്റ്റാറ്റസിന് %1$s റിയാക്റ്റ് ചെയ്തു</string>
+  <string name="pingup_push_requests_title">മെസേജ് അഭ്യർത്ഥനകൾ</string>
+  <string name="pingup_push_request_body">നിങ്ങൾക്ക് ഒരു പുതിയ മെസേജ് അഭ്യർത്ഥനയുണ്ട്</string>
+  <string name="pingup_push_sched_failed_title">ഷെഡ്യൂൾ ചെയ്ത മെസേജ് അയച്ചില്ല</string>
+  <string name="pingup_push_sched_failed_body">ഷെഡ്യൂൾ ചെയ്ത ഒരു മെസേജ് അയയ്ക്കാനായില്ല</string>
+  <string name="pingup_push_sched_failed_to" formatted="true">%1$s-ന് ഷെഡ്യൂൾ ചെയ്ത നിങ്ങളുടെ മെസേജ് അയയ്ക്കാനായില്ല</string>
+  <string name="pingup_push_status_failed_title">ഷെഡ്യൂൾ ചെയ്ത സ്റ്റാറ്റസ് പോസ്റ്റ് ചെയ്തില്ല</string>
+  <string name="pingup_push_status_failed_body">നിങ്ങളുടെ ഷെഡ്യൂൾ ചെയ്ത സ്റ്റാറ്റസ് പോസ്റ്റ് ചെയ്യാനായില്ല</string>
+  <string name="pingup_push_ch_messages">മെസേജുകൾ</string>
+  <string name="pingup_push_ch_groups">ഗ്രൂപ്പ് മെസേജുകൾ</string>
+  <string name="pingup_push_ch_status">സ്റ്റാറ്റസ് അപ്‌ഡേറ്റുകൾ</string>
+  <string name="pingup_push_ch_other">മിസ്ഡ് കോളുകളും റിമൈൻഡറുകളും</string>
+  <plurals name="pingup_push_new_messages">
+    <item quantity="one">%d പുതിയ മെസേജ്</item>
+    <item quantity="other">%d പുതിയ മെസേജുകൾ</item>
+  </plurals>
+</resources>

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useScreenParams } from '@/lib/settingsPane';
 import Constants from 'expo-constants';
 import * as DocumentPicker from 'expo-document-picker';
 import { BellOff, FolderOpen, Music4, Smartphone, Volume2 } from 'lucide-react-native';
@@ -10,20 +10,22 @@ import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { nativeNotify } from '@/lib/nativeNotify';
 import {
-  BUNDLED_RINGTONES, BUNDLED_TONES, DEFAULT_RINGTONE, DEFAULT_TONE, notifySettings, rawToneUri, SILENT, useNotifySettings, type Tone,
+  BUNDLED_RINGTONES, BUNDLED_TONES, DEFAULT_RINGTONE, DEFAULT_TONE, notifySettings, rawToneUri, SILENT, toneTitle, useNotifySettings, type Tone,
 } from '@/lib/notifySettings';
 import { useApp } from '@/store/AppStore';
+import { withSystemUi } from '@/lib/appLock';
 import { colors, fonts } from '@/theme';
+import { t, type TKey } from '@/i18n';
 
 type Cat = 'messages' | 'groups' | 'calls' | 'status';
-const TITLES: Record<Cat, string> = { messages: 'Message tone', groups: 'Group tone', calls: 'Ringtone', status: 'Status tone' };
+const TITLES: Record<Cat, TKey> = { messages: 'notify.toneMessages', groups: 'notify.toneGroups', calls: 'notify.ringtone', status: 'notify.toneStatus' };
 const PKG = Constants.expoConfig?.android?.package ?? 'app.pingup.mobile';
 const MAX_SONG_BYTES = 15 * 1024 * 1024;
 
 /** Settings › Notifications › Notification tone / Ringtone: PingUp's own tones, the phone's sounds (system picker),
  *  or your own music / song. Tapping a tone plays it and selects it. */
 export default function NotificationToneScreen() {
-  const params = useLocalSearchParams<{ cat?: string }>();
+  const params = useScreenParams<{ cat?: string }>();
   const cat: Cat = params.cat === 'groups' || params.cat === 'calls' || params.cat === 'status' ? params.cat : 'messages';
   const ringtone = cat === 'calls';
   const s = useNotifySettings();
@@ -33,38 +35,38 @@ export default function NotificationToneScreen() {
 
   useEffect(() => () => nativeNotify.stopTone(), []);
 
-  const choose = (t: Tone, preview = true) => {
-    if (cat === 'calls') notifySettings.update('calls', { ringtone: t });
-    else notifySettings.update(cat, { tone: t });
-    if (preview && t.uri !== 'none') nativeNotify.playTone(t.uri, ringtone, false);
+  const choose = (tone: Tone, preview = true) => {
+    if (cat === 'calls') notifySettings.update('calls', { ringtone: tone });
+    else notifySettings.update(cat, { tone });
+    if (preview && tone.uri !== 'none') nativeNotify.playTone(tone.uri, ringtone, false);
     else nativeNotify.stopTone();
   };
 
   const phoneSounds = async () => {
     nativeNotify.stopTone();
-    if (!nativeNotify.available) return toast('Phone sounds need the PingUp app build');
+    if (!nativeNotify.available) return toast(t('notify.phoneSoundsNeedApp'));
     try {
-      const t = await nativeNotify.pickTone(ringtone, current.uri);
-      if (t) choose(t, false);
+      const picked = await nativeNotify.pickTone(ringtone, current.uri);
+      if (picked) choose(picked, false);
     } catch {
-      toast('Couldn’t open your phone’s sounds');
+      toast(t('notify.phoneSoundsFailed'));
     }
   };
 
   const mySong = async () => {
     nativeNotify.stopTone();
-    if (!nativeNotify.available) return toast('Your own music needs the PingUp app build');
-    const r = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true, multiple: false }).catch(() => null);
+    if (!nativeNotify.available) return toast(t('notify.musicNeedsApp'));
+    const r = await withSystemUi(() => DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true, multiple: false })).catch(() => null);
     const a = r && !r.canceled ? r.assets[0] : null;
     if (!a) return;
-    if (a.size && a.size > MAX_SONG_BYTES) return toast('Pick a song under 15 MB');
+    if (a.size && a.size > MAX_SONG_BYTES) return toast(t('notify.songTooBig', { mb: 15 }));
     setBusy(true);
     try {
-      const t = await nativeNotify.importTone(a.uri, a.name || 'My tone', a.mimeType ?? 'audio/mpeg', ringtone);
-      choose(t, true);
-      toast(`“${t.title}” is your ${ringtone ? 'ringtone' : 'notification tone'}`);
+      const tone = await nativeNotify.importTone(a.uri, a.name || t('notify.myTone'), a.mimeType ?? 'audio/mpeg', ringtone);
+      choose(tone, true);
+      toast(t(ringtone ? 'notify.isYourRingtone' : 'notify.isYourTone', { title: tone.title }));
     } catch (e) {
-      toast((e as { code?: string }).code === 'UNSUPPORTED' ? 'Your own music needs Android 10 or newer' : 'Couldn’t use that song — try another file');
+      toast((e as { code?: string }).code === 'UNSUPPORTED' ? t('notify.needsAndroid10') : t('notify.songFailed'));
     } finally {
       setBusy(false);
     }
@@ -77,19 +79,19 @@ export default function NotificationToneScreen() {
 
   return (
     <Screen>
-      <Header title={TITLES[cat]} />
+      <Header title={t(TITLES[cat])} />
       <ScrollView contentContainerStyle={{ paddingTop: 8 }}>
         <Card>
-          <ToneRow icon={<Volume2 size={18} color={colors.textSecondary} />} title={ringtone ? DEFAULT_RINGTONE.title : DEFAULT_TONE.title} sub="Your phone’s default sound"
+          <ToneRow icon={<Volume2 size={18} color={colors.textSecondary} />} title={toneTitle(ringtone ? DEFAULT_RINGTONE : DEFAULT_TONE, ringtone)} sub={t('notify.phoneDefaultSound')}
             selected={current.uri === 'default'} onPress={() => choose(ringtone ? DEFAULT_RINGTONE : DEFAULT_TONE)} />
-          <ToneRow icon={<BellOff size={18} color={colors.textSecondary} />} title={SILENT.title} sub={ringtone ? 'Calls don’t ring (they still vibrate if on)' : 'Silent'}
+          <ToneRow icon={<BellOff size={18} color={colors.textSecondary} />} title={toneTitle(SILENT)} sub={ringtone ? t('notify.callsNoRing') : t('notify.silent')}
             selected={current.uri === 'none'} onPress={() => choose(SILENT)} />
           {custom ? (
-            <ToneRow icon={<Music4 size={18} color={colors.textSecondary} />} title={custom.title} sub="Your music" selected onPress={() => choose(custom)} />
+            <ToneRow icon={<Music4 size={18} color={colors.textSecondary} />} title={custom.title} sub={t('notify.yourMusic')} selected onPress={() => choose(custom)} />
           ) : null}
         </Card>
 
-        <SectionLabel>{ringtone ? 'PingUp ringtones' : 'PingUp tones'}</SectionLabel>
+        <SectionLabel>{ringtone ? t('notify.pingupRingtones') : t('notify.pingupTones')}</SectionLabel>
         <Card>
           {bundled.map((b) => {
             const uri = rawToneUri(PKG, b.id);
@@ -97,17 +99,17 @@ export default function NotificationToneScreen() {
           })}
         </Card>
 
-        <SectionLabel>More sounds</SectionLabel>
+        <SectionLabel>{t('notify.moreSounds')}</SectionLabel>
         <Card>
-          <ToneRow icon={<Smartphone size={18} color={colors.textSecondary} />} title="Phone sounds" sub={phoneSound ? current.title : ringtone ? 'Pick from your phone’s ringtones' : 'Pick from your phone’s notification sounds'}
+          <ToneRow icon={<Smartphone size={18} color={colors.textSecondary} />} title={t('notify.phoneSounds')} sub={phoneSound ? current.title : ringtone ? t('notify.pickRingtones') : t('notify.pickNotifSounds')}
             selected={phoneSound} onPress={() => void phoneSounds()} action />
           <ToneRow icon={busy ? <ActivityIndicator size="small" color={colors.accentText} /> : <FolderOpen size={18} color={colors.textSecondary} />}
-            title="Your music" sub="Use a song or audio file from your phone" selected={false} onPress={() => { if (!busy) void mySong(); }} action />
+            title={t('notify.yourMusic')} sub={t('notify.yourMusicSub')} selected={false} onPress={() => { if (!busy) void mySong(); }} action />
         </Card>
         <AppText variant="caption" color={colors.textTertiary} style={{ paddingHorizontal: 24, paddingTop: 14, lineHeight: 18 }}>
           {ringtone
-            ? 'Calls ring with this sound until you answer or decline, even when PingUp is closed.'
-            : 'Long songs are cut short by Android for notifications — a few seconds works best.'}
+            ? t('notify.ringNote')
+            : t('notify.toneNote')}
         </AppText>
         <BottomInset extra={24} />
       </ScrollView>

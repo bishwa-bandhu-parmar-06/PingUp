@@ -3,7 +3,7 @@ import type { AppContext } from '../context.js';
 import { me } from '../middleware/auth.js';
 import * as keys from '../services/keys.service.js';
 import * as relay from '../services/relay.service.js';
-import { bundleSchema, identitiesSchema, relayAckSchema, relayMediaSchema, relayPendingSchema, relaySendSchema } from '../validators/chats.js';
+import { bundleSchema, bundlesSchema, identitiesSchema, relayAckSchema, relayMediaSchema, relayPendingSchema, relaySendSchema } from '../validators/chats.js';
 import { parse } from '../validators/common.js';
 import { idParam } from './users.controller.js';
 
@@ -12,6 +12,8 @@ export const e2eeController = (ctx: AppContext) => ({
   uploadBundle: async (req: Request, res: Response) => res.json(await keys.uploadBundle(ctx, me(req), parse(bundleSchema, req.body))),
   /** pops one one-time pre-key */
   fetchBundle: async (req: Request, res: Response) => res.json(await keys.fetchBundle(ctx, me(req), idParam(req, 'userId'))),
+  /** the same for up to 100 people at once */
+  fetchBundles: async (req: Request, res: Response) => res.json(await keys.fetchBundles(ctx, me(req), parse(bundlesSchema, req.body).userIds)),
   count: async (req: Request, res: Response) => res.json(await keys.keyStatus(ctx, me(req))),
   identities: async (req: Request, res: Response) => res.json({ identities: await keys.identities(ctx, me(req), parse(identitiesSchema, req.body).userIds) }),
 

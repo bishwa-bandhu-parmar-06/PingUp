@@ -1,5 +1,6 @@
 /** Settings › Storage and data — pure parts (tested): the saved settings, the auto-download rules and the network
  *  usage counters. `dataSettings.ts` / `netUsage.ts` add persistence and the phone's network. */
+import { t } from '@/i18n/core';
 
 export type MediaKind = 'photo' | 'audio' | 'video' | 'document';
 export type NetworkKind = 'mobile' | 'wifi' | 'roaming';
@@ -7,28 +8,28 @@ export type UploadQuality = 'standard' | 'hd' | 'original';
 export type DownloadQuality = 'auto' | 'standard' | 'hd' | 'original';
 
 export const MEDIA_KINDS: { key: MediaKind; label: string }[] = [
-  { key: 'photo', label: 'Photos' },
-  { key: 'audio', label: 'Audio' },
-  { key: 'video', label: 'Videos' },
-  { key: 'document', label: 'Documents' },
+  { key: 'photo', get label() { return t('storage.kindPhotos'); } },
+  { key: 'audio', get label() { return t('storage.kindAudio'); } },
+  { key: 'video', get label() { return t('storage.kindVideos'); } },
+  { key: 'document', get label() { return t('storage.kindDocuments'); } },
 ];
 export const NETWORKS: { key: NetworkKind; label: string }[] = [
-  { key: 'mobile', label: 'When using mobile data' },
-  { key: 'wifi', label: 'When connected on Wi-Fi' },
-  { key: 'roaming', label: 'When roaming' },
+  { key: 'mobile', get label() { return t('storage.netMobile'); } },
+  { key: 'wifi', get label() { return t('storage.netWifi'); } },
+  { key: 'roaming', get label() { return t('storage.netRoaming'); } },
 ];
 export const UPLOAD_QUALITIES: { value: UploadQuality; label: string; sub: string }[] = [
-  { value: 'standard', label: 'Standard quality', sub: 'Faster to send, smaller files' },
-  { value: 'hd', label: 'HD quality', sub: 'Sharper photos, larger files' },
-  { value: 'original', label: 'Original quality', sub: 'Full resolution, no extra compression. Location and camera details are removed' },
+  { value: 'standard', get label() { return t('storage.qStandard'); }, get sub() { return t('storage.qStandardSub'); } },
+  { value: 'hd', get label() { return t('storage.qHd'); }, get sub() { return t('storage.qHdSub'); } },
+  { value: 'original', get label() { return t('storage.qOriginal'); }, get sub() { return t('storage.qOriginalSub'); } },
 ];
 /** The photo editor's quality button: Standard → HD → Original → Standard. */
 export const nextUploadQuality = (q: UploadQuality): UploadQuality => (q === 'standard' ? 'hd' : q === 'hd' ? 'original' : 'standard');
 export const DOWNLOAD_QUALITIES: { value: DownloadQuality; label: string; sub?: string }[] = [
-  { value: 'auto', label: 'Auto', sub: 'Original on Wi-Fi, standard on mobile data' },
-  { value: 'standard', label: 'Standard quality' },
-  { value: 'hd', label: 'HD quality' },
-  { value: 'original', label: 'Original quality' },
+  { value: 'auto', get label() { return t('storage.qAuto'); }, get sub() { return t('storage.qAutoSub'); } },
+  { value: 'standard', get label() { return t('storage.qStandard'); } },
+  { value: 'hd', get label() { return t('storage.qHd'); } },
+  { value: 'original', get label() { return t('storage.qOriginal'); } },
 ];
 
 export interface DataSettings {
@@ -78,9 +79,9 @@ export function mediaKindOf(mime: string | undefined): MediaKind {
 
 /** "Photos, Audio" · "All media" · "No media" */
 export function autoDownloadLabel(list: MediaKind[]): string {
-  if (!list.length) return 'No media';
-  if (list.length === ALL.length) return 'All media';
-  return MEDIA_KINDS.filter((k) => list.includes(k.key)).map((k) => k.label).join(', ');
+  if (!list.length) return t('storage.noMedia');
+  if (list.length === ALL.length) return t('storage.allMedia');
+  return MEDIA_KINDS.filter((k) => list.includes(k.key)).map((k) => k.label).join(t('storage.listSep'));
 }
 
 /** Which auto-download rule applies: Wi-Fi / Ethernet → Wi-Fi; otherwise roaming when the phone says its mobile
@@ -108,10 +109,10 @@ export const callDataSaver = () => saver();
 /* ---------------- network usage ---------------- */
 export type UsageCategory = 'calls' | 'media' | 'messages' | 'status';
 export const USAGE_CATEGORIES: { key: UsageCategory; label: string }[] = [
-  { key: 'calls', label: 'Calls' },
-  { key: 'media', label: 'Media' },
-  { key: 'messages', label: 'Messages' },
-  { key: 'status', label: 'Status' },
+  { key: 'calls', get label() { return t('common.calls'); } },
+  { key: 'media', get label() { return t('storage.usageMedia'); } },
+  { key: 'messages', get label() { return t('storage.usageMessages'); } },
+  { key: 'status', get label() { return t('storage.usageStatus'); } },
 ];
 export interface UsageCell { sent: number; received: number; count: number }
 export interface NetUsage {

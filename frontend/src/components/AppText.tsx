@@ -2,6 +2,7 @@ import React, { useContext } from 'react';
 import { StyleSheet, Text, type TextProps } from 'react-native';
 import { BubbleInk } from '@/lib/bubbleTheme';
 import { scaleFont, useFontScale } from '@/lib/fontScale';
+import { fitLineHeight } from '@/lib/fontScaleCore';
 import { colors, type, type TypeVariant } from '@/theme';
 
 export interface AppTextProps extends TextProps {
@@ -27,6 +28,9 @@ export function AppText({ variant = 'body', color: given, style, fixed, maxFontS
     else if (given === colors.textSecondary || given === colors.textTertiary) color = ink.secondary;
     else if (given === colors.accentText) color = ink.accent;
   }
-  const flat = StyleSheet.flatten([type[variant], { color }, style]);
+  const own = StyleSheet.flatten(style);
+  // bigger text needs a taller line; a line height the caller chose is kept as it is
+  const fit = own?.fontSize && own.lineHeight === undefined ? { lineHeight: fitLineHeight(own.fontSize, type[variant].lineHeight) } : null;
+  const flat = StyleSheet.flatten([type[variant], { color }, own, fit]);
   return <Text maxFontSizeMultiplier={maxFontSizeMultiplier} {...rest} style={fixed || rest.allowFontScaling === false ? flat : scaleFont(flat, k)} />;
 }

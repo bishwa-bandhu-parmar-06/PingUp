@@ -1,11 +1,13 @@
 import React from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
+import { settingsPane } from '@/lib/settingsPane';
 import { ArrowLeft } from 'lucide-react-native';
 import { colors } from '@/theme';
 import { AppText } from './AppText';
 import { IconButton } from './IconButton';
 import { NetworkStatus } from './NetworkStatus';
+import { t } from '@/i18n';
 
 export interface HeaderProps {
   title?: string;
@@ -18,7 +20,7 @@ export interface HeaderProps {
 
 /** App bar. `large` = tab-root style (Montserrat 24, no back button). */
 export function Header({ title, subtitle, back = true, right, flat, large }: HeaderProps) {
-  const onBack = typeof back === 'function' ? back : () => (router.canGoBack() ? router.back() : router.replace('/chats'));
+  const onBack = typeof back === 'function' ? back : () => (settingsPane.back() ? undefined : router.canGoBack() ? router.back() : router.replace('/chats'));
   return (
     <View
       style={{
@@ -28,7 +30,7 @@ export function Header({ title, subtitle, back = true, right, flat, large }: Hea
         borderBottomWidth: flat || large ? 0 : 1, borderBottomColor: colors.border,
       }}
     >
-      {back && !large ? <IconButton icon={ArrowLeft} label="Back" onPress={onBack} /> : null}
+      {back && !large ? <IconButton icon={ArrowLeft} label={t('common.back')} onPress={onBack} /> : null}
       <View style={{ flex: 1, minWidth: 0, paddingHorizontal: large ? 0 : 4 }}>
         {title ? (
           <AppText variant={large ? 'h2' : 'title'} numberOfLines={1} style={large ? { fontSize: 24, lineHeight: 30 } : undefined}>

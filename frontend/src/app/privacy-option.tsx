@@ -1,6 +1,6 @@
 import React from 'react';
 import { ScrollView } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useScreenParams } from '@/lib/settingsPane';
 import { ChevronRight } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Card, RadioRow, SectionLabel } from '@/components/Controls';
@@ -10,13 +10,14 @@ import { nav } from '@/lib/nav';
 import { LEVEL_LABEL, ONLINE_LABEL, PAGES, privacy, usePrivacy, type ListKey, type Level, type OnlineLevel } from '@/lib/privacySettings';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
+import { t } from '@/i18n';
 
 const KEYS: ListKey[] = ['lastSeen', 'avatar', 'about', 'groups'];
 
 /** Settings › Privacy › Last seen and online / Profile photo / About / Groups: one page each (`?key=`). "My
  *  contacts except…" opens the contact picker; the server enforces the choice. */
 export default function PrivacyOption() {
-  const raw = useLocalSearchParams<{ key?: string }>().key;
+  const raw = useScreenParams<{ key?: string }>().key;
   const key: ListKey = KEYS.includes(raw as ListKey) ? (raw as ListKey) : 'lastSeen';
   const page = PAGES[key];
   const { toast } = useApp();
@@ -29,11 +30,11 @@ export default function PrivacyOption() {
     // "except" with nobody picked yet: pick first (the picker saves the list and the choice)
     if (level === 'except') return openPicker();
     if (level === current) return;
-    if (!(await privacy.save({ [key]: level }))) toast('Couldn’t save — check your connection and try again');
+    if (!(await privacy.save({ [key]: level }))) toast(t('privacy.saveFailed'));
   };
   const chooseOnline = async (online: OnlineLevel) => {
     if (online === choices.online) return;
-    if (!(await privacy.save({ online }))) toast('Couldn’t save — check your connection and try again');
+    if (!(await privacy.save({ online }))) toast(t('privacy.saveFailed'));
   };
 
   return (
@@ -46,7 +47,7 @@ export default function PrivacyOption() {
             <RadioRow
               key={l}
               label={LEVEL_LABEL[l]}
-              sub={l === 'except' && current === 'except' ? `${excluded} contact${excluded === 1 ? '' : 's'} excluded` : undefined}
+              sub={l === 'except' && current === 'except' ? t('privacy.contactsExcluded', { count: excluded }) : undefined}
               selected={current === l}
               onPress={() => void choose(l)}
               icon={l === 'except' && current === 'except' ? <ChevronRight size={16} color={colors.textSecondary} /> : undefined}
@@ -56,7 +57,7 @@ export default function PrivacyOption() {
 
         {key === 'lastSeen' ? (
           <>
-            <SectionLabel>Who can see when I’m online</SectionLabel>
+            <SectionLabel>{t('privacy.onlineQuestion')}</SectionLabel>
             <Card>
               {(['everyone', 'same'] as OnlineLevel[]).map((o) => (
                 <RadioRow key={o} label={ONLINE_LABEL[o]} selected={choices.online === o} onPress={() => void chooseOnline(o)} />

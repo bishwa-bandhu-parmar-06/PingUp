@@ -13,13 +13,14 @@ import { log } from '@/lib/storage/expo';
 import { getCameraKit } from '@/lib/videoKit';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 
 /** Scan the other phone's security-code QR: a match verifies the chat (like WhatsApp's "Scan code"). */
 function CodeScanner({ onCode, onClose }: { onCode: (data: string) => void; onClose: () => void }) {
   const kit = getCameraKit();
   if (!kit) {
     return (
-      <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Scanning needs the latest version of PingUp. Compare the numbers instead.</AppText>
+      <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('contacts.scanNeedsUpdate')}</AppText>
     );
   }
   return <CameraScanner kit={kit} onCode={onCode} onClose={onClose} />;
@@ -33,9 +34,9 @@ function CameraScanner({ kit, onCode, onClose }: { kit: NonNullable<ReturnType<t
   if (!perm.granted) {
     return (
       <View style={{ alignItems: 'center', gap: 12 }}>
-        <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Allow camera access to scan the code on their phone.</AppText>
-        <Button title={perm.canAskAgain ? 'Allow camera' : 'Open settings'} onPress={() => (perm.canAskAgain ? void ask() : void Linking.openSettings())} />
-        <Button title="Cancel" variant="text" onPress={onClose} />
+        <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('contacts.allowCameraScan')}</AppText>
+        <Button title={perm.canAskAgain ? t('contacts.allowCamera') : t('contacts.openSettings')} onPress={() => (perm.canAskAgain ? void ask() : void Linking.openSettings())} />
+        <Button title={t('common.cancel')} variant="text" onPress={onClose} />
       </View>
     );
   }
@@ -52,7 +53,7 @@ function CameraScanner({ kit, onCode, onClose }: { kit: NonNullable<ReturnType<t
           setTimeout(() => { handled.current = false; }, 2000);
         }}
       />
-      <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Stop scanning" hitSlop={8}
+      <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel={t('contacts.stopScanning')} hitSlop={8}
         style={{ position: 'absolute', top: 10, right: 10, width: 36, height: 36, borderRadius: 18, backgroundColor: colors.scrim, alignItems: 'center', justifyContent: 'center' }}>
         <X size={20} color={colors.white} />
       </Pressable>
@@ -90,33 +91,33 @@ export default function VerifySecurityCode() {
     if (!security || !id) return;
     await security.setVerified(id, !verified);
     setVerified(!verified);
-    toast(verified ? 'Marked as not verified' : `${person.name} is verified`);
+    toast(verified ? t('contacts.markedNotVerified') : t('contacts.isVerified', { name: person.name }));
   };
 
   const onScanned = async (data: string) => {
     if (!number || !security || !id) return;
     const r = safetyQrCheck(data, number);
-    if (r === 'not-a-code') return toast('That isn’t a PingUp security code');
+    if (r === 'not-a-code') return toast(t('contacts.notACode'));
     setScanning(false);
-    if (r === 'mismatch') return toast(`This code doesn’t match. Make sure you’re scanning ${person.name}’s code for this chat.`);
+    if (r === 'mismatch') return toast(t('contacts.codeMismatch', { name: person.name }));
     if (!verified) { await security.setVerified(id, true); setVerified(true); }
-    toast(`Security code matches — ${person.name} is verified`);
+    toast(t('contacts.codeMatches', { name: person.name }));
   };
 
   const groups = number ? formatSafetyNumber(number).split(' ') : [];
   return (
     <Screen>
-      <Header title="Verify security code" />
+      <Header title={t('contacts.verifyCode')} />
       <ScrollView contentContainerStyle={{ padding: 20, alignItems: 'center', gap: 18 }}>
         {!security ? (
-          <AppText color={colors.textSecondary}>Security codes are available in the Android app.</AppText>
+          <AppText color={colors.textSecondary}>{t('contacts.codesAndroid')}</AppText>
         ) : number === undefined ? (
-          <AppText color={colors.textSecondary}>Loading…</AppText>
+          <AppText color={colors.textSecondary}>{t('common.loading')}</AppText>
         ) : number === null ? (
           <View style={{ alignItems: 'center', gap: 10 }}>
             <ShieldAlert size={36} color={colors.textSecondary} />
             <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>
-              No security code yet. Send {person.name} a message first — or they haven’t opened the latest PingUp yet.
+              {t('contacts.noCodeYet', { name: person.name })}
             </AppText>
           </View>
         ) : (
@@ -125,10 +126,10 @@ export default function VerifySecurityCode() {
               <CodeScanner onCode={(d) => void onScanned(d)} onClose={() => setScanning(false)} />
             ) : (
               <View style={{ padding: 14, borderRadius: 18, backgroundColor: colors.white }}>
-                <QrCode value={safetyQrPayload(number).toUpperCase()} size={220} mode="Alphanumeric" quiet={2} label="Security code QR" />
+                <QrCode value={safetyQrPayload(number).toUpperCase()} size={220} mode="Alphanumeric" quiet={2} label={t('contacts.securityQr')} />
               </View>
             )}
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', width: 300, rowGap: 10 }} accessibilityLabel={`Security code ${groups.join(' ')}`}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', width: 300, rowGap: 10 }} accessibilityLabel={t('contacts.securityCodeA11y', { code: groups.join(' ') })}>
               {groups.map((g, i) => (
                 <AppText key={i} style={{ width: 75, textAlign: 'center', fontFamily: fonts.medium, fontSize: 19, letterSpacing: 1.5 }}>{g}</AppText>
               ))}
@@ -136,17 +137,17 @@ export default function VerifySecurityCode() {
             {verified ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <ShieldCheck size={18} color={colors.accentText} />
-                <AppText color={colors.accentText} style={{ fontFamily: fonts.medium }}>Verified</AppText>
+                <AppText color={colors.accentText} style={{ fontFamily: fonts.medium }}>{t('contacts.verified')}</AppText>
               </View>
             ) : null}
             <AppText color={colors.textSecondary} style={{ textAlign: 'center', lineHeight: 20 }}>
-              To verify that messages with {person.name} are end-to-end encrypted, compare this code with the one on their phone — in person, or read it out on a call. If they match, nobody else can read your chat.
+              {t('contacts.verifyBody', { name: person.name })}
             </AppText>
             <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', lineHeight: 18 }}>
-              The code changes when either of you reinstalls PingUp or moves to a new phone. You’ll see a notice in the chat when it does.
+              {t('contacts.codeChanges')}
             </AppText>
-            {!scanning ? <Button title="Scan code" variant="secondary" icon={ScanLine} onPress={() => setScanning(true)} style={{ alignSelf: 'stretch' }} /> : null}
-            <Button title={verified ? 'Mark as not verified' : 'Mark as verified'} variant={verified ? 'secondary' : 'primary'} onPress={() => void toggle()} style={{ alignSelf: 'stretch' }} />
+            {!scanning ? <Button title={t('contacts.scanCode')} variant="secondary" icon={ScanLine} onPress={() => setScanning(true)} style={{ alignSelf: 'stretch' }} /> : null}
+            <Button title={verified ? t('contacts.markNotVerified') : t('contacts.markVerified')} variant={verified ? 'secondary' : 'primary'} onPress={() => void toggle()} style={{ alignSelf: 'stretch' }} />
           </>
         )}
         <BottomInset />

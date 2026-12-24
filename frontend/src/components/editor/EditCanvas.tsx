@@ -5,6 +5,7 @@ import { AppText } from '@/components/AppText';
 import { BRUSH_WIDTH as BRUSH_W, smoothPath, type BrushId, type Points } from '@/lib/editorMath';
 import { nowMs } from '@/lib/time';
 import { fonts } from '@/theme';
+import { t as tr } from '@/i18n';
 import { CardSticker, ImageSticker, ShapeSticker, type CardId, type ShapeId } from './Stickers';
 
 export interface Stroke { id: string; points: Points; color: string; /** fraction of the photo's width */ width: number; brush: BrushId }
@@ -35,14 +36,14 @@ export interface Overlay {
 /** Typefaces for text on photos (the bundled Inter / Montserrat plus Android's own families). */
 export type TextFont = 'classic' | 'serif' | 'italic' | 'heading' | 'mono' | 'condensed' | 'casual' | 'cursive';
 export const TEXT_FONTS: { id: TextFont; label: string; style: { fontFamily: string; fontStyle?: 'italic'; fontWeight?: 'bold' } }[] = [
-  { id: 'classic', label: 'Classic', style: { fontFamily: fonts.semibold } },
-  { id: 'serif', label: 'Serif', style: { fontFamily: 'serif' } },
-  { id: 'italic', label: 'Italic', style: { fontFamily: 'serif', fontStyle: 'italic' } },
-  { id: 'heading', label: 'Bold', style: { fontFamily: fonts.display } },
-  { id: 'mono', label: 'Typewriter', style: { fontFamily: 'monospace', fontWeight: 'bold' } },
-  { id: 'condensed', label: 'Condensed', style: { fontFamily: 'sans-serif-condensed', fontWeight: 'bold' } },
-  { id: 'casual', label: 'Casual', style: { fontFamily: 'casual' } },
-  { id: 'cursive', label: 'Script', style: { fontFamily: 'cursive' } },
+  { id: 'classic', get label() { return tr('misc.fontClassic'); }, style: { fontFamily: fonts.semibold } },
+  { id: 'serif', get label() { return tr('misc.fontSerif'); }, style: { fontFamily: 'serif' } },
+  { id: 'italic', get label() { return tr('misc.fontItalic'); }, style: { fontFamily: 'serif', fontStyle: 'italic' } },
+  { id: 'heading', get label() { return tr('misc.fontBold'); }, style: { fontFamily: fonts.display } },
+  { id: 'mono', get label() { return tr('misc.fontTypewriter'); }, style: { fontFamily: 'monospace', fontWeight: 'bold' } },
+  { id: 'condensed', get label() { return tr('misc.fontCondensed'); }, style: { fontFamily: 'sans-serif-condensed', fontWeight: 'bold' } },
+  { id: 'casual', get label() { return tr('misc.fontCasual'); }, style: { fontFamily: 'casual' } },
+  { id: 'cursive', get label() { return tr('misc.fontScript'); }, style: { fontFamily: 'cursive' } },
 ];
 export const textFontStyle = (f?: TextFont) => (TEXT_FONTS.find((x) => x.id === f) ?? TEXT_FONTS[0]).style;
 export interface PhotoEdit { strokes: Stroke[]; overlays: Overlay[] }
@@ -68,11 +69,11 @@ const contrastOn = (c: string) => {
   return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#000000' : '#FFFFFF';
 };
 
-export function OverlayBody({ o, boxW }: { o: Overlay; boxW: number }) {
+export function OverlayBody({ o, boxW, onLoad }: { o: Overlay; boxW: number; /** an image sticker's picture is there */ onLoad?: () => void }) {
   if (o.type === 'emoji') return <AppText style={{ fontSize: boxW * 0.14, lineHeight: boxW * 0.17 }}>{o.text}</AppText>;
   if (o.type === 'shape') return <ShapeSticker id={o.shape ?? 'circle'} color={o.color} size={boxW * 0.32} />;
   if (o.type === 'card') return <CardSticker card={o.card ?? 'location'} text={o.text} boxW={boxW} />;
-  if (o.type === 'image' && o.uri) return <ImageSticker uri={o.uri} aspect={o.aspect ?? 1} boxW={boxW} />;
+  if (o.type === 'image' && o.uri) return <ImageSticker uri={o.uri} aspect={o.aspect ?? 1} boxW={boxW} onLoad={onLoad} />;
   const size = boxW * 0.07;
   const boxed = o.style === 1;
   /** style 2: on a see-through dark box (older edits without a font: bold heading) */
@@ -97,10 +98,11 @@ export function OverlayBody({ o, boxW }: { o: Overlay; boxW: number }) {
 const TRASH_ZONE = 110;
 
 /** One sticker / text: drag with a finger, pinch to resize and twist to turn, tap (text) to edit. */
-function OverlayItem({ o, box, interactive, onChange, onTap, onDrag, onDelete }: {
+function OverlayItem({ o, box, interactive, onChange, onTap, onDrag, onDelete, onLoad }: {
   o: Overlay; box: { width: number; height: number }; interactive: boolean;
   onChange: (id: string, patch: Partial<Overlay>) => void; onTap: (id: string) => void;
   onDrag: (state: null | { overTrash: boolean }) => void; onDelete: (id: string) => void;
+  onLoad?: (id: string) => void;
 }) {
   // the gesture reads the latest values without being rebuilt mid-drag
   const latest = useLatest({ o, box, onChange, onTap, onDrag, onDelete });
@@ -161,11 +163,11 @@ function OverlayItem({ o, box, interactive, onChange, onTap, onDrag, onDelete }:
         {...(interactive ? responder.panHandlers : null)}
         pointerEvents={interactive ? 'auto' : 'none'}
         accessibilityRole={interactive ? 'adjustable' : undefined}
-        accessibilityLabel={o.type === 'emoji' ? `Sticker ${o.text}` : `Text: ${o.text}`}
-        accessibilityHint={interactive ? 'Drag to move, pinch to resize, drop on the bin to remove' : undefined}
+        accessibilityLabel={o.type === 'emoji' ? tr('msgScreens.stickerA11y', { text: o.text }) : tr('msgScreens.textA11y', { text: o.text })}
+        accessibilityHint={interactive ? tr('msgScreens.overlayHint') : undefined}
         style={{ padding: 8, transform: [{ rotate: `${o.rotate}deg` }, { scale: o.scale }] }}
       >
-        <OverlayBody o={o} boxW={box.width} />
+        <OverlayBody o={o} boxW={box.width} onLoad={onLoad ? () => onLoad(o.id) : undefined} />
       </View>
     </View>
   );
@@ -180,7 +182,7 @@ const trashTop = () => screenHeight - TRASH_ZONE;
  *  full-size copy that is flattened into the file that gets sent / saved. */
 export function EditCanvas({
   uri, box, edit, pixelUri, mode = 'none', brush = 'medium', color = '#FF3B30',
-  onStroke, onOverlayChange, onOverlayTap, onOverlayDrag, onOverlayDelete, onTap, onImageLoad,
+  onStroke, onOverlayChange, onOverlayTap, onOverlayDrag, onOverlayDelete, onTap, onImageLoad, onStickerLoad,
 }: {
   uri: string; box: { width: number; height: number }; edit: PhotoEdit; pixelUri?: string | null;
   /** draw: finger paints · move: stickers / text can be moved · none: just shows */
@@ -194,6 +196,8 @@ export function EditCanvas({
   onTap?: () => void;
   /** the photo has been drawn (the export waits for it) */
   onImageLoad?: () => void;
+  /** an image sticker's picture has loaded (the export waits for all of them) */
+  onStickerLoad?: (id: string) => void;
 }) {
   const maskId = `blur${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const [live, setLive] = useState<Points>([]);
@@ -247,8 +251,11 @@ export function EditCanvas({
   return (
     <View collapsable={false} style={{ width: W, height: H, overflow: 'hidden', backgroundColor: uri ? '#000' : 'transparent' }}>
       {/* no uri: a see-through layer (drawn over a video) */}
-      {uri ? <Image source={{ uri }} style={{ width: W, height: H }} resizeMode="stretch" accessibilityIgnoresInvertColors onLoadEnd={onImageLoad} /> : null}
+      {uri ? <Image source={{ uri }} style={{ width: W, height: H }} resizeMode="stretch" accessibilityIgnoresInvertColors onLoad={onImageLoad} /> : null}
       <Svg width={W} height={H} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
+        {/* a solid dark band hides what's under the blur brush: all there is without a mosaic in this build, and
+            under the mosaic too, so nothing shows if that isn't drawn */}
+        {blur.map((s) => <Path key={s.id} d={smoothPath(s.points, W, H)} stroke="#202024" strokeWidth={s.width * W} strokeLinecap="round" strokeLinejoin="round" fill="none" />)}
         {blur.length && pixelUri ? (
           <>
             <Defs>
@@ -260,8 +267,6 @@ export function EditCanvas({
             <SvgImage href={{ uri: pixelUri }} x={0} y={0} width={W} height={H} preserveAspectRatio="none" mask={`url(#${maskId})`} />
           </>
         ) : null}
-        {/* no mosaic in this build: the blur brush hides what's under it with a solid dark band */}
-        {!pixelUri ? blur.map((s) => <Path key={s.id} d={smoothPath(s.points, W, H)} stroke="#202024" strokeWidth={s.width * W} strokeLinecap="round" strokeLinejoin="round" fill="none" />) : null}
         {pen.map((s) => <Path key={s.id} d={smoothPath(s.points, W, H)} stroke={s.color} strokeWidth={Math.max(1, s.width * W)} strokeLinecap="round" strokeLinejoin="round" fill="none" />)}
       </Svg>
       {mode === 'move' && onTap ? <View {...tapper.panHandlers} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} /> : null}
@@ -275,9 +280,10 @@ export function EditCanvas({
           onTap={onOverlayTap ?? noop}
           onDrag={onOverlayDrag ?? noop}
           onDelete={onOverlayDelete ?? noop}
+          onLoad={onStickerLoad}
         />
       ))}
-      {mode === 'draw' ? <View {...draw.panHandlers} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} accessibilityLabel="Drawing area" /> : null}
+      {mode === 'draw' ? <View {...draw.panHandlers} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} accessibilityLabel={tr('msgScreens.drawingArea')} /> : null}
     </View>
   );
 }

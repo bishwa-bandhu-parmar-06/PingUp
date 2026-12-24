@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { TextInput, View, type TextInputProps } from 'react-native';
 import { useFontScale } from '@/lib/fontScale';
 import { groupDigits, indianDigits } from '@/lib/phone';
+import { t } from '@/i18n';
 import { colors, fonts, radii } from '@/theme';
 import { AppText } from './AppText';
 
@@ -20,7 +21,7 @@ export function PhoneField({ label, value, onChangeDigits, hint, outlined, ...re
         {label && outlined ? (
           <AppText variant="caption" style={{ position: 'absolute', top: -10, left: 12, paddingHorizontal: 6, backgroundColor: colors.bg, fontFamily: fonts.medium }}>{label}</AppText>
         ) : null}
-        <View accessible accessibilityLabel="Country code plus 91, India" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 12, marginRight: 12, borderRightWidth: 1, borderRightColor: colors.border, alignSelf: 'stretch' }}>
+        <View accessible accessibilityLabel={t('auth.countryCodeIndia')} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 12, marginRight: 12, borderRightWidth: 1, borderRightColor: colors.border, alignSelf: 'stretch' }}>
           <AppText style={{ fontSize: 17 }}>🇮🇳</AppText>
           <AppText style={{ fontSize: outlined ? 17 : 15, fontFamily: fonts.medium }}>+91</AppText>
         </View>
@@ -37,7 +38,7 @@ export function PhoneField({ label, value, onChangeDigits, hint, outlined, ...re
           placeholder={rest.placeholder ?? '98765 43210'}
           placeholderTextColor={colors.textTertiary}
           selectionColor={colors.accentText}
-          accessibilityLabel={label ?? 'Mobile number'}
+          accessibilityLabel={label ?? t('auth.mobileNumber')}
           style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: (outlined ? 17 : 15) * k, paddingVertical: 14, letterSpacing: 0.5 }}
         />
       </View>

@@ -124,6 +124,9 @@ describe('live sync against the real backend', { skip: !HAS_BACKEND && 'backend 
   });
 
   it('typing indicator reaches the other side', async () => {
+    // a stranger's chat is a message request: no typing either way until Bob accepts it
+    assert.equal(bob.state.chats.find((c) => c.id === chatId)?.accepted, false);
+    assert.equal(await bob.live.acceptChat(chatId), true);
     bob.live.typing(chatId);
     await until('alice sees bob typing', () => alice.state.chats.find((c) => c.id === chatId)?.typingUserId === bobId);
   });
@@ -196,5 +199,40 @@ describe('live sync against the real backend', { skip: !HAS_BACKEND && 'backend 
     bob.sockets.close();
     assert.equal(bob.state.chats.length, 0);
     assert.equal(bob.state.live, true);
+  });
+
+  it('calls a phone whose app is closed, on a connection that died unnoticed; End while reconnecting cancels it', async () => {
+    const [ua, ub] = [await h.signup(server, { name: 'Dead Line' }), await h.signup(server, { name: 'Closed App' })];
+    const a = phone(server.url);
+    try {
+      await a.api.adopt({ user: { id: ua.id, name: ua.name, username: ua.username }, accessToken: ua.accessToken, refreshToken: ua.refreshToken, deviceId: ua.deviceId } as never);
+      a.sockets.connect();
+      await until('online', () => a.state.online);
+      // the request meets a connection that breaks on it
+      const breakNext = () => {
+        const s = a.sockets.get()!;
+        const real = s.timeout.bind(s);
+        s.timeout = ((ms: number) => { s.timeout = real; s.io.engine.close(); void ms; return { emitWithAck: () => Promise.reject(new Error('socket has been disconnected')) }; }) as never;
+      };
+      breakNext();
+      assert.equal(await a.live.startCall(ub.id, 'voice'), true);
+      assert.equal(a.state.activeCall?.phase, 'calling');
+      assert.deepEqual(a.toasts, []);
+      await a.live.endCall();
+      const calls = async () => (await a.api.request<{ calls?: unknown[]; items?: unknown[] }>('/calls'));
+      const before = JSON.stringify(await calls()).match(/"state":/g)?.length ?? 0;
+      assert.equal(before, 1);
+      breakNext();
+      const placing = a.live.startCall(ub.id, 'voice');
+      await new Promise((r) => setTimeout(r, 50));
+      await a.live.endCall();
+      assert.equal(await placing, false);
+      assert.equal(a.state.activeCall, null);
+      assert.deepEqual(a.toasts, []);
+      await until('online again', () => a.state.online);
+      assert.equal(JSON.stringify(await calls()).match(/"state":/g)?.length, 1); // the cancelled one never rang
+    } finally {
+      a.shutdown();
+    }
   });
 });

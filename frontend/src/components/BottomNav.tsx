@@ -9,12 +9,13 @@ import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 import { Badge } from './Badge';
 import { PressableScale } from './Motion';
+import { t, type TKey } from '@/i18n';
 
-const TABS: Record<string, { label: string; icon: LucideIcon }> = {
-  chats: { label: 'Chats', icon: MessageCircle },
-  updates: { label: 'Updates', icon: CircleDashed },
-  calls: { label: 'Calls', icon: Phone },
-  settings: { label: 'Settings', icon: Settings },
+const TABS: Record<string, { label: TKey; icon: LucideIcon }> = {
+  chats: { label: 'common.chats', icon: MessageCircle },
+  updates: { label: 'common.updates', icon: CircleDashed },
+  calls: { label: 'common.calls', icon: Phone },
+  settings: { label: 'common.settings', icon: Settings },
 };
 
 /** Minimal shape of the props the tab navigator hands to a custom tab bar. */
@@ -30,13 +31,14 @@ function TabItem({ name, active, onPress, badge, dot }: { name: string; active: 
     Animated.spring(a, { toValue: active ? 1 : 0, useNativeDriver: true, speed: 20, bounciness: active ? 8 : 0 }).start();
   }, [active, a]);
   const Icon = tab.icon;
+  const label = t(tab.label);
   return (
     <PressableScale
       onPress={onPress}
       scaleTo={0.9}
       accessibilityRole="tab"
       accessibilityState={{ selected: active }}
-      accessibilityLabel={badge ? `${tab.label}, ${badge} unread` : tab.label}
+      accessibilityLabel={badge ? t('tabs.tabUnread', { label, count: badge }) : label}
       style={{ alignItems: 'center', gap: 4 }}
     >
       <View style={{ width: 64, height: 32, alignItems: 'center', justifyContent: 'center' }}>
@@ -56,7 +58,7 @@ function TabItem({ name, active, onPress, badge, dot }: { name: string; active: 
         ) : null}
       </View>
       <AppText style={{ fontFamily: active ? fonts.semibold : fonts.medium, fontSize: 11.5 }} color={active ? colors.text : colors.textSecondary}>
-        {tab.label}
+        {label}
       </AppText>
     </PressableScale>
   );

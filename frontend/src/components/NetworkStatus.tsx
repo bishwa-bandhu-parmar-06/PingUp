@@ -4,6 +4,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
 import { AppText } from './AppText';
+import { t } from '@/i18n';
 
 /** Show it only when the connection stays down this long (a quick reconnect shouldn't flicker). */
 const DELAY_MS = 2500;
@@ -44,7 +45,7 @@ export function NetworkStatus() {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }} accessibilityLiveRegion="polite">
       <ActivityIndicator size="small" color={colors.textSecondary} style={{ transform: [{ scale: 0.7 }] }} />
-      <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{phoneOnline ? 'Connecting…' : 'Waiting for network…'}</AppText>
+      <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{phoneOnline ? t('chat.connecting') : t('chat.waitingForNetwork')}</AppText>
     </View>
   );
 }

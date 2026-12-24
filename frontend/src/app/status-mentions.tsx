@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, LayoutAnimation, Pressable, ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { AtSign, Check, X } from 'lucide-react-native';
+import { AtSign, Check, WifiOff, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
-import { EmptyState, SearchBar } from '@/components/Controls';
+import { Button, EmptyState, SearchBar } from '@/components/Controls';
+import { useLatest } from '@/components/editor/EditCanvas';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { getPerson } from '@/data/people';
+import { t } from '@/i18n';
 import type { UserId } from '@/data/types';
 import { makeQuery, matchOnPingUp } from '@/lib/contactSearch';
 import { MAX_STATUS_MENTIONS, statusMentions } from '@/lib/statusMentions';
@@ -31,12 +33,19 @@ export default function StatusMentions() {
   const [picked, setPicked] = useState<UserId[]>(() => statusMentions.get());
   const [closeFriends, setCloseFriends] = useState<UserId[] | null>(closeOnly ? null : []);
 
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const latest = useLatest({ getCloseFriends });
   useEffect(() => {
     if (!closeOnly) return;
     let live = true;
-    void getCloseFriends().then((ids) => { if (live) setCloseFriends(ids ?? []); });
+    void latest().getCloseFriends().catch(() => null).then((ids) => {
+      if (!live) return;
+      if (ids) setCloseFriends(ids);
+      else setFailed(true);
+    });
     return () => { live = false; };
-  }, [closeOnly, getCloseFriends]);
+  }, [closeOnly, latest, attempt]);
 
   const savedName = useMemo(() => new Map((book?.onPingUp ?? []).map((r) => [r.user.id, r.contactName.trim() || r.user.name])), [book]);
   const nameOf = (id: UserId) => savedName.get(id) ?? getPerson(id).name;
@@ -65,7 +74,7 @@ export default function StatusMentions() {
   }, [book, people, q, closeOnly, closeFriends, state.blocked]);
 
   const toggle = (id: UserId) => {
-    if (!picked.includes(id) && picked.length >= MAX_STATUS_MENTIONS) return toast(`You can mention up to ${MAX_STATUS_MENTIONS} people`);
+    if (!picked.includes(id) && picked.length >= MAX_STATUS_MENTIONS) return toast(t('status.mentionLimit', { count: MAX_STATUS_MENTIONS }));
     animate();
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   };
@@ -77,11 +86,11 @@ export default function StatusMentions() {
   return (
     <Screen>
       <Header
-        title="Mention contacts"
-        subtitle={picked.length ? `${picked.length} selected` : closeOnly ? 'Your close friends' : 'People who can see your status'}
+        title={t('status.mentionContacts')}
+        subtitle={picked.length ? t('common.selected', { count: picked.length }) : closeOnly ? t('status.yourCloseFriends') : t('status.peopleWhoCanSee')}
       />
       <View style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8 }}>
-        <SearchBar placeholder="Search name, number or @username" value={q} onChangeText={setQ} autoFocus={false} />
+        <SearchBar placeholder={t('status.searchNameNumber')} value={q} onChangeText={setQ} autoFocus={false} />
       </View>
 
       {/* picked people: tap to remove */}
@@ -89,7 +98,7 @@ export default function StatusMentions() {
         <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 10, gap: 14 }}>
             {picked.map((id) => (
-              <Pressable key={id} onPress={() => toggle(id)} accessibilityRole="button" accessibilityLabel={`Remove ${nameOf(id)}`} style={{ alignItems: 'center', width: 60 }}>
+              <Pressable key={id} onPress={() => toggle(id)} accessibilityRole="button" accessibilityLabel={t('status.removeName', { name: nameOf(id) })} style={{ alignItems: 'center', width: 60 }}>
                 <View>
                   <Avatar id={id} size={52} />
                   <View style={{ position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, backgroundColor: colors.borderStrong, borderWidth: 2, borderColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
@@ -103,7 +112,13 @@ export default function StatusMentions() {
         </View>
       ) : null}
 
-      {closeFriends === null ? (
+      {closeFriends === null && failed ? (
+        <View style={{ flex: 1, paddingHorizontal: 32 }}>
+          <EmptyState icon={WifiOff} title={t('status.couldntLoadCF')} sub={t('status.checkConnection')} />
+          <Button title={t('common.retry')} onPress={() => { setFailed(false); setAttempt((n) => n + 1); }} />
+          <BottomInset extra={24} />
+        </View>
+      ) : closeFriends === null ? (
         <ActivityIndicator color={colors.accentText} style={{ marginTop: 32 }} />
       ) : (
         <FlatList
@@ -112,12 +127,12 @@ export default function StatusMentions() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerStyle={{ flexGrow: 1, paddingBottom: 96 }}
-          ListHeaderComponent={rows.length ? <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6, fontFamily: fonts.medium }}>{closeOnly ? 'Close friends' : 'Contacts on PingUp'}</AppText> : undefined}
+          ListHeaderComponent={rows.length ? <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6, fontFamily: fonts.medium }}>{closeOnly ? t('status.closeFriends') : t('status.contactsOnPingUp')}</AppText> : undefined}
           ListEmptyComponent={
             <EmptyState
               icon={AtSign}
-              title={q.trim() ? `No results for “${q.trim()}”` : closeOnly ? 'No close friends yet' : 'No contacts to mention'}
-              sub={q.trim() ? undefined : closeOnly ? 'Add people to your close friends list first.' : 'People you chat with show up here.'}
+              title={q.trim() ? t('status.noResults', { q: q.trim() }) : closeOnly ? t('status.noCloseFriends') : t('status.noContactsToMention')}
+              sub={q.trim() ? undefined : closeOnly ? t('status.addCloseFirst') : t('status.peopleYouChat')}
             />
           }
           renderItem={({ item }) => {
@@ -142,7 +157,7 @@ export default function StatusMentions() {
 
       {/* ✓ — hand the selection back to the composer */}
       <View style={{ position: 'absolute', right: 16, bottom: 0 }} pointerEvents="box-none">
-        <Pressable onPress={done} accessibilityRole="button" accessibilityLabel={picked.length ? `Done, mention ${picked.length}` : 'Done'}
+        <Pressable onPress={done} accessibilityRole="button" accessibilityLabel={picked.length ? t('status.doneMention', { count: picked.length }) : t('common.done')}
           style={({ pressed }) => ({ marginBottom: 24, width: 58, height: 58, borderRadius: 18, backgroundColor: pressed ? colors.accentTint : colors.accent, alignItems: 'center', justifyContent: 'center', elevation: 8 })}>
           <Check size={26} color={colors.white} strokeWidth={2.6} />
         </Pressable>

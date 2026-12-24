@@ -3,6 +3,7 @@ import { Image, StyleSheet, View } from 'react-native';
 import type { VideoPlayer } from 'expo-video';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { AppText } from '@/components/AppText';
+import { t } from '@/i18n';
 import { getVideoKit } from '@/lib/videoKit';
 import { colors } from '@/theme';
 import { VoiceCard, VoicePlayer } from './VoiceStatus';
@@ -20,12 +21,12 @@ function sync(p: VideoPlayer, play: boolean, muted: boolean) {
 
 /** A video status filling the screen: loops while shown, pauses with the viewer (typing a reply, the reaction
  *  tray), follows the viewer's sound button. The composer uses it as the preview. */
-export function StatusVideo({ uri, paused, muted, label = 'Video status', overlayUrl }: { uri: string; paused?: boolean; muted?: boolean; label?: string; /** stickers / text / drawing (PNG, the video's shape) */ overlayUrl?: string }) {
+export function StatusVideo({ uri, paused, muted, label = t('status.videoStatus'), overlayUrl }: { uri: string; paused?: boolean; muted?: boolean; label?: string; /** stickers / text / drawing (PNG, the video's shape) */ overlayUrl?: string }) {
   const kit = getVideoKit();
   if (!kit) {
     return (
       <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', padding: 32 }]}>
-        <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>Playing videos needs the latest version of PingUp.</AppText>
+        <AppText color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('status.videosNeedUpdate')}</AppText>
       </View>
     );
   }

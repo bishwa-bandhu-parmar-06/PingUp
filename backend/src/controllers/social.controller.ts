@@ -10,8 +10,8 @@ import * as status from '../services/status.service.js';
 import { callEventSchema, createLinkSchema, linkCode, rsvpSchema, updateLinkSchema, uploadSchema } from '../validators/calls.js';
 import { badRequest } from '../utils/errors.js';
 import { parse } from '../validators/common.js';
-import { addMembersSchema, answerRequestSchema, createGroupSchema, inviteCodeParam, joinSchema, memberTagSchema, updateGroupSchema } from '../validators/groups.js';
-import { audienceSchema, closeFriendsSchema, postStatusSchema, statusReactSchema, statusReplySchema } from '../validators/status.js';
+import { addMembersSchema, answerRequestSchema, createGroupSchema, inviteCodeParam, joinSchema, memberRoleSchema, memberTagSchema, updateGroupSchema } from '../validators/groups.js';
+import { audienceSchema, closeFriendsSchema, postStatusSchema, rescheduleStatusSchema, scheduleStatusSchema, statusReactSchema, statusReplySchema } from '../validators/status.js';
 import { idParam } from './users.controller.js';
 
 const localKey = (req: Request) => ([] as string[]).concat((req.params as Record<string, string | string[]>).key ?? []).join('/');
@@ -39,7 +39,11 @@ export const groupsController = (ctx: AppContext) => ({
   exit: async (req: Request, res: Response) => res.json(await groups.exitGroup(ctx, me(req), idParam(req))),
   answerRequest: async (req: Request, res: Response) =>
     res.json(await groups.answerJoinRequest(ctx, me(req), idParam(req), idParam(req, 'userId'), parse(answerRequestSchema, req.body).approve)),
-  tag: async (req: Request, res: Response) => res.json(await groups.setMemberTag(ctx, me(req), idParam(req), parse(memberTagSchema, req.body).tag)),
+  tag: async (req: Request, res: Response) => {
+    const body = parse(memberTagSchema, req.body);
+    res.json(await groups.setMemberTag(ctx, me(req), idParam(req), body.tag, body.userId));
+  },
+  role: async (req: Request, res: Response) => res.json(await groups.setRole(ctx, me(req), idParam(req), idParam(req, 'userId'), parse(memberRoleSchema, req.body).role)),
   preview: async (req: Request, res: Response) => res.json(await groups.invitePreview(ctx, me(req), parse(inviteCodeParam, req.params.code))),
 });
 
@@ -66,10 +70,22 @@ export const statusController = (ctx: AppContext) => ({
     res.json(await status.setAudience(ctx, me(req), b.audience, { except: b.except ?? (b.audience === 'except' ? b.userIds : undefined), only: b.only ?? (b.audience === 'only' ? b.userIds : undefined) }));
   },
   getAudience: async (req: Request, res: Response) => res.json(await status.getAudience(ctx, me(req))),
+  schedule: async (req: Request, res: Response) => res.status(201).json(await status.scheduleStatus(ctx, me(req), parse(scheduleStatusSchema, req.body))),
+  scheduled: async (req: Request, res: Response) => res.json({ scheduled: await status.listScheduled(ctx, me(req)) }),
+  reschedule: async (req: Request, res: Response) => res.json(await status.reschedule(ctx, me(req), idParam(req), parse(rescheduleStatusSchema, req.body).publishAt)),
+  cancelScheduled: async (req: Request, res: Response) => {
+    await status.cancelScheduled(ctx, me(req), idParam(req));
+    res.status(204).end();
+  },
 });
 
 export const callsController = (ctx: AppContext) => ({
   history: async (req: Request, res: Response) => res.json({ calls: await calls.callHistory(ctx, me(req)) }),
+  current: (req: Request, res: Response) => {
+    const all = ctx.calls?.all(me(req)) ?? [];
+    // `calls` only with call waiting / hold (two calls), so older phones see the same answer as before
+    res.json({ direct: ctx.calls?.current(me(req)) ?? null, group: ctx.groupCalls?.current(me(req)) ?? null, ...(all.length > 1 ? { calls: all } : {}) });
+  },
   /** WebRTC ICE servers: STUN + the optional TURN relay (credentials only go to signed-in users) */
   iceServers: async (req: Request, res: Response) => {
     const r = iceServersFor(ctx.config.ice, me(req));

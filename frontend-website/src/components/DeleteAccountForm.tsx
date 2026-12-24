@@ -23,6 +23,8 @@ export function DeleteAccountForm({ apiUrl, fallbackEmail }: Props) {
 
   async function post(path: string, body: Record<string, string>) {
     return fetch(`${apiUrl}${path}`, {
+      // the server may need about half a minute to wake up
+      signal: AbortSignal.timeout(60_000),
       method: 'POST',
       body: new URLSearchParams(body),
       cache: 'no-store',
@@ -38,6 +40,7 @@ export function DeleteAccountForm({ apiUrl, fallbackEmail }: Props) {
       const res = await post('/account/delete/request', { email });
       if (res.ok) setStep({ kind: 'code', email });
       else if (res.status === 429) setStep({ kind: 'email', error: 'Too many attempts. Please wait a few minutes and try again.' });
+      else if (res.status >= 500) setStep({ kind: 'email', error: 'Something went wrong on our side. Please try again.' });
       else setStep({ kind: 'email', error: 'Enter a valid email address.' });
     } catch {
       setStep({ kind: 'offline', email });

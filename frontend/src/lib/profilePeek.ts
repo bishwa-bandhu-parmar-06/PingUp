@@ -1,4 +1,5 @@
 import type { Chat } from '@/data/types';
+import { t } from '@/i18n';
 
 export type PeekAction = 'message' | 'voice' | 'video' | 'info';
 
@@ -9,8 +10,8 @@ export function peekActions(chat: Pick<Chat, 'isSelf'>): PeekAction[] {
 
 /** Why this chat can't be called right now, or null when it can. */
 export function callBlockedReason(chat: Pick<Chat, 'type' | 'left' | 'avatarId'>, blocked: readonly string[], firstName: string): string | null {
-  if (chat.type === 'group') return chat.left ? 'You’re no longer in this group' : null;
-  return blocked.includes(chat.avatarId) ? `Unblock ${firstName} to call` : null;
+  if (chat.type === 'group') return chat.left ? t('groups.noLongerIn') : null;
+  return blocked.includes(chat.avatarId) ? t('contacts.unblockToCall', { name: firstName }) : null;
 }
 
 /** Where the photo sits. It is laid out once at its big size and only scaled / moved to look small, so growing it

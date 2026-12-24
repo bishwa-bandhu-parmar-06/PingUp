@@ -1,31 +1,47 @@
 /** Live mode: keeps the store in sync with the PingUp API. */
+import { contactText, locationText } from '@/lib/shareCards';
 import type { Dispatch } from 'react';
 import type { Socket } from 'socket.io-client';
-import { OFFLINE_MESSAGE } from '@/lib/connectivity';
+import { offlineMessage } from '@/lib/connectivity';
+import { t } from '@/i18n/core';
 import { ApiError, type ApiClient } from '@/services/api/client';
-import { clearLivePeople, getPerson, registerPeople, setPresence } from '@/data/people';
+import { clearLivePeople, getPerson, registerPeople, savedNameOf, setPresence } from '@/data/people';
+import { isMessageRequest } from '@/lib/messageRequests';
+import { reloadLocalStores } from '@/lib/localExtras';
+import { scheduleHooks } from '@/lib/scheduleHooks';
+import { reminderHooks } from '@/lib/reminderHooks';
 import type { CallLog, Chat, ChatId, Message, MessageId, UserId } from '@/data/types';
 import {
   asMe, fromGroupInfo, statusTime, toChat as toChatBase, toGroupAvatar, toMessage, toPerson, toPoll, toStatusFeed, toViewers, freshFeed,
   type ChatDTO, type GroupInfoDTO, type MessageDTO, type PublicUserDTO, type StatusDTO, type StatusFeedDTO, type StatusViewerDTO,
 } from '@/services/api/mappers';
 import type { SocketManager } from '@/services/socket/manager';
+import { createBackoff } from '@/lib/backoff';
 import { initialState, type Action, type AppState } from './reducer';
 import type { Logger } from '@/lib/logger';
+import { linksIn } from '@/lib/chatMedia';
+import { transfers } from '@/lib/transfers';
 import { muteSecondsLeft, parseMutedUntil } from '@/lib/muteUntil';
 import { nextVote } from '@/lib/polls';
 import { addOp, blockedOverlay, chatOverlay, deletedStatuses, meOverlay, mutedOverlay, parseOps, type ChatActionName, type PendingOp, type SettingsPatch } from './pendingOps';
 import type { MediaStore } from '@/lib/storage/mediaStore';
-import { createSecureMessaging, type SecureCtxIncoming, type SecureDeps } from './secure';
+import { createSecureMessaging, SIGNED_OUT, signedOut, type SecureCtxIncoming, type SecureDeps } from './secure';
 import { secondsToDefault } from '@/lib/disappearing';
 import { autoDownloadAllowed, recordUsage } from '@/lib/dataSettingsCore';
 import { silenceIncoming, wasSilenced } from '@/lib/callSilenceCore';
+import { pushCallReaction } from '@/lib/callReactions';
+import { cacheIce, fallbackIce, freshIce, hasTurn, type IceCache } from '@/lib/rtc/ice';
+import { callErrorText } from '@/lib/rtc/callErrors';
+import { statusHooks, type ArchiveSource } from '@/lib/statusHooks';
+import { sendAt } from '@/lib/statusSchedule';
+import type { StatusTextStyle } from '@/lib/statusStyle';
 
 /** A chat-list row, plus when its mute ends (the server sends `mutedUntil`; "Always" = null). */
 function toChat(c: ChatDTO, myId: string, now: number): Chat {
   const chat = toChatBase(c, myId, now);
   const until = parseMutedUntil((c as ChatDTO & { mutedUntil?: string | null }).mutedUntil, !!c.muted);
-  return { ...chat, mutedUntil: until };
+  // false = a message request; older servers don't send it (= accepted)
+  return { ...chat, mutedUntil: until, accepted: (c as ChatDTO & { accepted?: boolean }).accepted !== false };
 }
 
 /** A song picked for a status (a file on this phone) and the part of it that plays. */
@@ -36,7 +52,7 @@ export interface StatusAudience { audience: 'contacts' | 'except' | 'only'; exce
 
 /** A status to post: text or photo, plus who sees it and who's mentioned (@). */
 export type StatusPost = (
-  | { kind: 'text'; text: string; background: string; font?: string; music?: StatusMusicPick }
+  | { kind: 'text'; text: string; background: string; font?: string; style?: StatusTextStyle; music?: StatusMusicPick }
   | { kind: 'image'; uri: string; mimeType: string; caption?: string; music?: StatusMusicPick }
   | { kind: 'video'; uri: string; mimeType: string; caption?: string; durationSec?: number; music?: StatusMusicPick; /** stickers / text / drawing: a see-through PNG */ overlayUri?: string }
   | { kind: 'voice'; uri: string; mimeType: string; background: string; durationSec: number }
@@ -45,6 +61,10 @@ export type StatusPost = (
   mentions?: UserId[];
   /** viewers may share it (forward it, or add it to their own status) */
   allowShare?: boolean;
+  /** made once per status: posting it again after a lost answer doesn't make a second one */
+  clientId?: string;
+  /** post later (epoch ms): the server keeps it and posts it then */
+  scheduleAt?: number;
 };
 
 /** POST /users/lookup-number → which PingUp user (if any) has this number. */
@@ -52,7 +72,7 @@ export interface NumberLookup { number: string; self: boolean; userId: UserId | 
 
 /** WebRTC ICE server (STUN / TURN) as the server sends it */
 /** WhatsApp "Group permissions" (true = only admins) */
-export interface GroupPermissions { adminOnlyAdd?: boolean; adminOnlyInvite?: boolean; approvalRequired?: boolean; adminOnlyMessages?: boolean; adminOnlyEdit?: boolean }
+export interface GroupPermissions { adminOnlyAdd?: boolean; adminOnlyInvite?: boolean; approvalRequired?: boolean; adminOnlyMessages?: boolean; adminOnlyEdit?: boolean; slowModeSeconds?: number }
 export interface NewGroupOptions { disappearingSeconds?: number; permissions?: GroupPermissions }
 export type GroupPatch = { title?: string; description?: string; avatarUrl?: string | null } & GroupPermissions;
 export interface GroupInvitePreview { chatId: string | null; title: string; description: string | null; avatarUrl: string | null; memberCount: number; approvalRequired: boolean; alreadyMember: boolean; requested: boolean }
@@ -63,6 +83,13 @@ export interface CallMove {
   callId: string;
   room: { roomId: string; media: 'voice' | 'video'; hostId: string; chatId: string | null; linkCode: string | null; joined: string[]; ringing: string[]; knocking: string[]; peers: string[] };
 }
+
+/** The other side always ends a call that isn't answered; this is for when that message got lost. */
+const RING_LIMIT_MS = 75_000;
+const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
+/** "Status · …" above a reply to a status */
+const statusQuote = (s: { kind?: string; text?: string | null; caption?: string | null }) =>
+  `Status · ${s.kind === 'text' ? (s.text ?? '').slice(0, 80) : s.caption || (s.kind === 'video' ? 'Video' : s.kind === 'voice' ? 'Voice' : 'Photo')}`;
 
 const getPersonName = (id: string) => getPerson(id).name;
 
@@ -84,16 +111,16 @@ interface MeDTO {
 export interface LiveDeps {
   /** injected so the whole sync layer runs in Node tests against a real backend */
   api: ApiClient;
-  sockets: Pick<SocketManager, 'connect' | 'get' | 'emitWithAck' | 'onLifecycle'>;
+  sockets: Pick<SocketManager, 'connect' | 'get' | 'emitWithAck' | 'onLifecycle'> & Partial<Pick<SocketManager, 'wake' | 'emitReconnecting'>>;
   dispatch: Dispatch<Action>;
   getState: () => AppState;
   /** Read a picked / recorded file. Default: fetch(file://…).blob() (React Native). Tests inject Node Blobs. */
   readFile?: (uri: string) => Promise<Blob>;
   toast: (text: string) => void;
   /** in-app banner (someone reacted to my status, missed call, …) */
-  notify?: (b: { personId: string; title: string; body: string; href?: string }) => void;
+  notify?: (b: { personId: string; title: string; body: string; href?: string; media?: 'voice' | 'video' }) => void;
   /** the phone's PingUp/ folder: keep a copy of what I send, download what I receive */
-  media?: Pick<MediaStore, 'saveSent' | 'linkSent' | 'ensureReceived' | 'removeForMessage' | 'localUri'> & Partial<Pick<MediaStore, 'removeForMessages'>>;
+  media?: Pick<MediaStore, 'saveSent' | 'linkSent' | 'ensureReceived' | 'removeForMessage' | 'localUri'> & Partial<Pick<MediaStore, 'removeForMessages' | 'removeForChat'>>;
   /** diagnostics log (never message text, tokens or numbers) */
   log?: Pick<Logger, 'warn' | 'error' | 'event'>;
   /** End-to-end encryption (the app always passes this): messages are encrypted on the phone, the server only
@@ -106,6 +133,12 @@ export interface LiveDeps {
   onSignedOut?: () => void;
   /** a new message / a reaction to my message (end-to-end path) */
   onIncoming?: SecureCtxIncoming;
+  /** resize a photo (this also cuts out its location) before it's sent: the message's new media */
+  prepareMedia?: (m: Message) => Promise<NonNullable<Message['media']>>;
+  /** everyone's app is new enough for contact and location messages (absent: they go out as text) */
+  peersCanRead?: () => boolean;
+  /** pause between tries of what didn't get through (tests make it short) */
+  retryPause?: { first: number; max: number };
   /** where the offline action queue is kept, per account (the app: SQLite prefs). Default: memory only. */
   pendingStore?: { load: (userId: string) => Promise<string | null | undefined>; save: (userId: string, json: string) => Promise<void> };
 }
@@ -116,9 +149,28 @@ function extractPeople(r: unknown): PublicUserDTO[] {
   return evs.flatMap((e) => [e?.host, ...(e?.guests ?? []).map((g) => g.user)]).filter((p): p is PublicUserDTO => !!p?.id);
 }
 
-export function createLiveSync({ api, sockets, dispatch, getState, toast, readFile, notify, media: store, log, secure, onSignedIn, onSignedOut, onMediaReceived, onIncoming, pendingStore }: LiveDeps) {
+export function createLiveSync({ api: client, sockets, dispatch, getState, toast, readFile, notify, media: store, log, secure, onSignedIn, onSignedOut, onMediaReceived, onIncoming, pendingStore, prepareMedia, retryPause, peersCanRead }: LiveDeps) {
   const getSocket = sockets.get;
-  const emitWithAck = sockets.emitWithAck;
+  /** goes up on sign-out: whatever still runs for the previous account stops at its next answer */
+  let account = 0;
+  const check = (a: number) => { if (a !== account) throw signedOut(); };
+  /** `run`, for the account signed in now: its answer (or error) is dropped once that one has signed out */
+  async function forNow<T>(run: () => Promise<T>): Promise<T> {
+    const a = account;
+    try {
+      return await run();
+    } finally {
+      check(a);
+    }
+  }
+  const api: ApiClient = { ...client, request: ((path, init) => forNow(() => client.request(path, init))) as ApiClient['request'], currentUserId: () => forNow(() => client.currentUserId()) };
+  const emitWithAck = (<T,>(event: string, payload?: unknown, timeoutMs?: number) => forNow(() => sockets.emitWithAck<T>(event, payload, timeoutMs))) as SocketManager['emitWithAck'];
+  /** starting a call: reconnects and tries again instead of failing on a connection that died unnoticed */
+  const emitCall = <T,>(event: string, payload: unknown, stop?: () => boolean) =>
+    forNow(() => (sockets.emitReconnecting ? sockets.emitReconnecting<T>(event, payload, { stop }) : sockets.emitWithAck<T>(event, payload)));
+  /** the call being started, until the server has it (End during that time cancels it) */
+  let placing: object | null = null;
+  const uploads = new Set<AbortController>();
   let myId: string | undefined;
   let booted = false;
   let lastSync: string | undefined;
@@ -139,17 +191,46 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
   const now = () => Date.now();
   const me = () => myId ?? '';
   const mapMsg = (m: MessageDTO) => toMessage(m, me());
-  const fail = (e: unknown, fallback = 'Something went wrong — try again') => {
+  const isSignedOut = (e: unknown) => e instanceof ApiError && e.code === SIGNED_OUT;
+  const fail = (e: unknown, fallback = t('store.somethingWrong')) => {
+    if (isSignedOut(e)) return;
     log?.warn('api_failure', e instanceof ApiError ? { status: e.status, errorCode: e.code } : { err: e });
-    if (e instanceof ApiError && e.isNetwork) toast(OFFLINE_MESSAGE);
+    if (e instanceof ApiError && e.isNetwork) toast(offlineMessage());
     else toast(e instanceof ApiError ? e.message : fallback);
   };
   /** background refresh when a screen opens: offline is normal (cached data shows), so stay quiet */
   const quiet = (e: unknown, fallback: string) => {
+    if (isSignedOut(e)) return;
     if (e instanceof ApiError && e.isNetwork) return log?.event('refresh_offline', {});
     fail(e, fallback);
   };
   const chatOf = (id: ChatId) => getState().chats.find((c) => c.id === id);
+
+  /* ------------------------------ trying again ------------------------------ */
+  /** connect steps that failed */
+  const undone = new Map<string, () => Promise<unknown>>();
+  /** While connected, whatever didn't get through is tried again by itself. */
+  const again = createBackoff(() => {
+    if (!connected()) return; // the next connect does all of it
+    for (const [name, run] of [...undone]) void step(name, run);
+    void flushOps();
+    flushOutbox();
+    if (sec?.e2ee) void sec.resume().catch(() => {});
+  }, retryPause);
+  async function step(name: string, run: () => Promise<unknown>): Promise<boolean> {
+    undone.delete(name);
+    const a = account;
+    try {
+      await run();
+      return true;
+    } catch (e) {
+      if (a !== account) return false;
+      log?.warn('connect_step_failed', { kind: name, errorCode: e instanceof ApiError ? e.code : (e as Error).message });
+      undone.set(name, run);
+      again.later();
+      return false;
+    }
+  }
 
   /* ------------------------------ offline action queue ------------------------------ */
   /** what I did while the server couldn't be reached (see pendingOps.ts), oldest first */
@@ -161,7 +242,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
   let opsFlushing: Promise<void> | undefined;
   const connected = () => !!getSocket()?.connected;
   /** worth trying again later (no network, server busy / down) — anything else the server refused for good */
-  const retryable = (e: unknown) => e instanceof ApiError && (e.isNetwork || e.status >= 500 || e.status === 429 || e.status === 408);
+  const retryable = (e: unknown) => e instanceof ApiError && !isSignedOut(e) && (e.isNetwork || e.status >= 500 || e.status === 429 || e.status === 408);
 
   /** Load this account's saved queue once (before anything is overlaid, queued or replayed). */
   function opsReady(): Promise<void> {
@@ -196,15 +277,14 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
           muteSeconds = action === 'mute' ? left : undefined;
         }
         const r = await api.request<{ chats: ChatDTO[] }>('/chats/actions', { body: { chatIds: op.ids, action, muteSeconds } });
-        dispatch({ type: 'MERGE_CHATS', chats: r.chats.map((c) => toChat(c, me(), now())) });
+        await mergeChats(r.chats);
         return;
       }
       case 'deleteChat':
         await api.request(`/chats/${op.chatId}`, { method: 'DELETE' }).catch((e) => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
         return;
       case 'exitGroup': {
-        const c = await api.request<ChatDTO>(`/groups/${op.chatId}/exit`, { body: {} });
-        dispatch({ type: 'MERGE_CHATS', chats: [toChat(c, me(), now())] });
+        await mergeChats([await api.request<ChatDTO>(`/groups/${op.chatId}/exit`, { body: {} })]);
         return;
       }
       case 'block':
@@ -230,40 +310,50 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
 
   /** The server refused a change for good: say why and show its real state again (rollback). */
   function undoFailed(op: PendingOp, e: unknown) {
-    fail(e, op.kind === 'postStatus' ? 'Couldn’t post your status' : undefined);
+    fail(e, op.kind === 'postStatus' ? t('store.postStatusFailed') : undefined);
     if (op.kind === 'chat' || op.kind === 'deleteChat' || op.kind === 'exitGroup') reloadChatsSoon();
     else if (op.kind === 'block') void reloadBlocked();
     else if (op.kind === 'settings' || op.kind === 'profile') void reloadMe();
     else if (op.kind === 'statusMute' || op.kind === 'deleteStatus') reloadStatusesSoon();
   }
 
-  /** Replay the queue in order while connected; a network failure stops it until the next connect. */
+  /** Replay the queue in order while connected; a network failure stops it for a while. */
   function flushOps(): Promise<void> {
-    opsFlushing ??= (async () => {
+    if (opsFlushing) return opsFlushing;
+    const a = account;
+    const run = (async () => {
       await opsReady();
-      while (ops.length && connected()) {
+      while (a === account && ops.length && connected()) {
         const op = ops[0];
         opBusy = op;
         try {
           await runOp(op);
+          check(a);
         } catch (e) {
-          if (retryable(e)) break;
+          if (a !== account) return;
+          if (retryable(e)) {
+            again.later();
+            break;
+          }
           log?.warn('pending_op_dropped', { kind: op.kind, ...(e instanceof ApiError ? { status: e.status, errorCode: e.code } : {}) });
           undoFailed(op, e);
         } finally {
-          opBusy = undefined;
+          if (a === account) opBusy = undefined;
         }
         ops = ops.filter((o) => o !== op);
         saveOps();
       }
-    })().finally(() => { opsFlushing = undefined; });
-    return opsFlushing;
+    })().finally(() => { if (a === account) opsFlushing = undefined; });
+    opsFlushing = run;
+    return run;
   }
 
   /** Send a change now, or — offline, or while older changes are still waiting (order matters) — queue it for the
    *  next connect. Throws only when the server refused it for good. */
   async function perform(op: PendingOp): Promise<'done' | 'queued'> {
+    const a = account;
     await opsReady();
+    check(a);
     if (ops.length || opsFlushing || !connected()) {
       ops = addOp(ops, op, opBusy);
       saveOps();
@@ -274,9 +364,11 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       await runOp(op);
       return 'done';
     } catch (e) {
+      check(a);
       if (!retryable(e)) throw e;
       ops = addOp(ops, op, opBusy);
       saveOps();
+      again.later();
       return 'queued';
     }
   }
@@ -293,23 +385,42 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
   }
 
   /* ------------------------------ loading ------------------------------ */
-  async function loadGroupInfo(chatId: ChatId): Promise<UserId[]> {
+  /** E2EE: the server can't count unread messages. A chat keeps the count shown here; a new one gets this phone's. */
+  async function withUnread(list: ChatDTO[], show: (chats: Chat[]) => void) {
+    const chats = (counts?: Record<ChatId, number>) => list.map((c) => ({ ...toChat(c, me(), now()), ...(counts ? { unread: counts[c.id] ?? 0 } : {}) }));
+    if (sec) await sec.withUnreadCounts((counts) => show(chats(counts)));
+    else show(chats());
+  }
+  async function mergeChats(list: ChatDTO[]) {
+    await withUnread(list, (chats) => dispatch({ type: 'MERGE_CHATS', chats, keepUnread: !!sec }));
+  }
+
+  const loadGroupInfo = async (chatId: ChatId): Promise<UserId[]> => (await fetchGroup(chatId)).memberIds;
+  async function fetchGroup(chatId: ChatId): Promise<{ memberIds: UserId[]; adminIds: UserId[]; moderatorIds: UserId[]; adminOnlyMessages: boolean }> {
     const g = await api.request<GroupInfoDTO>(`/groups/${chatId}`);
+    if (g.left && !g.members.length) {
+      // a group I left: the server no longer tells who is in it, so keep what this phone knows
+      const c = chatOf(chatId);
+      if (c && !c.left) dispatch({ type: 'UPDATE_CHAT', chatId, patch: { left: true } });
+      return { memberIds: c?.memberIds ?? [], adminIds: c?.adminIds ?? [], moderatorIds: c?.moderatorIds ?? [], adminOnlyMessages: !!g.adminOnlyMessages };
+    }
     const info = fromGroupInfo(g, me());
     registerPeople([...info.people, ...info.requestPeople]);
     dispatch({
       type: 'UPDATE_CHAT', chatId,
       patch: {
-        memberIds: info.memberIds, adminIds: info.adminIds, createdBy: info.createdBy, inviteLink: info.inviteLink, createdOn: info.createdOn,
+        memberIds: info.memberIds, adminIds: info.adminIds, moderatorIds: info.moderatorIds, createdBy: info.createdBy, inviteLink: info.inviteLink, createdOn: info.createdOn,
         description: g.description ?? undefined, adminOnlyMessages: !!g.adminOnlyMessages,
         adminOnlyEdit: !!g.adminOnlyEdit, adminOnlyAdd: !!g.adminOnlyAdd, adminOnlyInvite: g.adminOnlyInvite !== false, approvalRequired: !!g.approvalRequired,
+        slowModeSeconds: g.slowModeSeconds ?? 0,
         named: g.named !== false, disappearingSeconds: g.disappearingSeconds ?? 0, memberTags: info.memberTags, joinRequests: info.joinRequests,
         createdAtMs: info.createdAtMs, ...(info.autoTitle ? { title: info.autoTitle } : { title: g.title }),
+        communityId: g.community?.id, communityName: g.community?.name, announcement: g.community?.announcement || undefined,
       },
     });
     // someone left / was removed → my next group message uses a fresh sender key they never get
     if (sec?.e2ee) await sec.e2ee.membersChanged(chatId, info.memberIds.filter((m) => m !== 'me')).catch(() => {});
-    return info.memberIds;
+    return { memberIds: info.memberIds, adminIds: info.adminIds ?? [], moderatorIds: info.moderatorIds ?? [], adminOnlyMessages: !!g.adminOnlyMessages };
   }
 
   function registerChats(list: ChatDTO[]) {
@@ -323,23 +434,26 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
 
   /** which home lists came from the server this session (a cached copy never overwrites them) */
   const fresh = { chats: false, calls: false, statuses: false, me: false };
-  const snapshot = (kind: 'me' | 'chats' | 'calls' | 'statuses', value: unknown) => {
+  const snapshot = (kind: 'me' | 'chats' | 'calls' | 'statuses' | 'call', value: unknown) => {
     if (sec) void sec.saveSnapshot(kind, value).catch((e) => log?.warn('snapshot_save_failed', { kind, errorCode: (e as Error).message }));
   };
 
-  async function loadChats() {
+  /** `restored`: a backup came back, so the saved unread counts are the right ones */
+  async function loadChats(restored = false) {
     const { chats } = await api.request<{ chats: ChatDTO[] }>('/chats');
     fresh.chats = true;
     snapshot('chats', chats);
-    await applyChats(chats);
+    await applyChats(chats, restored);
   }
-  async function applyChats(chats: ChatDTO[]) {
+  async function applyChats(chats: ChatDTO[], restored = false) {
+    const a = account;
     registerChats(chats);
-    dispatch({ type: 'HYDRATE_CHATS', chats: chats.map((c) => toChat(c, me(), now())) });
-    // E2EE: previews, unread counts and lock labels come from this phone's database
+    await withUnread(chats, (list) => dispatch({ type: 'HYDRATE_CHATS', chats: list, keepUnread: !!sec && !restored }));
+    // E2EE: previews and lock labels come from this phone's database
     if (sec) await sec.overlayChats().catch((e) => log?.warn('e2ee_overlay_failed', { errorCode: (e as Error).message }));
+    check(a);
     // what I changed offline and the server hasn't got yet (pins, mutes, deletes, left groups …) stays
-    for (const a of chatOverlay(ops)) dispatch(a as Action);
+    for (const change of chatOverlay(ops)) dispatch(change as Action);
     // group members (names for "~ Priya" in bubbles, group info screen) — in the background
     for (const c of chats) if (c.type === 'group') loadGroupInfo(c.id).catch(() => {});
   }
@@ -361,7 +475,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
 
   /** Scrolled to the top: fetch the page before the oldest message we have. */
   async function loadOlder(chatId: ChatId) {
-    if (sec) return sec.loadOlder(chatId).catch((e) => quiet(e, 'Couldn’t load earlier messages'));
+    if (sec) return sec.loadOlder(chatId).catch((e) => quiet(e, t('store.loadOlderFailed')));
     const h = getState().history[chatId];
     if (!h?.hasMore || h.loading) return;
     const oldest = (getState().messages[chatId] ?? []).find((m) => m.server);
@@ -373,13 +487,14 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       dispatch({ type: 'SET_HISTORY', chatId, hasMore: r.hasMore, loading: false });
     } catch (e) {
       dispatch({ type: 'SET_HISTORY', chatId, loading: false });
-      fail(e, 'Couldn’t load earlier messages');
+      fail(e, t('store.loadOlderFailed'));
     }
   }
 
   /** Offline catch-up after a reconnect. */
   async function catchUp() {
-    if (sec || !lastSync) return; // E2EE: the relay queue is drained on connect instead
+    if (sec) return catchUpNotices(); // the relay queue brings the messages
+    if (!lastSync) return;
     const r = await api.request<{ messages: MessageDTO[]; serverTime: string }>('/sync', { query: { since: lastSync } });
     for (const m of r.messages) if (!isCancelled(m)) dispatch({ type: 'UPSERT_MESSAGE', message: mapMsg(m), now: now() });
     lastSync = r.serverTime;
@@ -387,7 +502,104 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     if (theirs.length) getSocket()?.emit('message:delivered', { messageIds: theirs.slice(-500) });
   }
 
+  /** the notices missed while offline are all here (in this connection): only then may a new one move the marker */
+  let noticesDone = false;
+  /** E2EE: group notices ("added Priya") aren't in the relay queue: fetch the ones I missed. */
+  async function catchUpNotices() {
+    const connection = connections;
+    let all = false;
+    const saved = (await sec!.loadSnapshot<{ since: string }>('sync'))?.since;
+    let since = saved ?? new Date().toISOString();
+    for (let i = 0; i < 10; i++) {
+      const r = await api.request<{ messages: MessageDTO[]; serverTime: string; hasMore?: boolean }>('/sync', { query: { since } });
+      const notices = r.messages.filter((m) => m.kind === 'system').map(mapMsg);
+      if (saved && notices.length) await sec!.saveNotices(notices);
+      const last = r.messages.at(-1)?.createdAt;
+      const more = !!r.hasMore && !!last && last > since;
+      since = more ? last! : r.serverTime;
+      all = !more;
+      if (all) break;
+    }
+    await sec!.saveSnapshot('sync', { since });
+    if (all && connection === connections) noticesDone = true;
+  }
+
   /* ------------------------------ calls ------------------------------ */
+  /** The app was restarted during a call: the other person would stay in it alone. Only a call this very phone was in
+   *  is ended (it may be running on another device). */
+  async function endLostCall() {
+    const was = sec ? (await sec.loadSnapshot<{ callId: string }>('call'))?.callId : undefined;
+    if (!was || getState().activeCall) return;
+    const r = await api.request<{ direct: { callId: string; state: string } | null }>('/calls/current').catch((e) => {
+      if (e instanceof ApiError && e.status === 404) return null; // an older server
+      throw e;
+    });
+    if (getState().activeCall) return;
+    if (r?.direct?.callId === was && r.direct.state === 'ongoing') await emitWithAck('call:end', { callId: was });
+    snapshot('call', null);
+  }
+  /** this phone is in this call (see endLostCall) */
+  const rememberCall = (callId: string) => snapshot('call', { callId });
+  /** Back online: a call that ended meanwhile leaves the screen, one that was answered shows as connected. */
+  async function checkCall() {
+    const mine = getState().activeCall?.callId;
+    const held = getState().heldCall?.callId;
+    const ringing = getState().incomingCall?.callId;
+    if (!mine && !ringing && !held) return endLostCall();
+    type View = {
+      callId: string; state: 'ringing' | 'ongoing';
+      heldByMe?: boolean; heldByPeer?: boolean; recording?: { by: 'me' | 'peer'; mode: 'manual' | 'auto' }; peerVideo?: boolean;
+    };
+    let calls: View[];
+    try {
+      const r = await api.request<{ direct: View | null; calls?: View[] }>('/calls/current');
+      // call waiting: every call I'm in (an active one, one on hold, one ringing)
+      calls = r.calls ?? (r.direct ? [r.direct] : []);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return; // an older server
+      throw e;
+    }
+    const find = (id: string) => calls.find((c) => c.callId === id);
+    if (held && !find(held)) dispatch({ type: 'END_CALL', callId: held });
+    const direct = mine ? find(mine) : undefined;
+    if (mine && !direct) {
+      if (getState().activeCall?.callId === mine) toast(t('store.callEnded'));
+      dispatch({ type: 'END_CALL', callId: mine });
+      reloadCallsSoon();
+    } else if (mine && direct?.state === 'ongoing' && isRinging(mine)) dispatch({ type: 'PATCH_CALL', callId: mine, patch: { phase: 'connected', startedAt: now() } });
+    if (ringing && find(ringing)?.state !== 'ringing') {
+      dispatch({ type: 'CLEAR_INCOMING_CALL', callId: ringing });
+      reloadCallsSoon();
+    }
+    // a Resume, recording or camera change missed while offline (older servers don't send these)
+    for (const id of [mine, held]) {
+      const v = id ? find(id) : undefined;
+      if (v?.state === 'ongoing') applyCallView(v, id === mine);
+    }
+  }
+  /** the server's view of a live call wins over what this phone last heard */
+  function applyCallView(v: { callId: string; heldByMe?: boolean; heldByPeer?: boolean; recording?: { by: 'me' | 'peer'; mode: 'manual' | 'auto' }; peerVideo?: boolean }, active: boolean) {
+    const c = active ? getState().activeCall : getState().heldCall;
+    if (c?.callId !== v.callId) return;
+    const patch: Partial<NonNullable<typeof c>> = {};
+    if (typeof v.heldByPeer === 'boolean' && !!c.heldByPeer !== v.heldByPeer) patch.heldByPeer = v.heldByPeer;
+    // the call on hold stays held by me here; only the active one follows the server
+    if (active && typeof v.heldByMe === 'boolean' && !!c.heldByMe !== v.heldByMe) patch.heldByMe = v.heldByMe;
+    if (typeof v.peerVideo === 'boolean' && !!c.peerVideoPaused === v.peerVideo) patch.peerVideoPaused = !v.peerVideo;
+    if (v.recording?.by === 'peer' && c.recording?.by !== 'peer') patch.recording = { by: 'peer', mode: v.recording.mode, startedAt: now() };
+    else if (typeof v.heldByPeer === 'boolean' && !v.recording && c.recording?.by === 'peer') { patch.recording = undefined; patch.recordingEnded = 'stopped'; }
+    if (Object.keys(patch).length) dispatch({ type: 'PATCH_CALL', callId: v.callId, patch });
+  }
+  /** my outgoing call that nobody has answered yet */
+  function isRinging(callId: string) {
+    const c = getState().activeCall;
+    return c?.callId === callId && (c.phase === 'calling' || c.phase === 'ringing');
+  }
+  const limitRing = (fn: () => void) => {
+    const t = setTimeout(fn, RING_LIMIT_MS) as unknown as { unref?: () => void };
+    t.unref?.(); // Node (tests): don't keep the process running for it
+  };
+
   interface CallDTO {
     id: string; chatId: string | null; media: 'voice' | 'video'; isGroup: boolean; direction: 'incoming' | 'outgoing';
     state: string; missed: boolean; peer: PublicUserDTO | null; participants?: PublicUserDTO[]; startedAt: string; durationSec: number;
@@ -398,8 +610,8 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
   const signalListeners = new Set<(event: Signal, data: { callId: string; from: string; sdp?: unknown; candidate?: unknown }) => void>();
   const moveListeners = new Set<(m: CallMove) => void>();
   let callsReload: ReturnType<typeof setTimeout> | undefined;
-  /** the server's ICE servers until they need refreshing (per-user TURN passwords expire) */
-  let iceCache: { servers: IceServer[]; until: number } | undefined;
+  /** the server's ICE servers: refreshed at half their lifetime, never used once expired (per-user TURN passwords) */
+  let iceCache: IceCache | undefined;
   const fmtDur = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
   async function loadCalls() {
@@ -434,10 +646,11 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     if (callsReload) clearTimeout(callsReload);
     callsReload = setTimeout(() => void loadCalls().catch(() => {}), 500);
   };
-  /** the call became a group call room: move the media into it first, then the 1-to-1 call ends here */
+  /** the call became a group call room: move the media into it first, then the 1-to-1 call ends here.
+   *  A call on hold stays on hold (Swap on the group screen). */
   const moveToRoom = (callId: string, room: CallMove['room']) => {
     for (const l of moveListeners) l({ callId, room });
-    dispatch({ type: 'END_CALL', callId });
+    dispatch({ type: 'MOVE_CALL', callId });
     reloadCallsSoon();
   };
   const callErr = (ack: { ok: false; error: { code: string; message: string } }) => {
@@ -451,6 +664,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     fresh.statuses = true;
     snapshot('statuses', dto);
     applyStatuses(dto);
+    void sendOwedMentions(dto.mine).catch(() => undefined);
   }
   function applyStatuses(dto: StatusFeedDTO) {
     const f = toStatusFeed(dto, now());
@@ -473,7 +687,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     key: string;
     publicUrl: string;
   }
-  const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'video/mp4': 'mp4' };
+  const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'video/mp4': 'mp4', 'application/octet-stream': 'enc' };
   /** Upload a file straight to storage with a one-time ticket from the API (R2 / Cloudinary / the dev server's
    *  local store). Returns the public URL to put in the message or status. */
   async function uploadFile(
@@ -482,30 +696,34 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     purpose: 'message' | 'status' | 'avatar',
     opts: { onProgress?: (p: number) => void; signal?: AbortSignal } = {},
   ): Promise<{ url: string; key: string; size: number }> {
+    const a = account;
     const blob = readFile ? await readFile(localUri) : await (await fetch(localUri)).blob();
-    if (opts.signal?.aborted) throw new ApiError(0, 'cancelled', 'Upload cancelled');
-    const t = await api.request<UploadTicket>('/media/upload-url', { body: { purpose, mimeType, size: blob.size } });
+    check(a);
+    if (opts.signal?.aborted) throw new ApiError(0, 'cancelled', t('store.uploadCancelled'));
+    const ticket = await api.request<UploadTicket>('/media/upload-url', { body: { purpose, mimeType, size: blob.size } });
     // a stalled upload (Wi-Fi ↔ mobile data switch) must fail, not hang: then the message shows Retry.
     // Allow ≥25 KB/s plus a minute, at most 30 minutes.
     const ctrl = new AbortController();
+    uploads.add(ctrl);
     const timer = setTimeout(() => ctrl.abort(), Math.min(60_000 + (blob.size / 25_000) * 1000, 30 * 60_000));
     const onCancel = () => ctrl.abort();
     opts.signal?.addEventListener('abort', onCancel);
     let ok: boolean;
     let status: number;
+    let answer = '';
     try {
       let method: 'PUT' | 'POST';
       let headers: Record<string, string> = {};
       let body: Blob | FormData;
-      if (t.method === 'PUT') {
+      if (ticket.method === 'PUT') {
         // the runtime sets Content-Length from the body (it's part of an R2 signature, so it must match)
         method = 'PUT';
-        headers = Object.fromEntries(Object.entries(t.headers).filter(([k]) => k.toLowerCase() !== 'content-length'));
+        headers = Object.fromEntries(Object.entries(ticket.headers).filter(([k]) => k.toLowerCase() !== 'content-length'));
         body = blob;
       } else {
         method = 'POST';
         const form = new FormData();
-        for (const [k, v] of Object.entries(t.fields ?? {})) form.append(k, v);
+        for (const [k, v] of Object.entries(ticket.fields ?? {})) form.append(k, v);
         const name = `upload.${EXT[mimeType] ?? 'bin'}`;
         // React Native uploads a file part from its uri; Node (tests) from the Blob
         form.append('file', readFile ? blob : ({ uri: localUri, name, type: mimeType } as unknown as Blob), name);
@@ -513,32 +731,39 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       }
       // on the phone XMLHttpRequest reports upload progress (the ring on the bubble); tests use fetch
       if (!readFile && typeof XMLHttpRequest !== 'undefined') {
-        ({ ok, status } = await xhrUpload(method, t.uploadUrl, headers, body, ctrl.signal, opts.onProgress));
+        ({ ok, status, answer } = await xhrUpload(method, ticket.uploadUrl, headers, body, ctrl.signal, opts.onProgress));
       } else {
-        const res = await fetch(t.uploadUrl, { method, headers, body, signal: ctrl.signal });
+        const res = await fetch(ticket.uploadUrl, { method, headers, body, signal: ctrl.signal });
         ({ ok, status } = res);
+        if (!ok) answer = await res.text().catch(() => '');
         opts.onProgress?.(1);
       }
     } catch {
-      if (opts.signal?.aborted) throw new ApiError(0, 'cancelled', 'Upload cancelled');
-      throw new ApiError(0, 'network', 'Upload interrupted — tap Retry when you’re back online');
+      check(a);
+      if (opts.signal?.aborted) throw new ApiError(0, 'cancelled', t('store.uploadCancelled'));
+      throw new ApiError(0, 'network', t('store.uploadInterrupted'));
     } finally {
+      uploads.delete(ctrl);
       clearTimeout(timer);
       opts.signal?.removeEventListener('abort', onCancel);
     }
-    if (!ok) throw new ApiError(status, 'upload_failed', 'Couldn’t upload the file — try again');
+    check(a);
+    if (!ok) log?.warn('upload_refused', { status, purpose });
+    // the storage's own limit can be lower than the app's
+    if (status === 413 || (status === 400 && /too large/i.test(answer))) throw new ApiError(status, 'file_too_large', t('store.fileTooLarge'));
+    if (!ok) throw new ApiError(status, 'upload_failed', t('store.uploadFailed'));
     recordUsage(purpose === 'status' ? 'status' : 'media', blob.size, 0);
-    return { url: t.publicUrl, key: t.key, size: blob.size };
+    return { url: ticket.publicUrl, key: ticket.key, size: blob.size };
   }
 
   /** XMLHttpRequest upload with progress + abort (fetch can't report upload progress). */
   function xhrUpload(method: string, url: string, headers: Record<string, string>, body: Blob | FormData, signal: AbortSignal, onProgress?: (p: number) => void) {
-    return new Promise<{ ok: boolean; status: number }>((resolve, reject) => {
+    return new Promise<{ ok: boolean; status: number; answer: string }>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open(method, url);
       for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
       if (onProgress) xhr.upload.onprogress = (e) => { if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total); };
-      xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status });
+      xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, answer: xhr.responseText ?? '' });
       xhr.onerror = () => reject(new Error('network'));
       xhr.onabort = () => reject(new Error('aborted'));
       xhr.ontimeout = () => reject(new Error('timeout'));
@@ -575,20 +800,55 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
   const KIND_OUT: Partial<Record<Message['kind'], MessageDTO['kind']>> = { image: 'image', video: 'video', voice: 'audio', document: 'document', poll: 'poll' };
 
   /* ------------------------------ end-to-end encryption ------------------------------ */
-  const lastReadAt = new Map<ChatId, number>();
   const sec = secure
     ? createSecureMessaging(secure, {
         api, dispatch, getState, me, getSocket, emitWithAck: (e, p) => emitWithAck(e, p), toast, log, store,
-        uploadFile: (uri, mime, purpose, opts) => uploadFile(uri, mime, purpose, opts), reloadChatsSoon, loadGroupInfo, onMediaReceived, onIncoming,
+        uploadFile: (uri, mime, purpose, opts) => uploadFile(uri, mime, purpose, opts), reloadChatsSoon, loadGroupInfo, loadGroupAdmins: fetchGroup, onMediaReceived, onIncoming,
+        retryLater: () => again.later(), worked: () => again.reset(), peersCanRead,
       })
     : undefined;
+  if (sec) {
+    scheduleHooks.bind({
+      encrypt: (m, at) => sec.schedule(m, at), sent: (m, at) => sec.scheduledSent(m, at), chat: (id) => chatOf(id),
+      deliver: (m) => { dispatch({ type: 'ADD_MESSAGE', message: m }); void sendOne(m); },
+    });
+  }
 
   /* ------------------------------ outbox ------------------------------ */
-  async function sendOne(m: Message) {
+  /** photos that are resized (or being resized) for sending, by client id */
+  const prepared = new Map<string, NonNullable<Message['media']> | 'busy'>();
+  /** Resize a photo first: the original (with its location) must never go out, even if the network is back sooner. */
+  async function prepareFirst(m: Message) {
+    const clientId = m.clientId ?? m.id;
+    const a = account;
+    let media = prepared.get(clientId);
+    if (media === 'busy') return;
+    if (!media) {
+      prepared.set(clientId, 'busy');
+      transfers.start(m.id); // compressing counts as uploading: the loader shows from the first moment
+      try {
+        media = await prepareMedia!(m);
+        if (a !== account) return;
+        prepared.set(clientId, media);
+      } catch (e) {
+        if (a !== account) return;
+        prepared.delete(clientId);
+        log?.warn('photo_prepare_failed', { err: e });
+        return dispatch({ type: 'PATCH_MESSAGE', chatId: m.chatId, id: m.id, patch: { failed: true } });
+      } finally {
+        transfers.end(m.id);
+      }
+      dispatch({ type: 'PATCH_MESSAGE', chatId: m.chatId, id: m.id, patch: { media, prepare: undefined } });
+    }
+    await sendOne({ ...m, media, prepare: undefined });
+  }
+  async function sendOne(m: Message): Promise<void> {
+    if (m.prepare && prepareMedia) return prepareFirst(m);
     if (sec) return sec.send(m);
     const clientId = m.clientId ?? m.id;
     if (cancelled.has(clientId) || sending.has(clientId) || !getSocket()?.connected) return;
     sending.add(clientId);
+    const a = account;
     try {
       let media = m.media;
       if (media && !media.url && media.localUri) {
@@ -599,6 +859,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
             log?.warn('media_save_failed', { err: e });
             return media!.localUri!;
           });
+          check(a);
         }
         // photo / voice note / document: upload first (once — the URL is kept on the queued message for retries)
         const up = await uploadFile(source, media.mimeType, 'message');
@@ -610,7 +871,9 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         chatId: m.chatId,
         clientMessageId: clientId,
         kind: KIND_OUT[m.kind] ?? 'text',
-        text: m.kind === 'image' || m.kind === 'video' || m.kind === 'document' ? m.caption || undefined : m.kind === 'voice' ? undefined : m.text,
+        // cards go out as their text form when the server isn't end-to-end encrypted
+        text: m.kind === 'image' || m.kind === 'video' || m.kind === 'document' ? m.caption || undefined : m.kind === 'voice' ? undefined
+          : m.kind === 'contact' && m.contact ? contactText(m.contact) : m.kind === 'location' && m.location ? locationText(m.location) : m.text,
         media: media?.url
           ? { url: media.url, key: media.key, mimeType: media.mimeType, size: media.size, width: media.width, height: media.height, durationSec: media.durationSec, fileName: media.fileName }
           : undefined,
@@ -625,18 +888,20 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         dispatch({ type: 'UPSERT_MESSAGE', message: mapMsg(ack.data.message), now: now() });
         if (media?.localUri && store) void store.linkSent(clientId, ack.data.message.id, ack.data.message.media?.url).catch(() => {});
       }
-      else if (ack.error.code !== 'rate_limited') {
+      else if (ack.error.code === 'rate_limited' || ack.error.code === 'internal') again.later();
+      else {
         // the server refused it for good (blocked, not a member, admins only …): drop the bubble, say why
         dispatch({ type: 'DELETE', chatId: m.chatId, id: m.id, forEveryone: false });
         toast(ack.error.message);
       }
     } catch (e) {
+      if (a !== account) return;
       // offline or timed out: stays queued (🕓) and goes out on the next reconnect.
       // An upload the server refused for good (type / size): drop it and say why.
       if (e instanceof ApiError && !e.isNetwork && e.status >= 400 && e.status < 500 && e.status !== 429) {
         dispatch({ type: 'DELETE', chatId: m.chatId, id: m.id, forEveryone: false });
         toast(e.message);
-      }
+      } else again.later();
     } finally {
       sending.delete(clientId);
     }
@@ -665,7 +930,44 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     for (const list of Object.values(s.messages)) for (const m of list) if (m.senderId === 'me' && m.status === 'pending' && !m.failed) void sendOne(m);
   }
 
+  /** Everything a (re)connect brings up to date. One failed request doesn't hold up the others. */
+  async function refreshAll(): Promise<void> {
+    const a = account;
+    void step('call', checkCall);
+    await step('profile', async () => {
+      await boot();
+      if (!booted) throw new Error('profile_not_loaded');
+    });
+    if (a !== account) return;
+    // no profile answer: this phone's own copy is enough to open the keys and the message database
+    if (sec && !sec.e2ee) await warmStart();
+    if (a !== account) return;
+    if (sec && !sec.e2ee) {
+      undone.set('all', refreshAll);
+      return again.later();
+    }
+    // changes made offline reach the server before anything is reloaded over them
+    await flushOps().catch(() => {});
+    if (a !== account) return;
+    await step('chats', () => loadChats());
+    if (a !== account) return;
+    await step('sync', catchUp);
+    if (a !== account) return;
+    if (sec) await step('messages', sec.onConnect);
+    if (a !== account) return;
+    void step('statuses', loadStatuses);
+    statusHooks.get().refreshScheduled?.();
+    void step('calls', loadCalls);
+    if (!lastSync) lastSync = new Date().toISOString();
+    await flushCancels(); // before resending anything
+    if (a !== account) return;
+    flushOutbox();
+    void flushAcks();
+  }
+
   /* ------------------------------ socket ------------------------------ */
+  /** goes up on every connect */
+  let connections = 0;
   const listeners: [Socket, string, (...args: unknown[]) => void][] = [];
   function attach(socket: Socket) {
     if (attached.has(socket)) return;
@@ -678,30 +980,20 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
 
     if (sec) sec.attach(listen);
     const onConnect = () => {
+      connections++;
+      noticesDone = false;
       dispatch({ type: 'SET_ONLINE', online: true });
-      void (async () => {
-        await boot();
-        // changes made offline reach the server before anything is reloaded over them
-        await flushOps().catch(() => {});
-        try {
-          await loadChats();
-          await catchUp();
-          if (sec) await sec.onConnect().catch((e) => log?.warn('e2ee_connect_failed', { errorCode: (e as Error).message }));
-          void loadStatuses().catch(() => {});
-          void loadCalls().catch(() => {});
-        } catch {
-          /* next reconnect retries */
-        }
-        if (!lastSync) lastSync = new Date().toISOString();
-        await flushCancels(); // before resending anything
-        flushOutbox();
-        void flushAcks();
-      })();
+      again.reset();
+      void refreshAll();
+      void scheduleHooks.sync();
     };
     listen('connect', onConnect);
+    listen('scheduled:sent', (p: { id: string; at: string }) => void scheduleHooks.sent(p.id, Date.parse(p.at) || now()));
+    listen('scheduled:failed', (p: { id: string; error?: string }) => void scheduleHooks.failed(p.id, p.error));
     if (socket.connected) onConnect();
     listen('disconnect', (reason: string) => {
       log?.event('socket_disconnect', { reason });
+      noticesDone = false;
       dispatch({ type: 'SET_ONLINE', online: false });
     });
 
@@ -714,6 +1006,8 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       fetchMedia(dto);
       if (dto.kind === 'system') reloadChatsSoon(); // membership / settings changed
       lastSync = new Date().toISOString();
+      // had this notice: don't fetch it again on the next connect (the chat may be cleared by then)
+      if (sec && noticesDone && dto.kind === 'system') void sec.saveSnapshot('sync', { since: new Date(Date.parse(dto.createdAt) + 1).toISOString() }).catch(() => {});
     });
     listen('message:updated', (dto: MessageDTO) => dispatch({ type: 'UPSERT_MESSAGE', message: mapMsg(dto), now: now() }));
     listen('message:status', (p: { chatId: string; status: 'delivered' | 'read'; messageIds: string[] }) =>
@@ -734,6 +1028,8 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       dispatch({ type: 'POLL_UPDATE', chatId: p.chatId, id: p.messageId, poll: toPoll(p.poll, me()) }));
 
     listen('typing', (p: { chatId: string; userId: string; isTyping: boolean }) => {
+      // a message request shows no typing until it's accepted
+      if (isMessageRequest(getState().chats.find((c) => c.id === p.chatId), (u) => !!savedNameOf(u))) return;
       const key = `${p.chatId}:${p.userId}`;
       const t = typingTimers.get(key);
       if (t) clearTimeout(t);
@@ -755,10 +1051,15 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     listen('chat:read', (p: { chatId: string }) => dispatch({ type: 'MARK_READ', chatId: p.chatId }));
     listen('chats:updated', (p: { chats: ChatDTO[] }) => {
       registerChats(p.chats);
-      dispatch({ type: 'MERGE_CHATS', chats: p.chats.map((c) => toChat(c, me(), now())) });
+      void mergeChats(p.chats);
     });
-    listen('chat:deleted', (p: { chatId: string }) => dispatch({ type: 'DELETE_CHATS', ids: [p.chatId] }));
+    listen('chat:deleted', (p: { chatId: string }) => {
+      dispatch({ type: 'DELETE_CHATS', ids: [p.chatId] });
+      reminderHooks.gone(p.chatId);
+    });
     listen('chat:cleared', (p: { chatId: string }) => {
+      // starred messages stay, and so do their reminders
+      reminderHooks.gone(p.chatId, undefined, (getState().messages[p.chatId] ?? []).filter((m) => m.starred && !m.deleted).map((m) => m.id));
       dispatch({ type: 'CLEAR_CHAT', chatId: p.chatId, keepStarred: true });
       void loadMessages(p.chatId).catch(() => {});
     });
@@ -778,7 +1079,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     });
 
     /* calls */
-    listen('call:incoming', (p: { callId: string; chatId: string; media: 'voice' | 'video'; from: PublicUserDTO; dt?: string }) => {
+    listen('call:incoming', (p: { callId: string; chatId: string; media: 'voice' | 'video'; from: PublicUserDTO; dt?: string; waiting?: boolean }) => {
       registerPeople([toPerson(p.from)]);
       if (getState().blocked.includes(p.from.id)) return void emitWithAck('call:decline', { callId: p.callId }).catch(() => {});
       // tell the caller it's ringing here (their screen switches from "Calling…" to "Ringing…")
@@ -786,10 +1087,11 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       // Settings › Privacy › Calls › Silence unknown callers: no ring, no call screen — a quiet notice, and
       // Calls shows it as a silenced call once it's missed
       if (silenceIncoming(getState().settings.silenceUnknown, p.callId, p.from.id)) {
-        notify?.({ personId: p.from.id, title: getPersonName(p.from.id), body: `Silenced ${p.media} call · not in your contacts`, href: '/calls' });
+        notify?.({ personId: p.from.id, title: getPersonName(p.from.id), body: t(p.media === 'video' ? 'store.silencedVideoCall' : 'store.silencedVoiceCall'), href: '/calls', media: p.media });
         return;
       }
-      dispatch({ type: 'SET_INCOMING_CALL', call: { callId: p.callId, personId: p.from.id, chatId: p.chatId, media: p.media, dt: p.dt } });
+      dispatch({ type: 'SET_INCOMING_CALL', call: { callId: p.callId, personId: p.from.id, chatId: p.chatId, media: p.media, dt: p.dt, ...(p.waiting ? { waiting: true } : {}) } });
+      limitRing(() => dispatch({ type: 'CLEAR_INCOMING_CALL', callId: p.callId }));
     });
     listen('call:ringing', (p: { callId: string }) => dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { phase: 'ringing' } }));
     listen('call:accepted', (p: { callId: string; elsewhere?: boolean }) => {
@@ -802,7 +1104,8 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     });
     listen('call:declined', (p: { callId: string }) => {
       const c = getState().activeCall;
-      if (c?.callId === p.callId) toast(`${getPersonName(c.personId)} declined the call`);
+      if (c?.callId === p.callId) toast(t('store.declinedCall', { name: getPersonName(c.personId) }));
+      else if (getState().heldCall?.callId === p.callId) toast(t('callExtras.heldCallEnded'));
       dispatch({ type: 'END_CALL', callId: p.callId });
       reloadCallsSoon();
     });
@@ -810,7 +1113,9 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       const c = getState().activeCall;
       if (p.reason !== 'hangup' && p.reason !== 'cancelled') log?.event('call_ended', { reason: p.reason });
       if (c?.callId === p.callId) {
-        toast(p.reason === 'no_answer' ? 'No answer' : p.reason === 'connection_lost' ? 'Call dropped · connection lost' : p.durationSec ? `Call ended · ${fmtDur(p.durationSec)}` : 'Call ended');
+        toast(p.reason === 'no_answer' ? t('store.noAnswer') : p.reason === 'connection_lost' ? t('store.callDropped') : p.durationSec ? t('store.callEndedAfter', { time: fmtDur(p.durationSec) }) : t('store.callEnded'));
+      } else if (getState().heldCall?.callId === p.callId) {
+        toast(t('callExtras.heldCallEndedBy', { name: getPersonName(getState().heldCall!.personId) }));
       }
       dispatch({ type: 'END_CALL', callId: p.callId });
       dispatch({ type: 'CLEAR_INCOMING_CALL', callId: p.callId });
@@ -821,29 +1126,41 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     listen('call:screen-share-stop', (p: { callId: string }) => {
       if (getState().activeCall?.screenShare === 'peer') dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { screenShare: undefined } });
     });
-    listen('call:recording-started', (p: { callId: string; mode: 'manual' | 'auto' }) =>
-      dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { recording: { by: 'peer', mode: p.mode, startedAt: now() }, recordingEnded: undefined } }));
+    listen('call:recording-started', (p: { callId: string; mode: 'manual' | 'auto' }) => {
+      // sent again after a reconnect: a recording already shown keeps its start time
+      const c = getState().activeCall?.callId === p.callId ? getState().activeCall : getState().heldCall;
+      if (c?.callId === p.callId && c.recording?.by === 'peer') return;
+      dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { recording: { by: 'peer', mode: p.mode, startedAt: now() }, recordingEnded: undefined } });
+    });
     listen('call:recording-stopped', (p: { callId: string; reason: 'stopped' | 'declined' }) => {
       const c = getState().activeCall;
       if (c?.callId !== p.callId) return;
-      if (c.recording?.by === 'me' && p.reason === 'declined') toast('They declined recording — it was stopped and deleted');
+      if (c.recording?.by === 'me' && p.reason === 'declined') toast(t('store.recordingDeclined'));
       dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { recording: undefined, recordingEnded: p.reason } });
     });
+    listen('call:react', (p: { callId: string; from: string; emoji: string }) => {
+      if (getState().activeCall?.callId === p.callId) pushCallReaction(p.callId, p.from, p.emoji);
+    });
     listen('call:media-state', (p: { callId: string; video: boolean }) => dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { peerVideoPaused: !p.video } }));
+    // call waiting: the other person put this call on hold (or took it off)
+    listen('call:hold', (p: { callId: string; from: string; held: boolean }) => {
+      if (p.from === me()) return;
+      dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { heldByPeer: p.held } });
+    });
     // the other person added people: this call is a group call now — move into its room (no ring)
     listen('call:to-group', (p: { callId: string; from: string; room: CallMove['room']; people?: PublicUserDTO[] }) => {
       if (p.people?.length) registerPeople(p.people.map(toPerson));
       if (getState().activeCall?.callId !== p.callId) return;
-      toast(`${getPersonName(p.from)} added people · it’s a group call now`);
+      toast(t('store.nowGroupCall', { name: getPersonName(p.from) }));
       moveToRoom(p.callId, p.room);
     });
     listen('call:missed', (p: { callId: string; from: string; media: 'voice' | 'video'; reason?: string }) => {
       dispatch({ type: 'CLEAR_INCOMING_CALL', callId: p.callId });
       // a silenced call already showed its quiet notice
-      if (!wasSilenced(p.callId)) notify?.({ personId: p.from, title: getPersonName(p.from), body: `Missed ${p.media} call`, href: '/calls' });
+      if (!wasSilenced(p.callId)) notify?.({ personId: p.from, title: getPersonName(p.from), body: t(p.media === 'video' ? 'store.missedVideoCall' : 'store.missedVoiceCall'), href: '/calls', media: p.media });
       reloadCallsSoon();
     });
-    for (const ev of ['gcall:incoming', 'gcall:state', 'gcall:joined', 'gcall:left', 'gcall:declined', 'gcall:ended', 'gcall:signal', 'gcall:media', 'gcall:knock', 'gcall:admitted', 'call-event:changed']) {
+    for (const ev of ['gcall:incoming', 'gcall:state', 'gcall:joined', 'gcall:left', 'gcall:declined', 'gcall:ended', 'gcall:signal', 'gcall:media', 'gcall:hand', 'gcall:react', 'gcall:knock', 'gcall:admitted', 'call-event:changed']) {
       listen(ev, (p: Record<string, unknown>) => {
         const people = [p.from, p.user, ...((p.participants as unknown[] | undefined) ?? []), ...((p.people as unknown[] | undefined) ?? [])].filter(Boolean) as PublicUserDTO[];
         if (people.length) registerPeople(people.map(toPerson));
@@ -854,7 +1171,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         // Silence unknown callers: someone not in my contacts adding me to a call (not a group chat's call)
         const caller = (p.from as PublicUserDTO | undefined)?.id;
         if (ev === 'gcall:incoming' && !p.chatId && caller && silenceIncoming(getState().settings.silenceUnknown, p.roomId as string, caller)) {
-          notify?.({ personId: caller, title: getPersonName(caller), body: `Silenced group ${p.media as string} call · not in your contacts`, href: '/calls' });
+          notify?.({ personId: caller, title: getPersonName(caller), body: t(p.media === 'video' ? 'store.silencedGroupVideoCall' : 'store.silencedGroupVoiceCall'), href: '/calls', media: p.media === 'video' ? 'video' : 'voice' });
           return;
         }
         if (ev === 'gcall:ended' || ev === 'gcall:declined' || ev === 'gcall:left') reloadCallsSoon();
@@ -869,11 +1186,19 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
 
     /* statuses */
     listen('status:new', reloadStatusesSoon);
+    listen('status:published', (p: { scheduledId: string }) => {
+      statusHooks.get().published?.(p.scheduledId);
+      reloadStatusesSoon();
+    });
+    listen('status:schedule_failed', (p: { scheduledId: string }) => {
+      statusHooks.get().failed?.(p.scheduledId);
+      toast(t('store.scheduledStatusFailed'));
+    });
     listen('status:viewed', reloadStatusesSoon);
     listen('status:reaction', (p: { statusId: string; userId: string; name?: string; emoji: string | null; at: string }) => {
       if (p.emoji) {
         dispatch({ type: 'INCOMING_STATUS_REACTION', personId: p.userId, emoji: p.emoji, time: statusTime(Date.parse(p.at), now()) });
-        notify?.({ personId: p.userId, title: p.name ?? 'PingUp', body: `Reacted ${p.emoji} to your status`, href: '/my-status' });
+        notify?.({ personId: p.userId, title: p.name ?? 'PingUp', body: t('store.reactedToStatus', { emoji: p.emoji }), href: '/my-status' });
       }
       reloadStatusesSoon();
     });
@@ -881,15 +1206,20 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
 
   /* ------------------------------ lifecycle ------------------------------ */
   /** Profile, settings and blocked list — once per session (retried on the next connect if it failed). */
+  let bootFailed = false;
   async function boot() {
     if (booted) return;
-    myId = myId ?? (await api.currentUserId());
+    const a = account;
+    const id = myId ?? (await api.currentUserId());
+    myId ??= id;
     try {
       const meDto = await api.request<MeDTO>('/users/me');
       myId = meDto.id;
       await opsReady();
+      check(a);
       // E2EE: open this account's keys + message database (and bring back the offline queue)
       if (sec) await sec.start(meDto.id);
+      check(a);
       fresh.me = true;
       snapshot('me', meDto);
       applyMe(meDto);
@@ -897,9 +1227,13 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       registerPeople(blocked.users.map(toPerson));
       dispatch({ type: 'SET_BLOCKED', ids: blockedOverlay(blocked.users.map((u) => u.id), ops) });
       booted = true;
+      bootFailed = false;
       onSignedIn?.(meDto.id);
     } catch (e) {
-      if (!(e instanceof ApiError && (e.status === 401 || e.isNetwork))) fail(e, 'Couldn’t load your profile');
+      if (a !== account) return;
+      // it's tried again by itself: say it once
+      if (!bootFailed && !(e instanceof ApiError && (e.status === 401 || e.isNetwork))) fail(e, t('store.loadProfileFailed'));
+      bootFailed = true;
     }
   }
 
@@ -921,12 +1255,15 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
    *  answers. */
   let warming: Promise<void> | undefined;
   function warmStart(): Promise<void> {
+    const a = account;
     warming ??= (async () => {
       if (!sec) return;
       const id = await api.currentUserId().catch(() => undefined);
+      if (a !== account) return;
       if (!id || booted) return;
       myId ??= id;
       await opsReady(); // what I changed offline is laid over the cached lists below
+      check(a);
       await sec.start(id); // keys + message db + queued messages (🕓) — all on this phone
       const [meDto, chats, calls, feed] = await Promise.all([
         sec.loadSnapshot<MeDTO>('me'),
@@ -934,13 +1271,14 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         sec.loadSnapshot<CallDTO[]>('calls'),
         sec.loadSnapshot<StatusFeedDTO>('statuses'),
       ]);
-      if (myId !== id) return; // signed out / another account meanwhile
+      check(a);
       if (meDto && !fresh.me && meDto.id === id) applyMe(meDto);
       if (chats && !fresh.chats) await applyChats(chats);
       if (calls && !fresh.calls) applyCalls(calls);
       if (feed && !fresh.statuses) applyStatuses(freshFeed(feed, now()));
       log?.event('warm_start', { count: chats?.length ?? 0 });
     })().catch((e) => {
+      if (a !== account) return;
       warming = undefined;
       log?.warn('warm_start_failed', { errorCode: (e as Error).message });
     });
@@ -959,14 +1297,30 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
 
   /** Logged out / session ended: forget everything from this account. */
   function stop() {
+    account++;
+    for (const c of uploads) c.abort();
+    uploads.clear();
+    noticesDone = false;
+    ackQueue.clear();
+    if (ackTimer) clearTimeout(ackTimer);
+    ackTimer = undefined;
+    iceCache = undefined;
+    typingStop.forEach((t) => clearTimeout(t));
+    typingStop.clear();
+    typingSent.clear();
     sec?.stop();
+    again.stop();
+    undone.clear();
+    prepared.clear();
+    bootFailed = false;
     warming = undefined;
     ops = [];
     opsOwner = undefined;
     opsLoaded = Promise.resolve();
     opBusy = undefined;
+    opsFlushing = undefined;
     fresh.chats = fresh.calls = fresh.statuses = fresh.me = false;
-    lastReadAt.clear();
+    statusHooks.get().reset?.();
     booted = false;
     myId = undefined;
     lastSync = undefined;
@@ -993,14 +1347,13 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     if (!chatId) {
       const c = await api.request<ChatDTO>('/chats/direct', { body: { userId: st.personId } });
       registerChats([c]);
-      dispatch({ type: 'MERGE_CHATS', chats: [toChat(c, me(), now())] });
+      await mergeChats([c]);
       chatId = c.id;
     }
-    const id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
-    const preview = item.kind === 'text' ? (item.text ?? '').slice(0, 80) : item.caption || 'Photo';
+    const id = newId('m');
     const m: Message = {
       id, clientId: id, chatId, senderId: 'me', kind: 'text', text, createdAt: now(), status: 'pending', local: true,
-      replyTo: { id: `status-${statusId}`, senderId: st.personId, text: `Status · ${preview}`, kind: 'text' },
+      replyTo: { id: `status-${statusId}`, senderId: st.personId, text: statusQuote(item), kind: 'text' },
     };
     dispatch({ type: 'ADD_MESSAGE', message: m });
     void sendOne(m);
@@ -1013,22 +1366,53 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     if (!chatId) {
       const c = await api.request<ChatDTO>('/chats/direct', { body: { userId } });
       registerChats([c]);
-      dispatch({ type: 'MERGE_CHATS', chats: [toChat(c, me(), now())] });
+      await mergeChats([c]);
       chatId = c.id;
     }
-    const id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
-    const preview = st.kind === 'text' ? (st.text ?? '').slice(0, 80) : st.caption || (st.kind === 'image' ? 'Photo' : st.kind === 'voice' ? 'Voice' : 'Video');
+    const id = newId('m');
     const m: Message = {
       id, clientId: id, chatId, senderId: 'me', kind: 'text', text: 'Mentioned you in my status', createdAt: now(), status: 'pending', local: true,
-      replyTo: { id: `status-${st.id}`, senderId: 'me', text: `Status · ${preview}`, kind: 'text' },
+      replyTo: { id: `status-${st.id}`, senderId: 'me', text: statusQuote(st), kind: 'text' },
     };
     dispatch({ type: 'ADD_MESSAGE', message: m });
     void sendOne(m);
   }
 
+  /** The post's own fields and local files, for the archive on this phone. */
+  const archiveSource = (i: StatusPost): ArchiveSource => ({
+    clientId: i.clientId!, kind: i.kind,
+    text: i.kind === 'text' ? i.text : undefined,
+    caption: i.kind === 'image' || i.kind === 'video' ? i.caption : undefined,
+    background: i.kind === 'text' || i.kind === 'voice' ? i.background : undefined,
+    font: i.kind === 'text' ? i.font : undefined,
+    style: i.kind === 'text' ? i.style : undefined,
+    durationSec: i.kind === 'video' || i.kind === 'voice' ? i.durationSec : undefined,
+    uri: i.kind === 'text' ? undefined : i.uri,
+    mimeType: i.kind === 'text' ? undefined : i.mimeType,
+    overlayUri: i.kind === 'video' ? i.overlayUri : undefined,
+    music: i.kind === 'voice' ? undefined : i.music,
+  });
+  /** Mentions in a scheduled status that has gone up: told in our chat now. */
+  async function sendOwedMentions(mine: StatusDTO[]) {
+    const a = account;
+    const owed = await statusHooks.get().owedMentions?.(mine.map((s) => s.clientId ?? undefined));
+    for (const st of mine.filter((s) => s.clientId && owed?.includes(s.clientId))) {
+      for (const userId of st.mentions ?? []) {
+        check(a);
+        await mentionMessage(st, userId).catch(() => undefined);
+      }
+    }
+  }
+
+  /** an older server can't schedule: say so (nothing was posted) */
+  const noSchedule = (e: unknown) => (e instanceof ApiError && e.code === 'route_not_found' ? new ApiError(e.status, e.code, t('store.scheduleUnavailable')) : e);
   /** Upload + post a status (throws; the queue retries it on a network failure). */
   async function doPostStatus(input: StatusPost) {
-    const share = { audience: input.audience, mentions: input.mentions?.length ? input.mentions : undefined, allowShare: input.allowShare || undefined };
+    const a = account;
+    // an offline-queued scheduled post whose time is (nearly) here just goes up now
+    const at = sendAt(input.scheduleAt, now());
+    const share = { clientId: input.clientId, audience: input.audience, mentions: input.mentions?.length ? input.mentions : undefined, allowShare: input.allowShare || undefined, publishAt: at ? new Date(at).toISOString() : undefined };
+    const path = at ? '/statuses/scheduled' : '/statuses';
     let posted: StatusDTO;
     const pick = input.kind !== 'voice' ? input.music : undefined;
     let music: object | undefined;
@@ -1037,7 +1421,12 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       music = { url: song.url, key: song.key, mimeType: pick.mimeType, size: song.size, title: pick.title, artist: pick.artist || undefined, startSec: Math.round(pick.startSec * 10) / 10, durationSec: Math.round(pick.durationSec * 10) / 10 };
     }
     if (input.kind === 'text') {
-      posted = await api.request<StatusDTO>('/statuses', { body: { kind: 'text', text: input.text, background: input.background, font: input.font, music, ...share } });
+      const body = { kind: 'text', text: input.text, background: input.background, font: input.font, style: input.style, music, ...share };
+      posted = await api.request<StatusDTO>(path, { body }).catch((e) => {
+        // an older server doesn't have this font: the status goes up in the usual one
+        if (input.font === 'script' && e instanceof ApiError && e.code === 'validation_failed') return api.request<StatusDTO>(path, { body: { ...body, font: undefined } });
+        throw noSchedule(e);
+      });
     } else {
       const up = await uploadFile(input.uri, input.mimeType, 'status');
       const durationSec = input.kind === 'image' ? undefined : input.durationSec ? Math.round(input.durationSec * 10) / 10 : undefined;
@@ -1047,16 +1436,62 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         const layer = await uploadFile(input.overlayUri, 'image/png', 'status');
         overlay = { url: layer.url, key: layer.key, mimeType: 'image/png', size: layer.size };
       }
-      posted = await api.request<StatusDTO>('/statuses', {
+      posted = await api.request<StatusDTO>(path, {
         body: input.kind === 'voice'
           ? { kind: 'voice', background: input.background, media, ...share }
           : { kind: input.kind, caption: input.caption || undefined, media, music, overlay, ...share },
-      });
+      }).catch((e) => { throw noSchedule(e); });
     }
+    statusHooks.get().posted?.(archiveSource(input), at ?? now(), at ? posted : undefined);
+    // scheduled: mentions are told once it's up (see owedMentions)
+    if (at) return;
     // tell each mentioned person in our chat (sent — and end-to-end encrypted — by this phone)
-    for (const userId of input.mentions ?? []) await mentionMessage(posted, userId).catch(() => undefined);
+    for (const userId of input.mentions ?? []) {
+      check(a);
+      await mentionMessage(posted, userId).catch(() => undefined);
+    }
     // it's posted: a failed refresh must not make the queue post it twice
     await loadStatuses().catch(() => reloadStatusesSoon());
+  }
+
+  /** without encryption the history is on the server: only what's loaded here */
+  const loaded = (chatId: ChatId, fits: (m: Message) => boolean) => (getState().messages[chatId] ?? []).filter((m) => !m.deleted && m.kind !== 'system' && fits(m)).reverse();
+  function searchLoaded(chatId: ChatId, query: string) {
+    const t = query.trim().toLowerCase();
+    return t ? loaded(chatId, (m) => [m.text, m.caption, m.poll?.question, m.media?.fileName].some((x) => x?.toLowerCase().includes(t))).slice(0, 200) : [];
+  }
+  const mediaLoaded = (chatId: ChatId) => loaded(chatId, (m) => !!m.media || linksIn(m.text).length > 0 || linksIn(m.caption).length > 0);
+
+  async function acceptIncoming(callId: string): Promise<boolean> {
+    const inc = getState().incomingCall;
+    try {
+      const ack = await emitWithAck('call:accept', { callId });
+      dispatch({ type: 'CLEAR_INCOMING_CALL', callId });
+      if (!ack.ok) {
+        callErr(ack);
+        return false;
+      }
+      if (inc?.callId === callId) dispatch({ type: 'SET_CALL', call: { personId: inc.personId, media: inc.media, startedAt: now(), callId, phase: 'connected' } });
+      rememberCall(callId);
+      return true;
+    } catch {
+      // stop ringing here; if the call still rings when we're back online, the server rings this phone again
+      dispatch({ type: 'CLEAR_INCOMING_CALL', callId });
+      toast(t('store.answerFailed'));
+      return false;
+    }
+  }
+  /** call waiting: the call on hold becomes the active one; the active one goes on hold */
+  async function swapHeld(): Promise<boolean> {
+    const h = getState().heldCall;
+    if (!h?.callId) return false;
+    const ack = await emitWithAck('call:hold', { callId: h.callId, held: false }).catch(() => null);
+    if (!ack?.ok) {
+      toast(ack && !ack.ok ? callErrorText(ack.error.code) : offlineMessage());
+      return false;
+    }
+    dispatch({ type: 'SWAP_CALLS' });
+    return true;
   }
 
   /* ------------------------------ commands ------------------------------ */
@@ -1074,8 +1509,28 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     },
     flushOutbox,
     /** chat list + this phone's previews again (after a backup restore) */
-    reloadChats: () => loadChats(),
-    loadMessages: (chatId: ChatId) => loadMessages(chatId).catch((e) => quiet(e, 'Couldn’t load messages')),
+    reloadChats: () => {
+      reloadLocalStores(); // broadcast lists / sticker packs from the backup
+      return loadChats(true);
+    },
+    /** The app is in front again: reconnect, or send what waited, without the rest of the pause. */
+    wake() {
+      if (!connected()) return sockets.wake?.();
+      again.stop();
+      flushOutbox();
+      void flushOps();
+      for (const [name, run] of [...undone]) void step(name, run);
+      if (sec?.e2ee) void sec.resume().catch(() => {});
+    },
+    searchChat: async (chatId: ChatId, query: string): Promise<Message[]> => (sec ? sec.searchChat(chatId, query) : searchLoaded(chatId, query)),
+    chatMedia: async (chatId: ChatId): Promise<Message[]> => (sec ? sec.chatMedia(chatId) : mediaLoaded(chatId)),
+    loadUntil: async (chatId: ChatId, id: MessageId): Promise<boolean | 'too_far'> => (sec ? sec.loadUntil(chatId, id) : !!getState().messages[chatId]?.some((m) => m.id === id)),
+    /** Before a chat is cleared or deleted: stop what's still going out, and remove its files from this phone. */
+    emptyChat(chatId: ChatId, keepStarred: boolean) {
+      for (const m of getState().messages[chatId] ?? []) if (m.senderId === 'me' && m.status === 'pending' && !(keepStarred && m.starred)) cancelSend(m);
+      if (sec) void sec.removeChatFiles(chatId, keepStarred).catch((e) => log?.warn('chat_files_failed', { err: e }));
+    },
+    loadMessages: (chatId: ChatId) => loadMessages(chatId).catch((e) => quiet(e, t('store.loadMessagesFailed'))),
     /** disappearing messages: purge what expired (phone database + media files); server mode just hides it */
     purgeExpired: async (): Promise<number> => {
       if (sec) return sec.purgeExpired();
@@ -1098,7 +1553,11 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     disconnect: () => getSocket()?.disconnect(),
 
     markRead(chatId: ChatId) {
-      if (sec) return sec.markRead(chatId, lastReadAt);
+      if (sec) {
+        // "Mark as unread" is kept on the account: opening the chat ends it there too
+        if (chatOf(chatId)?.markedUnread) void perform({ kind: 'chat', ids: [chatId], action: 'read' }).catch(() => {});
+        return void sec.markRead(chatId).catch((e) => log?.warn('read_receipt_failed', { err: e }));
+      }
       const list = getState().messages[chatId] ?? [];
       const last = [...list].reverse().find((m) => m.server && m.senderId !== 'me' && m.kind !== 'system');
       const chat = chatOf(chatId);
@@ -1113,6 +1572,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     typing(chatId: ChatId) {
       const s = getSocket();
       if (!s?.connected || getState().settings.hideTyping) return;
+      if (isMessageRequest(getState().chats.find((c) => c.id === chatId), (u) => !!savedNameOf(u))) return;
       const t = now();
       if (t - (typingSent.get(chatId) ?? 0) > 3000) {
         typingSent.set(chatId, t);
@@ -1142,10 +1602,10 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     async openSelf(): Promise<ChatId | null> {
       try {
         const c = await api.request<ChatDTO>('/chats/self', { body: {} });
-        dispatch({ type: 'MERGE_CHATS', chats: [toChat(c, me(), now())] });
+        await mergeChats([c]);
         return c.id;
       } catch (e) {
-        fail(e, 'Couldn’t open your notes');
+        fail(e, t('store.openNotesFailed'));
         return null;
       }
     },
@@ -1164,7 +1624,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         return true;
       } catch (e) {
         if (!(e instanceof ApiError && e.code === 'media_expired')) {
-          fail(e, 'Couldn’t forward');
+          fail(e, t('store.forwardFailed'));
           return false;
         }
         // re-send from this phone: text as-is, files from the saved copy
@@ -1184,23 +1644,23 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
             sent++;
           }
         }
-        if (!sent) toast('These files are no longer available to forward');
+        if (!sent) toast(t('store.forwardFilesGone'));
         return sent > 0;
       }
     },
     ackDownloaded: (messageId: string) => (sec ? sec.ackDownloaded(messageId) : ackDownloaded(messageId)),
     /** E2EE: security codes + whole-history search on this phone (null without E2EE) */
     security: sec
-      ? { safetyNumber: sec.safetyNumber, isVerified: sec.isVerified, setVerified: sec.setVerified, search: sec.search, browse: sec.browse, starred: sec.starred, setStarred: sec.setStarred }
+      ? { safetyNumber: sec.safetyNumber, isVerified: sec.isVerified, setVerified: sec.setVerified, search: sec.search, browse: sec.browse, starred: sec.starred, setStarred: sec.setStarred, kept: sec.kept }
       : null,
     async openDirect(userId: UserId): Promise<ChatId | null> {
       try {
         const c = await api.request<ChatDTO>('/chats/direct', { body: { userId } });
         registerChats([c]);
-        dispatch({ type: 'MERGE_CHATS', chats: [toChat(c, me(), now())] });
+        await mergeChats([c]);
         return c.id;
       } catch (e) {
-        fail(e, 'Couldn’t open the chat');
+        fail(e, t('store.openChatFailed'));
         return null;
       }
     },
@@ -1224,14 +1684,14 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
           body: { title, description: description || undefined, memberIds, disappearingSeconds: opts.disappearingSeconds, permissions: opts.permissions },
         });
         registerChats([r.chat]);
-        dispatch({ type: 'MERGE_CHATS', chats: [toChat(r.chat, me(), now())] });
-        if (r.skipped.length) toast(`${r.skipped.length} couldn’t be added`);
+        await mergeChats([r.chat]);
+        if (r.skipped.length) toast(t('store.membersSkipped', { count: r.skipped.length }));
         // their Groups privacy doesn't let me add them: the server didn't add them, so say so
-        if (r.needsInvite?.length) toast(`${r.needsInvite.length} can only be invited (their privacy settings) — share the group’s invite link with them`);
+        if (r.needsInvite?.length) toast(t('store.membersNeedInvite', { count: r.needsInvite.length }));
         void loadGroupInfo(r.chat.id).catch(() => {});
         return r.chat.id;
       } catch (e) {
-        fail(e, 'Couldn’t create the group');
+        fail(e, t('store.createGroupFailed'));
         return null;
       }
     },
@@ -1250,7 +1710,22 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       }
     },
 
+    /** Message request › Accept: replies, receipts and typing as usual from now on */
+    async acceptChat(chatId: ChatId): Promise<boolean> {
+      dispatch({ type: 'UPDATE_CHAT', chatId, patch: { accepted: true } });
+      try {
+        await api.request(`/chats/${chatId}/accept`, { method: 'POST', body: {} });
+        return true;
+      } catch (e) {
+        if (e instanceof ApiError && e.isNetwork) return true; // shown here already; the next reply accepts it there too
+        dispatch({ type: 'UPDATE_CHAT', chatId, patch: { accepted: false } });
+        fail(e);
+        return false;
+      }
+    },
+
     async deleteChats(ids: ChatId[]) {
+      for (const id of ids) scheduleHooks.dropChat(id);
       for (const id of ids) {
         try {
           await perform({ kind: 'deleteChat', chatId: id });
@@ -1284,8 +1759,14 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       await api.request(`/groups/${chatId}/requests/${userId}`, { body: { approve } });
       await loadGroupInfo(chatId).catch(() => {});
     },
-    async setMemberTag(chatId: ChatId, tag: string) {
-      await api.request(`/groups/${chatId}/tag`, { method: 'PUT', body: { tag } });
+    /** my own label, or (admins) someone else's */
+    async setMemberTag(chatId: ChatId, tag: string, userId?: UserId) {
+      await api.request(`/groups/${chatId}/tag`, { method: 'PUT', body: { tag, ...(userId && userId !== 'me' ? { userId } : {}) } });
+      await loadGroupInfo(chatId).catch(() => {});
+    },
+    /** admins: admin, moderator or ordinary member */
+    async setGroupRole(chatId: ChatId, userId: UserId, role: 'admin' | 'moderator' | 'member') {
+      await api.request(`/groups/${chatId}/roles/${userId}`, { method: 'PUT', body: { role } });
       await loadGroupInfo(chatId).catch(() => {});
     },
     async resetGroupInvite(chatId: ChatId) {
@@ -1330,8 +1811,11 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       }
     },
     star: (id: MessageId, starred: boolean) => sec ? Promise.resolve() : api.request(`/messages/${id}/star`, { method: 'PUT', body: { starred } }).catch((e) => fail(e)),
+    /** Keep in chat (end-to-end encrypted chats only) */
+    keep: async (chatId: ChatId, id: MessageId, keep: boolean) => (sec ? sec.keep(chatId, id, keep).catch((e) => { fail(e); return false; }) : false),
     async edit(chatId: ChatId, id: MessageId, text: string) {
       if (sec) return void (await sec.edit(chatId, id, text).catch((e) => fail(e)));
+
       try {
         dispatch({ type: 'UPSERT_MESSAGE', message: mapMsg(await api.request<MessageDTO>(`/messages/${id}`, { method: 'PATCH', body: { text } })), now: now() });
       } catch (e) {
@@ -1365,7 +1849,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       }
     },
     /* calls */
-    loadCalls: () => loadCalls().catch((e) => quiet(e, 'Couldn’t load calls')),
+    loadCalls: () => loadCalls().catch((e) => quiet(e, t('store.loadCallsFailed'))),
     async clearCallLogs() {
       dispatch({ type: 'SET_CALL_LOGS', logs: [] });
       try {
@@ -1378,55 +1862,106 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     /** Ring someone (1-to-1 only: group calls aren't available yet). Resolves false if it couldn't start (reason toasted). */
     async startCall(personId: UserId, media: 'voice' | 'video', group?: { chatId: string }): Promise<boolean> {
       if (getState().activeCall?.callId) {
-        toast('You’re already on a call');
+        toast(t('store.alreadyOnCall'));
         return false;
       }
       if (group) {
-        toast('Group calls aren’t available yet — you can call people one-to-one');
+        toast(t('store.groupCallsUnavailable'));
         return false;
       }
+      const mine = {};
+      placing = mine;
+      const cancelled = () => placing !== mine;
       try {
-        const ack = await emitWithAck<{ callId: string; chatId: string }>('call:invite', { toUserId: personId, media });
+        const ack = await emitCall<{ callId: string; chatId: string }>('call:invite', { toUserId: personId, media }, cancelled);
+        if (cancelled()) {
+          if (ack.ok) void emitWithAck('call:end', { callId: ack.data.callId }).catch(() => undefined);
+          return false;
+        }
         if (!ack.ok) {
           callErr(ack);
           if (ack.error.code === 'busy') reloadCallsSoon();
           return false;
         }
         dispatch({ type: 'SET_CALL', call: { personId, media, startedAt: now(), callId: ack.data.callId, phase: 'calling', outgoing: true } });
+        const { callId } = ack.data;
+        rememberCall(callId);
+        limitRing(() => {
+          if (!isRinging(callId)) return;
+          toast(t('store.noAnswer'));
+          dispatch({ type: 'END_CALL', callId });
+          void emitWithAck('call:end', { callId }).catch(() => undefined);
+          reloadCallsSoon();
+        });
         return true;
       } catch {
-        toast(OFFLINE_MESSAGE);
+        if (!cancelled()) toast(offlineMessage());
         return false;
+      } finally {
+        if (!cancelled()) placing = null;
       }
     },
-    async acceptCall(callId: string): Promise<boolean> {
-      const inc = getState().incomingCall;
-      try {
-        const ack = await emitWithAck('call:accept', { callId });
-        dispatch({ type: 'CLEAR_INCOMING_CALL', callId });
-        if (!ack.ok) {
-          callErr(ack);
-          return false;
-        }
-        if (inc?.callId === callId) dispatch({ type: 'SET_CALL', call: { personId: inc.personId, media: inc.media, startedAt: now(), callId, phase: 'connected' } });
-        return true;
-      } catch {
-        // stop ringing here; if the call still rings when we're back online, the server rings this phone again
-        dispatch({ type: 'CLEAR_INCOMING_CALL', callId });
-        toast('Couldn’t answer — check your connection');
-        return false;
-      }
-    },
+    acceptCall: (callId: string) => acceptIncoming(callId),
     async declineCall(callId: string) {
       dispatch({ type: 'CLEAR_INCOMING_CALL', callId });
       await emitWithAck('call:decline', { callId }).catch(() => undefined);
       reloadCallsSoon();
     },
     async endCall() {
+      placing = null;
       const c = getState().activeCall;
       if (!c?.callId) return;
       dispatch({ type: 'END_CALL', callId: c.callId });
       await emitWithAck('call:end', { callId: c.callId }).catch(() => undefined);
+      reloadCallsSoon();
+    },
+    /** Call waiting: answer the call ringing while I'm on another. The current call goes on hold, or ends. */
+    async answerWaiting(callId: string, how: 'hold' | 'end'): Promise<boolean> {
+      const c = getState().activeCall;
+      if (c?.callId && how === 'hold') {
+        if (getState().heldCall) return false;
+        const ack = await emitWithAck('call:hold', { callId: c.callId, held: true }).catch(() => null);
+        if (!ack?.ok) {
+          toast(ack && !ack.ok ? callErrorText(ack.error.code) : offlineMessage());
+          return false;
+        }
+        dispatch({ type: 'HOLD_CALL', callId: c.callId });
+      } else if (c?.callId) {
+        const keep = getState().heldCall?.callId;
+        dispatch({ type: 'END_CALL', callId: c.callId });
+        // a call already on hold stays on hold (END_CALL made it the active one)
+        if (keep) dispatch({ type: 'HOLD_CALL', callId: keep });
+        await emitWithAck('call:end', { callId: c.callId }).catch(() => undefined);
+      }
+      const ok = await acceptIncoming(callId);
+      // the new call couldn't be answered (the caller gave up): back to the call on hold
+      if (!ok && how === 'hold' && !getState().activeCall && getState().heldCall) await swapHeld();
+      reloadCallsSoon();
+      return ok;
+    },
+    /** Hold / Resume the call on screen (both sides' audio and video pause; the other person sees "On hold"). */
+    async holdCall(held: boolean): Promise<boolean> {
+      const c = getState().activeCall;
+      if (!c?.callId || c.phase !== 'connected') return false;
+      const ack = await emitWithAck<{ held: boolean; swapped: string | null }>('call:hold', { callId: c.callId, held }).catch(() => null);
+      if (!ack?.ok) {
+        toast(ack && !ack.ok ? callErrorText(ack.error.code) : offlineMessage());
+        return false;
+      }
+      dispatch({ type: 'PATCH_CALL', callId: c.callId, patch: { heldByMe: held } });
+      // resuming put my other call on hold on the server (swapped): show it held here too
+      const other = getState().heldCall;
+      if (!held && ack.data?.swapped && other?.callId === ack.data.swapped) dispatch({ type: 'PATCH_CALL', callId: other.callId, patch: { heldByMe: true } });
+      return true;
+    },
+    /** The call on hold becomes the active one; the active one goes on hold. */
+    swapCalls: () => swapHeld(),
+    /** hang up the call on hold (the active one goes on) */
+    async endHeldCall() {
+      const h = getState().heldCall;
+      if (!h?.callId) return;
+      dispatch({ type: 'END_CALL', callId: h.callId });
+      await emitWithAck('call:end', { callId: h.callId }).catch(() => undefined);
       reloadCallsSoon();
     },
     /** Add participant: this 1-to-1 call becomes a group call (same call) and the people picked are rung. */
@@ -1435,7 +1970,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       if (!c?.callId) return false;
       const r = await emitWithAck<{ room: CallMove['room']; rung: string[]; people: PublicUserDTO[] }>('call:add-people', { callId: c.callId, userIds }).catch(() => null);
       if (!r?.ok) {
-        toast(r && !r.ok ? r.error.message : OFFLINE_MESSAGE);
+        toast(r && !r.ok ? (r.error.code === 'on_hold' ? callErrorText(r.error.code) : r.error.message) : offlineMessage());
         return false;
       }
       registerPeople(r.data.people.map(toPerson));
@@ -1494,15 +2029,28 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       if (c.phase === 'connected') await emitWithAck('call:media-state', { callId: c.callId, video, lowData }).catch(() => undefined);
     },
     /** STUN + optional TURN from the server (cached for the session). */
+    /** a relay is on the server's list (null: the server couldn't be asked, so nothing is confirmed) */
+    async hasRelay(): Promise<boolean | null> {
+      if (!freshIce(iceCache, Date.now())) {
+        try {
+          const r = await api.request<{ iceServers: IceServer[]; ttlSeconds?: number }>('/calls/ice-servers');
+          iceCache = cacheIce(r.iceServers, r.ttlSeconds, Date.now());
+        } catch {
+          return null;
+        }
+      }
+      return hasTurn(iceCache!.servers);
+    },
     async iceServers(): Promise<IceServer[]> {
-      if (iceCache && Date.now() < iceCache.until) return iceCache.servers;
+      const cached = freshIce(iceCache, Date.now());
+      if (cached) return cached;
       try {
         const r = await api.request<{ iceServers: IceServer[]; ttlSeconds?: number }>('/calls/ice-servers');
-        const ttl = r.ttlSeconds && r.ttlSeconds > 0 ? r.ttlSeconds : 3600;
-        iceCache = { servers: r.iceServers, until: Date.now() + ttl * 1000 };
+        iceCache = cacheIce(r.iceServers, r.ttlSeconds, Date.now());
       } catch (e) {
         log?.warn('ice_servers_failed', e instanceof ApiError ? { status: e.status } : {});
-        return iceCache?.servers ?? []; // an older list beats none (STUN still works)
+        // an older list while its TURN passwords last, else STUN only
+        return fallbackIce(iceCache, Date.now());
       }
       return iceCache.servers;
     },
@@ -1510,7 +2058,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     groupPort: {
       async emit<T = unknown>(event: string, data: Record<string, unknown>): Promise<{ ok: true; data: T } | { ok: false; error: { code: string; message: string } }> {
         try {
-          const r = await emitWithAck<T>(event, data);
+          const r = await (event === 'gcall:start' ? emitCall<T>(event, data) : emitWithAck<T>(event, data));
           if (r.ok) {
             const d = r.data as Record<string, unknown> | undefined;
             const people = [...((d?.people as PublicUserDTO[] | undefined) ?? []), ...((d?.inCall as PublicUserDTO[] | undefined) ?? []), ...(d?.creator ? [d.creator as PublicUserDTO] : [])];
@@ -1519,7 +2067,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
           if (event === 'gcall:start' || event === 'gcall:leave') reloadCallsSoon();
           return r as { ok: true; data: T } | { ok: false; error: { code: string; message: string } };
         } catch {
-          return { ok: false, error: { code: 'offline', message: OFFLINE_MESSAGE } };
+          return { ok: false, error: { code: 'offline', message: offlineMessage() } };
         }
       },
       on(cb: (event: string, data: Record<string, unknown>) => void) {
@@ -1544,7 +2092,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     },
 
     /* statuses */
-    loadStatuses: () => loadStatuses().catch((e) => quiet(e, 'Couldn’t load updates')),
+    loadStatuses: () => loadStatuses().catch((e) => quiet(e, t('store.loadUpdatesFailed'))),
     viewStatus: (statusId: string) => api.request(`/statuses/${statusId}/view`, { body: {} }).catch(() => {}),
     async reactStatus(statusId: string, emoji: string | null) {
       try {
@@ -1564,7 +2112,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     async replyStatus(statusId: string, text: string): Promise<boolean> {
       if (sec) {
         const ok = await statusMessage(statusId, text).catch(() => false);
-        if (!ok) toast('Couldn’t send your reply');
+        if (!ok) toast(t('store.replyFailed'));
         return ok;
       }
       try {
@@ -1574,7 +2122,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         dispatch({ type: 'UPSERT_MESSAGE', message: mapMsg(r.message), now: now() });
         return true;
       } catch (e) {
-        fail(e, 'Couldn’t send your reply');
+        fail(e, t('store.replyFailed'));
         return false;
       }
     },
@@ -1587,12 +2135,13 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       }
     },
     /** Offline: kept (with its files on this phone) and posted on the next connect — true either way. */
-    async postStatus(input: StatusPost): Promise<boolean> {
+    async postStatus(given: StatusPost): Promise<boolean> {
+      const input: StatusPost = { ...given, clientId: given.clientId ?? newId('st') };
       try {
-        if ((await perform({ kind: 'postStatus', input })) === 'queued' && !connected()) toast('You’re offline — your status will be posted when you’re back online');
+        if ((await perform({ kind: 'postStatus', input })) === 'queued' && !connected()) toast(t('store.statusQueuedOffline'));
         return true;
       } catch (e) {
-        fail(e, 'Couldn’t post your status');
+        fail(e, t('store.postStatusFailed'));
         return false;
       }
     },
@@ -1602,7 +2151,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         const r = await api.request<StatusAudience>('/statuses/audience');
         return { audience: r.audience, except: r.except ?? [], only: r.only ?? [] };
       } catch (e) {
-        quiet(e, 'Couldn’t load your status privacy');
+        quiet(e, t('store.loadStatusPrivacyFailed'));
         return null;
       }
     },
@@ -1611,7 +2160,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         const r = await api.request<StatusAudience>('/statuses/audience', { method: 'PUT', body: next });
         return { audience: r.audience, except: r.except ?? [], only: r.only ?? [] };
       } catch (e) {
-        fail(e, 'Couldn’t save your status privacy');
+        fail(e, t('store.saveStatusPrivacyFailed'));
         return null;
       }
     },
@@ -1620,7 +2169,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       try {
         return (await api.request<{ userIds: UserId[] }>('/statuses/close-friends')).userIds;
       } catch (e) {
-        quiet(e, 'Couldn’t load your close friends');
+        quiet(e, t('store.loadCloseFriendsFailed'));
         return null;
       }
     },
@@ -1628,17 +2177,20 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       try {
         return (await api.request<{ userIds: UserId[] }>('/statuses/close-friends', { method: 'PUT', body: { userIds } })).userIds;
       } catch (e) {
-        fail(e, 'Couldn’t save your close friends');
+        fail(e, t('store.saveCloseFriendsFailed'));
         return null;
       }
     },
-    async deleteStatus(id: string) {
+    /** True when it's deleted (or queued offline); refused → it's shown again. */
+    async deleteStatus(id: string): Promise<boolean> {
       dispatch({ type: 'REMOVE_MY_STATUS', id });
       try {
         await perform({ kind: 'deleteStatus', id });
+        return true;
       } catch (e) {
-        fail(e);
+        fail(e, t('store.deleteStatusFailed'));
         reloadStatusesSoon();
+        return false;
       }
     },
     async loadViewers(id: string) {
@@ -1656,7 +2208,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       try {
         return await perform({ kind: 'profile', name, about });
       } catch (e) {
-        fail(e, 'Couldn’t update your profile');
+        fail(e, t('store.updateProfileFailed'));
         void reloadMe();
         return 'failed';
       }
@@ -1667,7 +2219,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         await perform({ kind: 'profile', about });
         return true;
       } catch (e) {
-        fail(e, 'Couldn’t update your About');
+        fail(e, t('store.updateAboutFailed'));
         return false;
       }
     },
@@ -1680,6 +2232,10 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       return up.url;
     },
     /** Group icon: upload my (square, compressed) photo, then point the group at it. Throws on failure. */
+    /** a community photo: uploaded like a group icon, set by the caller */
+    async uploadPhoto(localUri: string): Promise<string> {
+      return (await uploadFile(localUri, 'image/jpeg', 'avatar')).url;
+    },
     async setGroupIcon(chatId: string, localUri: string): Promise<string> {
       const up = await uploadFile(localUri, 'image/jpeg', 'avatar');
       await api.request(`/groups/${chatId}`, { method: 'PATCH', body: { avatarUrl: up.url } });
@@ -1693,7 +2249,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
         dispatch({ type: 'SET_AVATAR', url: null });
         return true;
       } catch (e) {
-        fail(e, 'Couldn’t remove your photo');
+        fail(e, t('store.removePhotoFailed'));
         return false;
       }
     },
@@ -1706,7 +2262,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
     retry(m: Message) {
       dispatch({ type: 'PATCH_MESSAGE', chatId: m.chatId, id: m.id, patch: { failed: undefined } });
       // offline: it stays queued (↑ on the photo) and goes out by itself on reconnect
-      if (!getSocket()?.connected) toast('Waiting for network — it will send when you’re back online');
+      if (!getSocket()?.connected) toast(t('store.waitingForNetwork'));
       void sendOne({ ...m, failed: undefined });
     },
     /** Account settings. Offline: queued and sent on the next connect; refused → rolled back to the server's values. */
@@ -1714,7 +2270,7 @@ export function createLiveSync({ api, sockets, dispatch, getState, toast, readFi
       try {
         return await perform({ kind: 'settings', patch });
       } catch (e) {
-        fail(e, 'Couldn’t save the setting');
+        fail(e, t('store.saveSettingFailed'));
         void reloadMe();
         return 'failed';
       }

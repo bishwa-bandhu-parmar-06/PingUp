@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EMAIL_RE, USERNAME_RE, isReservedUsername, normalizeEmail, normalizeUsername } from '../utils/identity.js';
+import { EMAIL_RE, USERNAME_RE, isNumericUsername, isReservedUsername, normalizeEmail, normalizeUsername } from '../utils/identity.js';
 import { LIMITS, sanitizeText } from '../utils/text.js';
 import { device } from './common.js';
 
@@ -24,6 +24,7 @@ export const username = z
   .max(30)
   .transform(normalizeUsername)
   .refine((u) => USERNAME_RE.test(u), '3–24 characters: letters, numbers, dots and underscores')
+  .refine((u) => !isNumericUsername(u), 'Usernames need at least one letter')
   .refine((u) => !isReservedUsername(u), 'That username isn’t available');
 
 export const email = z

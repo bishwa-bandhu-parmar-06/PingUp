@@ -4,6 +4,7 @@ import { Phone, Video } from 'lucide-react-native';
 import { canJoinEvent, eventWhen, type CallEvent } from '@/lib/callLinks';
 import { nowMs } from '@/lib/time';
 import { colors, fonts } from '@/theme';
+import { t } from '@/i18n';
 import { AppText } from './AppText';
 import { EventCover } from './EventCover';
 
@@ -19,10 +20,10 @@ export function EventRow({ ev, onPress }: { ev: CallEvent; onPress: () => void }
         <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} numberOfLines={1}>{ev.title}</AppText>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
           <Icon size={14} color={live ? colors.success : colors.textSecondary} />
-          <AppText variant="caption" color={live ? colors.success : colors.textSecondary} numberOfLines={1}>{live ? 'Happening now' : eventWhen(ev.startsAt, ev.endsAt, now)}</AppText>
+          <AppText variant="caption" color={live ? colors.success : colors.textSecondary} numberOfLines={1}>{live ? t('events.happeningNow') : eventWhen(ev.startsAt, ev.endsAt, now)}</AppText>
         </View>
         <AppText variant="caption" color={colors.textTertiary} numberOfLines={1}>
-          {ev.isHost ? 'You’re hosting' : `Hosted by ${ev.host?.name ?? 'someone'}`}{ev.going === true && !ev.isHost ? ' · Going' : ev.going === false ? ' · Not going' : ''}
+          {ev.isHost ? t('events.youHosting') : t('events.hostedBy', { name: ev.host?.name ?? t('events.someone') })}{ev.going === true && !ev.isHost ? ` · ${t('events.going')}` : ev.going === false ? ` · ${t('events.notGoing')}` : ''}
         </AppText>
       </View>
     </Pressable>

@@ -3,6 +3,10 @@
 import { savedNameOf } from '@/data/people';
 import type { Chat, Message, MessageKind, MessageStatus, MyStatusItem, Person, Poll, Reaction, StatusItem, StatusUpdate, StatusViewer } from '@/data/types';
 import { isTimerNotice } from '@/lib/disappearing';
+import { groupInviteUrl } from '@/lib/profileLink';
+import { cleanStatusStyle } from '@/lib/statusStyle';
+import { getLocale, t } from '@/i18n/core';
+import { clockTime as localClock, fmtDate, longDate, mediumDate, weekdayLong } from '@/i18n/format';
 
 /* ---------- DTO shapes (subset of what the API returns) ---------- */
 export interface PublicUserDTO {
@@ -43,7 +47,7 @@ export interface ChatDTO {
   description: string | null;
   peer: PublicUserDTO | null;
   memberCount: number;
-  role: 'member' | 'admin';
+  role: 'member' | 'admin' | 'moderator';
   left: boolean;
   pinned: boolean;
   muted: boolean;
@@ -54,6 +58,8 @@ export interface ChatDTO {
   lastMessage: MessageDTO | null;
   lastActivityAt: string;
   disappearingSeconds: number;
+  communityId?: string | null;
+  announcement?: boolean;
 }
 export interface GroupInfoDTO {
   id: string;
@@ -62,17 +68,19 @@ export interface GroupInfoDTO {
   createdBy: string | null;
   createdAt: string;
   inviteCode: string | null;
-  myRole: 'member' | 'admin';
+  myRole: 'member' | 'admin' | 'moderator';
   left: boolean;
-  members: { user: PublicUserDTO; role: 'member' | 'admin'; joinedAt: string; tag?: string | null }[];
+  members: { user: PublicUserDTO; role: 'member' | 'admin' | 'moderator'; joinedAt: string; tag?: string | null }[];
   adminOnlyMessages?: boolean;
   adminOnlyEdit?: boolean;
   adminOnlyAdd?: boolean;
   adminOnlyInvite?: boolean;
   approvalRequired?: boolean;
+  slowModeSeconds?: number;
   named?: boolean;
   disappearingSeconds?: number;
   requests?: { user: PublicUserDTO; createdAt: string }[];
+  community?: { id: string; name: string; announcement: boolean } | null;
 }
 
 /* ---------- helpers ---------- */
@@ -88,31 +96,31 @@ const startOfDay = (ts: number) => {
 /** Chat-list style stamp: "9:41" today, "Yesterday", weekday this week, else "19/12/26". */
 /** Clock time like WhatsApp: "9:05 am", "10:42 pm". */
 export function clockTime(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'am' : 'pm'}`;
+  return localClock(ts);
 }
 
 export function formatStamp(ts: number, now: number): string {
   const d = new Date(ts);
   const today = startOfDay(now);
   if (ts >= today) return clockTime(ts);
-  if (ts >= today - DAY) return 'Yesterday';
-  if (ts >= today - 6 * DAY) return d.toLocaleDateString('en-IN', { weekday: 'long' });
+  if (ts >= today - DAY) return t('common.yesterday');
+  if (ts >= today - 6 * DAY) return weekdayLong(ts);
+  if (getLocale() !== 'en') return fmtDate(d, { day: '2-digit', month: '2-digit', year: '2-digit' });
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
 }
 
 /** Divider label for a message day: "Today", "Yesterday", or "19 December 2026". */
 export function dayLabelFor(ts: number, now: number): string {
   const today = startOfDay(now);
-  if (ts >= today) return 'Today';
-  if (ts >= today - DAY) return 'Yesterday';
-  return new Date(ts).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+  if (ts >= today) return t('common.today');
+  if (ts >= today - DAY) return t('common.yesterday');
+  return longDate(ts);
 }
 
 /** Photo viewer: "Just now", "Today, 5:42 pm", "Yesterday, 8:10 pm", "12 March 2026, 9:00 am". */
-export function viewerTime(t: number, now: number) {
-  if (now - t >= 0 && now - t < 60_000) return 'Just now';
-  return `${dayLabelFor(t, now)}, ${clockTime(t)}`;
+export function viewerTime(ts: number, now: number) {
+  if (now - ts >= 0 && now - ts < 60_000) return t('common.justNow');
+  return t('chat.dayAndTime', { day: dayLabelFor(ts, now), time: clockTime(ts) });
 }
 
 /** Put a day divider on the first message of each day (server-sourced lists). */
@@ -144,7 +152,7 @@ const KIND: Record<MessageDTO['kind'], MessageKind> = {
 };
 
 function bodyText(m: Pick<MessageDTO, 'kind' | 'text' | 'media'>): string | undefined {
-  if (m.kind === 'video') return `🎥 Video${m.text ? ` · ${m.text}` : ''}`;
+  if (m.kind === 'video') return `🎥 ${t('common.video')}${m.text ? ` · ${m.text}` : ''}`;
   if (m.kind === 'document') return m.text ?? undefined; // the file card shows the name
   if (m.kind === 'image') return undefined; // shown as caption
   return m.text ?? undefined;
@@ -186,9 +194,9 @@ export function toMessage(m: MessageDTO, myId: string): Message {
     forwarded: (m.forwarded && !m.deleted) || undefined,
     poll: m.poll && !m.deleted ? toPoll(m.poll, myId) : undefined,
     replyTo: m.replyTo
-      ? { id: m.replyTo.id, senderId: asMe(m.replyTo.senderId, myId), text: m.replyTo.deleted ? 'This message was deleted' : m.replyTo.text ?? 'Media', kind: KIND[m.replyTo.kind] }
+      ? { id: m.replyTo.id, senderId: asMe(m.replyTo.senderId, myId), text: m.replyTo.deleted ? t('bubble.deleted') : m.replyTo.text ?? t('bubble.media'), kind: KIND[m.replyTo.kind] }
       : m.statusReply
-        ? { id: `status-${m.statusReply.statusId}`, senderId: asMe(m.statusReply.ownerId, myId), text: `Status · ${m.statusReply.preview}`, kind: 'text' }
+        ? { id: `status-${m.statusReply.statusId}`, senderId: asMe(m.statusReply.ownerId, myId), text: t('bubble.statusQuote', { preview: m.statusReply.preview }), kind: 'text' }
         : undefined,
     reactions: m.deleted ? [] : toReactions(m.reactions, myId),
     status: senderId === 'me' ? ((m.status ?? 'sent') as MessageStatus) : undefined,
@@ -209,7 +217,7 @@ export function toChat(c: ChatDTO, myId: string, now: number): Chat {
     isSelf: c.isSelf || undefined,
     avatarId: c.isSelf ? 'me' : c.type === 'direct' && c.peer ? c.peer.id : c.id,
     // a 1-to-1 chat shows the name I saved them under in my phonebook, like WhatsApp
-    title: c.isSelf ? 'You' : (c.type === 'direct' && c.peer && savedNameOf(c.peer.id)) || c.title,
+    title: c.isSelf ? t('common.you') : (c.type === 'direct' && c.peer && savedNameOf(c.peer.id)) || c.title,
     description: c.description ?? undefined,
     memberIds: c.isSelf ? ['me'] : c.type === 'direct' && c.peer ? ['me', c.peer.id] : ['me'],
     pinned: c.pinned,
@@ -220,13 +228,13 @@ export function toChat(c: ChatDTO, myId: string, now: number): Chat {
     left: c.left || undefined,
     unread: c.unreadCount,
     preview: last
-      ? last.deleted ? 'This message was deleted'
-        : last.kind === 'system' ? `${last.actorId === 'me' ? 'You' : ''} ${last.text ?? ''}`.trim()
-          : last.kind === 'image' ? last.caption || 'Photo'
-          : last.kind === 'video' ? last.caption || 'Video'
-            : last.kind === 'poll' ? last.poll?.question ?? 'Poll'
-              : last.kind === 'voice' ? 'Voice message'
-                : last.kind === 'document' ? `📄 ${last.media?.fileName ?? 'Document'}` : last.text ?? ''
+      ? last.deleted ? t('bubble.deleted')
+        : last.kind === 'system' ? `${last.actorId === 'me' ? t('common.you') : ''} ${last.text ?? ''}`.trim()
+          : last.kind === 'image' ? last.caption || t('common.photo')
+          : last.kind === 'video' ? last.caption || t('common.video')
+            : last.kind === 'poll' ? last.poll?.question ?? t('common.poll')
+              : last.kind === 'voice' ? t('common.voiceMessage')
+                : last.kind === 'document' ? `📄 ${last.media?.fileName ?? t('common.document')}` : last.text ?? ''
       : '',
     previewKind: last?.kind === 'image' ? 'photo' : last?.kind === 'voice' ? 'voice' : 'text',
     previewFromMe: last?.senderId === 'me',
@@ -234,7 +242,10 @@ export function toChat(c: ChatDTO, myId: string, now: number): Chat {
     time: c.lastMessage ? formatStamp(lastActivity, now) : '',
     lastActivity,
     adminIds: c.role === 'admin' ? ['me'] : undefined,
+    moderatorIds: c.role === 'moderator' ? ['me'] : undefined,
     disappearingSeconds: c.disappearingSeconds || 0,
+    communityId: c.communityId ?? undefined,
+    announcement: c.announcement || undefined,
   };
 }
 
@@ -258,10 +269,11 @@ export function fromGroupInfo(g: GroupInfoDTO, myId: string) {
   return {
     memberIds: g.members.map((m) => asMe(m.user.id, myId)),
     adminIds: g.members.filter((m) => m.role === 'admin').map((m) => asMe(m.user.id, myId)),
+    moderatorIds: g.members.filter((m) => m.role === 'moderator').map((m) => asMe(m.user.id, myId)),
     people: g.members.filter((m) => m.user.id !== myId).map((m) => toPerson(m.user)),
     createdBy: g.createdBy ? asMe(g.createdBy, myId) : undefined,
-    inviteLink: g.inviteCode ? `pingup.app/g/${g.inviteCode}` : undefined,
-    createdOn: new Date(Date.parse(g.createdAt)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+    inviteLink: g.inviteCode ? groupInviteUrl(g.inviteCode) : undefined,
+    createdOn: mediumDate(Date.parse(g.createdAt)),
     createdAtMs: Date.parse(g.createdAt),
     memberTags: Object.fromEntries(g.members.filter((m) => m.tag).map((m) => [asMe(m.user.id, myId), m.tag as string])),
     joinRequests: (g.requests ?? []).map((r) => ({ id: r.user.id, at: Date.parse(r.createdAt) })),
@@ -282,6 +294,10 @@ export interface StatusDTO {
   background: string | null;
   /** text statuses: typeface key (lib/statusStyle.ts); older servers leave it out */
   font?: string | null;
+  /** text statuses: gradient / alignment (older servers leave it out) */
+  style?: unknown;
+  /** my own statuses only: the phone's post id */
+  clientId?: string | null;
   /** a song on a photo / text status */
   music?: { url: string; title: string; artist?: string; startSec: number; durationSec: number } | null;
   /** video statuses: stickers / text / drawing layer (PNG) */
@@ -323,6 +339,8 @@ const statusBase = (s: StatusDTO) => ({
   durationSec: s.media?.durationSec,
   background: s.background ?? undefined,
   font: s.font ?? undefined,
+  style: cleanStatusStyle(s.style),
+  clientId: s.clientId ?? undefined,
   music: s.music ? { url: s.music.url, title: s.music.title, artist: s.music.artist, startSec: s.music.startSec, durationSec: s.music.durationSec } : undefined,
   overlayUrl: s.overlay?.url,
   allowShare: s.allowShare || undefined,
@@ -335,9 +353,9 @@ const statusBase = (s: StatusDTO) => ({
 /** "12 minutes ago" / "Today, 9:41 am" / "Yesterday, 9:41 pm" */
 export function statusTime(ts: number, now: number): string {
   const min = Math.floor((now - ts) / 60_000);
-  if (min < 1) return 'Just now';
-  if (min < 60) return `${min} minute${min === 1 ? '' : 's'} ago`;
-  return `${dayLabelFor(ts, now)}, ${clockTime(ts)}`;
+  if (min < 1) return t('common.justNow');
+  if (min < 60) return t('chat.minutesAgo', { count: min });
+  return t('chat.dayAndTime', { day: dayLabelFor(ts, now), time: clockTime(ts) });
 }
 
 /** Feed → one row per person (id = their user id) with the real items, my own updates, and who I muted. */
@@ -351,7 +369,7 @@ export function toStatusFeed(f: StatusFeedDTO, now: number) {
       time: statusTime(last.at, now),
       segments: items.length,
       viewed: u.allViewed,
-      caption: last.caption ?? last.text ?? (last.kind === 'image' ? 'Photo' : last.kind === 'voice' ? 'Voice' : 'Video'),
+      caption: last.caption ?? last.text ?? (last.kind === 'image' ? t('common.photo') : last.kind === 'voice' ? t('chat.voice') : t('common.video')),
       scene: 'text',
       items,
     };

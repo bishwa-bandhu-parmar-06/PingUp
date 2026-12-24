@@ -2,7 +2,7 @@
  *  migration in ./drizzle. */
 import { sql } from 'drizzle-orm';
 import {
-  bigint, boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, smallint, text, timestamp, uniqueIndex, uuid, varchar,
+  type AnyPgColumn, bigint, boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, smallint, text, timestamp, uniqueIndex, uuid, varchar,
 } from 'drizzle-orm/pg-core';
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
@@ -13,12 +13,13 @@ export const privacyLevel = pgEnum('privacy_level', ['everyone', 'contacts', 'no
 export type PrivacyLevel = 'everyone' | 'contacts' | 'except' | 'nobody';
 export type PrivacyListKey = 'lastSeen' | 'avatar' | 'about' | 'groups';
 export const statusAudience = pgEnum('status_audience', ['contacts', 'except', 'only']);
-export const otpPurpose = pgEnum('otp_purpose', ['login', 'reset', 'delete', 'verify_email', 'password', 'change_email', 'email_proof']);
+export const otpPurpose = pgEnum('otp_purpose', ['login', 'reset', 'delete', 'verify_email', 'password', 'change_email', 'email_proof', 'two_step_email', 'two_step_reset', 'reauth']);
 export const reportTarget = pgEnum('report_target', ['user', 'message', 'group']);
 export const reportReason = pgEnum('report_reason', ['spam', 'harassment', 'hate', 'violence', 'sexual', 'child_safety', 'impersonation', 'scam', 'illegal', 'other']);
 export const reportStatus = pgEnum('report_status', ['open', 'reviewing', 'actioned', 'dismissed']);
 export const chatType = pgEnum('chat_type', ['direct', 'group']);
-export const memberRole = pgEnum('member_role', ['member', 'admin']);
+/** moderator: removes members, deletes messages, answers join requests; never changes settings or admins */
+export const memberRole = pgEnum('member_role', ['member', 'admin', 'moderator']);
 export const messageKind = pgEnum('message_kind', ['text', 'image', 'video', 'audio', 'document', 'poll', 'system']);
 export const receiptStatus = pgEnum('receipt_status', ['delivered', 'read']);
 export const callMedia = pgEnum('call_media', ['voice', 'video']);
@@ -166,10 +167,38 @@ export const chats = pgTable(
     /** false = created without a name: phones show the members' names until someone names it */
     named: boolean('named').notNull().default(true),
     disappearingSeconds: integer('disappearing_seconds').notNull().default(0),
+    /** group slow mode: seconds a non-admin waits between messages (0 = off) */
+    slowModeSeconds: integer('slow_mode_seconds').notNull().default(0),
+    /** the community this group belongs to (its announcement group or a linked group) */
+    communityId: uuid('community_id').references((): AnyPgColumn => communities.id, { onDelete: 'set null' }),
     lastMessageAt: ts('last_message_at'),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex('chats_direct_key_uq').on(t.directKey), uniqueIndex('chats_invite_code_uq').on(t.inviteCode), index('chats_created_by_idx').on(t.createdBy)],
+  (t) => [
+    uniqueIndex('chats_direct_key_uq').on(t.directKey), uniqueIndex('chats_invite_code_uq').on(t.inviteCode), index('chats_created_by_idx').on(t.createdBy),
+    index('chats_community_idx').on(t.communityId),
+  ],
+);
+
+/** Communities: an announcement group plus up to 50 linked groups. Members and admins are the announcement group's. */
+export const communities = pgTable(
+  'communities',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: varchar('name', { length: 50 }).notNull(),
+    description: varchar('description', { length: 512 }),
+    avatarUrl: text('avatar_url'),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    announcementChatId: uuid('announcement_chat_id').notNull().references(() => chats.id, { onDelete: 'cascade' }),
+    inviteCode: varchar('invite_code', { length: 24 }).notNull(),
+    /** who can link groups: true = community admins only, false = any member who admins the group */
+    adminOnlyAddGroups: boolean('admin_only_add_groups').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('communities_announcement_uq').on(t.announcementChatId), uniqueIndex('communities_invite_code_uq').on(t.inviteCode),
+    index('communities_created_by_idx').on(t.createdBy),
+  ],
 );
 
 /** Membership + every per-user list flag (pin, mute, archive, unread, clear/delete markers). */
@@ -198,6 +227,11 @@ export const chatMembers = pgTable(
     engagedAt: ts('engaged_at'),
     /** group "member tag" the member set for themselves (e.g. "Sweety", "Mom"), shown next to their name */
     memberTag: varchar('member_tag', { length: 30 }),
+    /** slow mode: when this member's last message went out, and its id (a resend of it isn't a new message) */
+    slowSentAt: ts('slow_sent_at'),
+    slowMessageId: varchar('slow_message_id', { length: 80 }),
+    /** direct chats: false = a message request (a stranger wrote first); pushes stay quiet until accepted */
+    accepted: boolean('accepted').notNull().default(true),
   },
   (t) => [primaryKey({ columns: [t.chatId, t.userId] }), index('chat_members_user_idx').on(t.userId)],
 );
@@ -345,6 +379,8 @@ export const statuses = pgTable(
     background: varchar('background', { length: 16 }),
     /** text statuses: one of STATUS_FONTS (validators/status.ts) */
     font: varchar('font', { length: 16 }),
+    /** text statuses: gradient + alignment (validators/status.ts → statusStyleSchema) */
+    style: jsonb('style').$type<StatusStyle>(),
     /** who may see this one: all my status audience, or only my close friends */
     audience: varchar('audience', { length: 16 }).notNull().default('contacts').$type<'contacts' | 'close_friends'>(),
     /** who could see it when it was posted (snapshot): later privacy changes don't widen or narrow it. Null on older rows. */
@@ -357,11 +393,30 @@ export const statuses = pgTable(
     overlay: jsonb('overlay').$type<{ url: string; key?: string; mimeType: string; size: number }>(),
     /** viewers may share it (forward it in a chat or add it to their own status) */
     allowShare: boolean('allow_share').notNull().default(false),
+    /** the phone's id for this post: sending it again returns the first one */
+    clientId: varchar('client_id', { length: 64 }),
     expiresAt: ts('expires_at').notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index('statuses_user_idx').on(t.userId, t.createdAt), index('statuses_expires_idx').on(t.expiresAt)],
+  (t) => [uniqueIndex('statuses_user_client_uq').on(t.userId, t.clientId), index('statuses_user_idx').on(t.userId, t.createdAt), index('statuses_expires_idx').on(t.expiresAt)],
 );
+
+export interface StatusStyle { gradient?: [string, string]; align?: 'left' | 'center' | 'right' }
+
+/** A status waiting to be posted at `publishAt`; `payload` is the checked POST /statuses body. Audience is worked out at publish time. */
+export const scheduledStatuses = pgTable(
+  'scheduled_statuses',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    payload: jsonb('payload').notNull().$type<Record<string, unknown>>(),
+    publishAt: ts('publish_at').notNull(),
+    clientId: varchar('client_id', { length: 64 }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('scheduled_statuses_user_client_uq').on(t.userId, t.clientId), index('scheduled_statuses_publish_idx').on(t.publishAt)],
+);
+export type ScheduledStatus = typeof scheduledStatuses.$inferSelect;
 
 /** Users in my "except" / "only share with" list (meaning depends on users.status_audience). */
 export const statusAudienceList = pgTable(
@@ -507,6 +562,8 @@ export const pendingMessages = pgTable(
     type: varchar('type', { length: 8 }).notNull().$type<'prekey' | 'msg' | 'group'>(),
     /** opaque ciphertext envelope */
     body: text('body').notNull(),
+    /** a notification still owed for this one; null = already sent, or none needed (receipts, edits) */
+    pushKind: varchar('push_kind', { length: 8 }).$type<'message' | 'reaction' | 'everyone'>(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -576,6 +633,7 @@ export const reports = pgTable(
 
 export type User = typeof users.$inferSelect;
 export type Chat = typeof chats.$inferSelect;
+export type Community = typeof communities.$inferSelect;
 export type ChatMember = typeof chatMembers.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
@@ -646,3 +704,101 @@ export const loginLockouts = pgTable('login_lockouts', {
   firstAt: ts('first_at').notNull(),
   lockedUntil: ts('locked_until'),
 });
+
+/** Opt-in crash reports from phones (scrubbed there: error name, stack frames, versions, model). Kept 30 days. */
+export const crashReports = pgTable(
+  'crash_reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    kind: varchar('kind', { length: 24 }).notNull(),
+    errorName: varchar('error_name', { length: 200 }).notNull(),
+    frames: jsonb('frames').notNull().$type<string[]>(),
+    appVersion: varchar('app_version', { length: 40 }).notNull(),
+    osVersion: varchar('os_version', { length: 40 }).notNull(),
+    deviceModel: varchar('device_model', { length: 80 }).notNull(),
+    happenedAt: ts('happened_at').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('crash_reports_created_idx').on(t.createdAt), index('crash_reports_user_idx').on(t.userId)],
+);
+
+/** Two-step verification PIN (services/twoStep.service.ts): argon2id hash only, never the PIN. */
+export const twoStepPins = pgTable('two_step_pins', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  pinHash: text('pin_hash').notNull(),
+  /** optional recovery address for "Forgot PIN"; used only once verified */
+  recoveryEmail: varchar('recovery_email', { length: 254 }),
+  recoveryEmailVerifiedAt: ts('recovery_email_verified_at'),
+  /** wrong PINs since the last lockout or success, and lockouts so far (each one waits longer) */
+  failures: smallint('failures').notNull().default(0),
+  lockouts: smallint('lockouts').notNull().default(0),
+  lockedUntil: ts('locked_until'),
+  /** the same for the signed-in owner's own PIN checks, so sign-in guesses can't lock their settings */
+  ownerFailures: smallint('owner_failures').notNull().default(0),
+  ownerLockouts: smallint('owner_lockouts').notNull().default(0),
+  ownerLockedUntil: ts('owner_locked_until'),
+  /** "Forgot PIN" without a recovery email: the PIN is removed 7 days after this */
+  resetRequestedAt: ts('reset_requested_at'),
+  createdAt: createdAt(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+/** Passkeys (WebAuthn): the public key and its counter only. */
+export const passkeys = pgTable(
+  'passkeys',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    /** base64url credential id */
+    credentialId: varchar('credential_id', { length: 1024 }).notNull(),
+    /** base64url COSE public key */
+    publicKey: text('public_key').notNull(),
+    counter: bigint('counter', { mode: 'number' }).notNull().default(0),
+    transports: jsonb('transports').$type<string[]>(),
+    name: varchar('name', { length: 64 }).notNull(),
+    backedUp: boolean('backed_up').notNull().default(false),
+    createdAt: createdAt(),
+    lastUsedAt: ts('last_used_at'),
+  },
+  (t) => [uniqueIndex('passkeys_credential_uq').on(t.credentialId), index('passkeys_user_idx').on(t.userId)],
+);
+
+/** One-time WebAuthn challenges (a few minutes each). */
+export const webauthnChallenges = pgTable(
+  'webauthn_challenges',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    purpose: varchar('purpose', { length: 16 }).notNull().$type<'register' | 'login'>(),
+    challenge: varchar('challenge', { length: 128 }).notNull(),
+    expiresAt: ts('expires_at').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('webauthn_challenges_expires_idx').on(t.expiresAt)],
+);
+
+/** Scheduled messages: ciphertext envelopes encrypted on the phone, relayed at `sendAt`. The body goes once released. */
+export const scheduledMessages = pgTable(
+  'scheduled_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    senderId: uuid('sender_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    chatId: uuid('chat_id').notNull().references(() => chats.id, { onDelete: 'cascade' }),
+    messageId: varchar('message_id', { length: 80 }).notNull(),
+    sendAt: ts('send_at').notNull(),
+    /** the relay:send input (envelopes, shared group ciphertext, media keys); emptied once released */
+    input: jsonb('input').notNull(),
+    state: varchar('state', { length: 10 }).notNull().default('scheduled').$type<'scheduled' | 'sending' | 'sent' | 'failed' | 'cancelled'>(),
+    error: varchar('error', { length: 40 }),
+    releasedAt: ts('released_at'),
+    /** when a server claimed it for sending: a claim older than 5 minutes is retried */
+    claimedAt: ts('claimed_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('scheduled_messages_sender_msg_uq').on(t.senderId, t.messageId),
+    index('scheduled_messages_due_idx').on(t.state, t.sendAt),
+    index('scheduled_messages_chat_idx').on(t.chatId),
+  ],
+);

@@ -1,6 +1,7 @@
 import { firstName, getPerson } from '@/data/people';
 import type { CallLog } from '@/data/types';
 import { groupCall } from '@/lib/groupCall';
+import { t } from '@/i18n';
 
 /** "1:05" / "1:02:03" */
 export function fmtCallDuration(sec: number) {
@@ -14,9 +15,9 @@ export function fmtCallDuration(sec: number) {
 export function groupCallName(joined: string[], ringing: string[] = []) {
   const me = groupCall.myId;
   const ids = [...new Set([...joined, ...ringing])].filter((id) => id !== me && id !== 'me');
-  if (!ids.length) return 'Call';
+  if (!ids.length) return t('calls.call');
   const names = ids.map((id) => firstName(id));
-  return names.length === 1 ? getPerson(ids[0]).name : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return names.length === 1 ? getPerson(ids[0]).name : t('calls.nameList', { names: names.slice(0, -1).join(', '), last: names[names.length - 1] });
 }
 
 /** A call log row's title: the person, the group, or "A, B and C" for an ad-hoc group call. */

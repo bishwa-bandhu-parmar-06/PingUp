@@ -144,7 +144,9 @@ describe('PingUpBackup keeps Chat lock', () => {
     const kdf = newKdf(TINY);
     const key = await deriveBackupKey(PASS, kdf);
     const payload = decodeBackup(encodeBackup(key, kdf, { v: 1, ownerId: ALICE, createdAt: 1, ...out }), key, ALICE);
-    assert.deepEqual(Object.keys(payload).sort(), ['createdAt', 'locked', 'messages', 'ownerId', 'unread', 'v']);
+    assert.deepEqual(Object.keys(payload).sort(), ['createdAt', 'extras', 'locked', 'messages', 'ownerId', 'unread', 'v']);
+    // extras are broadcast lists and sticker packs only, never lock data
+    assert.ok(Object.keys(payload.extras ?? {}).every((k) => /^(broadcasts|stickers)/.test(k)));
     assert.ok(!/secret|salt|hash|biometric|pin/i.test(JSON.stringify(Object.keys(payload))));
 
     // old backup (no `locked`) into a phone that has c1 locked: still locked

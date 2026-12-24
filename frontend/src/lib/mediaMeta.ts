@@ -138,29 +138,69 @@ export function stripPngMetadata(b: Uint8Array): Uint8Array | null {
 }
 
 const MP4_GPS = new Set(['\u00a9xyz', 'loci']);
-const MP4_WALK = new Set(['moov', 'trak', 'udta', 'mdia', 'minf']);
+const MP4_WALK = new Set(['moov', 'trak', 'udta', 'mdia', 'minf', 'meta', 'ilst']);
+/** QuickTime metadata keys (moov/meta/keys) for place details: ISO6709 coordinates, name, body, accuracy… */
+const LOC_KEY = 'com.apple.quicktime.location';
 
-/** Renames the GPS boxes of an MP4 / MOV (in `moov`, its tracks and user data) to 'free', in place. Returns how
- *  many were removed (0 → the file is unchanged). */
+/** Turns the GPS boxes of an MP4 / MOV into zero-filled 'free' boxes, in place: classic udta location (moov, tracks)
+ *  and QuickTime moov/meta location keys. Returns how many were removed (0 → the file is unchanged). */
 export function scrubMp4Location(b: Uint8Array): number {
   let removed = 0;
-  const walk = (from: number, to: number) => {
+  const scrub = (i: number, header: number, size: number) => {
+    b.set([0x66, 0x72, 0x65, 0x65], i + 4); // 'free'
+    b.fill(0, i + header, i + size);
+    removed++;
+  };
+  /** Box [i, size, header, type] list of one level. */
+  const boxes = (from: number, to: number) => {
+    const out: { i: number; size: number; header: number; type: string }[] = [];
     let i = from;
     while (i + 8 <= to) {
       let size = u32(b, i);
       let header = 8;
       if (size === 1) {
-        if (i + 16 > to) return;
+        if (i + 16 > to) break;
         size = u32(b, i + 8) * 0x100000000 + u32(b, i + 12);
         header = 16;
       } else if (size === 0) size = to - i;
-      if (size < header || i + size > to) return;
-      const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
-      if (MP4_GPS.has(type)) {
-        b.set([0x66, 0x72, 0x65, 0x65], i + 4); // 'free'
-        removed++;
-      } else if (MP4_WALK.has(type)) walk(i + header, i + size);
+      if (size < header || i + size > to) break;
+      out.push({ i, size, header, type: String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]) });
       i += size;
+    }
+    return out;
+  };
+  /** 1-based indexes of location entries in a 'keys' box body. */
+  const locationKeys = (from: number, to: number) => {
+    const found = new Set<number>();
+    if (from + 8 > to) return found;
+    const count = u32(b, from + 4);
+    let k = from + 8;
+    for (let n = 1; n <= count && k + 8 <= to; n++) {
+      const len = u32(b, k);
+      if (len < 8 || k + len > to) break;
+      if (ascii(b, k + 8, Math.min(len - 8, LOC_KEY.length)) === LOC_KEY) found.add(n);
+      k += len;
+    }
+    return found;
+  };
+  const walk = (from: number, to: number, ilstKeys?: Set<number>) => {
+    const level = boxes(from, to);
+    for (const { i, size, header, type } of level) {
+      if (ilstKeys && ilstKeys.has(u32(b, i + 4))) scrub(i, header, size);
+      else if (MP4_GPS.has(type)) scrub(i, header, size);
+      else if (type === 'meta') {
+        // ISO 'meta' is a full box (4 bytes version/flags); QuickTime's starts straight with its children
+        let body = i + header;
+        if (body + 4 <= i + size && u32(b, body) === 0) body += 4;
+        const kids = boxes(body, i + size);
+        const keys = kids.find((x) => x.type === 'keys');
+        const loc = keys ? locationKeys(keys.i + keys.header, keys.i + keys.size) : new Set<number>();
+        for (const kid of kids) {
+          if (kid.type === 'ilst') walk(kid.i + kid.header, kid.i + kid.size, loc);
+          else if (MP4_GPS.has(kid.type)) scrub(kid.i, kid.header, kid.size);
+          else if (MP4_WALK.has(kid.type)) walk(kid.i + kid.header, kid.i + kid.size);
+        }
+      } else if (MP4_WALK.has(type) && !ilstKeys) walk(i + header, i + size);
     }
   };
   walk(0, b.length);

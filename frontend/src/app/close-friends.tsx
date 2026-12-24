@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, View } from 'react-native';
 import { router } from 'expo-router';
-import { Check, Heart } from 'lucide-react-native';
+import { Check, Heart, WifiOff } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
-import { EmptyState, SearchBar } from '@/components/Controls';
+import { Button, EmptyState, SearchBar } from '@/components/Controls';
+import { useLatest } from '@/components/editor/EditCanvas';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
 import { BottomInset, Screen } from '@/components/Screen';
 import { getPerson } from '@/data/people';
+import { t } from '@/i18n';
 import type { UserId } from '@/data/types';
 import { makeQuery, matchOnPingUp } from '@/lib/contactSearch';
 import { useContacts } from '@/lib/useContacts';
@@ -27,11 +29,21 @@ export default function CloseFriends() {
   const [initial, setInitial] = useState<UserId[]>([]);
   const [saving, setSaving] = useState(false);
 
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // `picked` stays null until the real list has loaded: saving before that would wipe it. Loaded once (through a
+  // ref): loading again on a store update would drop ticks that aren't saved yet
+  const latest = useLatest({ getCloseFriends });
   useEffect(() => {
     let live = true;
-    void getCloseFriends().then((ids) => { if (live) { setPicked(ids ?? []); setInitial(ids ?? []); } });
+    void latest().getCloseFriends().catch(() => null).then((ids) => {
+      if (!live) return;
+      if (!ids) return setFailed(true);
+      setPicked(ids);
+      setInitial(ids);
+    });
     return () => { live = false; };
-  }, [getCloseFriends]);
+  }, [latest, attempt]);
 
   const rows = useMemo(() => {
     const query = makeQuery(q);
@@ -63,7 +75,7 @@ export default function CloseFriends() {
     const r = await setCloseFriends(picked);
     setSaving(false);
     if (r) {
-      toast(r.length ? `${r.length} close friend${r.length === 1 ? '' : 's'} saved` : 'Close friends list cleared');
+      toast(r.length ? t('status.cfSaved', { count: r.length }) : t('status.cfCleared'));
       router.back();
     }
   };
@@ -71,17 +83,23 @@ export default function CloseFriends() {
   return (
     <Screen>
       <Header
-        title="Close friends"
-        subtitle={picked ? `${picked.length} selected` : undefined}
-        right={saving ? <ActivityIndicator color={colors.accentText} style={{ marginRight: 12 }} /> : <IconButton icon={Check} label="Save close friends" onPress={() => void save()} />}
+        title={t('status.closeFriends')}
+        subtitle={picked ? t('common.selected', { count: picked.length }) : undefined}
+        right={saving ? <ActivityIndicator color={colors.accentText} style={{ marginRight: 12 }} /> : !picked ? undefined : <IconButton icon={Check} label={t('status.saveCF')} onPress={() => void save()} />}
       />
       <AppText variant="caption" color={colors.textSecondary} style={{ paddingHorizontal: 16, paddingTop: 4, lineHeight: 18 }}>
-        Only the people you pick here see the statuses you share with Close friends. They aren’t told they’re on the list.
+        {t('status.cfNote')}
       </AppText>
       <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}>
-        <SearchBar placeholder="Search contacts" value={q} onChangeText={setQ} />
+        <SearchBar placeholder={t('status.searchContacts')} value={q} onChangeText={setQ} />
       </View>
-      {picked === null ? (
+      {picked === null && failed ? (
+        <View style={{ flex: 1, paddingHorizontal: 32 }}>
+          <EmptyState icon={WifiOff} title={t('status.couldntLoadCF')} sub={t('status.checkConnection')} />
+          <Button title={t('common.retry')} onPress={() => { setFailed(false); setAttempt((n) => n + 1); }} />
+          <BottomInset extra={24} />
+        </View>
+      ) : picked === null ? (
         <ActivityIndicator color={colors.accentText} style={{ marginTop: 32 }} />
       ) : (
         <FlatList
@@ -89,7 +107,7 @@ export default function CloseFriends() {
           keyExtractor={(r) => r.id}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ flexGrow: 1 }}
-          ListEmptyComponent={<EmptyState icon={Heart} title={q.trim() ? `No results for “${q.trim()}”` : 'No contacts yet'} sub={q.trim() ? undefined : 'People you chat with show up here.'} />}
+          ListEmptyComponent={<EmptyState icon={Heart} title={q.trim() ? t('status.noResults', { q: q.trim() }) : t('status.noContacts')} sub={q.trim() ? undefined : t('status.peopleYouChat')} />}
           renderItem={({ item }) => {
             const on = picked.includes(item.id);
             return (

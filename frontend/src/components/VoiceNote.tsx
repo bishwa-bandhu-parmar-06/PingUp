@@ -3,11 +3,13 @@ import { PanResponder, Pressable, View } from 'react-native';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Mic, Pause, Play } from 'lucide-react-native';
 import { seekFraction, voiceTime, waveFor } from '@/lib/voiceWave';
-import { colors, fonts } from '@/theme';
+import { useBubbleInk } from '@/lib/bubbleTheme';
+import { colors, fonts, inkOn, rgba } from '@/theme';
 import { AppText } from './AppText';
 import { Avatar } from './Avatar';
 import { useLatest } from './editor/EditCanvas';
 import { MediaLoader, type LoaderState } from './MediaLoader';
+import { t } from '@/i18n';
 
 const SPEEDS = [1, 1.5, 2] as const;
 type Speed = (typeof SPEEDS)[number];
@@ -124,6 +126,10 @@ function VoiceNoteView({ id, senderId, bubbleColor, meta, onLongPress, loader, p
     onToggle();
   };
   const thumb = 13;
+  // the bubble's own readable colours (plain views don't get them from AppText)
+  const ink = useBubbleInk();
+  const text = ink?.text ?? colors.text;
+  const accent = ink?.accent ?? colors.accentText;
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: 268, paddingTop: 2 }}>
@@ -131,8 +137,8 @@ function VoiceNoteView({ id, senderId, bubbleColor, meta, onLongPress, loader, p
         {busy ? (
           <MediaLoader state={loader!} size={38} />
         ) : (
-          <Pressable onPress={toggle} onLongPress={onLongPress} delayLongPress={350} hitSlop={8} accessibilityRole="button" accessibilityLabel={playing ? 'Pause voice message' : 'Play voice message'}>
-            {playing ? <Pause size={26} color={colors.text} fill={colors.text} /> : <Play size={26} color={colors.text} fill={colors.text} />}
+          <Pressable onPress={toggle} onLongPress={onLongPress} delayLongPress={350} hitSlop={8} accessibilityRole="button" accessibilityLabel={playing ? t('bubble.pauseVoice') : t('bubble.playVoice')}>
+            {playing ? <Pause size={26} color={text} fill={text} /> : <Play size={26} color={text} fill={text} />}
           </Pressable>
         )}
       </View>
@@ -153,19 +159,19 @@ function VoiceNoteView({ id, senderId, bubbleColor, meta, onLongPress, loader, p
             onLongPress={onLongPress}
             delayLongPress={350}
             accessibilityRole="adjustable"
-            accessibilityLabel="Voice message position"
-            accessibilityValue={{ text: `${voiceTime(elapsed)} of ${voiceTime(durationSec)}` }}
+            accessibilityLabel={t('bubble.voicePosition')}
+            accessibilityValue={{ text: t('bubble.timeOf', { elapsed: voiceTime(elapsed), total: voiceTime(durationSec) }) }}
             accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
             onAccessibilityAction={(e) => onSeek?.(Math.max(0, Math.min(1, progress + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))))}
             style={{ height: 32, justifyContent: 'center' }}
           >
             <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 32 }}>
               {wave.map((h, i) => (
-                <View key={i} style={{ width: 3, height: Math.max(4, h * 26), borderRadius: 2, backgroundColor: (i + 0.5) / wave.length <= progress ? colors.accentText : 'rgba(242,242,245,0.32)' }} />
+                <View key={i} style={{ width: 3, height: Math.max(4, h * 26), borderRadius: 2, backgroundColor: (i + 0.5) / wave.length <= progress ? accent : rgba(text, 0.4) }} />
               ))}
             </View>
             {/* the dot you drag */}
-            <View pointerEvents="none" style={{ position: 'absolute', left: Math.max(0, progress * width - thumb / 2), width: thumb, height: thumb, borderRadius: thumb / 2, backgroundColor: heard ? colors.accentText : colors.accentText, borderWidth: 2, borderColor: bubbleColor, opacity: busy ? 0.5 : 1 }} />
+            <View pointerEvents="none" style={{ position: 'absolute', left: Math.max(0, progress * width - thumb / 2), width: thumb, height: thumb, borderRadius: thumb / 2, backgroundColor: accent, borderWidth: 2, borderColor: bubbleColor, opacity: busy ? 0.5 : 1 }} />
           </Pressable>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 1 }}>
@@ -178,17 +184,17 @@ function VoiceNoteView({ id, senderId, bubbleColor, meta, onLongPress, loader, p
         <Pressable
           onPress={onSpeed}
           accessibilityRole="button"
-          accessibilityLabel={`Playback speed ${speed}x`}
-          style={{ width: 46, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: speed === 1 ? 'rgba(255,255,255,0.12)' : colors.accent }}
+          accessibilityLabel={t('bubble.playbackSpeed', { speed: `${speed}x` })}
+          style={{ width: 46, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: speed === 1 ? rgba(text, 0.12) : colors.accent }}
         >
-          <AppText style={{ fontFamily: fonts.bold, fontSize: 12.5 }} color={colors.white}>{`${speed}×`}</AppText>
+          <AppText style={{ fontFamily: fonts.bold, fontSize: 12.5 }} color={speed === 1 ? text : inkOn(colors.accent)}>{`${speed}×`}</AppText>
         </Pressable>
       ) : (
-        <View accessibilityLabel={mine ? 'Your voice message' : 'Voice message'}>
+        <View accessibilityLabel={mine ? t('bubble.yourVoice') : t('common.voiceMessage')}>
           <Avatar id={senderId} size={46} bg={bubbleColor} />
           {/* mic badge: accent until it has been played, grey after */}
           <View style={{ position: 'absolute', left: -4, bottom: -2, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: bubbleColor }}>
-            <Mic size={14} color={heard && !mine ? colors.textSecondary : colors.accentText} strokeWidth={2.6} />
+            <Mic size={14} color={heard && !mine ? ink?.secondary ?? colors.textSecondary : accent} strokeWidth={2.6} />
           </View>
         </View>
       )}

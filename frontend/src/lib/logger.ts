@@ -30,12 +30,39 @@ export function scrubString(s: string, max = 300): string {
   return out.length > max ? `${out.slice(0, max)}…` : out;
 }
 
+/** A place in the code: safe to log as it is (scrubbing would eat its line numbers). */
+class CodeFrame { constructor(readonly text: string) {} }
+/** Android stack lines ("app.pingup.X.run(File.kt:12)"); anything that isn't one is dropped. */
+export const codeFrames = (lines: unknown[], max = 12) => lines
+  .filter((l): l is string => typeof l === 'string' && /^[\w.$<>-]+\([\w.$ :<>?-]*\)$/.test(l))
+  .slice(0, max).map((l) => new CodeFrame(l.slice(0, 200)));
+
+/** An Android error's class name ("java.lang.IllegalStateException"): long ones look like base64 to the scrubber. */
+export const errorName = (name: unknown) => (typeof name === 'string' && /^([a-z][a-z0-9_]*\.)+[A-Za-z][\w$]{0,79}$/.test(name) ? new CodeFrame(name) : name);
+
+/** Where a JavaScript error happened: "fn@file:line:column", without the message. */
+export function errorFrames(err: Error, max = 8): string[] {
+  const out: string[] = [];
+  for (const line of String(err.stack ?? '').split('\n')) {
+    const m = /^\s*at (?:async )?(?:([\w.$<>[\] ]{1,80}) )?\(?(?:address at )?([^()\s]+):(\d+):(\d+)\)?$/.exec(line);
+    if (!m) continue;
+    const file = m[2].split(/[?#]/)[0].split(/[\\/]/).pop()!.replace(/[^\w.-]/g, '').slice(0, 60);
+    out.push(`${m[1] ?? 'anonymous'}@${file}:${m[3]}:${m[4]}`);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 /** Deep copy with sensitive keys removed and every string scrubbed. Depth/size bounded. */
 export function redact(value: unknown, depth = 0): unknown {
   if (value == null || typeof value === 'number' || typeof value === 'boolean') return value;
   if (typeof value === 'string') return scrubString(value);
+  if (value instanceof CodeFrame) return value.text;
   if (depth > 3) return '[…]';
-  if (value instanceof Error) return { name: value.name, message: scrubString(value.message) };
+  if (value instanceof Error) {
+    const at = errorFrames(value);
+    return { name: value.name, message: scrubString(value.message), ...(at.length ? { at } : {}) };
+  }
   if (Array.isArray(value)) return value.slice(0, 10).map((v) => redact(v, depth + 1));
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
@@ -57,6 +84,8 @@ export function formatLine(level: LogLevel, event: string, data: LogData | undef
 
 export interface LogSink {
   append(fileName: string, line: string): Promise<void>;
+  /** used when the app is about to close, before an async write could finish */
+  appendNow?(fileName: string, line: string): void;
   list(): { name: string; size: number }[];
   remove(fileName: string): Promise<void>;
   read(fileName: string): Promise<string>;
@@ -96,6 +125,14 @@ export function createLogger(deps: { sink?: LogSink; now?: () => Date; keepDays?
 
   return {
     error: (event: string, data?: LogData) => write('error', event, data),
+    /** the app may close right after this: written before it returns */
+    fatal(event: string, data?: LogData) {
+      const at = now();
+      if (!deps.sink?.appendNow) return write('error', event, data);
+      const line = formatLine('error', event, data, at);
+      deps.mirror?.(line);
+      try { deps.sink.appendNow(logFileName(at), `${line}\n`); } catch { /* nothing more can be done */ }
+    },
     warn: (event: string, data?: LogData) => write('warn', event, data),
     /** socket disconnects, call failure codes and the like */
     event: (event: string, data?: LogData) => write('event', event, data),

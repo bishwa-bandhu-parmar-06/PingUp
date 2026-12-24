@@ -2,6 +2,7 @@ import { reminderPlan, type CallEvent } from './callLinks';
 import { notificationsLib } from './notificationsLib';
 import { channelSpecs } from './notifySettingsCore';
 import { notifySettings } from './notifySettings';
+import { t } from '@/i18n';
 
 /** how far ahead reminders are handed to the phone (it fires them even if PingUp is closed) */
 const HORIZON_MS = 7 * 24 * 60 * 60_000;
@@ -10,9 +11,16 @@ const PREFIX = 'call-event:';
 /** ids handed to the phone last time (cancelled before re-planning) */
 let scheduled: string[] = [];
 
+/** One change at a time: a cancel during a slow schedule must not miss the reminders still being added. */
+let queue: Promise<void> = Promise.resolve();
+const inTurn = (work: () => Promise<void>) => (queue = queue.then(work, work));
+
 /** Scheduled-call reminders use the phone's own alarm notifications, so they fire with PingUp closed and offline. */
-export async function scheduleCallEventAlarms(events: CallEvent[], now = Date.now()) {
-  await cancelCallEventAlarms();
+export const scheduleCallEventAlarms = (events: CallEvent[], now = Date.now()) => inTurn(() => schedule(events, now));
+export const cancelCallEventAlarms = () => inTurn(cancel);
+
+async function schedule(events: CallEvent[], now: number) {
+  await cancel();
   const N = notificationsLib();
   if (!N) return;
   const channelId = channelSpecs(notifySettings.get()).find((c) => c.base === 'other')?.id;
@@ -21,7 +29,7 @@ export async function scheduleCallEventAlarms(events: CallEvent[], now = Date.no
     const id = `${PREFIX}${p.ev.id}:${p.inMs}`;
     const ok = await N.scheduleNotificationAsync({
       identifier: id,
-      content: { title: p.ev.title || 'Scheduled call', body: p.body, data: { type: 'call_event', eventId: p.ev.id, url: `pingup://event/${p.ev.id}` } },
+      content: { title: p.ev.title || t('events.scheduledCall'), body: p.body, data: { type: 'call_event', eventId: p.ev.id, url: `pingup://event/${p.ev.id}`, startsAt: Date.parse(p.ev.startsAt) } },
       trigger: { type: N.SchedulableTriggerInputTypes.DATE, date: new Date(now + p.inMs), channelId },
     }).then(() => true, () => false);
     if (ok) ids.push(id);
@@ -29,7 +37,7 @@ export async function scheduleCallEventAlarms(events: CallEvent[], now = Date.no
   scheduled = ids;
 }
 
-export async function cancelCallEventAlarms() {
+async function cancel() {
   const N = notificationsLib();
   let ids = scheduled;
   scheduled = [];

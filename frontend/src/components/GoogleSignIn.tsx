@@ -5,14 +5,16 @@ import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import Svg, { Path } from 'react-native-svg';
 import { AppText } from '@/components/AppText';
-import { GOOGLE_PASSWORD_REMOVED_MESSAGE } from '@/lib/authMessages';
+import { PASSWORD_REMOVED_MESSAGE } from './screenLogic';
 import { type FlightLock, useFlightLock } from '@/lib/flightLock';
 import { pendingFromError, setPendingGoogleLink } from '@/lib/googleLink';
+import { openTwoStepIfRequired } from '@/lib/twoStep';
 import { nav } from '@/lib/nav';
 import { ApiError, auth, GOOGLE_CLIENT_IDS, isApiConfigured } from '@/services/api';
 import type { GoogleAuthPayload } from '@/services/api/auth';
 import { connectSocket } from '@/services/socket';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 // web: closes the Google popup and hands the result back to the page
@@ -41,7 +43,7 @@ function GoogleMark({ size = 18 }: { size?: number }) {
   );
 }
 
-function Shell({ onPress, busy, disabled, label = 'Continue with Google', busyLabel = 'Signing in…' }: { onPress: () => void; busy?: boolean; disabled?: boolean; label?: string; busyLabel?: string }) {
+function Shell({ onPress, busy, disabled, label = t('auth.continueWithGoogle'), busyLabel = t('auth.signingIn') }: { onPress: () => void; busy?: boolean; disabled?: boolean; label?: string; busyLabel?: string }) {
   return (
     <Pressable
       onPress={onPress}
@@ -71,7 +73,7 @@ export function useAfterGoogleSignIn() {
     const needsConsent = !!r.user.consent?.needsConsent;
     setNeedsConsent(needsConsent);
     connectSocket();
-    if (r.passwordRemoved) toast(GOOGLE_PASSWORD_REMOVED_MESSAGE);
+    if (r.passwordRemoved) toast(PASSWORD_REMOVED_MESSAGE);
     nav.replace(needsConsent ? '/consent' : r.needsMobileSetup ? '/complete-profile' : '/chats');
   };
 }
@@ -89,10 +91,10 @@ function useFinishGoogle(lock: FlightLock) {
     } catch (e) {
       // an unverified account already uses this email: never auto-linked — prove it first
       const pending = e instanceof ApiError ? pendingFromError(idToken, e) : null;
-      if (pending) {
+      if (openTwoStepIfRequired(e)) { /* the PIN screen takes over */ } else if (pending) {
         setPendingGoogleLink(pending);
         nav.push('/google-link');
-      } else toast(e instanceof ApiError ? e.message : 'Google sign-in failed — please try again');
+      } else toast(e instanceof ApiError ? e.message : t('auth.googleFailed'));
       setBusy(false);
     }
   });
@@ -117,8 +119,8 @@ function useGooglePrompt(onIdToken: (idToken: string) => void) {
     if (response?.type === 'success') {
       const idToken = response.params.id_token;
       if (idToken) onIdToken(idToken);
-      else toast('Google didn’t return a sign-in token — please try again');
-    } else if (response?.type === 'error') toast('Google sign-in was interrupted — please try again');
+      else toast(t('auth.googleNoToken'));
+    } else if (response?.type === 'error') toast(t('auth.googleInterrupted'));
   }, [response]); // eslint-disable-line react-hooks/exhaustive-deps
   return { ready: !!request, prompt: () => void promptLock.run(() => promptAsync()) };
 }
@@ -132,7 +134,7 @@ function LiveGoogleButton() {
 
 function LiveTokenButton({ label, busy, onIdToken }: { label: string; busy?: boolean; onIdToken: (idToken: string) => void }) {
   const { ready, prompt } = useGooglePrompt(onIdToken);
-  return <Shell label={label} busyLabel="Linking…" busy={busy} disabled={!ready} onPress={prompt} />;
+  return <Shell label={label} busyLabel={t('auth.linking')} busy={busy} disabled={!ready} onPress={prompt} />;
 }
 
 /** A Google button that only fetches an ID token (Settings › Sign-in methods › Link Google). */

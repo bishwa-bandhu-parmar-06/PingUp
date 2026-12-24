@@ -1,5 +1,6 @@
 import { requireOptionalNativeModule } from 'expo';
 import { File, Paths } from 'expo-file-system';
+import { t } from '@/i18n/core';
 import { MAX_ENCRYPTED_MEDIA_BYTES } from './e2ee/media';
 import { displaySize, isJpeg, isPng, stripJpegMetadata, stripPngMetadata } from './mediaMeta';
 import { AVATAR, centerSquare, fitWithin, HD, keepAsIs, STANDARD } from './imageSize';
@@ -77,10 +78,21 @@ export async function metadataFreeCopy(img: { uri: string; width?: number; heigh
 }
 
 /** When resizing isn't possible (an old build, a failure, too slow): never the raw file — its location would leave
- *  the phone. */
+ *  the phone. Throws a message to show when no clean copy can be made. */
 export async function fallbackImage(img: { uri: string; width?: number; height?: number; mimeType?: string }): Promise<PreparedImage> {
   if (keepAsIs(img.mimeType)) return { uri: img.uri, width: img.width ?? 0, height: img.height ?? 0, mimeType: img.mimeType ?? 'image/gif' };
-  return (await metadataFreeCopy(img)) ?? { uri: img.uri, width: img.width ?? 0, height: img.height ?? 0, mimeType: img.mimeType ?? 'image/jpeg' };
+  const clean = await metadataFreeCopy(img);
+  if (clean) return clean;
+  // can't cut the details out: a fresh JPEG carries none of them; otherwise refuse
+  const lib = getManipulator();
+  if (lib) {
+    try {
+      const ref = await lib.ImageManipulator.manipulate(img.uri).renderAsync();
+      const out = await ref.saveAsync({ compress: 0.92, format: lib.SaveFormat.JPEG });
+      return { uri: out.uri, width: out.width, height: out.height, mimeType: 'image/jpeg' };
+    } catch { /* refused below */ }
+  }
+  throw new Error(t('msgExtras.photoCleanFailed'));
 }
 
 /** "Original quality": full resolution, no recompression where possible — the file's own bytes with location /

@@ -3,12 +3,18 @@ import { Directory, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { E2EE_SECURE_ENTRIES, e2eeSecureKey } from '@/lib/e2ee/store';
 import { chatLockSecureKeys } from '@/lib/chatLockCore';
-import { getSqlDb, storageSupported } from '@/lib/storage/expo';
+import { CRASH_SECURE_KEYS } from '@/lib/crashReportsCore';
+import { getMediaStore, getSqlDb, storageSupported } from '@/lib/storage/expo';
 import { ROOT_NAME } from '@/lib/storage/paths';
 import { appLockSession } from '@/lib/appLock';
 import { clearPinVault } from '@/services/pinVault';
 import { removeBackupFor } from '@/lib/backup/device';
 import { PENDING_DELETION_KEY } from '@/lib/backup/manager';
+import { forgetDrive } from '@/lib/backup/drive';
+import { clearReminder } from '@/lib/twoStep';
+import { homeWidget } from '@/lib/widget';
+import { shareIntake } from '@/lib/share/shareIntake';
+import { cancelMessageReminders } from '@/lib/messageReminders';
 
 const SECURE_OPTS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
@@ -39,6 +45,8 @@ export async function wipeLocalData(myId?: string): Promise<{ failed: string[] }
       const root = new Directory(Paths.document, ROOT_NAME);
       if (root.exists) root.delete();
     });
+    // the next account needs the empty folders, without an app restart
+    await step('folders', () => getMediaStore()?.reset());
     await step('cache', () => {
       for (const item of new Directory(Paths.cache).list()) item.delete();
     });
@@ -47,6 +55,15 @@ export async function wipeLocalData(myId?: string): Promise<{ failed: string[] }
   // the Chat-lock secret code is kept per account; 'local' is the one set while no account was loaded
   await step('chatlock', () => Promise.all([...(myId ? [myId] : []), 'local'].flatMap((o) => Object.values(chatLockSecureKeys(o)))
     .map((k) => SecureStore.deleteItemAsync(k, SECURE_OPTS))));
+  // crash-report opt-in is this person's choice; their queued reports must not go out under the next account
+  await step('crash', () => Promise.all(Object.values(CRASH_SECURE_KEYS).map((k) => SecureStore.deleteItemAsync(k))));
   await step('pin', async () => { await clearPinVault(); appLockSession.disabled(); });
+  // Google Drive link (token only on this phone), two-step reminder, home-screen widget, shared files
+  if (myId) await step('drive', () => forgetDrive(myId));
+  if (myId) await step('twostep', () => clearReminder(myId));
+  await step('widget', () => homeWidget.clear());
+  await step('share', () => shareIntake.clearAll());
+  // "Remind me" notifications hold chat names: none may fire after this
+  await step('reminders', () => cancelMessageReminders());
   return { failed };
 }

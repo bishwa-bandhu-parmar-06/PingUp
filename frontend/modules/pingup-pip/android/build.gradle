@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.pingup'
+version = '1.0.0'
+
+android {
+  namespace "app.pingup.pip"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // live captions read the call's own microphone samples from WebRTC (no second capture)
+  implementation project(':react-native-webrtc')
+  // PiP mode changes (ComponentActivity listener)
+  implementation 'androidx.activity:activity:1.8.0'
+}

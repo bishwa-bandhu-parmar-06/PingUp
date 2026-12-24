@@ -14,6 +14,7 @@ import { useCooldown } from '@/lib/useCooldown';
 import { isOtpCode } from '@/lib/validation';
 import { ApiError, auth, isApiConfigured } from '@/services/api';
 import { useApp } from '@/store/AppStore';
+import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
 /** Confirm the email address with the 6-digit code we emailed. Shown right after signup (?next=profile-setup) and
@@ -27,7 +28,7 @@ export default function VerifyEmail() {
   const [error, setError] = useState<string | null>(null);
   const lock = useFlightLock();
   // signup has just sent one: wait out the resend cooldown before offering another
-  const cooldown = useCooldown();
+  const cooldown = useCooldown('verify-email');
   useEffect(() => {
     if (afterSignup) cooldown.start(60);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -52,13 +53,13 @@ export default function VerifyEmail() {
     setBusy(true);
     try {
       const r = await auth.requestEmailVerification();
-      if (r.alreadyVerified) { void reloadMyAccount(); toast('Your email is already verified'); done(); return; }
+      if (r.alreadyVerified) { void reloadMyAccount(); toast(t('auth.emailAlreadyVerified')); done(); return; }
       cooldown.start(r.resendAfterSeconds);
       // sent:false — skipped inside the server's resend cooldown; the code we sent last still works
-      toast(r.sent === false ? 'We sent a code a moment ago — check your email (and spam)' : 'We sent a new code');
+      toast(r.sent === false ? t('auth.codeSentMoment') : t('auth.newCodeSent'));
     } catch (e) {
       if (e instanceof ApiError && e.isNetwork) toast(e.message);
-      else setError(e instanceof ApiError ? e.message : 'Couldn’t send a code — try again.');
+      else setError(e instanceof ApiError ? e.message : t('auth.couldntSendCode'));
     } finally {
       setBusy(false);
     }
@@ -73,16 +74,16 @@ export default function VerifyEmail() {
       await auth.verifyEmail(code);
       // Account / Profile show "not verified" from this cache until it reloads
       void reloadMyAccount();
-      toast('Email verified ✓');
+      toast(t('auth.emailVerified'));
       done();
     } catch (e) {
       setCode('');
       if (e instanceof ApiError && e.isNetwork) toast(e.message);
-      else if (e instanceof ApiError && e.status === 429) setError('Too many wrong codes — wait a few minutes, then request a new one.');
+      else if (e instanceof ApiError && e.status === 429) setError(t('auth.tooManyWrongCodes'));
       else if (e instanceof ApiError && e.code === 'invalid_code') {
         const left = Number(e.details?.attemptsLeft);
-        setError(Number.isFinite(left) && left > 0 ? `Wrong code — ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'That code didn’t work. Request a new one.');
-      } else setError(e instanceof ApiError ? e.message : 'Couldn’t verify — try again.');
+        setError(Number.isFinite(left) && left > 0 ? t('auth.wrongCodeTriesLeft', { count: left }) : t('auth.codeDidntWork'));
+      } else setError(e instanceof ApiError ? e.message : t('auth.couldntVerify'));
     } finally {
       setBusy(false);
     }
@@ -96,25 +97,25 @@ export default function VerifyEmail() {
           <View style={{ width: 56, height: 56, borderRadius: 18, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border }}>
             <MailCheck size={26} color={colors.accentText} />
           </View>
-          <AppText variant="h1" style={{ marginTop: 20 }}>Verify your email</AppText>
+          <AppText variant="h1" style={{ marginTop: 20 }}>{t('auth.verifyYourEmail')}</AppText>
           <AppText color={colors.textSecondary} style={{ marginTop: 8, lineHeight: 21 }}>
-            Enter the 6-digit code we emailed{typeof params.email === 'string' && params.email ? ` to ${params.email}` : ''}. It keeps your account safe and lets you log in with an email code.
+            {typeof params.email === 'string' && params.email ? t('auth.verifyIntroTo', { email: params.email }) : t('auth.verifyIntro')}
           </AppText>
           <View style={{ marginTop: 28 }}>
             <Field
-              label="6-digit code" icon={KeyRound} value={code} onChangeText={(t) => { setCode(t.replace(/\D/g, '').slice(0, 6)); setError(null); }}
+              label={t('auth.codeLabel')} icon={KeyRound} value={code} onChangeText={(v) => { setCode(v.replace(/\D/g, '').slice(0, 6)); setError(null); }}
               placeholder="••••••" keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" maxLength={6}
               returnKeyType="go" onSubmitEditing={verify} autoFocus style={{ letterSpacing: 6, fontSize: 18 }}
             />
           </View>
           <FormError text={error} />
-          <Button title={busy ? 'Verifying…' : 'Verify email'} disabled={!isOtpCode(code) || busy} onPress={verify} style={{ marginTop: 24 }} />
+          <Button title={busy ? t('auth.verifying') : t('auth.verifyEmail')} disabled={!isOtpCode(code) || busy} onPress={verify} style={{ marginTop: 24 }} />
           <ResendRow secondsLeft={cooldown.left} busy={busy} onResend={resend} />
           {!isApiConfigured ? <DemoNote text="Demo build: any 6-digit code works." /> : null}
           <View style={{ flex: 1, minHeight: 24 }} />
           {afterSignup ? (
             <Pressable onPress={done} hitSlop={8} accessibilityRole="button" style={{ alignSelf: 'center', paddingVertical: 16 }}>
-              <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={colors.textSecondary}>Do it later (Settings › Account)</AppText>
+              <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={colors.textSecondary}>{t('auth.doItLater')}</AppText>
             </Pressable>
           ) : null}
           <BottomInset />

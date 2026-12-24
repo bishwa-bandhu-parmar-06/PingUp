@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Pressable, View, useAnimatedValue } from 'react-native';
-import { BarChart3, BellOff, Camera, Check, Heart, LogOut, Mic, Pin, Video as VideoIcon } from 'lucide-react-native';
+import { BarChart3, BellOff, Camera, Check, Heart, LogOut, MapPin, Mic, Pin, UserRound, Video as VideoIcon } from 'lucide-react-native';
 import type { Chat, Message } from '@/data/types';
 import { getPerson, namesVersion } from '@/data/people';
 import { sameRow } from '@/lib/bubbleMemo';
@@ -13,6 +13,7 @@ import { Badge } from './Badge';
 import { TypingText } from './Feedback';
 import { motionOff } from './Motion';
 import { TickIcon } from './TickIcon';
+import { t } from '@/i18n';
 
 /** Selected-row tint: maroon over the background (text stays ≥ 7:1, secondary ≥ 5.6:1). */
 const SELECTED_BG = 'rgba(139,30,63,0.24)';
@@ -91,23 +92,23 @@ function RowView({ chat, preview: p, online, onPress, onLongPress, onPhotoPress,
       android_ripple={{ color: rgba(colors.text, 0.06) }}
       accessibilityRole={selecting ? 'checkbox' : 'button'}
       accessibilityState={selecting ? { checked: selected } : undefined}
-      accessibilityLabel={`${chat.title}${unread ? ', unread' : ''}${chat.muted ? ', muted' : ''}${chat.pinned ? ', pinned' : ''}`}
-      accessibilityHint={selecting ? 'Toggles selection' : 'Opens the chat. Long-press to select.'}
+      accessibilityLabel={`${chat.title}${unread ? t('chat.rowUnread') : ''}${chat.muted ? t('chat.rowMuted') : ''}${chat.pinned ? t('chat.rowPinned') : ''}`}
+      accessibilityHint={selecting ? t('chat.rowToggleHint') : t('chat.rowOpenHint')}
       // TalkBack can't reach a button inside a row, so the photo is also an action of the row
-      accessibilityActions={photoPress ? [{ name: 'photo', label: 'View profile picture' }] : undefined}
+      accessibilityActions={photoPress ? [{ name: 'photo', label: t('chat.viewProfilePicture') }] : undefined}
       onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'photo') photoPress?.(); }}
       style={({ pressed }) => [
         { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 10 },
         selected ? { backgroundColor: SELECTED_BG } : pressed && { backgroundColor: rgba(colors.text, 0.03) },
       ]}
     >
-      <Pressable onPress={photoPress ?? onPress} onLongPress={onLongPress} delayLongPress={320} hitSlop={6} accessible={false}>
+      <Pressable accessibilityRole="button" onPress={photoPress ?? onPress} onLongPress={onLongPress} delayLongPress={320} hitSlop={6} accessible={false}>
         <Avatar id={chat.avatarId} size={52} online={!selected && online} />
         <SelectCheck on={selected} />
       </Pressable>
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-          <AppText variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>{chat.isSelf ? `${getPerson('me').name} (You)` : chat.title}</AppText>
+          <AppText variant="bodyStrong" numberOfLines={1} style={{ flex: 1 }}>{chat.isSelf ? t('chat.selfTitle', { name: getPerson('me').name }) : chat.title}</AppText>
           <AppText variant="caption" color={unread && !chat.muted ? colors.accentText : colors.textSecondary} style={unread && !chat.muted ? { fontFamily: fonts.semibold } : undefined}>
             {p.time}
           </AppText>
@@ -124,10 +125,12 @@ function RowView({ chat, preview: p, online, onPress, onLongPress, onPhotoPress,
                 {p.kind === 'video' ? <VideoIcon size={15} color={colors.textSecondary} /> : null}
                 {p.kind === 'voice' ? <Mic size={15} color={colors.accentText} /> : null}
                 {p.kind === 'poll' ? <BarChart3 size={15} color={colors.textSecondary} /> : null}
+                {p.kind === 'contact' ? <UserRound size={15} color={colors.textSecondary} /> : null}
+                {p.kind === 'location' ? <MapPin size={15} color={colors.textSecondary} /> : null}
                 <AppText variant="caption" color={colors.textSecondary} numberOfLines={1} style={{ fontSize: 13.5, flexShrink: 1 }}>
                   {p.sender ? <AppText variant="caption" color={rgba(colors.text, 0.85)} style={{ fontSize: 13.5 }}>{p.sender}: </AppText> : null}
-                  {p.fromMe && chat.type === 'direct' && !p.status ? 'You: ' : ''}
-                  {p.text || (chat.left ? 'You left' : '')}
+                  {p.fromMe && chat.type === 'direct' && !p.status ? t('chat.youPrefix') : ''}
+                  {p.text || (chat.left ? t('chat.youLeft') : '')}
                 </AppText>
               </>
             )}
@@ -140,7 +143,7 @@ function RowView({ chat, preview: p, online, onPress, onLongPress, onPhotoPress,
               <Badge count={chat.unread} muted={chat.muted} />
             ) : chat.markedUnread ? (
               // "marked as unread": WhatsApp shows a count-less dot
-              <View accessibilityLabel="Marked as unread" style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: chat.muted ? colors.borderStrong : colors.accent }} />
+              <View accessibilityLabel={t('chat.markedUnread')} style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: chat.muted ? colors.borderStrong : colors.accent }} />
             ) : null}
           </View>
         </View>

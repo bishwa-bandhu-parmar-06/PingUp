@@ -15,6 +15,7 @@ import { usePeople } from '@/lib/usePeople';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
+import { compareText, t } from '@/i18n';
 
 type Pick = { id: UserId; name: string; sub: string };
 
@@ -44,7 +45,7 @@ export default function BlockContact() {
       const p = getPerson(id);
       out.push({ id, name: p.name, sub: p.about || (p.username && p.username !== 'unknown' ? `@${p.username}` : '') });
     }
-    return out.sort((a, b) => a.name.localeCompare(b.name));
+    return out.sort((a, b) => compareText(a.name, b.name));
   }, [book, q, people, state.blocked]);
 
   const block = () => {
@@ -56,9 +57,9 @@ export default function BlockContact() {
 
   return (
     <Screen>
-      <Header title="Select contact" subtitle="Choose an account to block" />
+      <Header title={t('privacy.selectContact')} subtitle={t('privacy.chooseToBlock')} />
       <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6 }}>
-        <SearchBar placeholder="Search name, number or @username" value={q} onChangeText={setQ} />
+        <SearchBar placeholder={t('privacy.searchPeople')} value={q} onChangeText={setQ} />
       </View>
       <FlatList
         data={rows}
@@ -67,15 +68,15 @@ export default function BlockContact() {
         keyboardDismissMode="on-drag"
         contentContainerStyle={{ flexGrow: 1, paddingTop: 4 }}
         ListEmptyComponent={
-          searching ? <EmptyState title="Searching…" />
-            : q.trim() ? <EmptyState title={`No results for “${q.trim()}”`} sub="Try a saved name, mobile number or @username." />
-              : <EmptyState icon={Ban} title="No one to block" sub="Search for someone by name, number or @username." />
+          searching ? <EmptyState title={t('privacy.searching')} />
+            : q.trim() ? <EmptyState title={t('privacy.noResults', { query: q.trim() })} sub={t('privacy.noResultsSub')} />
+              : <EmptyState icon={Ban} title={t('privacy.noOneToBlock')} sub={t('privacy.noOneToBlockSub')} />
         }
         renderItem={({ item }) => (
           <Pressable
             onPress={() => setPicked(item)}
             accessibilityRole="button"
-            accessibilityLabel={`Block ${item.name}`}
+            accessibilityLabel={t('privacy.blockName', { name: item.name })}
             style={(s) => [{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 10 }, pressBg(s)]}
           >
             <Avatar id={item.id} size={44} bg={colors.surface} />
@@ -90,9 +91,9 @@ export default function BlockContact() {
 
       <ConfirmDialog
         visible={!!picked}
-        title={picked ? `Block ${picked.name}?` : ''}
-        message="Blocked accounts can’t call you or send you messages, and won’t see your last seen, online status or profile updates."
-        confirmLabel="Block"
+        title={picked ? t('privacy.blockNameQ', { name: picked.name }) : ''}
+        message={t('privacy.blockMsg')}
+        confirmLabel={t('common.block')}
         onConfirm={block}
         onCancel={() => setPicked(null)}
       />

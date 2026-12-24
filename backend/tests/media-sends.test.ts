@@ -201,8 +201,11 @@ describe('media: Cloudinary signed uploads', { timeout: 20_000 }, () => {
       assert.equal(t.provider, 'cloudinary');
       assert.equal(t.method, 'POST');
       assert.equal(t.uploadUrl, 'https://api.cloudinary.com/v1_1/demo-cloud/video/upload', 'audio is a video resource');
-      const expected = createHash('sha1').update(`public_id=${t.fields.public_id}&timestamp=${t.fields.timestamp}cloud-secret`).digest('hex');
+      const expected = createHash('sha1').update(`filename_override=upload.m4a&public_id=${t.fields.public_id}&timestamp=${t.fields.timestamp}cloud-secret`).digest('hex');
       assert.equal(t.fields.signature, expected);
+      // chat files are encrypted; Cloudinary refuses the ".bin" name older apps give them
+      const enc = (await c.api.post('/api/v1/media/upload-url').set(auth(a)).send({ purpose: 'message', mimeType: 'application/octet-stream', size: 3000 })).body;
+      assert.equal(enc.fields.filename_override, 'upload.enc');
       assert.equal(t.fields.api_key, '123456');
       assert.ok(t.publicUrl.startsWith(`https://res.cloudinary.com/demo-cloud/video/upload/message/${a.id}/`));
       assert.ok(t.publicUrl.endsWith('.m4a'));

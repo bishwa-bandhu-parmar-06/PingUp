@@ -95,10 +95,12 @@ export async function createUploadUrl(ctx: AppContext, me: string, input: { purp
   const resource = rule.kind === 'image' ? 'image' : rule.kind === 'document' ? 'raw' : 'video';
   const publicId = resource === 'raw' ? key : key.replace(/\.[a-z0-9]+$/, '');
   const timestamp = String(Math.floor(Date.now() / 1000));
-  const signature = createHash('sha1').update(`public_id=${publicId}&timestamp=${timestamp}${c.apiSecret}`).digest('hex');
+  // Cloudinary refuses some extensions of the sent file name (older apps send "upload.bin"): use ours instead
+  const fileName = `upload.${rule.ext}`;
+  const signature = createHash('sha1').update(`filename_override=${fileName}&public_id=${publicId}&timestamp=${timestamp}${c.apiSecret}`).digest('hex');
   return {
     provider, method: 'POST', uploadUrl: `https://api.cloudinary.com/v1_1/${c.cloudName}/${resource}/upload`,
-    headers: {}, fields: { api_key: c.apiKey, timestamp, public_id: publicId, signature },
+    headers: {}, fields: { api_key: c.apiKey, timestamp, public_id: publicId, filename_override: fileName, signature },
     key, publicUrl: `https://res.cloudinary.com/${c.cloudName}/${resource}/upload/${resource === 'raw' ? publicId : `${publicId}.${rule.ext}`}`,
     kind: rule.kind, expiresIn: UPLOAD_URL_TTL_SECONDS,
   };

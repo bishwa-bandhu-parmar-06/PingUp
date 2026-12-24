@@ -546,7 +546,7 @@ describe('integrations (configured)', T, () => {
       const f = up.body.fields as Record<string, string>;
       assert.equal(f.api_key, '123456789');
       assert.match(f.public_id, /^message\//);
-      assert.equal(f.signature, createHash('sha1').update(`public_id=${f.public_id}&timestamp=${f.timestamp}cloudinary-test-secret`).digest('hex'));
+      assert.equal(f.signature, createHash('sha1').update(`filename_override=upload.jpg&public_id=${f.public_id}&timestamp=${f.timestamp}cloudinary-test-secret`).digest('hex'));
       assert.equal(up.body.publicUrl, `https://res.cloudinary.com/pingup-test/image/upload/${f.public_id}.jpg`);
       assert.equal((await cfg.api.post('/api/v1/media/upload-url').set(auth(a)).send({ purpose: 'message', mimeType: 'application/x-msdownload', size: 10 })).body.error.code, 'unsupported_type');
       assert.equal((await cfg.api.post('/api/v1/media/upload-url').set(auth(a)).send({ purpose: 'avatar', mimeType: 'image/png', size: 50 * 1024 * 1024 })).body.error.code, 'file_too_large');

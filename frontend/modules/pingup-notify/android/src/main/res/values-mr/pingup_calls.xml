@@ -16,4 +16,8 @@
   <string name="pingup_call_channel_incoming">येणारे कॉल</string>
   <string name="pingup_call_channel_ongoing">सुरू असलेले कॉल</string>
   <string name="pingup_call_connecting">कॉल कनेक्ट होत आहे…</string>
+  <string name="pingup_call_screen_voice">PingUp व्हॉइस कॉल</string>
+  <string name="pingup_call_screen_video">PingUp व्हिडिओ कॉल</string>
+  <string name="pingup_call_screen_group_voice">PingUp ग्रुप व्हॉइस कॉल</string>
+  <string name="pingup_call_screen_group_video">PingUp ग्रुप व्हिडिओ कॉल</string>
 </resources>

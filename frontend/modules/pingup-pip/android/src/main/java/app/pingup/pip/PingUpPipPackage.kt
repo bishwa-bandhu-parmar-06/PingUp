@@ -9,6 +9,9 @@ import expo.modules.core.interfaces.Package
 class PingUpPipPackage : Package {
   override fun createApplicationLifecycleListeners(context: Context?): List<ApplicationLifecycleListener> =
     listOf(object : ApplicationLifecycleListener {
-      override fun onCreate(application: Application) = AudioTap.install(application)
+      override fun onCreate(application: Application) {
+        AudioTap.install(application)
+        ScreenAudio.install()
+      }
     })
 }

@@ -1,5 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { getPerson, registerPeople } from '@/data/people';
+import { onBackOnline } from '@/lib/connectivity';
+import { getCatalog } from '@/lib/storage/expo';
 import { api, isApiConfigured, type ApiUser } from '@/services/api';
 
 /** My account details for the Profile pages (username, phone, email) — the store only keeps name / About / photo. */
@@ -7,6 +9,11 @@ export interface MyAccount { username: string; email: string | null; emailVerifi
 
 let current: MyAccount | null = null;
 let loading: Promise<void> | null = null;
+/** which sign-in an answer belongs to: one that arrives after signing out is dropped */
+let gen = 0;
+/** the last known details, so the pages also open offline (forgotten at sign-out) */
+const KEY = 'myAccount.v1';
+const keep = (v: string) => void getCatalog()?.setPref(KEY, v).catch(() => undefined);
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 
@@ -20,25 +27,47 @@ export function setMyAccount(u: Partial<ApiUser>) {
     mobile: u.mobile !== undefined ? u.mobile : base.mobile,
   };
   if (u.username) registerPeople([{ id: 'me', username: u.username }]);
+  if (isApiConfigured) keep(JSON.stringify(current));
   emit();
 }
 
 /** Forget the signed-out account, so the next sign-in on this phone never shows its email / number. */
 export function resetMyAccount() {
+  gen += 1;
   current = null;
+  loading = null;
+  keep('');
   emit();
 }
 
 export function reloadMyAccount() {
   if (!isApiConfigured) return Promise.resolve();
-  loading ??= api.request<ApiUser>('/users/me').then((u) => setMyAccount(u), () => undefined).finally(() => { loading = null; });
-  return loading;
+  if (loading) return loading;
+  const mine = gen;
+  const p = api.request<ApiUser>('/users/me').then((u) => { if (mine === gen) setMyAccount(u); }, () => undefined).finally(() => { if (loading === p) loading = null; });
+  loading = p;
+  return p;
 }
 
-/** `null` while the first load is in flight (live) — demo mode has no server, so only the username. */
+async function showSaved() {
+  if (current || !isApiConfigured) return;
+  const mine = gen;
+  try {
+    const saved = await getCatalog()?.getPref(KEY);
+    if (!saved || current || mine !== gen) return;
+    current = JSON.parse(saved) as MyAccount;
+    emit();
+  } catch { /* nothing saved */ }
+}
+
+/** `null` until the details are known: from the last time, else the server (asked again once back online) — demo mode has no server, so only the username. */
 export function useMyAccount(): MyAccount | null {
   const acc = useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => current);
-  useEffect(() => { void reloadMyAccount(); }, []);
+  useEffect(() => {
+    void showSaved();
+    void reloadMyAccount();
+    return onBackOnline(() => void reloadMyAccount());
+  }, []);
   if (!isApiConfigured && !acc) return { username: getPerson('me').username, email: null, emailVerified: false, mobile: null };
   return acc;
 }

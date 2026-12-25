@@ -67,7 +67,9 @@ describe('message pushes', () => {
       assert.equal(got.length, 1);
       assert.equal(got[0].payload.title, a.name);
       assert.equal(got[0].payload.body, 'New message');
-      assert.deepEqual(got[0].payload.data, { type: 'message', chatId, senderId: a.id, group: '0' });
+      const { mid, dk, ...rest } = got[0].payload.data ?? {};
+      assert.deepEqual(rest, { type: 'message', chatId, senderId: a.id, group: '0', to: b.id });
+      assert.ok(mid && dk, 'message id (to merge with the app\'s own notification) and the delivery token');
 
       // a receipt / edit (control) without notify: no push
       s.push.sent.length = 0;
@@ -91,13 +93,13 @@ describe('message pushes', () => {
       sb.disconnect();
       await sleep(80);
 
-      // b mutes the chat → no push
+      // b mutes the chat → nothing to show, only a quiet delivery push
       const mute = await s.api.post('/api/v1/chats/actions').set(auth(b)).send({ chatIds: [chatId], action: 'mute' });
       assert.ok(mute.status < 300, JSON.stringify(mute.body));
       s.push.sent.length = 0;
       await emitAck(sa, 'relay:send', { chatId, messageId: cid(), envelopes: [{ to: b.id, type: 'msg', body: opaque() }] });
       await sleep(80);
-      assert.equal(sentTo(b.id).length, 0);
+      assert.deepEqual(sentTo(b.id).map((x) => [x.payload.data?.type, x.payload.priority]), [['delivered', 'normal']]);
     } finally {
       sa.disconnect();
     }

@@ -115,12 +115,21 @@ describe('home-screen widget snapshot', () => {
 
 describe('Share → PingUp', () => {
   const f = (mimeType: string, size = 1000, uri = 'file:///data/cache/share-in/x/0_a') => ({ uri, name: 'a', mimeType, size });
-  it('sends photos, videos, audio and composer document types only, within 32 MB', () => {
+  it('sends every kind of file except apps and programs, within 32 MB', () => {
     assert.equal(classifyShared(f('image/jpeg'))?.kind, 'image');
     assert.equal(classifyShared(f('video/mp4'))?.kind, 'video');
     assert.equal(classifyShared(f('audio/mpeg'))?.kind, 'document');
     assert.equal(classifyShared(f('application/pdf'))?.kind, 'document');
-    assert.equal(classifyShared(f('image/svg+xml')), null);
+    // any other file goes as a document: contacts, spreadsheets, archives, unknown types
+    for (const m of ['image/svg+xml', 'text/x-vcard', 'text/csv', 'application/vnd.ms-excel', 'application/vnd.rar', 'application/epub+zip', 'application/octet-stream', 'video/x-msvideo', '', 'bad type']) {
+      assert.equal(classifyShared(f(m))?.kind, 'document', m);
+    }
+    assert.equal(classifyShared(f('image/jpg'))?.mimeType, 'image/jpeg');
+    assert.equal(classifyShared(f('image/jpg'))?.kind, 'image');
+    assert.equal(classifyShared(f(''))?.mimeType, 'application/octet-stream');
+    // apps and programs never, by type or by name
+    assert.equal(classifyShared(f('application/vnd.android.package-archive')), null);
+    for (const name of ['game.apk', 'setup.EXE', 'run.sh', 'photo.jpg.bat', 'a.apk ']) assert.equal(classifyShared({ ...f('application/octet-stream'), name }), null, name);
     assert.equal(classifyShared(f('application/x-msdownload')), null);
     assert.equal(classifyShared(f('image/png', SHARE_MAX_BYTES + 1)), null);
     assert.equal(classifyShared(f('image/png', 0)), null);
@@ -171,6 +180,9 @@ describe('share intent config plugin', () => {
     const plugin = req('../plugins/withShareIntents.js') as { SEND_TYPES: string[] };
     assert.ok(plugin.SEND_TYPES.includes('image/*') && plugin.SEND_TYPES.includes('application/pdf') && plugin.SEND_TYPES.includes('text/plain'));
     const src = readFileSync(join(root, 'plugins/withShareIntents.js'), 'utf8');
+    // offered for every kind of file, one or many
+    assert.ok(plugin.SEND_TYPES.includes('*/*'));
+    assert.match(src, /SEND_MULTIPLE', SEND_TYPES/);
     assert.match(src, /filter\(\(f\) => !isOurs\(f\)\)/);
     assert.doesNotMatch(src, /READ_MEDIA|READ_EXTERNAL_STORAGE/);
     const kt = readFileSync(join(root, 'modules/pingup-share/android/src/main/java/app/pingup/share/ShareIntake.kt'), 'utf8');

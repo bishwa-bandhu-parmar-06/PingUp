@@ -6,7 +6,7 @@ import { api, isApiConfigured } from '@/services/api';
 import type { Message } from '@/data/types';
 import { createLocalStore, useLocalStore } from './localExtras';
 import { scheduleHooks } from './scheduleHooks';
-import { cancelOutcome, membersChanged, orphanItems, parseScheduled, reconcile, scheduleTimeProblem, type ScheduledDTO, type ScheduledItem } from './scheduledMessages';
+import { cancelOutcome, membersChanged, mergeSynced, parseScheduled, reconcile, scheduleTimeProblem, type ScheduledDTO, type ScheduledItem } from './scheduledMessages';
 
 export const scheduledStore = createLocalStore<ScheduledItem[]>('scheduled', parseScheduled, [], () => (storageSupported ? getMessageDb() : null));
 export const useScheduled = () => useLocalStore(scheduledStore);
@@ -14,6 +14,9 @@ export const useScheduled = () => useLocalStore(scheduledStore);
 export type { ScheduleBridge } from './scheduleHooks';
 export const bindScheduleBridge = scheduleHooks.bind;
 export const schedulingAvailable = () => !!scheduleHooks.bridge() && isApiConfigured;
+
+/** whose list is open now (rows are per account) */
+const listOwner = () => (storageSupported ? getMessageDb().owner : undefined);
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
@@ -24,13 +27,15 @@ export async function scheduleMessage(draft: Message, sendAt: number): Promise<S
   const bridge = scheduleHooks.bridge();
   if (!bridge) throw new Error(t('msgExtras.needsConnection'));
   await scheduledStore.loaded();
+  const owner = listOwner();
   const m: Message = { ...draft, id: draft.id || newId(), senderId: 'me', status: undefined, server: undefined };
   const r = await bridge.encrypt(m, sendAt);
   const item: ScheduledItem = {
     id: r.id, chatId: m.chatId, sendAt, recipients: r.recipients, state: 'scheduled', createdAt: Date.now(),
     message: { ...m, createdAt: sendAt, media: r.media ?? m.media, expiresAt: r.expiresAt, prepare: undefined },
   };
-  await scheduledStore.set((list) => [...list.filter((x) => x.id !== item.id), item]);
+  // signed in as someone else meanwhile: it never goes into their list
+  if (listOwner() === owner) await scheduledStore.set((list) => [...list.filter((x) => x.id !== item.id), item]);
   return item;
 }
 
@@ -117,7 +122,10 @@ export async function markScheduledSent(id: string, at: number) {
   const it = list.find((x) => x.id === id);
   if (!it) return;
   // a server-only row has no readable copy to show in the chat
-  if (!it.orphan) await scheduleHooks.bridge()?.sent(it.message, at).catch(() => undefined);
+  const owner = listOwner();
+  // it couldn't be put in the chat: it stays here, and the next sync tries again
+  if (!it.orphan && (await scheduleHooks.bridge()?.sent(it.message, at).then(() => true, () => false)) === false) return;
+  if (listOwner() !== owner) return;
   await scheduledStore.set((cur) => cur.filter((x) => x.id !== id));
 }
 export async function markScheduledFailed(id: string, error?: string) {
@@ -127,31 +135,44 @@ export async function markScheduledFailed(id: string, error?: string) {
 /** A chat I deleted / left: its scheduled copies go (the server cancels its side). */
 export const dropScheduledForChat = (chatId: string) => void scheduledStore.set((cur) => cur.filter((x) => x.chatId !== chatId));
 
-let syncing: Promise<void> | null = null;
-/** On connect: what went out while I was away, what the server cancelled, and groups that changed since. */
+let syncing: { owner: string | undefined; run: Promise<void> } | null = null;
+/** On connect: what went out while I was away, what the server cancelled, and groups that changed since. Only once the
+ *  signed-in account's database is open (live.ts); it stops when someone else signs in meanwhile. */
 export function syncScheduled(): Promise<void> {
   const bridge = scheduleHooks.bridge();
   if (!isApiConfigured || !bridge) return Promise.resolve();
-  return (syncing ??= (async () => {
+  const owner = listOwner();
+  if (syncing && syncing.owner === owner) return syncing.run;
+  const switched = () => listOwner() !== owner;
+  const mine = { owner, run: Promise.resolve() };
+  syncing = mine;
+  mine.run = (async () => {
     try {
       const local = await scheduledStore.loaded();
       const { scheduled } = await api.request<{ scheduled: ScheduledDTO[] }>('/scheduled-messages');
+      if (switched()) return;
       const r = reconcile(local, scheduled);
-      for (const s of r.sent) if (!s.item.orphan) await bridge?.sent(s.item.message, s.at).catch(() => undefined);
-      // rows from before a reinstall: listed so they can still be cancelled
-      await scheduledStore.set([...r.next, ...orphanItems(r.unknown, Date.now())]);
+      const joined = new Set<string>();
+      for (const s of r.sent) {
+        if (s.item.orphan || await bridge.sent(s.item.message, s.at).then(() => true, () => false)) joined.add(s.item.id);
+        if (switched()) return;
+      }
+      // rows from before a reinstall are listed too, so they can still be cancelled
+      await scheduledStore.set((cur) => mergeSynced(cur, local, r, joined, Date.now()));
       // members came or went: encrypt it again for the group as it is now
       for (const it of r.next) {
-        const chat = bridge?.chat(it.chatId);
+        if (switched()) return;
+        const chat = bridge.chat(it.chatId);
         if (it.state !== 'scheduled' || it.orphan || chat?.type !== 'group' || !membersChanged(it, chat.memberIds) || it.sendAt - Date.now() < 90_000) continue;
         await editScheduled(it.id, { sendAt: it.sendAt }).catch(() => undefined);
       }
     } catch {
       /* offline: next connect */
     } finally {
-      syncing = null;
+      if (syncing === mine) syncing = null;
     }
-  })());
+  })();
+  return mine.run;
 }
 
 scheduleHooks.setStore({ sync: syncScheduled, sent: markScheduledSent, failed: markScheduledFailed, dropChat: dropScheduledForChat });

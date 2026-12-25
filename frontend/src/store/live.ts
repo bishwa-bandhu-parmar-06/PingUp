@@ -118,7 +118,7 @@ export interface LiveDeps {
   readFile?: (uri: string) => Promise<Blob>;
   toast: (text: string) => void;
   /** in-app banner (someone reacted to my status, missed call, …) */
-  notify?: (b: { personId: string; title: string; body: string; href?: string; media?: 'voice' | 'video' }) => void;
+  notify?: (b: { personId: string; title: string; body: string; href?: string; media?: 'voice' | 'video'; callId?: string; /** phone notification it replaces */ tag?: string }) => void;
   /** the phone's PingUp/ folder: keep a copy of what I send, download what I receive */
   media?: Pick<MediaStore, 'saveSent' | 'linkSent' | 'ensureReceived' | 'removeForMessage' | 'localUri'> & Partial<Pick<MediaStore, 'removeForMessages' | 'removeForChat'>>;
   /** diagnostics log (never message text, tokens or numbers) */
@@ -240,6 +240,10 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
   /** the op being sent right now (never folded away under the sender) */
   let opBusy: PendingOp | undefined;
   let opsFlushing: Promise<void> | undefined;
+  /** my deletes whose "chat:deleted" echo is still to come: this phone already did it, and newer messages stay */
+  const ownDeletes = new Set<ChatId>();
+  /** deleted on the server since the last look for messages it held back from before the delete (see reviveDeleted) */
+  const justDeleted = new Set<ChatId>();
   const connected = () => !!getSocket()?.connected;
   /** worth trying again later (no network, server busy / down) — anything else the server refused for good */
   const retryable = (e: unknown) => e instanceof ApiError && !isSignedOut(e) && (e.isNetwork || e.status >= 500 || e.status === 429 || e.status === 408);
@@ -280,9 +284,19 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
         await mergeChats(r.chats);
         return;
       }
-      case 'deleteChat':
-        await api.request(`/chats/${op.chatId}`, { method: 'DELETE' }).catch((e) => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
+      case 'deleteChat': {
+        // how long ago, not when: the phone's clock may be off
+        const ago = op.at === undefined ? 0 : Math.max(0, now() - op.at);
+        ownDeletes.add(op.chatId);
+        try {
+          await api.request(`/chats/${op.chatId}`, { method: 'DELETE', ...(ago >= 1000 ? { query: { ago: Math.round(ago) } } : {}) });
+          justDeleted.add(op.chatId);
+        } catch (e) {
+          ownDeletes.delete(op.chatId);
+          if (!(e instanceof ApiError && e.status === 404)) throw e;
+        }
         return;
+      }
       case 'exitGroup': {
         await mergeChats([await api.request<ChatDTO>(`/groups/${op.chatId}/exit`, { body: {} })]);
         return;
@@ -453,9 +467,35 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     if (sec) await sec.overlayChats().catch((e) => log?.warn('e2ee_overlay_failed', { errorCode: (e as Error).message }));
     check(a);
     // what I changed offline and the server hasn't got yet (pins, mutes, deletes, left groups …) stays
-    for (const change of chatOverlay(ops)) dispatch(change as Action);
+    const hasNew = (id: ChatId) => (getState().messages[id] ?? []).some((m) => m.senderId !== 'system');
+    for (const change of chatOverlay(ops, hasNew)) dispatch(change as Action);
     // group members (names for "~ Priya" in bubbles, group info screen) — in the background
     for (const c of chats) if (c.type === 'group') loadGroupInfo(c.id).catch(() => {});
+  }
+  /** Someone wrote before I deleted the chat offline, and their message only arrived now: the server hides that chat,
+   *  so it's opened again rather than losing the message. */
+  async function reviveDeleted() {
+    if (!justDeleted.size || !sec?.db) return;
+    const a = account;
+    const ids = [...justDeleted];
+    const latest = await sec.db.latestPerChat();
+    check(a);
+    for (const id of ids) {
+      const m = latest.find((x) => x.chatId === id);
+      if (m && m.senderId !== 'me' && !chatOf(id)) {
+        const c = await api.request<ChatDTO>('/chats/direct', { body: { userId: m.senderId } }).catch((e) => {
+          if (retryable(e) || !(e instanceof ApiError)) throw e;
+          return null; // refused for good (blocked, account gone)
+        });
+        check(a);
+        if (!c) { justDeleted.delete(id); continue; }
+        registerChats([c]);
+        await mergeChats([c]);
+        await sec.overlayChats();
+        check(a);
+      }
+      justDeleted.delete(id);
+    }
   }
   const reloadChatsSoon = () => {
     if (chatsReload) clearTimeout(chatsReload);
@@ -578,13 +618,17 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     }
   }
   /** the server's view of a live call wins over what this phone last heard */
-  function applyCallView(v: { callId: string; heldByMe?: boolean; heldByPeer?: boolean; recording?: { by: 'me' | 'peer'; mode: 'manual' | 'auto' }; peerVideo?: boolean }, active: boolean) {
+  function applyCallView(v: { callId: string; heldByMe?: boolean; heldByPeer?: boolean; recording?: { by: 'me' | 'peer'; mode: 'manual' | 'auto' }; peerVideo?: boolean; sharing?: 'me' | 'peer' | null }, active: boolean) {
     const c = active ? getState().activeCall : getState().heldCall;
     if (c?.callId !== v.callId) return;
     const patch: Partial<NonNullable<typeof c>> = {};
     if (typeof v.heldByPeer === 'boolean' && !!c.heldByPeer !== v.heldByPeer) patch.heldByPeer = v.heldByPeer;
     // the call on hold stays held by me here; only the active one follows the server
     if (active && typeof v.heldByMe === 'boolean' && !!c.heldByMe !== v.heldByMe) patch.heldByMe = v.heldByMe;
+    // a share that started or stopped while a phone was offline
+    if (v.sharing === 'peer' && c.screenShare !== 'peer') patch.screenShare = 'peer';
+    else if (v.sharing !== undefined && v.sharing !== 'peer' && c.screenShare === 'peer') patch.screenShare = undefined;
+    if (v.sharing === 'me' && c.screenShare !== 'me') void emitWithAck('call:screen-share-stop', { callId: v.callId }).catch(() => undefined);
     if (typeof v.peerVideo === 'boolean' && !!c.peerVideoPaused === v.peerVideo) patch.peerVideoPaused = !v.peerVideo;
     if (v.recording?.by === 'peer' && c.recording?.by !== 'peer') patch.recording = { by: 'peer', mode: v.recording.mode, startedAt: now() };
     else if (typeof v.heldByPeer === 'boolean' && !v.recording && c.recording?.by === 'peer') { patch.recording = undefined; patch.recordingEnded = 'stopped'; }
@@ -934,6 +978,10 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
   async function refreshAll(): Promise<void> {
     const a = account;
     void step('call', checkCall);
+    // queued messages need only the keys on this phone: fetched alongside the profile and chat list, not after
+    let relay: Promise<boolean> | undefined;
+    const startRelay = () => { if (sec?.e2ee && !relay && a === account) relay = step('messages', sec.onConnect); };
+    if (sec) void warmStart().then(startRelay);
     await step('profile', async () => {
       await boot();
       if (!booted) throw new Error('profile_not_loaded');
@@ -946,6 +994,9 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       undone.set('all', refreshAll);
       return again.later();
     }
+    startRelay();
+    // the account's own database is open: before that, the scheduled list could be another account's (or empty)
+    void scheduleHooks.sync();
     // changes made offline reach the server before anything is reloaded over them
     await flushOps().catch(() => {});
     if (a !== account) return;
@@ -953,7 +1004,9 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     if (a !== account) return;
     await step('sync', catchUp);
     if (a !== account) return;
-    if (sec) await step('messages', sec.onConnect);
+    if (relay) await relay;
+    if (a !== account) return;
+    await step('deleted_chats', reviveDeleted);
     if (a !== account) return;
     void step('statuses', loadStatuses);
     statusHooks.get().refreshScheduled?.();
@@ -982,10 +1035,10 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     const onConnect = () => {
       connections++;
       noticesDone = false;
+      ownDeletes.clear();
       dispatch({ type: 'SET_ONLINE', online: true });
       again.reset();
       void refreshAll();
-      void scheduleHooks.sync();
     };
     listen('connect', onConnect);
     listen('scheduled:sent', (p: { id: string; at: string }) => void scheduleHooks.sent(p.id, Date.parse(p.at) || now()));
@@ -1054,6 +1107,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       void mergeChats(p.chats);
     });
     listen('chat:deleted', (p: { chatId: string }) => {
+      if (ownDeletes.delete(p.chatId)) return;
       dispatch({ type: 'DELETE_CHATS', ids: [p.chatId] });
       reminderHooks.gone(p.chatId);
     });
@@ -1087,7 +1141,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       // Settings › Privacy › Calls › Silence unknown callers: no ring, no call screen — a quiet notice, and
       // Calls shows it as a silenced call once it's missed
       if (silenceIncoming(getState().settings.silenceUnknown, p.callId, p.from.id)) {
-        notify?.({ personId: p.from.id, title: getPersonName(p.from.id), body: t(p.media === 'video' ? 'store.silencedVideoCall' : 'store.silencedVoiceCall'), href: '/calls', media: p.media });
+        notify?.({ personId: p.from.id, title: getPersonName(p.from.id), body: t(p.media === 'video' ? 'store.silencedVideoCall' : 'store.silencedVoiceCall'), href: '/calls', media: p.media, callId: p.callId });
         return;
       }
       dispatch({ type: 'SET_INCOMING_CALL', call: { callId: p.callId, personId: p.from.id, chatId: p.chatId, media: p.media, dt: p.dt, ...(p.waiting ? { waiting: true } : {}) } });
@@ -1124,7 +1178,8 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     /* screen share + consented recording: both sides always see the state */
     listen('call:screen-share-start', (p: { callId: string }) => dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { screenShare: 'peer' } }));
     listen('call:screen-share-stop', (p: { callId: string }) => {
-      if (getState().activeCall?.screenShare === 'peer') dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { screenShare: undefined } });
+      const c = [getState().activeCall, getState().heldCall].find((x) => x?.callId === p.callId);
+      if (c?.screenShare === 'peer') dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { screenShare: undefined } });
     });
     listen('call:recording-started', (p: { callId: string; mode: 'manual' | 'auto' }) => {
       // sent again after a reconnect: a recording already shown keeps its start time
@@ -1157,7 +1212,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     listen('call:missed', (p: { callId: string; from: string; media: 'voice' | 'video'; reason?: string }) => {
       dispatch({ type: 'CLEAR_INCOMING_CALL', callId: p.callId });
       // a silenced call already showed its quiet notice
-      if (!wasSilenced(p.callId)) notify?.({ personId: p.from, title: getPersonName(p.from), body: t(p.media === 'video' ? 'store.missedVideoCall' : 'store.missedVoiceCall'), href: '/calls', media: p.media });
+      if (!wasSilenced(p.callId)) notify?.({ personId: p.from, title: getPersonName(p.from), body: t(p.media === 'video' ? 'store.missedVideoCall' : 'store.missedVoiceCall'), href: '/calls', media: p.media, callId: p.callId });
       reloadCallsSoon();
     });
     for (const ev of ['gcall:incoming', 'gcall:state', 'gcall:joined', 'gcall:left', 'gcall:declined', 'gcall:ended', 'gcall:signal', 'gcall:media', 'gcall:hand', 'gcall:react', 'gcall:knock', 'gcall:admitted', 'call-event:changed']) {
@@ -1171,7 +1226,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
         // Silence unknown callers: someone not in my contacts adding me to a call (not a group chat's call)
         const caller = (p.from as PublicUserDTO | undefined)?.id;
         if (ev === 'gcall:incoming' && !p.chatId && caller && silenceIncoming(getState().settings.silenceUnknown, p.roomId as string, caller)) {
-          notify?.({ personId: caller, title: getPersonName(caller), body: t(p.media === 'video' ? 'store.silencedGroupVideoCall' : 'store.silencedGroupVoiceCall'), href: '/calls', media: p.media === 'video' ? 'video' : 'voice' });
+          notify?.({ personId: caller, title: getPersonName(caller), body: t(p.media === 'video' ? 'store.silencedGroupVideoCall' : 'store.silencedGroupVoiceCall'), href: '/calls', media: p.media === 'video' ? 'video' : 'voice', callId: p.roomId as string });
           return;
         }
         if (ev === 'gcall:ended' || ev === 'gcall:declined' || ev === 'gcall:left') reloadCallsSoon();
@@ -1198,7 +1253,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     listen('status:reaction', (p: { statusId: string; userId: string; name?: string; emoji: string | null; at: string }) => {
       if (p.emoji) {
         dispatch({ type: 'INCOMING_STATUS_REACTION', personId: p.userId, emoji: p.emoji, time: statusTime(Date.parse(p.at), now()) });
-        notify?.({ personId: p.userId, title: p.name ?? 'PingUp', body: t('store.reactedToStatus', { emoji: p.emoji }), href: '/my-status' });
+        notify?.({ personId: p.userId, title: p.name ?? 'PingUp', body: t('store.reactedToStatus', { emoji: p.emoji }), href: '/my-status', tag: `status:${p.statusId}:status_reaction` });
       }
       reloadStatusesSoon();
     });
@@ -1212,6 +1267,9 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     const a = account;
     const id = myId ?? (await api.currentUserId());
     myId ??= id;
+    // asked together with the profile (one round trip less)
+    const blockedReq = api.request<{ users: PublicUserDTO[] }>('/users/me/blocked');
+    blockedReq.catch(() => {});
     try {
       const meDto = await api.request<MeDTO>('/users/me');
       myId = meDto.id;
@@ -1223,7 +1281,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       fresh.me = true;
       snapshot('me', meDto);
       applyMe(meDto);
-      const blocked = await api.request<{ users: PublicUserDTO[] }>('/users/me/blocked');
+      const blocked = await blockedReq;
       registerPeople(blocked.users.map(toPerson));
       dispatch({ type: 'SET_BLOCKED', ids: blockedOverlay(blocked.users.map((u) => u.id), ops) });
       booted = true;
@@ -1258,6 +1316,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     const a = account;
     warming ??= (async () => {
       if (!sec) return;
+      const t0 = now();
       const id = await api.currentUserId().catch(() => undefined);
       if (a !== account) return;
       if (!id || booted) return;
@@ -1276,7 +1335,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       if (chats && !fresh.chats) await applyChats(chats);
       if (calls && !fresh.calls) applyCalls(calls);
       if (feed && !fresh.statuses) applyStatuses(freshFeed(feed, now()));
-      log?.event('warm_start', { count: chats?.length ?? 0 });
+      log?.event('warm_start', { count: chats?.length ?? 0, ms: now() - t0 });
     })().catch((e) => {
       if (a !== account) return;
       warming = undefined;
@@ -1315,6 +1374,8 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     bootFailed = false;
     warming = undefined;
     ops = [];
+    ownDeletes.clear();
+    justDeleted.clear();
     opsOwner = undefined;
     opsLoaded = Promise.resolve();
     opBusy = undefined;
@@ -1515,7 +1576,9 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     },
     /** The app is in front again: reconnect, or send what waited, without the rest of the pause. */
     wake() {
-      if (!connected()) return sockets.wake?.();
+      // reconnects at once when the connection is gone, or only looks open after the phone slept
+      sockets.wake?.();
+      if (!connected()) return;
       again.stop();
       flushOutbox();
       void flushOps();
@@ -1525,6 +1588,9 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     searchChat: async (chatId: ChatId, query: string): Promise<Message[]> => (sec ? sec.searchChat(chatId, query) : searchLoaded(chatId, query)),
     chatMedia: async (chatId: ChatId): Promise<Message[]> => (sec ? sec.chatMedia(chatId) : mediaLoaded(chatId)),
     loadUntil: async (chatId: ChatId, id: MessageId): Promise<boolean | 'too_far'> => (sec ? sec.loadUntil(chatId, id) : !!getState().messages[chatId]?.some((m) => m.id === id)),
+    /** Delete for me / star a message that isn't loaded (Manage storage lists those too) */
+    deleteStored: async (chatId: ChatId, id: MessageId) => { await sec?.deleteStored(chatId, id).catch((e) => fail(e)); },
+    starStored: async (chatId: ChatId, id: MessageId) => { await sec?.starStored(chatId, id).catch((e) => fail(e)); },
     /** Before a chat is cleared or deleted: stop what's still going out, and remove its files from this phone. */
     emptyChat(chatId: ChatId, keepStarred: boolean) {
       for (const m of getState().messages[chatId] ?? []) if (m.senderId === 'me' && m.status === 'pending' && !(keepStarred && m.starred)) cancelSend(m);
@@ -1726,9 +1792,10 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
 
     async deleteChats(ids: ChatId[]) {
       for (const id of ids) scheduleHooks.dropChat(id);
+      const at = now();
       for (const id of ids) {
         try {
-          await perform({ kind: 'deleteChat', chatId: id });
+          await perform({ kind: 'deleteChat', chatId: id, at });
         } catch (e) {
           fail(e);
           reloadChatsSoon();
@@ -1974,6 +2041,11 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
         return false;
       }
       registerPeople(r.data.people.map(toPerson));
+      // I hung up while the server was turning it into a group call: out of that one too
+      if (getState().activeCall?.callId !== c.callId && getState().heldCall?.callId !== c.callId) {
+        void emitWithAck('gcall:leave', { roomId: c.callId }).catch(() => undefined);
+        return false;
+      }
       moveToRoom(c.callId, r.data.room);
       return true;
     },
@@ -1986,13 +2058,15 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     async shareScreen(active: boolean): Promise<boolean> {
       const c = getState().activeCall;
       if (!c?.callId) return false;
+      // stopped is stopped here, also when the server can't be told right now
+      if (!active) dispatch({ type: 'PATCH_CALL', callId: c.callId, patch: { screenShare: undefined } });
       const r = await emitWithAck(active ? 'call:screen-share-start' : 'call:screen-share-stop', { callId: c.callId }).catch(() => null);
       if (!r?.ok) {
         log?.event('screen_share_failed', { errorCode: r ? r.error.code : 'offline' });
-        if (r && !r.ok) toast(r.error.message);
+        if (active) toast(r && !r.ok ? r.error.message : offlineMessage());
         return false;
       }
-      dispatch({ type: 'PATCH_CALL', callId: c.callId, patch: { screenShare: active ? 'me' : undefined } });
+      if (active) dispatch({ type: 'PATCH_CALL', callId: c.callId, patch: { screenShare: 'me' } });
       return true;
     },
     /** Consented recording: the server tells the other person *before* we record anything. */

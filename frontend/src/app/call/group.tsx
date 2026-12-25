@@ -20,10 +20,11 @@ import { PressableScale } from '@/components/Motion';
 import { firstName, getPerson } from '@/data/people';
 import { callInviteText } from '@/lib/callLinks';
 import { groupCallName } from '@/lib/callsUi';
-import { groupCall, MAX_CALL_PEOPLE, useGroupCall, type GroupRoom } from '@/lib/groupCall';
+import { groupCall, MAX_CALL_PEOPLE, useGroupCall, type GroupRoom, groupIsVideo, sharerOf } from '@/lib/groupCall';
 import { isHeld } from '@/lib/groupHoldCore';
 import { callScreen } from '@/lib/useCallSession';
 import { nativeNotify } from '@/lib/nativeNotify';
+import { ShareSheet, ShareStage, useGroupShare } from '@/components/ShareScreen';
 import { usePip } from '@/lib/pip';
 import { useKeepScreenOn } from '@/lib/rtc/keepScreenOn';
 import { nav } from '@/lib/nav';
@@ -54,11 +55,11 @@ function RoundBtn({ icon: Icon, label, on, danger, onPress, size = 56 }: { icon:
 }
 
 /** Someone's tile: their video, or their photo while the camera is off / voice call / still ringing. */
-function Tile({ id, room, self }: { id: string; room: GroupRoom; self?: boolean }) {
+function Tile({ id, room, self, photo }: { id: string; room: GroupRoom; self?: boolean; /** their picture: the video is a shared screen, shown elsewhere */ photo?: boolean }) {
   const colors = callColors();
   const ringing = room.ringing.includes(id);
   const pm = self ? { muted: room.muted, video: room.video } : room.peerMedia[id];
-  const videoOn = room.media === 'video' && (pm?.video ?? true);
+  const videoOn = !photo && (pm?.video ?? room.media === 'video');
   const url = self ? room.localUrl : room.streams[id];
   const hand = room.hands.indexOf(self ? groupCall.myId : id);
   const reactions = room.reactions.filter((r) => r.userId === (self ? groupCall.myId : id));
@@ -66,7 +67,7 @@ function Tile({ id, room, self }: { id: string; room: GroupRoom; self?: boolean 
   const onHold = isHeld(room.onHold, self ? groupCall.myId : id);
   return (
     <View style={{ flex: 1, borderRadius: 18, overflow: 'hidden', backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' }}>
-      {videoOn && url ? <RtcVideo key={self ? 0 : room.videoRev[id] ?? 0} url={url} mirror={self} style={StyleSheet.absoluteFill} /> : (
+      {videoOn && url ? <RtcVideo key={self ? 0 : room.videoRev[id] ?? 0} url={url} mirror={self} style={StyleSheet.absoluteFill} fit={!self && room.peerMedia[id]?.screen ? 'contain' : 'cover'} /> : (
         <View style={{ alignItems: 'center', gap: 8, opacity: ringing ? 0.55 : 1 }}>
           <Avatar id={self ? 'me' : id} size={72} />
           {ringing ? <AppText variant="caption" color={colors.textSecondary}>{t('callScreen.ringing')}</AppText> : null}
@@ -163,7 +164,9 @@ export default function GroupCall() {
   const [hadRoom, setHadRoom] = useState(false);
   const [reacting, setReacting] = useState(false);
   const inPip = usePip();
-  useKeepScreenOn(room?.media === 'video' && !room.waiting);
+  const share = useGroupShare(room);
+  const sharer = room ? sharerOf(room) : null;
+  useKeepScreenOn(!!room && groupIsVideo(room) && !room.waiting);
 
   // the call ended (or the ringing stopped) while this screen is open → close it
   const active = !!room || !!incoming;
@@ -206,7 +209,7 @@ export default function GroupCall() {
 
   // picture-in-picture window: one person's video (the first with video arriving), no controls
   if (inPip) {
-    const shown = others.find((id) => room.streams[id] && (room.peerMedia[id]?.video ?? true)) ?? others[0];
+    const shown = sharer ?? others.find((id) => room.streams[id] && (room.peerMedia[id]?.video ?? room.media === 'video')) ?? others[0];
     return (
       <View style={{ flex: 1, backgroundColor: '#000' }}>
         {shown ? <Tile id={shown} room={room} /> : <Tile id={groupCall.myId} room={room} self />}
@@ -220,9 +223,8 @@ export default function GroupCall() {
     void withSystemUi(() => Share.share({ message })).catch(() => {});
   };
 
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
-      <CallStatusBar />
+  const header = (
+    <>
       <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 4 }}>
         <IconButton color={colors.text} icon={ChevronDown} label={t('callScreen.minimise')} onPress={leave} />
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -235,9 +237,12 @@ export default function GroupCall() {
         <CcBadge />
         {room.linkCode ? <IconButton color={colors.text} icon={LinkIcon} label={t('callScreen.shareCallLink')} onPress={shareLink} /> : null}
         <IconButton color={colors.text} icon={UserPlus} label={t('callScreen.addParticipant')} onPress={() => (full ? toast(t('calls.callsMax', { max: MAX_CALL_PEOPLE })) : nav.push({ pathname: '/new-call', params: { add: '1' } }))} />
-        <CallMoreMenu />
+        <CallMoreMenu onShare={share.toggle} sharing={room.sharing} />
       </View>
-
+    </>
+  );
+  const notices = (
+    <>
       {isHeld(room.onHold, groupCall.myId) ? (
         <View accessibilityLiveRegion="polite" style={{ marginHorizontal: 12, marginBottom: 8, padding: 12, borderRadius: 16, backgroundColor: colors.raised, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Pause size={18} color="#FDE68A" />
@@ -280,15 +285,10 @@ export default function GroupCall() {
           ))}
         </View>
       ) : null}
-
-      <View style={{ flex: 1, paddingHorizontal: 8, gap: 8 }}>
-        {rows.map((row, i) => (
-          <View key={i} style={{ flex: 1, flexDirection: 'row', gap: 8 }}>
-            {row.map((t) => <Tile key={t.id || 'me'} id={t.id} room={room} self={t.self} />)}
-          </View>
-        ))}
-      </View>
-
+    </>
+  );
+  const controls = (
+    <>
       {reacting ? (
         <View style={{ marginTop: 10 }}>
           <CallReactionBar
@@ -299,14 +299,51 @@ export default function GroupCall() {
         </View>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', marginHorizontal: 12, marginTop: 10, marginBottom: insets.bottom + 16, paddingVertical: 12, borderRadius: 30, backgroundColor: 'rgba(15,15,18,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
-        {room.media === 'video'
+        {room.video && !room.sharing
           ? <RoundBtn icon={SwitchCamera} label={t('callScreen.switchCamera')} onPress={() => groupCall.switchCamera()} />
           : <RoundBtn icon={Volume2} label={t('callScreen.speaker')} on={room.speaker} onPress={() => groupCall.setSpeaker(!room.speaker)} />}
-        {room.media === 'video' ? <RoundBtn icon={room.video ? Video : VideoOff} label={room.video ? t('callScreen.camOff') : t('callScreen.camOn')} on={!room.video} onPress={() => groupCall.setVideo(!room.video)} /> : null}
+        {/* the camera rests while the screen is shared */}
+        {room.sharing ? null : <RoundBtn icon={room.video ? Video : VideoOff} label={room.video ? t('callScreen.camOff') : t('callScreen.camOn')} on={!room.video} onPress={() => groupCall.setVideo(!room.video)} />}
         <RoundBtn icon={room.muted ? MicOff : Mic} label={room.muted ? t('common.unmute') : t('common.mute')} on={room.muted} onPress={() => groupCall.setMuted(!room.muted)} />
         <RoundBtn icon={Smile} label={reacting ? t('callScreen.hideReactions') : t('callScreen.reactionsHand')} on={reacting || room.hands.includes(groupCall.myId)} onPress={() => setReacting((v) => !v)} />
         <RoundBtn icon={PhoneOff} label={t('callScreen.endCall')} danger onPress={() => { void groupCall.leave(); leave(); }} />
       </View>
+    </>
+  );
+  const shareSheet = <ShareSheet visible={share.asking} onClose={share.close} onStart={(audio) => void share.start(audio)} />;
+
+  // someone shares: the screen gets the room, everyone moves to the bottom
+  if (room.sharing || sharer) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#000', paddingTop: insets.top }}>
+        <CallStatusBar />
+        <ShareStage
+          mine={room.sharing} url={sharer ? room.streams[sharer] : null} rev={sharer ? room.videoRev[sharer] ?? 0 : 0} audio={room.sharingAudio}
+          onStop={share.toggle}
+          header={<>{header}{sharer ? <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', paddingBottom: 6 }}>{t('callScreen.sharingScreen', { name: firstName(sharer) })}</AppText> : null}</>}
+          notice={notices}
+          people={all.map((x) => <View key={x.id || 'me'} style={{ width: 82, height: 110 }}><Tile id={x.id} room={room} self={x.self} photo={x.self ? room.sharing : x.id === sharer} /></View>)}
+          controls={controls}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
+      <CallStatusBar />
+      {header}
+      {notices}
+      <View style={{ flex: 1, paddingHorizontal: 8, gap: 8 }}>
+        {rows.map((row, i) => (
+          <View key={i} style={{ flex: 1, flexDirection: 'row', gap: 8 }}>
+            {row.map((t) => <Tile key={t.id || 'me'} id={t.id} room={room} self={t.self} />)}
+          </View>
+        ))}
+      </View>
+
+      {controls}
+      {shareSheet}
     </View>
   );
 }

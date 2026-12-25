@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -28,6 +29,10 @@ object Notifier {
   private const val K_SILENCED = "silencedCalls"
   private const val K_PENDING_READS = "pendingReads"
   private const val K_SECURE = "secureScreen"
+  private const val K_MISSED_IDS = "missedCallIds"
+  private const val K_OVER = "callsOver"
+  /** a call alert this late is for a ring that already stopped */
+  private const val OVER_MS = 60_000L
   private const val GROUP_MESSAGES = "app.pingup.messages"
   private const val SUMMARY_ID = 1
   const val CALL_ID = 2
@@ -186,7 +191,8 @@ object Notifier {
   fun appInForeground(ctx: Context): Boolean {
     val info = ActivityManager.RunningAppProcessInfo()
     ActivityManager.getMyMemoryState(info)
-    return info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    // the incoming-call screen alone isn't the app: pushes still show notifications under it
+    return info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND && !IncomingCallActivity.showing
   }
 
   /* ------------------------------ intents ------------------------------ */
@@ -206,12 +212,22 @@ object Notifier {
   }
 
   /** Launches the app (whichever launcher icon is enabled) with a call action in its extras. */
-  private fun launchWithCall(ctx: Context, action: String, call: JSONObject, req: Int): PendingIntent {
-    val i = (ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: Intent().setPackage(ctx.packageName))
+  private fun launchWithCall(ctx: Context, action: String, call: JSONObject, req: Int): PendingIntent =
+    PendingIntent.getActivity(ctx, req, callIntent(ctx, action, call), flags())
+
+  fun callIntent(ctx: Context, action: String, call: JSONObject): Intent =
+    (ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: Intent().setPackage(ctx.packageName))
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_ACTION, action)
       .putExtra(EXTRA_CALL, call.toString())
-    return PendingIntent.getActivity(ctx, req, i, flags())
+
+  /** The native incoming-call screen (full-screen intent): shows over the lock screen before React Native starts. */
+  private fun callScreen(ctx: Context, call: JSONObject, until: Long): PendingIntent {
+    val i = Intent(ctx, IncomingCallActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+      .putExtra(EXTRA_CALL, call.toString())
+      .putExtra(IncomingCallActivity.EXTRA_UNTIL, until)
+    return PendingIntent.getActivity(ctx, 23, i, flags())
   }
 
   private fun broadcast(ctx: Context, action: String, extras: Map<String, String>, req: Int): PendingIntent {
@@ -234,15 +250,26 @@ object Notifier {
   private fun chatNotifId(chatId: String) = 1000 + (chatId.hashCode() and 0x7ffffff)
 
   /** A message or reaction in a chat. `text` is the decrypted preview, or "New message" from a push. */
-  fun showChat(ctx: Context, chatId: String, kind: String, group: Boolean, title: String, sender: String, text: String, preview: Boolean) {
+  @Synchronized
+  fun showChat(ctx: Context, chatId: String, kind: String, group: Boolean, title: String, sender: String, text: String, preview: Boolean, messageId: String? = null) {
     val base = route(ctx, kind, group) ?: return
+    // the same message from the push and from the running app: one alert, the app's preview wins
+    if (!preview && messageId != null && wasShown(ctx, messageId)) return
     val channel = channelId(ctx, base)
     val p = prefs(ctx)
     val stored = try { JSONObject(p.getString(chatKey(chatId), null) ?: "{}") } catch (_: Exception) { JSONObject() }
-    val count = stored.optInt("count", 0) + 1
     val lines = stored.optJSONArray("lines") ?: JSONArray()
-    lines.put(JSONObject().put("s", sender).put("t", text.take(300)).put("p", preview).put("at", System.currentTimeMillis()))
+    var same = -1
+    if (messageId != null) for (i in 0 until lines.length()) if (lines.getJSONObject(i).optString("m") == messageId) same = i
+    // already alerted by the push and dismissed or opened since: not again
+    if (same < 0 && messageId != null && wasShown(ctx, messageId)) return
+    val count = stored.optInt("count", 0) + if (same >= 0) 0 else 1
+    val line = JSONObject().put("s", sender).put("t", text.take(300)).put("p", preview).put("at", System.currentTimeMillis())
+    if (messageId != null) line.put("m", messageId)
+    if (same >= 0) line.put("at", lines.getJSONObject(same).optLong("at")) else lines.put(line)
+    if (same >= 0) lines.put(same, line)
     while (lines.length() > 7) lines.remove(0)
+    if (messageId != null) rememberShown(ctx, messageId)
     p.edit().putString(chatKey(chatId), JSONObject().put("count", count).put("lines", lines).put("title", title).put("group", group).toString()).apply()
 
     val b = NotificationCompat.Builder(ctx, channel)
@@ -256,6 +283,8 @@ object Notifier {
       .setWhen(System.currentTimeMillis())
       .setShowWhen(true)
       .setDeleteIntent(broadcast(ctx, NotifyActionReceiver.ACTION_DISMISS_CHAT, mapOf("chatId" to chatId), chatNotifId(chatId)))
+      // only the text of an alert already given changes: no second sound
+      .setOnlyAlertOnce(same >= 0)
 
     val newCount = newMessages(ctx, count)
     if (isLocked(ctx, chatId)) {
@@ -294,6 +323,21 @@ object Notifier {
     }
     notify(ctx, "chat", chatNotifId(chatId), b.build())
     summary(ctx, channel)
+  }
+
+  private const val K_SHOWN = "shownMessages"
+  private fun wasShown(ctx: Context, id: String): Boolean {
+    val list = try { JSONArray(prefs(ctx).getString(K_SHOWN, "[]")) } catch (_: Exception) { JSONArray() }
+    for (i in 0 until list.length()) if (list.optString(i) == id) return true
+    return false
+  }
+  private fun rememberShown(ctx: Context, id: String) {
+    val p = prefs(ctx)
+    val list = try { JSONArray(p.getString(K_SHOWN, "[]")) } catch (_: Exception) { JSONArray() }
+    for (i in 0 until list.length()) if (list.optString(i) == id) return
+    list.put(id)
+    while (list.length() > 300) list.remove(0)
+    p.edit().putString(K_SHOWN, list.toString()).apply()
   }
 
   private fun newMessages(ctx: Context, count: Int) = ctx.resources.getQuantityString(R.plurals.pingup_push_new_messages, count, count)
@@ -366,7 +410,7 @@ object Notifier {
   /* ------------------------------ calls ------------------------------ */
 
   /** Where "Decline" tells the server, using the push's one-call token (no sign-in needed). */
-  private fun declineUrl(ctx: Context, call: JSONObject): String {
+  internal fun declineUrl(ctx: Context, call: JSONObject): String {
     call.optString("declineUrl").let { if (it.isNotEmpty()) return it }
     val api = settings(ctx).optString("apiUrl").trimEnd('/')
     val id = Uri.encode(call.optString("callId"))
@@ -374,22 +418,45 @@ object Notifier {
     return if (call.optBoolean("group")) "$api/api/v1/group-calls/$id/decline-from-push" else "$api/api/v1/calls/$id/decline-from-push"
   }
 
+  private const val SAME_ALERT_MS = 15_000L
+  private val simpleAt = HashMap<String, Long>()
+
+  /** when the ringing notification was posted (Android lists it a moment later) */
+  private var ringPostedAt = 0L
+
+  /** this call's notification is up and ringing (the saved id alone can be left over from a killed app) */
+  private fun isRinging(ctx: Context, callId: String): Boolean {
+    if (prefs(ctx).getString("ringing", null) != callId) return false
+    if (ringPostedAt > 0 && SystemClock.elapsedRealtime() - ringPostedAt < 3_000) return true
+    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    return try { nm.activeNotifications.any { it.tag == "call" && it.id == CALL_ID } } catch (_: Exception) { false }
+  }
+
   /** Incoming call: rings over the lock screen until answered, declined, cancelled or `timeoutMs` passes.
    *  call = { callId, chatId, media, callerId, name, token?, declineUrl?, group?, caller? } */
+  @Synchronized
   fun showCall(ctx: Context, call: JSONObject, timeoutMs: Long) {
     val callId = call.optString("callId")
+    // already over: the hang-up push can overtake the ring push
     if (callId.isEmpty()) return
+    // answered or declined already; asked again into a group call, it rings again
+    if (!call.optBoolean("again") && (wasMissed(ctx, callId) || isOver(ctx, callId))) return
+    // the push and the running app both show this call; posting it again would make Android stop the ringtone
+    if (isRinging(ctx, callId)) return
     val channel = channelId(ctx, route(ctx, "call", false) ?: "call")
     val name = call.optString("name").ifEmpty { "PingUp" }
     val video = call.optString("media") == "video"
     val group = call.optBoolean("group")
     val callerName = call.optString("caller")
+    val ring = timeoutMs.coerceIn(5_000, 120_000)
     // in the app's language (string resources); the push's English body is never shown
     val kind = ctx.getString(when {
       !group -> if (video) R.string.pingup_call_incoming_video else R.string.pingup_call_incoming_voice
       else -> if (video) R.string.pingup_call_incoming_group_video else R.string.pingup_call_incoming_group_voice
     })
-    val text = if (group && callerName.isNotEmpty() && callerName != name) "$callerName · $kind" else kind
+    val plain = if (group && callerName.isNotEmpty() && callerName != name) "$callerName · $kind" else kind
+    // a phone / WhatsApp call is on: answering puts it on hold (Telecom)
+    val text = if (CallTelecom.otherCallActive(ctx)) "$plain · ${ctx.getString(R.string.pingup_telecom_holds_other)}" else plain
     val caller = Person.Builder().setName(name).setImportant(true).build()
     val open = launchWithCall(ctx, "open", call, 20)
     val answer = launchWithCall(ctx, "answer", call, 21)
@@ -406,8 +473,9 @@ object Notifier {
       .setOngoing(true)
       .setAutoCancel(false)
       .setContentIntent(open)
-      .setFullScreenIntent(open, true)
-      .setTimeoutAfter(timeoutMs.coerceIn(5_000, 120_000))
+      // Android 14+ without the full-screen permission: a heads-up that still rings (insistent)
+      .setFullScreenIntent(callScreen(ctx, call, System.currentTimeMillis() + ring), true)
+      .setTimeoutAfter(ring)
       .addPerson(caller)
     val n = try {
       b.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer).setIsVideo(video)).build()
@@ -419,7 +487,9 @@ object Notifier {
     }
     n.flags = n.flags or Notification.FLAG_INSISTENT
     prefs(ctx).edit().putString("ringing", callId).apply()
+    ringPostedAt = SystemClock.elapsedRealtime()
     notify(ctx, "call", CALL_ID, n)
+    CallTelecom.ringing(ctx, call, ring)
   }
 
   /** Silence unknown callers while PingUp is closed: { on, contacts: [userId] } written by the app.
@@ -445,15 +515,55 @@ object Notifier {
 
   fun silencedCalls(ctx: Context): String = prefs(ctx).getString(K_SILENCED, "[]") ?: "[]"
 
-  fun cancelCall(ctx: Context, callId: String?) {
+  /** closeScreen = false: Answer on the incoming-call screen (it stays until the app is up). */
+  @Synchronized
+  fun cancelCall(ctx: Context, callId: String?, closeScreen: Boolean = true) {
     val ringing = prefs(ctx).getString("ringing", null)
     if (callId != null && ringing != null && ringing != callId) return
     prefs(ctx).edit().remove("ringing").apply()
+    ringPostedAt = 0
     NotificationManagerCompat.from(ctx).cancel("call", CALL_ID)
+    if (closeScreen) IncomingCallActivity.dismiss(callId)
   }
 
-  fun showMissedCall(ctx: Context, name: String, media: String, group: Boolean = false) {
+  /** Answered, declined or over: stops ringing, and an alert for it that arrives late is ignored. */
+  @Synchronized
+  fun callOver(ctx: Context, callId: String?, closeScreen: Boolean = true) {
+    if (!callId.isNullOrEmpty()) {
+      val now = System.currentTimeMillis()
+      val old = overCalls(ctx)
+      val kept = JSONObject()
+      for (k in old.keys()) if (now - old.optLong(k) in 0..OVER_MS) kept.put(k, old.optLong(k))
+      prefs(ctx).edit().putString(K_OVER, kept.put(callId, now).toString()).apply()
+    }
+    cancelCall(ctx, callId, closeScreen)
+  }
+
+  private fun overCalls(ctx: Context): JSONObject =
+    try { JSONObject(prefs(ctx).getString(K_OVER, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+
+  private fun isOver(ctx: Context, callId: String): Boolean {
+    val at = overCalls(ctx).optLong(callId)
+    return at > 0 && System.currentTimeMillis() - at in 0..OVER_MS
+  }
+
+  private fun wasMissed(ctx: Context, callId: String): Boolean {
+    val seen = try { JSONArray(prefs(ctx).getString(K_MISSED_IDS, "[]")) } catch (_: Exception) { JSONArray() }
+    for (i in 0 until seen.length()) if (seen.optString(i) == callId) return true
+    return false
+  }
+
+  /** callId: the push and the running app may both report the same missed call; it is listed once. */
+  @Synchronized
+  fun showMissedCall(ctx: Context, name: String, media: String, group: Boolean = false, callId: String? = null) {
     val p = prefs(ctx)
+    if (!callId.isNullOrEmpty()) {
+      if (wasMissed(ctx, callId)) return
+      val seen = try { JSONArray(p.getString(K_MISSED_IDS, "[]")) } catch (_: Exception) { JSONArray() }
+      seen.put(callId)
+      while (seen.length() > 50) seen.remove(0)
+      p.edit().putString(K_MISSED_IDS, seen.toString()).apply()
+    }
     val missed = try { JSONArray(p.getString("missed", "[]")) } catch (_: Exception) { JSONArray() }
     missed.put(JSONObject().put("n", name).put("m", media).put("at", System.currentTimeMillis()))
     while (missed.length() > 20) missed.remove(0)
@@ -485,14 +595,20 @@ object Notifier {
   /* ------------------------------ other ------------------------------ */
 
   /** Status mentions / reactions, scheduled-call changes, group calls, reminders. */
+  @Synchronized
   fun showSimple(ctx: Context, kind: String, title: String, text: String, link: String, tag: String) {
     val base = route(ctx, kind, false) ?: return
+    // the push and the running app both report it: the second one replaces the first without a sound
+    val now = SystemClock.elapsedRealtime()
+    simpleAt.values.removeAll { now - it > SAME_ALERT_MS }
+    val again = simpleAt.put("$tag|$title", now) != null
     val n = NotificationCompat.Builder(ctx, channelId(ctx, base))
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)
       .setContentTitle(title)
       .setContentText(text)
       .setAutoCancel(true)
+      .setOnlyAlertOnce(again)
       .setCategory(if (kind == "group_call") NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_SOCIAL)
       .setContentIntent(openLink(ctx, link, tag.hashCode() and 0xffff))
       .build()

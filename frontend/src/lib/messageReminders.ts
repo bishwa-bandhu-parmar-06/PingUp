@@ -6,6 +6,7 @@ import { chatLock } from './chatLock';
 import { LOCKED_TITLE } from './chatLockCore';
 import { reminderBody } from './messageExtras';
 import { reminderHooks, remindersToCancel } from './reminderHooks';
+import { withSystemUi } from '@/lib/appLock';
 import { api } from '@/services/api';
 import { t } from '@/i18n/core';
 
@@ -52,7 +53,7 @@ export async function scheduleMessageReminder(r: MessageReminder): Promise<boole
   const N = notificationsLib();
   if (!N) return false;
   const perm = await N.getPermissionsAsync().catch(() => null);
-  if (!perm?.granted && !(perm?.canAskAgain && (await N.requestPermissionsAsync().catch(() => null))?.granted)) return false;
+  if (!perm?.granted && !(perm?.canAskAgain && (await withSystemUi(() => N.requestPermissionsAsync()).catch(() => null))?.granted)) return false;
   watchLocks();
   const owner = await api.currentUserId().catch(() => undefined);
   return put({ ...r, owner: owner ?? undefined });

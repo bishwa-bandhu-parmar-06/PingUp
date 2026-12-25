@@ -242,9 +242,12 @@ describe('"Restricted chats" is gone', () => {
   walk(root);
   it('no screen, toggle, pref or helper mentions it', () => {
     const left = files
-      .filter((f) => !f.endsWith('legalDocs.generated.ts')) // legal text: "we may restrict accounts" (moderation, unrelated)
+      .filter((f) => !f.endsWith('legalDocs.generated.ts'))
+      .filter((f) => !/backgroundHelp/.test(f)) // Android's background-restricted battery state // legal text: "we may restrict accounts" (moderation, unrelated)
       .flatMap((f) => readFileSync(f, 'utf8').split('\n').map((l, i) => [f, i + 1, l] as const))
-      .filter(([, , l]) => /restricted|setRestricted|Restrict this chat|Message preview hidden/i.test(l));
+      .filter(([, , l]) => /restricted|setRestricted|Restrict this chat|Message preview hidden/i.test(l))
+      // Android's own "background restricted" battery state (Settings › Notifications help card) is unrelated
+      .filter(([, , l]) => !/background|bgRestricted|Unrestricted/i.test(l));
     assert.deepEqual(left.map(([f, i]) => `${f}:${i}`), []);
   });
   it('the old chat-lock entry points are replaced (no App lock "chat" mode, no prefs-based lock API)', () => {

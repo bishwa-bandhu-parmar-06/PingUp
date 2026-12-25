@@ -39,7 +39,8 @@ export default function Consent() {
     try {
       if (isApiConfigured) await legal.recordConsent();
       setNeedsConsent(false);
-      nav.replace(state.needsMobileSetup ? '/complete-profile' : '/chats');
+      if (state.needsMobileSetup) nav.replace('/complete-profile');
+      else nav.home();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : t('auth.couldntSave'));
     } finally {

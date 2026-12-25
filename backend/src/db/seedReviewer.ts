@@ -2,7 +2,7 @@ import { and, eq, isNull, or } from 'drizzle-orm';
 import { verify } from '@node-rs/argon2';
 import { TERMS_VERSION } from '../legal.js';
 import { hashPassword, mobileHashOf } from '../services/auth.service.js';
-import { sessions, users } from './schema.js';
+import { sessions, twoStepPins, users } from './schema.js';
 import type { DB } from './index.js';
 
 const PROFILE = { name: 'Play Reviewer', username: 'playreviewer', mobile: '+919999900001' } as const;
@@ -38,6 +38,7 @@ export async function seedReviewer(db: DB, input: { email: string; password?: st
         ...(samePassword ? {} : { passwordHash: await hashPassword(password), tokenVersion: existing.tokenVersion + 1 }),
       })
       .where(eq(users.id, existing.id));
+    await tx.delete(twoStepPins).where(eq(twoStepPins.userId, existing.id)); // a PIN a reviewer set would lock out the next
     if (!samePassword) await tx.update(sessions).set({ revokedAt: now }).where(and(eq(sessions.userId, existing.id), isNull(sessions.revokedAt)));
     return { id: existing.id, created: false };
   });

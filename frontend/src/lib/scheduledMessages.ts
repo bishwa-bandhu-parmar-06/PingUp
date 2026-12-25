@@ -82,6 +82,18 @@ export function reconcile(local: readonly ScheduledItem[], server: readonly Sche
   return { sent, failed, next: next.filter((i) => !sent.some((s) => s.item.id === i.id)), unknown, finished };
 }
 
+/** The list after a sync. `cur` is the list now: rows added, changed or cancelled while the server answered keep that
+ *  change. `joined`: went out and is in its chat now (one that couldn't be put there stays for the next sync). */
+export function mergeSynced(cur: readonly ScheduledItem[], before: readonly ScheduledItem[], r: Pick<ReturnType<typeof reconcile>, 'next' | 'unknown'>, joined: ReadonlySet<string>, now: number): ScheduledItem[] {
+  const old = new Map(before.map((x) => [x.id, x]));
+  const next = new Map(r.next.map((x) => [x.id, x]));
+  const here = new Set(cur.map((x) => x.id));
+  return [
+    ...cur.filter((x) => !joined.has(x.id)).map((x) => (old.get(x.id) === x ? next.get(x.id) ?? x : x)),
+    ...orphanItems(r.unknown, now).filter((x) => !here.has(x.id)),
+  ];
+}
+
 /** What a DELETE answered: cancelled (or already gone), already sent (it joins the chat), being sent, or an error.
  *  Older servers answer {cancelled:false} for a finished row: unless it says failed / cancelled, it went out. */
 export type CancelOutcome = { kind: 'cancelled' } | { kind: 'sent'; at?: number } | { kind: 'error'; error: unknown };

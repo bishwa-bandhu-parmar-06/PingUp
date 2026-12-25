@@ -5,6 +5,7 @@ import { deleteCallHistory, type CallManager } from '../services/call.service.js
 import type { GroupCallManager } from '../services/groupcall.service.js';
 import * as msgs from '../services/message.service.js';
 import { markMediaDownloaded } from '../services/mediaLifecycle.service.js';
+import { replayDeliveries } from '../services/delivery.service.js';
 import { ackPending, markRelayMediaDownloaded, pushWaiting, relaySend } from '../services/relay.service.js';
 import { isAccessLive, verifyAccess } from '../services/token.service.js';
 import { broadcastPresence } from '../services/user.service.js';
@@ -19,6 +20,7 @@ interface SocketData { userId: string; deviceId: string; caps?: string[] }
 const capsSchema = z.array(z.string().regex(/^[a-z0-9_]{1,32}$/)).max(16);
 type Ack = (res: { ok: true; data?: unknown } | { ok: false; error: { code: string; message: string; details?: unknown } }) => void;
 
+const appStateSchema = z.object({ background: z.boolean() });
 const PUSH_AFTER_DROP_MS = 2_000;
 
 /** Token bucket per socket: `rate` events/second with bursts up to `burst`. */
@@ -66,6 +68,8 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
     // opened from a call notification (or just reconnected) while still ringing: ring again
     calls.redeliver(userId);
     groupCalls?.redeliver(userId);
+    // ✓✓ for messages whose push reached the other phone while I was away
+    void replayDeliveries(ctx, userId).catch((err: Error) => logger.warn('delivery replay failed', { err: err.message }));
 
     const bucket = new Bucket(20 * m, 60 * m); // 20 events/s, bursts of 60
     const typingBucket = new Bucket(3 * m, 10 * m);
@@ -117,6 +121,11 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
       ctx.realtime.toUsers(audience, 'typing', { chatId: d.chatId, userId, isTyping: d.isTyping });
     }, { bucket: typingBucket });
     on('heartbeat', null, () => ({ serverTime: new Date().toISOString() }));
+    // in the background Android may pause the app: messages and calls then also go by push
+    on('app:state', appStateSchema, (d) => {
+      ctx.presence.setBackground(socket.id, d.background);
+      return { background: d.background };
+    });
     /* end-to-end encrypted relay: opaque envelopes in, ACK → deleted from the server */
     on('relay:send', relaySendSchema, (d) => relaySend(ctx, userId, d).catch((err: unknown) => {
       // apps that don't know slow_mode delete the message on it; on rate_limited they keep it for a retry
@@ -152,6 +161,7 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
     if (groupCalls) {
       const g = groupCalls;
       on('gcall:start', gcallStartSchema, (d) => g.start(userId, d));
+      on('gcall:ringing', roomSchema, (d) => g.ringing(userId, d.roomId));
       on('gcall:accept', roomSchema, (d) => g.accept(userId, d.roomId));
       on('gcall:decline', roomSchema, (d) => g.decline(userId, d.roomId));
       on('gcall:leave', roomSchema, (d) => g.leave(userId, d.roomId));
@@ -161,7 +171,7 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
       on('gcall:media', gcallMediaSchema, (d) => g.media(userId, d));
       on('gcall:react', gcallReactSchema, (d) => g.react(userId, d));
       on('gcall:hand', gcallHandSchema, (d) => g.hand(userId, d));
-      on('gcall:hold', gcallHoldSchema, (d) => g.hold(userId, d.roomId, d.held));
+      on('gcall:hold', gcallHoldSchema, (d) => g.hold(userId, d.roomId, d.held, !!d.external));
       on('gcall:link-preview', linkJoinSchema, (d) => g.linkPreview(userId, d.code));
       on('gcall:link-join', linkJoinSchema, (d) => g.joinLink(userId, d.code));
       on('gcall:admit', admitSchema, (d) => g.admit(userId, d.roomId, d.userId, d.allow));

@@ -27,6 +27,11 @@ internal object CallAudio {
   private var am: AudioManager? = null
   private var route = "off"
   private var bluetooth = Bluetooth.OFF
+  /** held because of another app's call: the phone's call audio is left to that call meanwhile */
+  private var suspended = false
+
+  /** a PingUp call has the phone's call audio (the route isn't "off") */
+  val inCall: Boolean get() = route != "off"
 
   private val devices: AudioDeviceCallback = object : AudioDeviceCallback() {
     override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) { changed(added) }
@@ -59,6 +64,8 @@ internal object CallAudio {
       val was = route
       route = next
       if (next == "off") {
+        suspended = false
+        CallFocus.stop()
         if (was != "off") {
           a.unregisterAudioDeviceCallback(devices)
           if (Build.VERSION.SDK_INT < 31) ctx.unregisterReceiver(bluetoothState)
@@ -68,6 +75,9 @@ internal object CallAudio {
         a.mode = AudioManager.MODE_NORMAL
         return@post
       }
+      if (was == "off") CallFocus.start(ctx)
+      // on hold for another app's call: the new route is used once the call is back
+      if (suspended) return@post
       a.mode = AudioManager.MODE_IN_COMMUNICATION
       if (was == "off") {
         a.registerAudioDeviceCallback(devices, main)
@@ -80,15 +90,63 @@ internal object CallAudio {
     }
   }
 
+  /** Held for another app's call: release the call mode and routes, so that call has the audio. */
+  fun suspend() {
+    main.post {
+      val a = am ?: return@post
+      if (route == "off" || suspended) return@post
+      suspended = true
+      release(a)
+      a.mode = AudioManager.MODE_NORMAL
+    }
+  }
+
+  /** The other call ended: PingUp's call takes the audio back. */
+  fun resume() {
+    main.post {
+      if (!suspended) return@post
+      suspended = false
+      reapplyNow()
+    }
+  }
+
+  /** The audio focus came back (e.g. a declined phone call reset the mode): mode and route again. */
+  fun reapply() = main.post { if (!suspended) reapplyNow() }
+
+  /** The call entered or left Telecom: Telecom's endpoints or AudioManager route it from now on. */
+  fun telecomChanged() = main.post {
+    val a = am ?: return@post
+    if (route == "off" || suspended) return@post
+    if (CallTelecom.managed()) release(a)
+    applyRoute(a)
+  }
+
+  private fun reapplyNow() {
+    val a = am ?: return
+    if (route == "off") return
+    a.mode = AudioManager.MODE_IN_COMMUNICATION
+    applyRoute(a)
+  }
+
+  /** Drops this app's own device choice (Telecom, or another call, routes instead). */
+  private fun release(a: AudioManager) {
+    try {
+      if (Build.VERSION.SDK_INT >= 31) a.clearCommunicationDevice() else closeBluetooth(a)
+      a.isSpeakerphoneOn = false
+    } catch (_: Exception) {}
+  }
+
   private fun changed(list: Array<out AudioDeviceInfo>?) {
     val a = am ?: return
-    if (route == "off" || list == null || list.none { it.type in HEADSETS }) return
+    if (suspended || route == "off" || list == null || list.none { it.type in HEADSETS }) return
     if (bluetooth == Bluetooth.FAILED) bluetooth = Bluetooth.OFF // a headset was reconnected: try again
     applyRoute(a)
   }
 
   private fun applyRoute(a: AudioManager) {
     try {
+      // in Telecom: its call endpoints route the sound (speaker, earpiece, Bluetooth, wired)
+      if (CallTelecom.route(route)) return
       if (Build.VERSION.SDK_INT >= 31) {
         val list = a.availableCommunicationDevices
         val builtIn = if (route == "earpiece") AudioDeviceInfo.TYPE_BUILTIN_EARPIECE else AudioDeviceInfo.TYPE_BUILTIN_SPEAKER

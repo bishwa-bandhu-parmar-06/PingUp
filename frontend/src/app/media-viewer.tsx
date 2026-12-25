@@ -226,17 +226,23 @@ function Viewer({ params }: { params: ViewerParams }) {
   const target = chatMsgs?.find((m) => m.id === params.id);
   /** a view-once photo opens alone, with nothing to save / forward, and is gone once closed */
   const onceId = target?.viewOnce && target.senderId !== 'me' && !target.opened ? target.id : undefined;
-  const [onceShown] = useState(onceId);
+  /** kept as it was: once opened, the chat's copy no longer has the file's details */
+  const [onceMsg] = useState(onceId ? target : undefined);
+  const onceShown = onceMsg?.id;
   const photos = useMemo(
-    () => (onceShown && target ? [target] : (chatMsgs ?? []).filter((m) => (m.kind === 'image' || m.kind === 'video') && !m.deleted && !!m.media && !m.viewOnce)),
-    [chatMsgs, onceShown, target],
+    () => (onceMsg && target && !target.deleted ? [onceMsg] : (chatMsgs ?? []).filter((m) => (m.kind === 'image' || m.kind === 'video') && !m.deleted && !!m.media && !m.viewOnce)),
+    [chatMsgs, onceMsg, target],
   );
   const markOpened = app.markViewOnceOpened;
   const onceChat = params.chatId;
   useEffect(() => {
-    if (!onceShown || !onceChat) return;
-    return () => markOpened(onceChat, onceShown);
+    if (onceShown && onceChat) markOpened(onceChat, onceShown);
   }, [onceShown, onceChat, markOpened]);
+  // on its own: the store's actions change with every message, and the file must stay while it shows
+  useEffect(() => {
+    if (!onceShown) return;
+    return () => void getMediaStore()?.removeForMessage(onceShown).catch(() => {});
+  }, [onceShown]);
   const start = Math.max(0, photos.findIndex((m) => m.id === params.id));
   const [index, setIndex] = useState(start);
   const current: Message | undefined = photos[Math.min(index, photos.length - 1)];
@@ -250,9 +256,11 @@ function Viewer({ params }: { params: ViewerParams }) {
 
   const partnerId = chat?.type === 'direct' && !chat.isSelf ? chat.memberIds.find((x) => x !== 'me') : undefined;
   const blocked = !!partnerId && state.blocked.includes(partnerId);
-  const canSend = !!chat && !chat.left && !blocked;
   const isGroup = chat?.type === 'group';
   const amAdmin = !!chat?.adminIds?.includes('me');
+  const canReact = !!chat && !chat.left && !blocked;
+  // a group where only admins send: others can react, not reply or send the photo again
+  const canSend = canReact && !(isGroup && chat.adminOnlyMessages && !amAdmin);
   const myReaction = current?.reactions?.find((r) => r.mine)?.emoji;
 
   /** the file to save / share / reuse: rotated copy when turned in the viewer */
@@ -274,7 +282,7 @@ function Viewer({ params }: { params: ViewerParams }) {
     try {
       const f = await fileForUse();
       if (!f) return;
-      const perm = await requestPermissionsAsync(true);
+      const perm = await withSystemUi(() => requestPermissionsAsync(true));
       if (!perm.granted) return toast(t('msgScreens.allowGallerySave'));
       await Asset.create(f);
       toast(t('msgScreens.saved'));
@@ -343,7 +351,7 @@ function Viewer({ params }: { params: ViewerParams }) {
   };
   const sendReply = () => {
     const text = reply.trim();
-    if (!text || !current || !chat) return;
+    if (!text || !current || !chat || !canSend) return;
     if (app.sendMessage(chat.id, text, quoteOf(current))) {
       setReply('');
       Keyboard.dismiss();
@@ -415,6 +423,10 @@ function Viewer({ params }: { params: ViewerParams }) {
             pagingEnabled
             scrollEnabled={!zoomed}
             initialScrollIndex={start}
+            // only this page and its neighbours: every video page holds a player
+            initialNumToRender={1}
+            maxToRenderPerBatch={2}
+            windowSize={3}
             getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
             keyExtractor={(m) => m.id}
             showsHorizontalScrollIndicator={false}
@@ -453,9 +465,9 @@ function Viewer({ params }: { params: ViewerParams }) {
             {current?.caption ? (
               <AppText style={{ textAlign: 'center', fontSize: 15.5, lineHeight: 21, paddingHorizontal: 20 }} color={colors.white} numberOfLines={6}>{current.caption}</AppText>
             ) : null}
-            {inChat && canSend ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10 }}>
-                <View style={{ flex: 1, minHeight: 46, borderRadius: 23, backgroundColor: 'rgba(40,40,46,0.92)', paddingHorizontal: 16, justifyContent: 'center' }}>
+            {inChat && canReact ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10 }}>
+                {canSend ? <View style={{ flex: 1, minHeight: 46, borderRadius: 23, backgroundColor: 'rgba(40,40,46,0.92)', paddingHorizontal: 16, justifyContent: 'center' }}>
                   <TextInput
                     value={reply}
                     onChangeText={(v) => setReply(v.slice(0, LIMITS.message.max))}
@@ -465,8 +477,8 @@ function Viewer({ params }: { params: ViewerParams }) {
                     style={{ color: colors.white, fontFamily: fonts.regular, fontSize: 15.5, maxHeight: 96, paddingVertical: 10 }}
                     accessibilityLabel={current?.senderId === 'me' ? t(isVideo ? 'msgScreens.replyToYourVideo' : 'msgScreens.replyToYourPhoto') : t(isVideo ? 'msgScreens.replyToTheirVideo' : 'msgScreens.replyToTheirPhoto', { name: title })}
                   />
-                </View>
-                {reply.trim() ? (
+                </View> : null}
+                {canSend && reply.trim() ? (
                   <Pressable onPress={sendReply} accessibilityRole="button" accessibilityLabel={t('msgScreens.sendReply')}
                     style={({ pressed }) => ({ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.accentHover : colors.accent })}>
                     <SendHorizontal size={20} color={colors.white} />

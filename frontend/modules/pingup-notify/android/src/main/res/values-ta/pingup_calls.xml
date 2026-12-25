@@ -16,4 +16,8 @@
   <string name="pingup_call_channel_incoming">உள்வரும் அழைப்புகள்</string>
   <string name="pingup_call_channel_ongoing">நடைபெறும் அழைப்புகள்</string>
   <string name="pingup_call_connecting">அழைப்பு இணைகிறது…</string>
+  <string name="pingup_call_screen_voice">PingUp குரல் அழைப்பு</string>
+  <string name="pingup_call_screen_video">PingUp வீடியோ அழைப்பு</string>
+  <string name="pingup_call_screen_group_voice">PingUp குழு குரல் அழைப்பு</string>
+  <string name="pingup_call_screen_group_video">PingUp குழு வீடியோ அழைப்பு</string>
 </resources>

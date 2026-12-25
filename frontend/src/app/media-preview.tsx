@@ -238,7 +238,7 @@ export default function MediaPreview() {
     try {
       const out = await flatten(current);
       if (!out) return toast(t('msgScreens.editsNotSaved'));
-      const perm = await requestPermissionsAsync(true);
+      const perm = await withSystemUi(() => requestPermissionsAsync(true));
       if (!perm.granted) return toast(t('msgScreens.allowGallerySave'));
       await Asset.create(out.uri);
       toast(t('msgScreens.saved'));

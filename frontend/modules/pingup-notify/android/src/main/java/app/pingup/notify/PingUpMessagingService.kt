@@ -13,11 +13,14 @@ import org.json.JSONObject
  *  Pushes never contain message content: h = title, b = body. */
 class PingUpMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
+    val d = remoteMessage.data
     try {
-      handle(remoteMessage.data)
+      handle(d)
     } catch (_: Exception) {
       // a bad push never crashes the app
     }
+    // after the alert, so it is never held up: ✓✓ for the sender
+    try { DeliveryAck.send(applicationContext, d["to"], d["dk"]) } catch (_: Exception) {}
     super.onMessageReceived(remoteMessage)
   }
 
@@ -39,8 +42,12 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
         val sender = if (group) body.substringBeforeLast(": ", "") else title
         val server = if (group && body.contains(": ")) body.substringAfterLast(": ") else body
         val text = if (type == "reaction") PushText.body(ctx, type, d, server) else PushText.messageBody(ctx, d["kind"], server)
-        Notifier.showChat(ctx, chatId, type, group, title, sender, text, false)
+        // the running app may have shown this message already (with its real preview)
+        val mid = if (type == "message") d["mid"] else null
+        Notifier.showChat(ctx, chatId, type, group, title, sender, text, false, mid)
       }
+      // a muted chat: nothing to show, only the delivery confirmation below
+      "delivered" -> {}
       "call" -> {
         // Silence unknown callers: no ring, no full-screen alert (the missed-call notification follows)
         if (Notifier.silenceCall(ctx, d["callId"], d["callerId"])) return
@@ -50,8 +57,8 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
         Notifier.showCall(ctx, call, Notifier.settings(ctx).optLong("ringMs", 45_000))
       }
       "group_call" -> {
-        // the open app rings over its own connection
-        if (foreground) return
+        // the open app rings over its own connection, unless the server says it never answered there
+        if (foreground && d["late"] != "1") return
         val roomId = d["roomId"] ?: return
         val chatId = d["chatId"].orEmpty()
         // Silence unknown callers: a call from one of my groups is never "unknown"; a call someone
@@ -60,12 +67,14 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
         val call = JSONObject()
           .put("callId", roomId).put("chatId", chatId).put("media", d["media"]).put("callerId", d["callerId"])
           .put("name", d["groupName"].orEmpty().ifEmpty { title }).put("caller", title)
-          .put("group", true).put("token", d["dt"])
+          .put("group", true).put("token", d["dt"]).put("again", d["again"] == "1")
         Notifier.showCall(ctx, call, Notifier.settings(ctx).optLong("ringMs", 45_000))
       }
       "missed_call" -> {
-        Notifier.cancelCall(ctx, d["callId"])
-        if (!foreground) Notifier.showMissedCall(ctx, title, d["media"] ?: "voice", d["group"] == "1")
+        // the caller hung up (or nobody answered): the ring and the incoming-call screen stop at once
+        Notifier.callOver(ctx, d["callId"])
+        CallTelecom.ringEnded(d["callId"])
+        if (!foreground) Notifier.showMissedCall(ctx, title, d["media"] ?: "voice", d["group"] == "1", d["callId"])
       }
       "call_event" -> if (!foreground) {
         d["eventId"]?.let { updateReminders(ctx, it, d["kind"], d["startsAt"]?.toLongOrNull(), body) }

@@ -6,9 +6,12 @@ import {
   useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, type AudioRecorder,
 } from 'expo-audio';
 import { ChevronLeft, Mic, Pause, Play, Trash2 } from 'lucide-react-native';
+import { withSystemUi } from '@/lib/appLock';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { useLatest } from '@/components/editor/EditCanvas';
+import { IconButton } from '@/components/IconButton';
+import { voiceStatusRelease } from '@/components/screenLogic';
 import { t } from '@/i18n';
 import { openAppSettings } from '@/lib/appPermissions';
 import { toBars, voiceTime, waveFor } from '@/lib/voiceWave';
@@ -30,6 +33,9 @@ interface Ui {
   setLevels: (l: number[]) => void;
   setSlide: (dx: number) => void;
   setClip: (c: VoiceClip | null) => void;
+  setHandsFree: (on: boolean) => void;
+  /** the send button was tapped: post this recording */
+  send: (c: VoiceClip) => void;
   toast: (t: string) => void;
 }
 
@@ -41,8 +47,8 @@ function setMuted(p: { muted: boolean }, m: boolean) {
 /** dB (≈ -60…0) → 0.08…1 bar height */
 const level = (db?: number) => (db == null ? 0.15 : Math.max(0.08, Math.min(1, (db + 60) / 60)));
 
-/** One hold-to-record session, outside React's state so the gesture can drive it: start on press, follow the finger
- *  (slide left past CANCEL_SLIDE = cancel), keep the clip on release. */
+/** One recording, outside React's state so the gesture can drive it: start on press, follow the finger (slide left
+ *  past CANCEL_SLIDE = cancel), then see voiceStatusRelease. */
 class VoiceSession {
   private ui: Ui;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -52,10 +58,37 @@ class VoiceSession {
   /** pressed, but the recorder isn't running yet */
   private starting = false;
   /** released (or cancelled) before the recorder had started */
-  private ended: 'keep' | 'cancel' | null = null;
+  private ended: 'keep' | 'send' | 'cancel' | null = null;
+  private handsFree = false;
+  private pressedAt = 0;
 
   constructor(ui: Ui) {
     this.ui = ui;
+  }
+
+  private setHandsFree(on: boolean) {
+    this.handsFree = on;
+    this.ui.setHandsFree(on);
+  }
+
+  press(rec: AudioRecorder) {
+    if (this.handsFree) return; // the second tap: posts when the finger lifts
+    this.pressedAt = Date.now();
+    void this.start(rec);
+  }
+
+  release(rec: AudioRecorder) {
+    const next = voiceStatusRelease(this.handsFree, Date.now() - this.pressedAt);
+    if (next !== 'handsFree') return void this.end(rec, next);
+    if (!this.active && !this.starting) return;
+    this.setHandsFree(true);
+    this.ui.setSlide(0);
+  }
+
+  /** the system took the touch away: only a held recording is thrown away */
+  interrupted(rec: AudioRecorder) {
+    if (this.handsFree) this.ui.setSlide(0);
+    else void this.end(rec, 'cancel');
   }
 
   async start(rec: AudioRecorder) {
@@ -66,6 +99,7 @@ class VoiceSession {
       await this.begin(rec);
     } finally {
       this.starting = false;
+      if (!this.active) this.setHandsFree(false);
     }
   }
 
@@ -79,7 +113,7 @@ class VoiceSession {
         openAppSettings();
         return;
       }
-      const p = await requestRecordingPermissionsAsync();
+      const p = await withSystemUi(() => requestRecordingPermissionsAsync());
       this.ui.toast(p.granted ? t('status.nowHold') : t('status.allowMic'));
       return;
     }
@@ -99,7 +133,7 @@ class VoiceSession {
         await rec.stop().catch(() => {}); // a prepared recorder can't be prepared again until it is stopped
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
         this.ui.setPhase('idle');
-        if (this.ended === 'keep') this.ui.toast(t('status.holdThenLetGo'));
+        if (this.ended !== 'cancel') this.ui.toast(t('status.holdThenLetGo'));
         return;
       }
       rec.record();
@@ -129,12 +163,13 @@ class VoiceSession {
     if (d <= -CANCEL_SLIDE) void this.end(rec, 'cancel');
   }
 
-  async end(rec: AudioRecorder, how: 'keep' | 'cancel') {
+  async end(rec: AudioRecorder, how: 'keep' | 'send' | 'cancel') {
     if (!this.active) {
       this.ended = how;
       return;
     }
     this.active = false;
+    this.setHandsFree(false);
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     const secs = Math.min(MAX_VOICE_STATUS_SEC, (rec.getStatus().durationMillis || Date.now() - this.started) / 1000);
@@ -155,35 +190,39 @@ class VoiceSession {
       return;
     }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    this.ui.setClip({ uri: rec.uri, durationSec: Math.round(secs * 10) / 10, levels: toBars(this.levels) });
+    const clip = { uri: rec.uri, durationSec: Math.round(secs * 10) / 10, levels: toBars(this.levels) };
+    this.ui.setClip(clip);
+    if (how === 'send') this.ui.send(clip);
   }
 }
 
-/** Hold-to-record for a voice status: state for the card / bar, plus the mic button's gesture. */
-export function useVoiceStatusRecorder(toast: (t: string) => void) {
+/** Tap- or hold-to-record for a voice status: state for the card / bar, plus the mic button's gesture. */
+export function useVoiceStatusRecorder(toast: (t: string) => void, onSend: (c: VoiceClip) => void) {
   const recorder = useAudioRecorder(PRESET);
   const [phase, setPhase] = useState<Phase>('idle');
   const [elapsed, setElapsed] = useState(0);
   const [levels, setLevels] = useState<number[]>([]);
   const [slide, setSlide] = useState(0);
   const [clip, setClip] = useState<VoiceClip | null>(null);
-  const [session] = useState(() => new VoiceSession({ setPhase, setElapsed, setLevels, setSlide, setClip, toast }));
+  const [handsFree, setHandsFree] = useState(false);
+  const latestSend = useLatest(onSend);
+  const [session] = useState(() => new VoiceSession({ setPhase, setElapsed, setLevels, setSlide, setClip, setHandsFree, send: (c) => latestSend()(c), toast }));
   const latest = useLatest(recorder);
 
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => void session.start(latest()),
+    onPanResponderGrant: () => session.press(latest()),
     onPanResponderMove: (_, g) => session.move(latest(), g.dx),
-    onPanResponderRelease: () => void session.end(latest(), 'keep'),
-    onPanResponderTerminate: () => void session.end(latest(), 'cancel'),
+    onPanResponderRelease: () => session.release(latest()),
+    onPanResponderTerminate: () => session.interrupted(latest()),
   }), [session, latest]);
 
   // leaving the screen mid-recording throws it away
   useEffect(() => () => void session.end(latest(), 'cancel'), [session, latest]);
 
-  return { recording: phase === 'recording', elapsed, levels, slide, clip, discard: () => setClip(null), micHandlers: pan.panHandlers };
+  return { recording: phase === 'recording', handsFree, cancel: () => void session.end(latest(), 'cancel'), elapsed, levels, slide, clip, discard: () => setClip(null), micHandlers: pan.panHandlers };
 }
 
 /** The rounded card in the middle of a voice status: my photo with a mic badge, then `children`. */
@@ -225,7 +264,8 @@ export function VoiceLive({ elapsed, levels }: { elapsed: number; levels: number
 
 /** A recorded voice status: ▶ / ❚❚, the waveform with a progress dot, and (in the composer) 🗑. In the viewer it
  *  plays by itself while the status is on screen. */
-export function VoicePlayer({ uri, durationSec, levels, seed, onDelete, autoPlay, paused, muted }: {
+export function VoicePlayer({ uri, durationSec, levels, seed, onDelete, autoPlay, paused, muted, onLoading }: {
+  onLoading?: (loading: boolean) => void;
   uri: string; durationSec: number; levels?: number[]; seed?: string; onDelete?: () => void; autoPlay?: boolean; paused?: boolean; muted?: boolean;
 }) {
   const player = useAudioPlayer(uri, { updateInterval: 80 });
@@ -240,6 +280,7 @@ export function VoicePlayer({ uri, durationSec, levels, seed, onDelete, autoPlay
   useEffect(() => {
     if (status.didJustFinish) { player.pause(); void player.seekTo(0); }
   }, [status.didJustFinish, player]);
+  useEffect(() => { onLoading?.(!status.isLoaded); }, [status.isLoaded, onLoading]);
   useEffect(() => setMuted(player, !!muted), [player, muted]);
   useEffect(() => {
     if (!autoPlay) return;
@@ -280,19 +321,27 @@ export function VoicePlayer({ uri, durationSec, levels, seed, onDelete, autoPlay
   );
 }
 
-/** The bottom bar while holding the mic: ● 0:07   ‹ Slide to cancel (moves with the finger). */
-export function VoiceRecordingStrip({ elapsed, slide }: { elapsed: number; slide: number }) {
+/** The bottom bar while recording: ● 0:07, then ‹ Slide to cancel (held, moves with the finger) or, hands-free,
+ *  "tap to send" and 🗑. */
+export function VoiceRecordingStrip({ elapsed, slide, handsFree, onDelete }: { elapsed: number; slide: number; handsFree: boolean; onDelete: () => void }) {
   const near = slide <= -CANCEL_SLIDE * 0.6;
   return (
     <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 6 }}>
       <Mic size={20} color={colors.danger} />
       <AppText color="#fff" style={{ fontFamily: fonts.semibold, fontSize: 15, minWidth: 40 }}>{voiceTime(elapsed)}</AppText>
+      {handsFree ? (
+        <>
+          <AppText color="rgba(255,255,255,0.8)" style={{ flex: 1, fontSize: 14.5 }} numberOfLines={1}>{t('composer.tapToSend')}</AppText>
+          <IconButton icon={Trash2} label={t('status.deleteRecording')} color="#fff" onPress={onDelete} />
+        </>
+      ) : (
       <View style={{ flex: 1, alignItems: 'center', transform: [{ translateX: slide * 0.6 }] }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, opacity: near ? 0.5 : 1 }}>
           <ChevronLeft size={18} color="rgba(255,255,255,0.8)" />
           <AppText color="rgba(255,255,255,0.8)" style={{ fontSize: 14.5 }}>{t('status.slideCancel')}</AppText>
         </View>
       </View>
+      )}
     </View>
   );
 }

@@ -44,8 +44,15 @@ export default function Splash() {
       Animated.loop(Animated.sequence([Animated.delay(i * 150), Animated.timing(d, { toValue: 1, duration: 400, useNativeDriver: true }), Animated.timing(d, { toValue: 0.3, duration: 400, useNativeDriver: true })])),
     );
     loops.forEach((l) => l.start());
-    const t = setTimeout(() => void continueFromSplash(), 2000);
-    return () => { clearTimeout(t); loops.forEach((l) => l.stop()); };
+    // signed in: straight to Chats (saved chats show at once); the 2 s brand moment is only before Log in
+    let t: ReturnType<typeof setTimeout> | undefined;
+    let gone = false;
+    void (isApiConfigured ? api.hasSession() : Promise.resolve(false)).catch(() => false).then((signedIn) => {
+      if (gone) return;
+      if (signedIn) void continueFromSplash();
+      else t = setTimeout(() => void continueFromSplash(), 2000);
+    });
+    return () => { gone = true; clearTimeout(t); loops.forEach((l) => l.stop()); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (

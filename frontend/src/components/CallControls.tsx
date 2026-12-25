@@ -39,8 +39,9 @@ export function VideoControls({ onEnd, extra, onCameraChange, onMute, onSwitchCa
   const front = frontProp ?? localFront;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 30, backgroundColor: 'rgba(15,15,18,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
-      <Btn icon={SwitchCamera} label={front ? t('callScreen.toBack') : t('callScreen.toFront')} on={!front} onPress={() => { setFront(!front); onSwitchCamera?.(); }} />
-      <Btn icon={camOff ? VideoOff : Video} label={t('callScreen.camToggle')} on={camOff} onPress={() => { setCamOff(!camOff); onCameraChange?.(!camOff); }} />
+      {/* the camera rests while the screen is shared */}
+      {sharing ? null : <Btn icon={SwitchCamera} label={front ? t('callScreen.toBack') : t('callScreen.toFront')} on={!front} onPress={() => { setFront(!front); onSwitchCamera?.(); }} />}
+      {sharing ? null : <Btn icon={camOff ? VideoOff : Video} label={t('callScreen.camToggle')} on={camOff} onPress={() => { setCamOff(!camOff); onCameraChange?.(!camOff); }} />}
       <Btn icon={muted ? MicOff : Mic} label={t('common.mute')} on={muted} onPress={() => { setMuted(!muted); onMute?.(!muted); }} />
       <Btn icon={ScreenShare} label={sharing ? t('callScreen.stopShare') : t('callScreen.shareScreen')} on={sharing} onPress={() => (onShare ? onShare() : setSharing((s) => !s))} />
       {extra}

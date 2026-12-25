@@ -11,6 +11,8 @@ export const chatActionSchema = z.object({
   muteSeconds: z.number().int().min(60).max(604_800).optional(),
 });
 
+/** ago: ms since a chat was deleted offline (at most a year) */
+export const deleteChatQuerySchema = z.object({ ago: z.coerce.number().int().min(0).max(31_536_000_000).default(0) });
 export const clearSchema = z.object({ keepStarred: z.boolean().default(true) });
 export const disappearingSchema = z.object({ seconds: z.union([z.literal(0), z.literal(86_400), z.literal(604_800), z.literal(7_776_000)]) });
 

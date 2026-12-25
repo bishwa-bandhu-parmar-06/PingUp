@@ -11,12 +11,15 @@ android {
   defaultConfig {
     versionCode 1
     versionName '1.0.0'
+    consumerProguardFiles 'consumer-rules.pro'
   }
 }
 
 dependencies {
   // live captions read the call's own microphone samples from WebRTC (no second capture)
   implementation project(':react-native-webrtc')
+  // the running WebRTC module (screen share)
+  implementation 'com.facebook.react:react-android'
   // PiP mode changes (ComponentActivity listener)
   implementation 'androidx.activity:activity:1.8.0'
 }

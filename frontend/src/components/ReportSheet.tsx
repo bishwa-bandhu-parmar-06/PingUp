@@ -6,24 +6,16 @@ import { Button, RadioRow, Toggle } from '@/components/Controls';
 import { BottomSheet } from '@/components/Sheets';
 import type { Message } from '@/data/types';
 import { useFlightLock } from '@/lib/flightLock';
-import { complianceApi, evidenceFrom, isServerId, REPORT_REASONS, type ReportReason } from '@/lib/legal';
+import { complianceApi, evidenceFrom, isServerId, REASON_KEYS, REPORT_REASONS, type ReportReason } from '@/lib/legal';
 import { nav } from '@/lib/nav';
 import { api, ApiError, isApiConfigured } from '@/services/api';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
-import { t, type TKey } from '@/i18n';
+import { t } from '@/i18n';
 
 const legal = complianceApi(api);
 /** "Include recent messages" attaches this many (what the reporter sees on screen, newest last). */
 const RECENT = 5;
-/** REPORT_REASONS in the app language: [label, sub] */
-const REASON_KEYS: Record<ReportReason, [TKey, TKey]> = {
-  spam: ['chat.reasonSpam', 'chat.reasonSpamSub'], scam: ['chat.reasonScam', 'chat.reasonScamSub'],
-  harassment: ['chat.reasonHarassment', 'chat.reasonHarassmentSub'], hate: ['chat.reasonHate', 'chat.reasonHateSub'],
-  violence: ['chat.reasonViolence', 'chat.reasonViolenceSub'], sexual: ['chat.reasonSexual', 'chat.reasonSexualSub'],
-  child_safety: ['chat.reasonChild', 'chat.reasonChildSub'], impersonation: ['chat.reasonImpersonation', 'chat.reasonImpersonationSub'],
-  illegal: ['chat.reasonIllegal', 'chat.reasonIllegalSub'], other: ['chat.reasonOther', 'chat.reasonOtherSub'],
-};
 
 export interface ReportTarget {
   type: 'user' | 'message' | 'group';

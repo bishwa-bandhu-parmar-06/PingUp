@@ -66,7 +66,7 @@ export function useMediaComposer(chatId: ChatId | undefined) {
     setBusy(true);
     try {
       // the gallery is Android's own photo picker: it needs no permission
-      const perm = source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : null;
+      const perm = source === 'camera' ? await withSystemUi(() => ImagePicker.requestCameraPermissionsAsync()) : null;
       if (perm && !perm.granted) {
         toast(t('msgScreens.allowCameraPhoto'));
         return;
@@ -99,7 +99,7 @@ export function useMediaComposer(chatId: ChatId | undefined) {
     if (!chatId || rec.isRecording || starting.current) return;
     if (draft) setDraft(null);
     const run = (async () => {
-      const perm = await requestRecordingPermissionsAsync();
+      const perm = await withSystemUi(() => requestRecordingPermissionsAsync());
       if (!perm.granted) {
         toast(t('msgScreens.allowMicVoice'));
         return;

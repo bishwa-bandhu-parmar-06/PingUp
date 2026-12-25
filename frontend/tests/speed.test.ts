@@ -11,6 +11,7 @@ import { lastShown } from '@/lib/disappearing';
 import type { SqlDb } from '@/lib/storage/catalog';
 import { createMessageDb } from '@/lib/storage/messageDb';
 import { createPersister } from '@/store/persist';
+import { createRenderBatcher } from '@/store/renderBatch';
 import { initialState, type Action, type AppState } from '@/store/reducer';
 
 function sqlite() {
@@ -168,5 +169,57 @@ describe('chat list rows', () => {
     for (const f of ['TickIcon', 'MessageBubble', 'MediaBits', 'ChatListItem', 'PollCard', 'Avatar', 'AppText']) {
       assert.ok(!/\buseApp\(/.test(readFileSync(`src/components/${f}.tsx`, 'utf8')), f);
     }
+  });
+});
+
+describe('chat list previews', () => {
+  it('the newest message of each chat; notices, expired ones and chats with only notices are skipped', async () => {
+    const { store } = open();
+    await store.upsert([
+      msg(1), msg(2), msg(3, { senderId: 'system', kind: 'system' }),
+      msg(4, { chatId: 'c2' }), msg(5, { chatId: 'c2', expiresAt: 1 }),
+      msg(6, { chatId: 'c3', senderId: 'system', kind: 'system' }),
+      msg(7, { chatId: 'c4', createdAt: 5_000 }), msg(8, { chatId: 'c4', createdAt: 5_000 }),
+    ]);
+    const latest = (await store.latestPerChat()).map((m) => `${m.chatId}:${m.id}`).sort();
+    assert.deepEqual(latest, ['c1:m2', 'c2:m4', 'c4:m8']);
+  });
+});
+
+describe('drawing the store', () => {
+  function fake() {
+    let due: (() => void) | undefined;
+    const timers = { set: ((fn: () => void) => { due = fn; return 1; }) as unknown as typeof setTimeout, clear: (() => { due = undefined; }) as typeof clearTimeout };
+    return { timers, tick: () => { const f = due; due = undefined; f?.(); } };
+  }
+  it('a burst of incoming messages is drawn once, with the newest state', () => {
+    const shown: number[] = [];
+    const t = fake();
+    const r = createRenderBatcher<number>((s) => shown.push(s), 16, t.timers);
+    for (let i = 1; i <= 50; i++) r.push('UPSERT_MESSAGE', i);
+    assert.deepEqual(shown, []);
+    t.tick();
+    assert.deepEqual(shown, [50]);
+    t.tick();
+    assert.deepEqual(shown, [50]);
+  });
+  it('something the user did is drawn at once, with every waiting change before it', () => {
+    const shown: number[] = [];
+    const t = fake();
+    const r = createRenderBatcher<number>((s) => shown.push(s), 16, t.timers);
+    r.push('UPSERT_MESSAGE', 1);
+    r.push('ADD_MESSAGE', 2);
+    assert.deepEqual(shown, [2]);
+    t.tick();
+    assert.deepEqual(shown, [2]);
+  });
+  it('nothing is drawn after cancel', () => {
+    const shown: number[] = [];
+    const t = fake();
+    const r = createRenderBatcher<number>((s) => shown.push(s), 16, t.timers);
+    r.push('UPSERT_MESSAGE', 1);
+    r.cancel();
+    t.tick();
+    assert.deepEqual(shown, []);
   });
 });

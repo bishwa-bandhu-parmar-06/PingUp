@@ -10,5 +10,10 @@ export const nav = {
   // wide Settings: a settings screen's links open in its right pane
   push: throttleLeading((href: Href) => { if (!settingsPane.tryPush(href as never)) router.push(href); }, 600),
   replace: throttleLeading((href: Href) => router.replace(href), 600),
+  /** Signing in is done: Chats opens with no sign-in screen left under it for Back to find. */
+  home: throttleLeading(() => {
+    if (router.canDismiss()) router.dismissAll();
+    router.replace('/chats');
+  }, 600),
   back: () => (settingsPane.back() ? undefined : router.canGoBack() ? router.back() : router.replace('/chats')),
 };

@@ -9,6 +9,12 @@ export type Ack<T = unknown> = { ok: true; data: T } | { ok: false; error: { cod
 /** what this app understands beyond the first version (older servers ignore it) */
 const CAPS = ['slow_mode'];
 
+/** The server's heartbeat is overdue (the phone slept): the connection only looks open, so don't wait to notice. */
+export function heartbeatLost(s: Socket, at = Date.now()): boolean {
+  const due = (s.io as unknown as { engine?: { _pingTimeoutTime?: number } }).engine?._pingTimeoutTime;
+  return typeof due === 'number' && Number.isFinite(due) && at > due;
+}
+
 export function createSocketManager(url: string, api: Pick<ApiClient, 'getAccessToken' | 'refresh' | 'endSession'>) {
   let socket: Socket | null = null;
   /** The store's live sync listens here: a new socket = a signed-in session; closed = logged out. */
@@ -36,7 +42,7 @@ export function createSocketManager(url: string, api: Pick<ApiClient, 'getAccess
       transports: ['websocket'],
       autoConnect: false,
       reconnection: true,
-      reconnectionDelay: 1_000,
+      reconnectionDelay: 500,
       reconnectionDelayMax: 15_000,
       forceNew: true,
       // called before every connection attempt → always a fresh token
@@ -97,7 +103,7 @@ export function createSocketManager(url: string, api: Pick<ApiClient, 'getAccess
     /** The app is in front again: don't wait for the next planned try. */
     wake() {
       const s = socket;
-      if (!s || s.connected || (!s.active && !retry)) return; // signed out, or switched off on purpose
+      if (!s || (s.connected && !heartbeatLost(s)) || (!s.active && !retry)) return; // fine, signed out, or switched off on purpose
       stopRetry();
       s.disconnect();
       s.connect();

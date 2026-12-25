@@ -11,12 +11,13 @@ export interface RingingNotice { callId: string; chatId: string; media: string; 
 
 interface NativeNotify {
   sync(json: string): void;
-  showChat(chatId: string, kind: string, group: boolean, title: string, sender: string, text: string): void;
+  showChat(chatId: string, kind: string, group: boolean, title: string, sender: string, text: string, messageId: string | null): void;
   showSimple(kind: string, title: string, text: string, link: string, tag: string): void;
-  showMissedCall(name: string, media: string): void;
+  showMissedCall(name: string, media: string, callId: string | null): void;
   isRoaming(): boolean;
   showCall(json: string, timeoutMs: number): void;
   cancelCall(callId: string | null): void;
+  callOver?(callId: string): void;
   cancelChat(chatId: string): void;
   cancelMissedCalls(): void;
   cancelAll(): void;
@@ -61,11 +62,13 @@ export const nativeNotify = {
   /** this build can tell roaming apart from mobile data (isRoaming) */
   canDetectRoaming: typeof mod?.isRoaming === 'function',
   sync: (json: string) => call((m) => m.sync(json), undefined),
-  showChat: (chatId: string, kind: 'message' | 'reaction', group: boolean, title: string, sender: string, text: string) => call((m) => m.showChat(chatId, kind, group, title, sender, text), undefined),
+  showChat: (chatId: string, kind: 'message' | 'reaction', group: boolean, title: string, sender: string, text: string, messageId?: string) => call((m) => m.showChat(chatId, kind, group, title, sender, text, messageId ?? null), undefined),
   showSimple: (kind: string, title: string, text: string, link: string, tag: string) => call((m) => m.showSimple(kind, title, text, link, tag), undefined),
-  showMissedCall: (name: string, media: string) => call((m) => m.showMissedCall(name, media), undefined),
+  showMissedCall: (name: string, media: string, callId?: string) => call((m) => m.showMissedCall(name, media, callId ?? null), undefined),
   showCall: (c: RingingNotice, timeoutMs: number) => call((m) => m.showCall(JSON.stringify(c), timeoutMs), undefined),
   cancelCall: (callId?: string) => call((m) => m.cancelCall(callId ?? null), undefined),
+  /** answered, declined or over: its alert stops, and one that arrives late doesn't ring */
+  callOver: (callId: string) => call((m) => (typeof m.callOver === 'function' ? m.callOver(callId) : m.cancelCall(callId)), undefined),
   cancelChat: (chatId: string) => call((m) => m.cancelChat(chatId), undefined),
   cancelMissedCalls: () => call((m) => m.cancelMissedCalls(), undefined),
   cancelAll: () => call((m) => m.cancelAll(), undefined),

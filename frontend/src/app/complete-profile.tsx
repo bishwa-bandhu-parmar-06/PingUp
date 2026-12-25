@@ -72,7 +72,7 @@ export default function CompleteProfile() {
       await auth.completeProfile(e164, username.trim() ? username.trim().replace(/^@/, '').toLowerCase() : undefined);
       setNeedsMobileSetup(false);
       toast(t('auth.allSet'));
-      nav.replace('/chats');
+      nav.home();
     } catch (e) {
       if (e instanceof ApiError && e.code === 'mobile_taken') setError({ field: 'mobile', text: t('auth.mobileTaken') });
       else if (e instanceof ApiError && e.code === 'username_taken') setError({ field: 'username', text: t('auth.usernameTakenTryAnother') });

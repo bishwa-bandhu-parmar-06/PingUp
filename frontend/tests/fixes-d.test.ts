@@ -155,7 +155,7 @@ describe('95: only the microphone or only the camera was allowed', () => {
     await tick();
     const room = groupCall.getState().room!;
     assert.deepEqual([room.muted, room.micOn, room.video], [true, false, true]);
-    assert.deepEqual(sent.filter((s) => s.event === 'gcall:media').map((s) => s.data), [{ roomId: 'room', muted: true, video: true }]);
+    assert.deepEqual(sent.filter((s) => s.event === 'gcall:media').map((s) => s.data), [{ roomId: 'room', muted: true, video: true, screen: false }]);
     assert.match(toasts[0], /can’t hear you/);
     groupCall.setMuted(false);
     await tick();

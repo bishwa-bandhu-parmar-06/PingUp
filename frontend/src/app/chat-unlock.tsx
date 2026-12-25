@@ -8,14 +8,12 @@ import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { authenticateWithDevice, chatLock, deviceLockAvailable, lockSession, useChatLock } from '@/lib/chatLock';
 import { secretProblem } from '@/lib/chatLockCore';
-import { FREE_ATTEMPTS } from '@/lib/pinLockout';
+import { FREE_ATTEMPTS, formatCooldown } from '@/lib/pinLockout';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 import { t } from '@/i18n';
 
-/** wrong secret codes: 5 tries, then a pause that doubles each time (kept in the keystore — see chatLock.checkSecret) */
-const formatWait = (ms: number) => (ms >= 60_000 ? `${Math.ceil(ms / 60_000)} min` : `${Math.ceil(ms / 1000)} s`);
 
 /** Chat lock check. Asks the phone's own lock (fingerprint / face, or its PIN / pattern / password); a phone
  *  without a screen lock uses PingUp's secret code instead (created here the first time). */
@@ -98,7 +96,7 @@ export default function ChatUnlock() {
       setCode('');
       if (r.ok) { success(); return; }
       const wait = r.lockout.lockedUntil - Date.now();
-      if (wait > 0) setError(t('msgScreens.tooManyTries', { wait: formatWait(wait) }));
+      if (wait > 0) setError(t('msgScreens.tooManyTries', { wait: formatCooldown(wait) }));
       else {
         const left = FREE_ATTEMPTS - r.lockout.failures;
         setError(t('msgScreens.wrongCode', { count: left }));

@@ -14,6 +14,7 @@ import { createE2ee, type KeysApi } from '@/lib/e2ee/client';
 import { peersCanRead } from '@/lib/appUpdateCore';
 import { MEDIA_SINGLE_BYTES, splitBlob } from '@/lib/e2ee/media';
 import { parsePayload, UNKNOWN_KIND_TEXT, type Payload } from '@/lib/e2ee/protocol';
+import { scheduleHooks } from '@/lib/scheduleHooks';
 import { slowMode } from '@/lib/slowModeStore';
 import { createDeviceKV, memoryKV, type SecretKV, type SecureStoreLike } from '@/lib/e2ee/store';
 import type { PreKeyBundle } from '@/lib/e2ee/x3dh';
@@ -23,7 +24,7 @@ import { createMessageDb } from '@/lib/storage/messageDb';
 import { withBatch } from '@/lib/storage/sqlBatch';
 import { ApiError, type ApiClient } from '@/services/api/client';
 import type { MessageDTO } from '@/services/api/mappers';
-import { createSocketManager } from '@/services/socket/manager';
+import { createSocketManager, heartbeatLost } from '@/services/socket/manager';
 import { createLiveSync, type LiveDeps, type LiveSync } from '@/store/live';
 import { createPersister } from '@/store/persist';
 import { initialState, reducer, type Action, type AppState } from '@/store/reducer';
@@ -51,7 +52,7 @@ function sqlite(): SqlDb & { raw: DatabaseSync; fail?: (sql: string) => boolean 
 }
 
 /* ------------------------------ a small server ------------------------------ */
-interface Envelope { id: string; messageId: string; senderId: string; chatId: string; type: 'prekey' | 'msg' | 'group'; body: string; createdAt: string; seq: number }
+interface Envelope { id: string; messageId: string; senderId: string; chatId: string; type: 'prekey' | 'msg' | 'group'; body: string; createdAt: string; seq: number; checked?: true }
 interface Room { id: string; type: 'direct' | 'group'; members: string[]; admins?: string[]; adminOnly?: boolean; timer?: number; slow?: number }
 type Answer = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string } };
 
@@ -73,6 +74,8 @@ function world(opts: { bulkKeys?: boolean } = {}) {
     call: null as { callId: string; state: string } | null,
     bundleCalls: 0,
     singleCalls: 0,
+    /** a server that says which messages it checked against the group's settings */
+    marks: false,
     drop: (id: string) => { rows.delete(id); },
   };
   let seq = 0;
@@ -147,7 +150,7 @@ function world(opts: { bulkKeys?: boolean } = {}) {
       if (w.taken.has(`${messageId}|${e.to}`)) { duplicates++; continue; }
       w.taken.add(`${messageId}|${e.to}`);
       const body = p.group ? JSON.stringify({ ...(JSON.parse(e.body) as object), g: JSON.parse(p.group as string) as unknown }) : e.body;
-      const env: Envelope = { id: `e${++seq}`, messageId, senderId: me, chatId: p.chatId as string, type: e.type, body, createdAt: new Date().toISOString(), seq };
+      const env: Envelope = { id: `e${++seq}`, messageId, senderId: me, chatId: p.chatId as string, type: e.type, body, createdAt: new Date().toISOString(), seq, ...(w.marks && !p.control ? { checked: true as const } : {}) };
       w.queue.set(e.to, [...(w.queue.get(e.to) ?? []), env]);
       const s = w.phones.get(e.to);
       if (s?.connected) s.emit('relay:message', env);
@@ -246,6 +249,19 @@ describe('Sending keeps trying and never loses text', () => {
     w.relay = undefined;
     a.live.retry(a.msg('ab', m.id)!);
     await until('delivered', () => b.msgs('ab').length === 1);
+  });
+
+  it('Manage storage: a message that isn’t loaded can be starred and deleted', async () => {
+    const { a } = await pair();
+    const old = (id: string): Message => ({ id, chatId: 'ab', senderId: 'b', kind: 'document', createdAt: 1000, status: 'read', server: true, media: { url: `https://x/${id}`, mimeType: 'application/pdf', size: 9 } });
+    await a.db.upsert([old('o1'), old('o2')]);
+    assert.equal(a.msg('ab', 'o1'), undefined);
+    await a.live.starStored('ab', 'o1');
+    await a.live.deleteStored('ab', 'o2');
+    const left = await a.live.chatMedia('ab');
+    assert.deepEqual(left.map((m) => [m.id, m.starred]), [['o1', true]]);
+    await a.live.starStored('ab', 'o1');
+    assert.equal((await a.live.chatMedia('ab'))[0].starred, false);
   });
 
   it('a message carries the chat’s disappearing timer (2)', async () => {
@@ -1418,6 +1434,22 @@ describe('Group rules are checked on every phone', () => {
     await until('two shown after the refresh', () => b.msgs('slow2').length === 2);
   });
 
+  it('messages the server checked when they were sent show, whatever the group’s settings are now', async () => {
+    const room: Room = { id: 'later', type: 'group', members: ['a', 'b', 'c'], admins: ['c'] };
+    const { w, a, b } = await groupPhones(room);
+    w.marks = true;
+    b.offline();
+    a.send('later', 'one');
+    a.send('later', 'two');
+    await until('both on the server', () => w.queue.get('b')?.length === 2);
+    // only then: admins only, with slow mode
+    room.adminOnly = true;
+    room.slow = 60;
+    b.dispatch({ type: 'UPDATE_CHAT', chatId: 'later', patch: { adminOnlyMessages: true, slowModeSeconds: 60, adminIds: ['c'] } });
+    await b.online();
+    await until('both shown', () => b.msgs('later').length === 2);
+  });
+
   it('moderator deletes compare server time with server time (a phone clock 10 minutes fast keeps no stale role)', async () => {
     const realNow = Date.now;
     Date.now = () => realNow() + 10 * 60_000; // every phone's clock runs fast; the server stamps real time
@@ -1439,6 +1471,147 @@ describe('Group rules are checked on every phone', () => {
       assert.equal(b.msg('mod', m2.id)?.deleted, undefined);
     } finally {
       Date.now = realNow;
+    }
+  });
+});
+
+/* ------------------------------ deleted offline / scheduled ------------------------------ */
+describe('A chat deleted offline keeps what came later', () => {
+  /** what the app does on "Delete chat" */
+  const remove = (p: ReturnType<typeof phone>, id: string) => {
+    p.live.emptyChat(id, false);
+    p.dispatch({ type: 'DELETE_CHATS', ids: [id] });
+    return p.live.deleteChats([id]);
+  };
+
+  it('a message sent after the delete stays, on screen and on the phone', async () => {
+    const { w, a, b } = await pair();
+    b.send('ab', 'old');
+    await until('old one', () => a.msgs('ab').length === 1);
+    a.offline();
+    await remove(a, 'ab');
+    b.send('ab', 'new');
+    await until('waiting', () => w.queue.get('a')?.length === 1);
+    await sleep(1050);
+    let ago = 0;
+    w.http = async (from, path) => {
+      if (from !== 'a' || path !== '/chats/ab') return undefined;
+      ago = 1;
+      await sleep(60); // the message is in before the server answers, with its echo
+      a.socket.emit('chat:deleted', { chatId: 'ab' });
+      return {};
+    };
+    await a.online();
+    await until('the delete was sent', () => ago);
+    await sleep(150);
+    assert.deepEqual(a.msgs('ab').map((m) => m.text), ['new']);
+    assert.deepEqual((await a.db.latestPerChat()).map((m) => m.text), ['new']);
+  });
+
+  it('one sent before the delete but not received yet brings the chat back', async () => {
+    const { w, a, b } = await pair();
+    a.offline();
+    b.send('ab', 'did you see this?');
+    await until('waiting', () => w.queue.get('a')?.length === 1);
+    await remove(a, 'ab');
+    let hidden = false;
+    let opened = 0;
+    const list = (await b.db.loadSnapshot('chats'))!;
+    const dto = (JSON.parse(list.data) as { id: string }[]).find((c) => c.id === 'ab')!;
+    w.http = (from, path) => {
+      if (from !== 'a') return undefined;
+      if (path === '/chats/ab') { hidden = true; return {}; }
+      if (path === '/chats/direct') { hidden = false; opened++; return { ...dto, peer: { id: 'b', name: 'b', username: 'b', about: '', avatarUrl: null } }; }
+      return path === '/chats' && hidden ? { chats: [] } : undefined;
+    };
+    a.socket.connected = true;
+    a.socket.emit('connect');
+    await until('the chat is back with its message', () => a.state.chats.some((c) => c.id === 'ab') && a.msgs('ab').some((m) => m.text === 'did you see this?'));
+    assert.equal(opened, 1);
+  });
+
+  it('nothing newer: it stays deleted', async () => {
+    const { w, a, b } = await pair();
+    b.send('ab', 'old');
+    await until('old one', () => a.msgs('ab').length === 1);
+    a.offline();
+    await remove(a, 'ab');
+    let gone = false;
+    w.http = (from, path) => {
+      if (from === 'a' && path === '/chats/ab') { gone = true; return {}; }
+      return from === 'a' && path === '/chats' && gone ? { chats: [] } : undefined;
+    };
+    a.socket.connected = true;
+    a.socket.emit('connect');
+    await until('sent', () => gone);
+    await sleep(100);
+    assert.equal(a.state.chats.length, 0);
+    assert.equal((await a.db.latestPerChat()).length, 0);
+  });
+});
+
+it('scheduled messages are compared with the server only once this account’s database is open', async () => {
+  const owners: (string | undefined)[] = [];
+  const w = world();
+  w.rooms.push({ id: 'ab', type: 'direct', members: ['a', 'b'] });
+  const a = phone(w, 'a');
+  scheduleHooks.setStore({ sync: async () => { owners.push(a.db.owner); }, sent: async () => {}, failed: async () => {}, dropChat: () => {} });
+  await a.online();
+  await until('synced', () => owners.length);
+  assert.deepEqual([...new Set(owners)], ['a']);
+});
+
+/* ------------------------------ opening the app ------------------------------ */
+describe('Opening the app shows new messages quickly', () => {
+  it('queued messages are fetched while the chat list is still loading', async () => {
+    const { w, a, b } = await pair();
+    a.offline();
+    b.send('ab', 'while you were away');
+    await until('queued', () => (w.queue.get('a') ?? []).length === 1);
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    w.http = async (_from, path) => { if (path === '/chats') await held; return undefined; };
+    try {
+      a.socket.connected = true;
+      a.socket.emit('connect');
+      await until('arrived before the chat list', () => a.msgs('ab').some((m) => m.text === 'while you were away'));
+    } finally {
+      release();
+      w.http = undefined;
+    }
+  });
+
+  it('the chat list shows the newest message on this phone, even next to an older unsent one', async () => {
+    const { a } = await pair();
+    const t = Date.now();
+    await a.db.upsert([{ id: 'new1', chatId: 'ab', senderId: 'b', kind: 'text', text: 'newest', createdAt: t, server: true }]);
+    a.dispatch({ type: 'PREPEND_MESSAGES', chatId: 'ab', messages: [{ id: 'old1', chatId: 'ab', senderId: 'me', kind: 'text', text: 'old', createdAt: t - 60_000, status: 'pending' }], now: t });
+    await a.live.reloadChats();
+    assert.deepEqual(a.msgs('ab').map((m) => m.id), ['old1', 'new1']);
+  });
+
+  it('a connection that only looks open after the phone slept is opened again at once', async () => {
+    const { Server } = createRequire(import.meta.url)('../../backend/node_modules/socket.io') as { Server: new (s: unknown) => { on: (e: string, fn: () => void) => void; close: () => void } };
+    const http = createServer();
+    const io = new Server(http);
+    let conns = 0;
+    io.on('connection', () => { conns++; });
+    await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+    const m = createSocketManager(`http://127.0.0.1:${(http.address() as AddressInfo).port}`, { getAccessToken: async () => 't', refresh: async () => 't', endSession: async () => {} } as never);
+    try {
+      const s = m.connect();
+      await until('connected', () => s.connected && conns === 1, 5_000);
+      assert.equal(heartbeatLost(s), false);
+      m.wake(); // healthy: left alone
+      await sleep(50);
+      assert.equal(conns, 1);
+      (s.io as unknown as { engine: { _pingTimeoutTime: number } }).engine._pingTimeoutTime = Date.now() - 1;
+      assert.equal(heartbeatLost(s), true);
+      m.wake();
+      await until('opened again without a backoff', () => conns === 2 && s.connected, 900);
+    } finally {
+      m.close();
+      io.close();
     }
   });
 });

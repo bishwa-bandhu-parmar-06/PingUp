@@ -122,7 +122,7 @@ export default function GroupInfo() {
   };
   const pickIcon = async (from: 'camera' | 'gallery') => {
     setSheet(null);
-    if (from === 'camera' && !(await ImagePicker.requestCameraPermissionsAsync()).granted) return toast(t('groups.allowCameraIcon'));
+    if (from === 'camera' && !(await withSystemUi(() => ImagePicker.requestCameraPermissionsAsync())).granted) return toast(t('groups.allowCameraIcon'));
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 1 };
     const r = await withSystemUi(() => (from === 'camera' ? ImagePicker.launchCameraAsync(opts) : ImagePicker.launchImageLibraryAsync(opts))).catch(() => null);
     const a = r && !r.canceled ? r.assets[0] : undefined;
@@ -416,7 +416,7 @@ export default function GroupInfo() {
       </BottomSheet>
 
       <BottomSheet visible={sheet === 'contacts'} onClose={() => setSheet(null)} title={t('groups.addMembersToContacts')}>
-        <View style={{ paddingBottom: 8 }}>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
           {notSaved.map((m) => (
             <Pressable accessibilityRole="button" key={m} onPress={() => { setSheet(null); nav.push({ pathname: '/new-contact', params: { name: getPerson(m).name } }); }} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? colors.raised : 'transparent' })}>
               <Avatar id={m} size={42} />
@@ -424,11 +424,11 @@ export default function GroupInfo() {
               <UserPlus size={20} color={colors.accentText} />
             </Pressable>
           ))}
-        </View>
+        </ScrollView>
       </BottomSheet>
 
       <BottomSheet visible={sheet === 'requests'} onClose={() => setSheet(null)} title={t('groups.pendingRequests')}>
-        <View style={{ paddingBottom: 8 }}>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
           {requests.length ? requests.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 10 }}>
               <Avatar id={r.id} size={42} />
@@ -441,11 +441,11 @@ export default function GroupInfo() {
               </Pressable>
             </View>
           )) : <AppText color={colors.textSecondary} style={{ paddingHorizontal: 20, paddingBottom: 12 }}>{t('groups.noOneWaiting')}</AppText>}
-        </View>
+        </ScrollView>
       </BottomSheet>
 
       <BottomSheet visible={sheet === 'lists'} onClose={() => setSheet(null)} title={t('groups.addToList')}>
-        <View style={{ paddingBottom: 8 }}>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
           {lists.map((l) => {
             const inList = l.chatIds.includes(chat.id);
             return (
@@ -460,7 +460,7 @@ export default function GroupInfo() {
           <Pressable accessibilityRole="button" onPress={() => { setSheet(null); nav.push('/new-list'); }} style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
             <AppText color={colors.accentText}>{t('groups.newListPlus')}</AppText>
           </Pressable>
-        </View>
+        </ScrollView>
       </BottomSheet>
 
       <ReportSheet target={report} onClose={() => setReport(null)} />

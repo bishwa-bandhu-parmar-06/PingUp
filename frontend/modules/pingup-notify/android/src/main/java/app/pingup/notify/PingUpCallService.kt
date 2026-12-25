@@ -41,13 +41,28 @@ class PingUpCallService : Service() {
   }
 
   /** Shows or updates the notification. */
-  private fun show(): Boolean = try {
-    ServiceCompat.startForeground(this, NOTIFICATION_ID, build(title, video), types(video))
-    true
-  } catch (e: Exception) {
-    // not allowed right now (e.g. started from the background): the call still works while visible
-    false
+  private fun show(): Boolean {
+    val n = build(title, video)
+    val t = types(video)
+    return try {
+      ServiceCompat.startForeground(this, NOTIFICATION_ID, n, t or phoneCall())
+      true
+    } catch (e: Exception) {
+      // phoneCall refused (an OEM quirk): the mic / camera types alone, as before Telecom
+      try {
+        if (phoneCall() == 0) throw e
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, n, t)
+        true
+      } catch (_: Exception) {
+        // not allowed right now (e.g. started from the background): the call still works while visible
+        false
+      }
+    }
   }
+
+  /** Telecom's own type for an ongoing call (MANAGE_OWN_CALLS, a normal permission); Android 10+. */
+  private fun phoneCall(): Int =
+    if (Build.VERSION.SDK_INT >= 30 && granted(Manifest.permission.MANAGE_OWN_CALLS)) ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0
 
   /** React Native stops timers while the app isn't visible, unless a headless task runs. */
   private fun keepTimersRunning() {
@@ -95,8 +110,18 @@ class PingUpCallService : Service() {
   /** The app was swiped away from recents: the call is over on this phone. */
   override fun onTaskRemoved(rootIntent: Intent?) {
     wanted = false
+    stopScreenShare()
     if (!pending) finish()
     super.onTaskRemoved(rootIntent)
+  }
+
+  /** Sharing has its own service, which would keep the screen shared (modules/pingup-pip, ScreenShareStop). */
+  private fun stopScreenShare() {
+    try {
+      Class.forName("app.pingup.pip.ScreenShareStop").getMethod("now", Context::class.java).invoke(null, applicationContext)
+    } catch (_: Throwable) {
+      // a build without that module can't share the screen
+    }
   }
 
   private fun granted(permission: String) =

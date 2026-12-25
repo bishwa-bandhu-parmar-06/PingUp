@@ -120,7 +120,8 @@ async function notifyGuests(ctx: AppContext, hostId: string, eventId: string, st
   ctx.realtime.toUsers(ids, 'call-event:changed', { eventId, kind });
   const [host] = [...(await publicProfiles(ctx, ids[0], [hostId])).values()];
   for (const id of ids) {
-    if (!ctx.presence.isOnline(id)) void ctx.push.sendToUser(id, { title: host?.name ?? 'PingUp', body: PUSH_TEXT[kind], data: { type: 'call_event', eventId, kind, startsAt: String(startsAt.getTime()) } });
+    // an app in the background may be paused: it needs the push too
+    if (!ctx.presence.isForeground(id)) void ctx.push.sendToUser(id, { title: host?.name ?? 'PingUp', body: PUSH_TEXT[kind], data: { type: 'call_event', eventId, kind, startsAt: String(startsAt.getTime()) } });
   }
 }
 

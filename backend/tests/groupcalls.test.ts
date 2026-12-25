@@ -62,6 +62,9 @@ describe('group calls, call links, scheduled calls', T, () => {
       const media = waitFor(sb, 'gcall:media');
       await emitAck(sa, 'gcall:media', { roomId, muted: true, video: false });
       assert.equal((await media).muted, true);
+      const shared = waitFor(sb, 'gcall:media');
+      await emitAck(sa, 'gcall:media', { roomId, muted: true, video: true, screen: true });
+      assert.equal((await shared).screen, true);
 
       await emitAck(sb, 'gcall:leave', { roomId });
       const ended = waitFor(sa, 'gcall:ended');

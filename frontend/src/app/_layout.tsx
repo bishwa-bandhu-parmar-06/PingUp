@@ -30,6 +30,7 @@ import { CallMediaHost } from '@/components/CallMediaHost';
 import { CallWaiting } from '@/components/CallWaiting';
 import { CallFeaturesHost } from '@/components/CallFeaturesHost';
 import { GroupCallHost } from '@/components/GroupCallHost';
+import { CallTelecomHost } from '@/components/CallTelecomHost';
 import { AppShortcutsHost } from '@/components/AppShortcutsHost';
 import { DriveBackupHost } from '@/components/DriveBackupHost';
 import { ShareIntentHost } from '@/components/ShareIntentHost';
@@ -49,6 +50,7 @@ import { CrashScreen } from '@/components/CrashScreen';
 import { installCrashLogging } from '@/lib/storage/expo';
 import { installSecureRandom } from '@/lib/e2ee/device';
 import { resetMyAccount } from '@/lib/myAccount';
+import { privacy } from '@/lib/privacySettings';
 import { chatDrafts, chatFocus } from '@/lib/chatExtras';
 import { onCallEventAlarmTap } from '@/lib/callEventAlarms';
 import { onMessageReminderTap } from '@/lib/messageReminders';
@@ -83,6 +85,7 @@ export default function RootLayout() {
   useEffect(() => onSessionEnded((reason) => {
     disconnectSocket();
     resetMyAccount();
+    privacy.reset();
     chatDrafts.clear();
     // long-press chat shortcuts belong to this account
     nativeNotify.clearChatShortcuts();
@@ -194,6 +197,7 @@ export default function RootLayout() {
             <CallMediaHost />
             <CallFeaturesHost />
             <GroupCallHost />
+            <CallTelecomHost />
             <AppShortcutsHost />
             <WidgetHost />
             <ShareIntentHost />

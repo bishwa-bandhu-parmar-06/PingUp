@@ -15,11 +15,7 @@ object ShareIntake {
   const val MAX_BYTES = 32L * 1024 * 1024
   const val MAX_FILES = 30
   private const val DIR = "share-in"
-  private val DOCS = setOf(
-    "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "text/plain", "application/zip",
-  )
+  private const val ANY = "application/octet-stream"
 
   data class Item(val uri: String, val name: String, val mimeType: String, val size: Long)
   data class Skipped(val name: String, val reason: String)
@@ -40,7 +36,19 @@ object ShareIntake {
   private val SHARESHEETS = setOf("android", "com.android.intentresolver", "com.google.android.intentresolver", "com.samsung.android.app.sharelive")
   fun fromSharesheet(referrer: String?) = referrer != null && referrer in SHARESHEETS
 
-  fun allowed(mime: String) = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/") || mime in DOCS
+  /** The file's type: what its app says, else from its name. Apps and programs are refused later (shareCore.ts). */
+  private fun typeOf(given: String?, sent: String?, name: String): String {
+    val known = listOf(given, sent).firstOrNull { !it.isNullOrBlank() && !it.contains('*') && it.lowercase() != ANY }
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return (known ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: ANY).lowercase()
+  }
+  /** The name people see: any language, no path or control characters. */
+  private fun shownName(raw: String, stored: String): String {
+    val clean = raw.substringAfterLast('/').replace(Regex("[\\p{Cntrl}\\\\]"), "").trim()
+    if (clean.isEmpty() || clean == "file" || clean == "." || clean == "..") return stored
+    // a long name keeps its ending
+    return if (clean.length <= 120) clean else clean.take(100) + clean.takeLast(20)
+  }
 
   @Suppress("DEPRECATION")
   private fun streams(intent: Intent): List<Uri> {
@@ -85,8 +93,7 @@ object ShareIntake {
             c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
           }
         }
-        val mime = (resolver.getType(uri) ?: intent.type ?: "").lowercase()
-        if (!allowed(mime)) { skipped.add(Skipped(name, "type")); continue }
+        val mime = typeOf(resolver.getType(uri), intent.type, name)
         if (size > MAX_BYTES) { skipped.add(Skipped(name, "size")); continue }
         val dest = File(dir, "${files.size}_${safeName(name, mime)}")
         var written = 0L
@@ -105,7 +112,7 @@ object ShareIntake {
         } ?: run { skipped.add(Skipped(name, "unreadable")); return@run }
         if (tooBig) { dest.delete(); skipped.add(Skipped(name, "size")); continue }
         if (!dest.exists()) continue
-        files.add(Item(Uri.fromFile(dest).toString(), safeName(name, mime), mime, written))
+        files.add(Item(Uri.fromFile(dest).toString(), shownName(name, safeName(name, mime)), mime, written))
       } catch (_: Exception) {
         skipped.add(Skipped(name, "unreadable"))
       }

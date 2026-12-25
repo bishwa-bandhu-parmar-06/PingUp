@@ -5,13 +5,15 @@ import { AppText } from '@/components/AppText';
 import { EmptyState } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { Screen } from '@/components/Screen';
-import { complianceApi, REPORT_REASONS, REPORT_STATUS_LABEL, type MyReport } from '@/lib/legal';
-import { api, ApiError } from '@/services/api';
+import { complianceApi, REASON_KEYS, REPORT_STATUS_KEYS, type MyReport } from '@/lib/legal';
+import { api, errorText } from '@/services/api';
 import { colors, fonts } from '@/theme';
 import { fmtDate, t } from '@/i18n';
 
 const legal = complianceApi(api);
-const reasonLabel = (r: string) => REPORT_REASONS.find((x) => x.value === r)?.label ?? r;
+// (a reason or status from a newer server shows as it is)
+const reasonLabel = (r: MyReport['reason']) => (REASON_KEYS[r] ? t(REASON_KEYS[r][0]) : r);
+const statusLabel = (s: MyReport['status']) => (REPORT_STATUS_KEYS[s] ? t(REPORT_STATUS_KEYS[s]) : s);
 const targetLabel = (k: string) => (k === 'user' ? t('notify.targetUser') : k === 'message' ? t('common.message') : k === 'group' ? t('common.group') : k);
 const statusColor = (s: MyReport['status']) => (s === 'actioned' ? colors.success : s === 'dismissed' ? colors.textSecondary : colors.accentText);
 
@@ -27,14 +29,14 @@ export default function MyReports() {
       setError(null);
     } catch (e) {
       setItems((cur) => cur ?? []);
-      setError(e instanceof ApiError ? e.message : t('notify.reportsLoadFailed'));
+      setError(errorText(e, t('notify.reportsLoadFailed')));
     }
   }, []);
   useEffect(() => {
     let alive = true;
     legal.myReports().then(
       (r) => { if (alive) setItems(r); },
-      (e: unknown) => { if (alive) { setItems([]); setError(e instanceof ApiError ? e.message : t('notify.reportsLoadFailed')); } },
+      (e: unknown) => { if (alive) { setItems([]); setError(errorText(e, t('notify.reportsLoadFailed'))); } },
     );
     return () => { alive = false; };
   }, []);
@@ -52,7 +54,7 @@ export default function MyReports() {
           <View style={{ padding: 14, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 4 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <AppText style={{ fontFamily: fonts.semibold }} selectable>{item.reference}</AppText>
-              <AppText variant="label" color={statusColor(item.status)}>{REPORT_STATUS_LABEL[item.status]}</AppText>
+              <AppText variant="label" color={statusColor(item.status)}>{statusLabel(item.status)}</AppText>
             </View>
             <AppText variant="caption" color={colors.textSecondary}>
               {reasonLabel(item.reason)} · {targetLabel(item.targetType)} · {fmtDate(new Date(item.createdAt), { day: 'numeric', month: 'short', year: 'numeric' })}

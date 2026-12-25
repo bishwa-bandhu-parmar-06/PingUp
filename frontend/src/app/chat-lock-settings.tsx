@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { EyeOff, KeyRound, Trash2 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
@@ -6,8 +6,9 @@ import { Button, Field, Row, Toggle } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
 import { BottomSheet, ConfirmDialog } from '@/components/Sheets';
-import { chatLock, useChatLock } from '@/lib/chatLock';
+import { chatLock, useChatLock, useLockHold } from '@/lib/chatLock';
 import { secretProblem } from '@/lib/chatLockCore';
+import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { colors } from '@/theme';
 import { t } from '@/i18n';
@@ -16,13 +17,19 @@ import { t } from '@/i18n';
  *  phone's keystore — never in a backup. */
 export default function ChatLockSettings() {
   const { toast } = useApp();
-  const { hasSecret, hideRow, locked } = useChatLock();
+  const { hasSecret, hideRow, locked, unlocked } = useChatLock();
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [code, setCode] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // locked again while this is open: ask first, or anyone could set a new code
+  useLockHold(unlocked, () => {});
+  useEffect(() => {
+    if (!unlocked) nav.replace({ pathname: '/chat-unlock', params: { then: 'settings' } });
+  }, [unlocked]);
 
   const save = async () => {
     const problem = secretProblem(code, confirm);
@@ -39,6 +46,7 @@ export default function ChatLockSettings() {
     }
   };
 
+  if (!unlocked) return <Screen>{null}</Screen>;
   return (
     <Screen>
       <Header title={t('privacy.chatLockSettings')} />

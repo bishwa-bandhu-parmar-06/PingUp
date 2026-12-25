@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsFocused } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,6 +12,7 @@ import { EnterView, PopOnChange } from '@/components/Motion';
 import { ConfirmDialog } from '@/components/Sheets';
 import { StoryProgress } from '@/components/StoryProgress';
 import { statusTextStyle } from '@/components/screenLogic';
+import { useStatusLoading } from '@/components/status/useStatusLoading';
 import { StatusBackdrop, StatusWords } from '@/components/status/StatusLook';
 import { statusArchive } from '@/lib/statusArchiveStore';
 import { scheduledLabel } from '@/lib/statusSchedule';
@@ -45,12 +46,11 @@ export default function MyStatus() {
   const [sheetOpen, setSheetOpen] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [forwarding, setForwarding] = useState(false);
-  /** the photo that has finished loading: its time starts only then */
-  const [loadedId, setLoadedId] = useState<string | null>(null);
+  const [mediaLoading, onMediaLoading] = useStatusLoading(item?.id, !!item?.mediaUrl && item.kind !== 'text');
+  const [songLoading, onSongLoading] = useStatusLoading(item?.id, !!item?.music, 8_000);
   const focused = useIsFocused();
   const active = useAppActive();
   const held = sheetOpen || confirmDelete || forwarding || !focused || !active;
-  const photoLoading = item?.kind === 'image' && !!item.mediaUrl && loadedId !== item.id;
   const next = () => (seg < segments - 1 ? setSeg(seg + 1) : nav.back());
   const prev = () => setSeg(Math.max(0, seg - 1));
   const removeCurrent = async () => {
@@ -103,7 +103,7 @@ export default function MyStatus() {
         </View>
       )}
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 10 }}>
-        <StoryProgress key={item?.id} count={Math.max(1, segments)} index={seg} duration={item && (item.kind === 'video' || item.kind === 'voice') ? Math.max(3000, Math.round((item.durationSec ?? 15) * 1000) + 400) : item?.music ? Math.round(item.music.durationSec * 1000) : undefined} paused={held || photoLoading} onDone={next} />
+        <StoryProgress key={item?.id} count={Math.max(1, segments)} index={seg} duration={item && (item.kind === 'video' || item.kind === 'voice') ? Math.max(3000, Math.round((item.durationSec ?? 15) * 1000) + 400) : item?.music ? Math.round(item.music.durationSec * 1000) : undefined} paused={held || mediaLoading || songLoading} onDone={next} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 }}>
           <IconButton icon={ArrowLeft} label={t('common.back')} color="#fff" onPress={() => nav.back()} />
           <Avatar id="me" size={38} />
@@ -123,12 +123,13 @@ export default function MyStatus() {
           </Pressable>
         ) : null}
       </View>
-      {item?.music ? <StatusMusicLoop key={item.id} music={item.music} paused={held} /> : null}
+      {item?.music ? <StatusMusicLoop key={item.id} onLoading={onSongLoading} music={item.music} paused={held || mediaLoading} /> : null}
       {item?.kind === 'video' && item.mediaUrl ? (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { top: 90 }]}><StatusVideo uri={item.mediaUrl} paused={held} label={t('status.myVideoStatus')} overlayUrl={item.overlayUrl} /></View>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { top: 90 }]}><StatusVideo key={item.id} onLoading={onMediaLoading} uri={item.mediaUrl} paused={held} label={t('status.myVideoStatus')} overlayUrl={item.overlayUrl} /></View>
       ) : item?.kind === 'voice' && item.mediaUrl ? (
-        <View style={[StyleSheet.absoluteFill, { top: 90 }]}><StatusVoice uri={item.mediaUrl} personId="me" durationSec={item.durationSec ?? 10} background={item.background} paused={held} seed={item.id} /></View>
-      ) : item?.mediaUrl ? <Image key={item.id} source={{ uri: item.mediaUrl }} style={[StyleSheet.absoluteFill, { top: 90 }]} resizeMode="contain" accessibilityLabel={t('status.myPhotoStatus')} onLoad={() => setLoadedId(item.id)} onError={() => setLoadedId(item.id)} /> : null}
+        <View style={[StyleSheet.absoluteFill, { top: 90 }]}><StatusVoice key={item.id} onLoading={onMediaLoading} uri={item.mediaUrl} personId="me" durationSec={item.durationSec ?? 10} background={item.background} paused={held} seed={item.id} /></View>
+      ) : item?.mediaUrl ? <Image key={item.id} source={{ uri: item.mediaUrl }} style={[StyleSheet.absoluteFill, { top: 90 }]} resizeMode="contain" accessibilityLabel={t('status.myPhotoStatus')} onLoad={() => onMediaLoading(false)} onError={() => onMediaLoading(false)} /> : null}
+      {mediaLoading ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: 'center' }]}><ActivityIndicator color="#fff" size="large" /></View> : null}
       <View pointerEvents="none" style={{ flex: 1, overflow: 'hidden', justifyContent: item?.mediaUrl ? 'flex-end' : 'center', paddingHorizontal: 28, paddingBottom: sheetOpen ? 300 : 24 }}>
         {item?.kind === 'text' ? <StatusWords text={words} font={item.font} style={item.style} />
           : <AppText variant="h1" color="#fff" style={[{ textAlign: 'center' }, item?.mediaUrl ? { fontSize: 18, lineHeight: 24 } : statusTextStyle(words)]}>{words}</AppText>}

@@ -1,16 +1,14 @@
 /** Share → PingUp: ACTION_SEND / ACTION_SEND_MULTIPLE on the main activity (read by modules/pingup-share). */
 const { AndroidConfig, withAndroidManifest } = require('expo/config-plugins');
 
-// what a chat can send: text, photos, videos, audio, and the document types the composer accepts
+// PingUp is offered for every kind of file (*/*); the common types stay named for share sheets that match exactly
 const SEND_TYPES = [
   'text/plain', 'image/*', 'video/*', 'audio/*', 'application/pdf', 'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/zip',
+  'application/zip', '*/*',
 ];
-// several files at once: everything above except plain text
-const MULTIPLE_TYPES = SEND_TYPES.filter((t) => t !== 'text/plain');
 
 const filter = (action, types) => ({
   $: { 'android:label': '@string/app_name' },
@@ -26,7 +24,7 @@ function withShareIntents(config) {
     const main = AndroidConfig.Manifest.getMainActivityOrThrow(c.modResults);
     // replaced on every prebuild, never duplicated
     const kept = (main['intent-filter'] || []).filter((f) => !isOurs(f));
-    const ours = [filter('android.intent.action.SEND', SEND_TYPES), filter('android.intent.action.SEND_MULTIPLE', MULTIPLE_TYPES)];
+    const ours = [filter('android.intent.action.SEND', SEND_TYPES), filter('android.intent.action.SEND_MULTIPLE', SEND_TYPES)];
     main['intent-filter'] = [...kept, ...ours];
     return c;
   });

@@ -1,5 +1,6 @@
 import { ipKeyGenerator, rateLimit, type RateLimitRequestHandler } from 'express-rate-limit';
 import type { Request } from 'express';
+import jwt from 'jsonwebtoken';
 import type { Config } from '../config/env.js';
 import { classifyIdentifier } from '../utils/identity.js';
 
@@ -24,7 +25,10 @@ export function createLimiters(config: Config) {
     });
   /** the account a signed-out request names, whichever way it is typed */
   const accountKey = (req: Request) => {
-    const b = req.body as { identifier?: unknown; email?: unknown } | undefined;
+    const b = req.body as { identifier?: unknown; email?: unknown; challengeToken?: unknown } | undefined;
+    // Forgot PIN names the account by its sign-in token (only a key here: the service checks the token itself)
+    const sub = typeof b?.challengeToken === 'string' ? jwt.decode(b.challengeToken)?.sub : undefined;
+    if (typeof sub === 'string') return `a:user:${sub.slice(0, 64)}|`;
     const typed = b?.identifier ?? b?.email;
     const id = typeof typed === 'string' ? classifyIdentifier(typed, config.defaultCountry) : undefined;
     return id && `a:${id.kind}:${id.value}|`;
@@ -47,6 +51,10 @@ export function createLimiters(config: Config) {
     otpVerifyUser: make(15 * 60_000, 20, 'user'),
     availability: make(60_000, 60),
     refresh: make(60_000, 30),
+    // its own bucket: a refused logout would leave the session valid, and people share an address
+    logout: make(60_000, 120),
+    /** delivery confirmations from pushes: signed, one per push; many phones share a mobile network's address */
+    pushDelivered: make(60_000, 600),
     /** per user, after authentication */
     api: make(60_000, 300, 'user'),
     search: make(60_000, 30, 'user'),

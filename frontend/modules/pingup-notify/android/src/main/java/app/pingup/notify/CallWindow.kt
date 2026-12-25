@@ -21,6 +21,8 @@ internal object CallWindow {
   fun open(a: Activity) = a.runOnUiThread {
     if (locked(a)) cover(a)
     overLock(a, true)
+    // the native incoming-call screen handed the call over
+    IncomingCallActivity.handedOff()
   }
 
   fun setOverLock(a: Activity, on: Boolean) = a.runOnUiThread {

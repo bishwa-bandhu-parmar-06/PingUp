@@ -102,7 +102,8 @@ describe('keys and group messages (7, 14, 40)', T, () => {
 });
 
 describe('waiting messages are announced when a phone drops off (22)', T, () => {
-  const sentTo = (u: TestUser) => s.push.sent.filter((x) => x.userId === u.id).map((x) => x.payload);
+  // muted chats get a quiet 'delivered' push (for ✓✓), not an announcement
+  const sentTo = (u: TestUser) => s.push.sent.filter((x) => x.userId === u.id && x.payload.data?.type !== 'delivered').map((x) => x.payload);
 
   test('one push per chat for what was never collected; not for muted chats, receipts, or twice', async () => {
     const [b, a, c, muted] = await Promise.all([signup(s), signup(s), signup(s), signup(s)]);
@@ -123,7 +124,10 @@ describe('waiting messages are announced when a phone drops off (22)', T, () => 
     assert.equal(sentTo(b).length, 0, 'online: no push');
     sb.close();
     await sleep(2_400);
-    assert.deepEqual(sentTo(b).map((p) => p.data), [{ type: 'message', chatId: ca, senderId: a.id, group: '0' }]);
+    // plus mid (message id), to (recipient) and dk (signed delivery code for ✓✓ while closed)
+    assert.deepEqual(sentTo(b).map(({ data }) => ({ type: data?.type, chatId: data?.chatId, senderId: data?.senderId, group: data?.group })), [{ type: 'message', chatId: ca, senderId: a.id, group: '0' }]);
+    const d = sentTo(b)[0]?.data ?? {};
+    assert.ok(d.dk && d.mid && d.to === b.id);
 
     // back and gone again without collecting: already announced
     sb = await connect(s, b);
@@ -361,10 +365,10 @@ describe('calls (93, 99, 100, 101, 115, 116, 118)', T, () => {
     try {
       assert.deepEqual(await current(a), { direct: null, group: null });
       const callId = (await emitAck<{ callId: string }>(sa, 'call:invite', { toUserId: b.id, media: 'voice' })).data!.callId;
-      assert.deepEqual((await current(a)).direct, { callId, state: 'ringing', role: 'caller', heldByMe: false, heldByPeer: false, media: 'voice' });
-      assert.deepEqual((await current(b)).direct, { callId, state: 'ringing', role: 'callee', heldByMe: false, heldByPeer: false, media: 'voice' });
+      assert.deepEqual((await current(a)).direct, { callId, state: 'ringing', role: 'caller', heldByMe: false, heldByPeer: false, media: 'voice', sharing: null });
+      assert.deepEqual((await current(b)).direct, { callId, state: 'ringing', role: 'callee', heldByMe: false, heldByPeer: false, media: 'voice', sharing: null });
       await emitAck(sb, 'call:accept', { callId });
-      assert.deepEqual((await current(b)).direct, { callId, state: 'ongoing', role: 'callee', heldByMe: false, heldByPeer: false, media: 'voice' });
+      assert.deepEqual((await current(b)).direct, { callId, state: 'ongoing', role: 'callee', heldByMe: false, heldByPeer: false, media: 'voice', sharing: null });
       await emitAck(sa, 'call:end', { callId });
       assert.deepEqual(await current(b), { direct: null, group: null });
 

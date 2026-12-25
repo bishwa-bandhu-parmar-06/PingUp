@@ -4,6 +4,7 @@ import auth from './strings/auth';
 import bubble from './strings/bubble';
 import callScreen from './strings/callScreen';
 import callExtras from './strings/callExtras';
+import callTelecom from './strings/callTelecom';
 import calls from './strings/calls';
 import chat from './strings/chat';
 import common from './strings/common';
@@ -31,7 +32,7 @@ import store from './strings/store';
 import tabs from './strings/tabs';
 
 export const catalog = {
-  accountExtras, auth, bubble, callExtras, callScreen, calls, chat, common, communities, composer, contacts, errors, events, features, groups, language, misc, more, msgExtras, msgScreens,
+  accountExtras, auth, bubble, callExtras, callScreen, callTelecom, calls, chat, common, communities, composer, contacts, errors, events, features, groups, language, misc, more, msgExtras, msgScreens,
   names, notify, onboarding, prefs, privacy, security, status, storage, store, tabs,
 };
 export type Catalog = typeof catalog;

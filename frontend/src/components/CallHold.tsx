@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { Captions, EllipsisVertical, Pause, Play, PhoneOff, Repeat, Users } from 'lucide-react-native';
+import { Captions, EllipsisVertical, Pause, Play, PhoneOff, Repeat, ScreenShare, Users } from 'lucide-react-native';
 import type { ActiveCall } from '@/data/types';
 import { getPerson } from '@/data/people';
 import { captions, captionsNative, useCaptions } from '@/lib/captions';
@@ -82,7 +82,7 @@ export function HoldNotice({ call }: { call: ActiveCall | null }) {
 }
 
 /** The call's ⋮ menu: Hold / Resume (1-to-1) and Live captions. */
-export function CallMoreMenu({ call, top }: { call?: ActiveCall | null; top?: number }) {
+export function CallMoreMenu({ call, top, onShare, sharing }: { call?: ActiveCall | null; top?: number; onShare?: () => void; sharing?: boolean }) {
   const { state, callControls, toast } = useApp();
   const [open, setOpen] = useState(false);
   const { s } = useCaptions();
@@ -92,6 +92,7 @@ export function CallMoreMenu({ call, top }: { call?: ActiveCall | null; top?: nu
       ? { label: t('callExtras.resumeCall'), icon: Play, onPress: () => void callControls.hold(false) }
       : { label: t('callExtras.holdCall'), icon: Pause, onPress: () => void callControls.hold(true) });
   }
+  if (onShare) items.push({ label: sharing ? t('callScreen.stopShare') : t('callScreen.shareScreen'), icon: ScreenShare, onPress: onShare });
   items.push({
     label: t('callExtras.liveCaptions'),
     icon: Captions,

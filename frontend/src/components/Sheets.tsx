@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Modal, PanResponder, Pressable, ScrollView, StyleSheet, View, useAnimatedValue } from 'react-native';
+import { Animated, Easing, Modal, PanResponder, Pressable, ScrollView, StyleSheet, View, useAnimatedValue, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BarChart3, Camera, Check, FileText, Image as ImageIcon, MapPin, UserRound, type LucideIcon } from 'lucide-react-native';
@@ -131,6 +131,8 @@ export interface MenuItem { label: string; icon?: LucideIcon; onPress: () => voi
 
 export function PopupMenu({ visible, onClose, items, top }: { visible: boolean; onClose: () => void; items: MenuItem[]; top?: number }) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const y = top ?? insets.top + 54;
   const [mounted, p] = usePresence(visible, { inMs: 160, outMs: 120 });
   if (!mounted) return null;
   return (
@@ -139,12 +141,13 @@ export function PopupMenu({ visible, onClose, items, top }: { visible: boolean; 
       <Animated.View
         accessibilityViewIsModal
         style={{
-          position: 'absolute', right: 10, top: top ?? insets.top + 54, minWidth: 220, maxWidth: 290, paddingVertical: 6,
+          position: 'absolute', right: 10, top: y, maxHeight: Math.max(160, height - y - insets.bottom - 12), minWidth: 220, maxWidth: 290, paddingVertical: 6,
           backgroundColor: colors.raised, borderRadius: 16, borderWidth: 1, borderColor: colors.border,
           shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 16,
           opacity: p, transform: [{ scale: p.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }, { translateY: p.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }],
         }}
       >
+        <ScrollView bounces={false} style={{ flexGrow: 0, flexShrink: 1 }}>
         {items.map((it) => {
           const Icon = it.icon;
           return (
@@ -160,6 +163,7 @@ export function PopupMenu({ visible, onClose, items, top }: { visible: boolean; 
             </Pressable>
           );
         })}
+        </ScrollView>
       </Animated.View>
     </Modal>
   );

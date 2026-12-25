@@ -74,7 +74,9 @@ export function useAfterGoogleSignIn() {
     setNeedsConsent(needsConsent);
     connectSocket();
     if (r.passwordRemoved) toast(PASSWORD_REMOVED_MESSAGE);
-    nav.replace(needsConsent ? '/consent' : r.needsMobileSetup ? '/complete-profile' : '/chats');
+    if (needsConsent) nav.replace('/consent');
+    else if (r.needsMobileSetup) nav.replace('/complete-profile');
+    else nav.home();
   };
 }
 

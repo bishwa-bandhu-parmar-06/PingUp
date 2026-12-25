@@ -372,7 +372,10 @@ export async function setPushToken(ctx: AppContext, userId: string, deviceId: st
     await ctx.db.update(sessions).set({ pushToken: null })
       .where(and(eq(sessions.pushToken, token), sql`not (${sessions.familyId} = ${deviceId} and ${sessions.userId} = ${userId})`));
   }
-  await ctx.db.update(sessions).set({ pushToken: token }).where(and(eq(sessions.familyId, deviceId), eq(sessions.userId, userId), sql`${sessions.revokedAt} is null`));
+  const live = and(eq(sessions.familyId, deviceId), eq(sessions.userId, userId), sql`${sessions.revokedAt} is null`);
+  const set = await ctx.db.update(sessions).set({ pushToken: token }).where(live).returning({ id: sessions.id });
+  // a token refresh committed meanwhile: its new row wasn't visible to that update
+  if (!set.length) await ctx.db.update(sessions).set({ pushToken: token }).where(live);
 }
 
 /** Find people by email (exact), @username (prefix) or name (contains). People who blocked me

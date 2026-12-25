@@ -140,7 +140,8 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
     // Favorites › Edit's order
     return filter === 'favorites' ? orderFavorites(base, prefs.favOrder) : base;
   }, [visibleChats, filter, activeList, prefs.favOrder, myCommunities]);
-  const lockedCount = state.chats.length - visibleChats.length;
+  // (message requests are missing from the list too, but they aren't locked)
+  const lockedCount = state.chats.length - withoutLocked(state.chats, locked).length;
   // a secret code can hide this row: typing the code in search opens Locked chats instead
   const showLockedRow = lockedRowVisible(lockedCount, { hasSecretCode: hasSecret, hideRow });
   const nothingFound = !list.length;
@@ -204,7 +205,7 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
   /** the in-app camera (photo + video); an older build uses the phone's camera app. Then "Send to…". */
   async function openCamera() {
     if (canUseVideo()) return nav.push('/camera');
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    const perm = await withSystemUi(() => ImagePicker.requestCameraPermissionsAsync());
     if (!perm.granted) return toast(t('tabs.allowCamera'));
     const r = await withSystemUi(() => ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1, exif: false })).catch(() => null);
     const a = r && !r.canceled ? r.assets[0] : undefined;

@@ -39,6 +39,8 @@ export const pip = {
   /** a video call is showing (or not): Home / Recents shrinks it into the PiP window */
   setEnabled: (on: boolean, opts: { width?: number; height?: number; muted?: boolean } = {}) =>
     run((m) => void m.setEnabled(on, opts.width ?? 9, opts.height ?? 16, !!opts.muted).catch(() => {}), undefined),
+  /** off at once (Android's screen-share question opens over the call); CallFeaturesHost turns it back on */
+  pause: () => run((m) => m.setEnabled(false, 9, 16, false).catch(() => {}), Promise.resolve()),
   /** the window's Mute / End call buttons */
   onAction: (fn: (a: PipAction) => void) => run((m) => m.addListener('onPipAction', (e) => {
     if (e.action === 'mute' || e.action === 'unmute' || e.action === 'hangup') fn(e.action);

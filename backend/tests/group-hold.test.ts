@@ -142,3 +142,26 @@ describe('hold a group call for a 1-to-1 call', T, () => {
     }
   });
 });
+
+describe('hold a group call for a call in another app (SIM, WhatsApp)', T, () => {
+  test('everyone sees "on hold", no 1-to-1 call needed, nothing swapped, back on request', async () => {
+    const [a, b, c] = await Promise.all([signup(s), signup(s), signup(s)]);
+    const [sa, sb, sc] = await Promise.all([connect(s, a), connect(s, b), connect(s, c)]);
+    try {
+      const roomId = await room(sa, sb, sc, b, c);
+      const heldB = waitFor(sb, 'gcall:hold', (p) => p.userId === a.id && p.held);
+      assert.deepEqual((await emitAck(sa, 'gcall:hold', { roomId, held: true, external: true })).data, { held: true, swapped: null });
+      assert.deepEqual(await heldB, { roomId, userId: a.id, held: true, onHold: [a.id] });
+      // the room doesn't bring a back by itself (no 1-to-1 call ended)
+      await sleep(300);
+      assert.deepEqual((await emitAck<{ onHold: string[] }>(sb, 'gcall:rejoin', { roomId })).data!.onHold, [a.id]);
+      const backC = waitFor(sc, 'gcall:hold', (p) => p.userId === a.id && !p.held);
+      assert.deepEqual((await emitAck(sa, 'gcall:hold', { roomId, held: false, external: true })).data, { held: false, swapped: null });
+      assert.deepEqual((await backC).onHold, []);
+      // a plain hold with no call to take is still refused
+      assert.equal((await emitAck(sa, 'gcall:hold', { roomId, held: true })).error?.code, 'no_call');
+    } finally {
+      for (const x of [sa, sb, sc]) x.close();
+    }
+  });
+});

@@ -24,15 +24,19 @@ export const GOOGLE_CLIENT_IDS = {
 const KEY = 'pingup.session';
 const OPTS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
 
+/** Android's keystore can fail for a moment: tried again, then it throws ("couldn't read" is not "signed out"). */
+async function readSecure(key: string): Promise<string | null> {
+  for (const wait of [150, 400]) {
+    try { return await SecureStore.getItemAsync(key, OPTS); } catch { await new Promise((r) => setTimeout(r, wait)); }
+  }
+  return SecureStore.getItemAsync(key, OPTS);
+}
+
 /** Refresh token lives only in the OS keystore (Keychain / Android Keystore) — never AsyncStorage. */
 const secureStorage: TokenStorage = {
   async get() {
-    try {
-      const v = await SecureStore.getItemAsync(KEY, OPTS);
-      return v ? (JSON.parse(v) as StoredSession) : null;
-    } catch {
-      return null;
-    }
+    const v = await readSecure(KEY);
+    try { return v ? (JSON.parse(v) as StoredSession) : null; } catch { return null; }
   },
   set: (s) => SecureStore.setItemAsync(KEY, JSON.stringify(s), OPTS),
   clear: () => SecureStore.deleteItemAsync(KEY, OPTS),
@@ -52,7 +56,7 @@ const REVOKE_KEY = 'pingup.pendingRevokes';
 const revokeQueue = {
   async get(): Promise<string[]> {
     try {
-      const v = await SecureStore.getItemAsync(REVOKE_KEY, OPTS);
+      const v = await readSecure(REVOKE_KEY);
       const list: unknown = v ? JSON.parse(v) : [];
       return Array.isArray(list) ? list.filter((t): t is string => typeof t === 'string') : [];
     } catch {

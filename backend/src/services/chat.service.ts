@@ -280,16 +280,18 @@ export async function clearChat(ctx: AppContext, me: string, chatId: string, kee
   ctx.realtime.toUser(me, 'chat:cleared', { chatId, clearedAt: now.toISOString() });
 }
 
-/** Delete chat for me. Groups must be exited first (WhatsApp rule). A new message brings a direct chat back. */
-export async function deleteChat(ctx: AppContext, me: string, chatId: string) {
+/** Delete chat for me. Groups must be exited first (WhatsApp rule). A new message brings a direct chat back.
+ *  `agoMs`: deleted offline that long ago, so messages sent since then stay. */
+export async function deleteChat(ctx: AppContext, me: string, chatId: string, agoMs = 0) {
   const { chat, member } = await membership(ctx.db, chatId, me);
   if (chat.type === 'group' && !member.leftAt) throw conflict('exit_group_first', 'Exit the group before deleting it');
-  const now = new Date();
+  const at = new Date(Date.now() - agoMs);
+  const later = (col: typeof chatMembers.clearedAt | typeof chatMembers.lastReadAt) => sql`greatest(${col}, ${at.toISOString()}::timestamptz)`;
   await ctx.db.transaction(async (tx) => {
     await tx.delete(starredMessages).where(and(eq(starredMessages.userId, me), sql`${starredMessages.messageId} in (select id from messages where chat_id = ${chatId})`));
     await tx
       .update(chatMembers)
-      .set({ deletedAt: now, clearedAt: now, pinnedAt: null, archived: false, markedUnread: false, favorite: false, lastReadAt: now })
+      .set({ deletedAt: at, clearedAt: later(chatMembers.clearedAt), pinnedAt: null, archived: false, markedUnread: false, favorite: false, lastReadAt: later(chatMembers.lastReadAt) })
       .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, me)));
   });
   ctx.realtime.toUser(me, 'chat:deleted', { chatId });

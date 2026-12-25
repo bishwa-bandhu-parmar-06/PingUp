@@ -5,7 +5,7 @@ import * as chats from '../services/chat.service.js';
 import * as msgs from '../services/message.service.js';
 import { markMediaDownloaded } from '../services/mediaLifecycle.service.js';
 import {
-  cancelSendsSchema, mediaDownloadedSchema, chatActionSchema, clearSchema, deleteSchema, deliveredSchema, directSchema, disappearingSchema, editSchema, forwardSchema, hideSchema, reactSchema,
+  cancelSendsSchema, mediaDownloadedSchema, chatActionSchema, clearSchema, deleteChatQuerySchema, deleteSchema, deliveredSchema, directSchema, disappearingSchema, editSchema, forwardSchema, hideSchema, reactSchema,
   sendMessageSchema, starSchema, syncSchema, voteSchema,
 } from '../validators/chats.js';
 import { paging, parse, uuid } from '../validators/common.js';
@@ -49,7 +49,7 @@ export const chatsController = (ctx: AppContext) => ({
     res.status(204).end();
   },
   remove: async (req: Request, res: Response) => {
-    await chats.deleteChat(ctx, me(req), idParam(req));
+    await chats.deleteChat(ctx, me(req), idParam(req), parse(deleteChatQuerySchema, req.query).ago);
     res.status(204).end();
   },
   disappearing: async (req: Request, res: Response) => res.json(await chats.setDisappearing(ctx, me(req), idParam(req), parse(disappearingSchema, req.body).seconds)),

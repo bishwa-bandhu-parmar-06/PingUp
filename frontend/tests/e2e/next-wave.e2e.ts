@@ -8,6 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import type { Message } from '@/data/types';
+import { callKind } from '@/lib/rtc/callKind';
 import { createCatalog, type SqlDb } from '@/lib/storage/catalog';
 import { createMediaStore, type FileStore, type MediaStore } from '@/lib/storage/mediaStore';
 import { createApiClient, type AuthPayload, type StoredSession } from '@/services/api/client';
@@ -241,6 +242,22 @@ describe('next wave against the real backend', { skip: !HAS_BACKEND && 'backend 
     await bob.live.setCallMediaState(false, true);
     await until('alice sees video paused', () => alice.state.activeCall?.peerVideoPaused === true);
     assert.equal(bob.state.activeCall?.lowData, true);
+
+    // both cameras off → a voice call on both phones; one camera on → video again (the server passes the news on)
+    await bob.live.setCallMediaState(true, false);
+    await until('alice sees bob again', () => alice.state.activeCall?.peerVideoPaused === false);
+    const kinds = () => [callKind(alice.state.activeCall!, aliceOff).kind, callKind(bob.state.activeCall!, bobOff).kind];
+    let aliceOff = true;
+    let bobOff = false;
+    await alice.live.setCallMediaState(false, false);
+    await until('bob sees alice off', () => bob.state.activeCall?.peerVideoPaused === true);
+    assert.deepEqual(kinds(), ['video', 'video']);
+    bobOff = true;
+    await bob.live.setCallMediaState(false, false);
+    await until('voice on both', () => kinds().join() === 'voice,voice');
+    aliceOff = false;
+    await alice.live.setCallMediaState(true, false);
+    await until('video on both', () => kinds().join() === 'video,video');
 
     await alice.live.endCall();
     await until('call ended on both', () => !alice.state.activeCall && !bob.state.activeCall);

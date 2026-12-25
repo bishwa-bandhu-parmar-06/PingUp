@@ -141,6 +141,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   const [dividerId] = useState(() => firstUnreadId(messages, unreadAtOpen));
   /** is the list scrolled to (near) the newest message? Only then do new messages pull it down */
   const atBottom = useRef(true);
+  const listHeight = useRef(0);
   const [showJump, setShowJump] = useState(false);
   /** messages from others that arrived while scrolled up (the ↓ button's badge) */
   const [newBelow, setNewBelow] = useState(0);
@@ -240,11 +241,11 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   const selecting = pickedMsgs.length > 0;
   const endSelection = () => { setPicked(null); setDeleteOpen(false); setSelMenuOpen(false); setAnchor(null); };
   // Android back: clear the selection first instead of leaving the chat
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!selecting) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setPicked(null); setAnchor(null); setSelMenuOpen(false); return true; });
     return () => sub.remove();
-  }, [selecting]);
+  }, [selecting]));
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   /** "Reply privately": the group the quoted message came from */
   const [replyFrom, setReplyFrom] = useState<{ chatId: string; title: string } | null>(null);
@@ -404,8 +405,11 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   const groupTyping = live ? (chat.typing && chat.typingUserId ? t('chat.isTyping', { name: firstName(chat.typingUserId) }) : null) : typingPhase ? t('chat.isTyping', { name: 'Rohan' }) : null;
   const members = chat.memberIds.filter((m) => m !== 'me');
   const senderTag = (uid: string) => memberTag(chat, uid);
+  // Group permissions › Send new messages: Only admins
+  const canPost = !(isGroup && chat.adminOnlyMessages && !chat.adminIds?.includes('me'));
   const sel = selectionActions(pickedMsgs, nowMs(), {
     canSend: !chat.left && !blocked,
+    canReply: canPost,
     // group admins / moderators delete others' messages for everyone
     moderate: isGroup && !chat.left ? (m) => canModerate(roleOf(chat, 'me'), roleOf(chat, m.senderId)) : undefined,
   });
@@ -727,6 +731,13 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
               if (newestMsg && newestMsg.kind !== 'system') setNewBelow((n) => n + 1);
             }}
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            // the keyboard (or a taller input) made the list shorter: the newest message stays in view
+            onLayout={(e) => {
+              const h = e.nativeEvent.layout.height;
+              const shorter = h < listHeight.current;
+              listHeight.current = h;
+              if (shorter && atBottom.current) requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
+            }}
             onScroll={(e) => {
               const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
               if (contentOffset.y < 120 && history?.hasMore) app.loadOlder(chat.id);
@@ -802,7 +813,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
                     onQuickForward={(m, album) => forwardIds(idsOf(m, album))}
                     highlight={flash && (item.id === flash.id || row.album?.some((x) => x.id === flash.id)) ? flash.n : 0}
                     onReact={(m, e) => app.react(m.chatId, m.id, e)}
-                    onSwipeReply={chat.left || blocked || (isGroup && chat.adminOnlyMessages && !chat.adminIds?.includes('me')) ? undefined : startReply}
+                    onSwipeReply={chat.left || blocked || !canPost ? undefined : startReply}
                     quoted={quotedOf(row.album?.at(-1) ?? item)}
                     // a reply to a status quotes the status, which isn't a message in this chat
                     onQuotePress={(qid) => {
@@ -893,7 +904,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
               {Math.floor(composer.recordingSec / 60)}:{String(composer.recordingSec % 60).padStart(2, '0')}
               {holding
                 ? HOLD_HINT[micHoldAction(holding.dx, holding.dy)][0] + t(HOLD_HINT[micHoldAction(holding.dx, holding.dy)][1])
-                : `  · ${t('composer.tapMicToSend')}`}
+                : `  · ${t('composer.tapToSend')}`}
             </AppText>
             {holding ? null : (
               <>
@@ -929,7 +940,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
             onAccept={() => void app.acceptRequest(chat.id)}
             onDelete={() => setConfirm('delete')}
             onBlockReport={() => setReport({ type: 'user', chatId: chat.id, userId: partnerId, name: firstName(partnerId!), messages })} />
-        ) : isGroup && chat.adminOnlyMessages && !chat.adminIds?.includes('me') ? (
+        ) : !canPost ? (
           // Group permissions › Send new messages: Only admins
           <View style={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: (kbVisible ? 0 : insets.bottom) + 14, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, alignItems: 'center', gap: 6 }}>
             <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center' }}>
@@ -944,6 +955,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
           onAttach={() => setAttachOpen((o) => !o)}
           onCamera={() => void composer.pickImage('camera')}
           onMic={() => void (composer.recording ? composer.stopAndSend() : composer.startRecording())}
+          recording={composer.recording}
           attachOpen={attachOpen}
           replyTo={replyTo}
           editing={editing}

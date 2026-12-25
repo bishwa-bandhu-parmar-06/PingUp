@@ -9,7 +9,8 @@ export type PendingOp =
   /** mute: `until` = when it ends (epoch ms; null / omitted = Always). The seconds sent are worked out
    *  from it when the op really goes out, so a mute queued offline still ends when the user chose. */
   | { kind: 'chat'; ids: ChatId[]; action: ChatActionName; muteSeconds?: number; until?: number | null }
-  | { kind: 'deleteChat'; chatId: ChatId }
+  /** at: when I deleted it (phone clock), so what arrives after that stays */
+  | { kind: 'deleteChat'; chatId: ChatId; at?: number }
   | { kind: 'exitGroup'; chatId: ChatId }
   | { kind: 'block'; userId: UserId; block: boolean }
   | { kind: 'settings'; patch: SettingsPatch }
@@ -67,7 +68,8 @@ export function addOp(list: PendingOp[], op: PendingOp, busy?: PendingOp): Pendi
   return out.length > MAX_PENDING ? out.slice(out.length - MAX_PENDING) : out;
 }
 
-/** Reducer actions (idempotent) that re-apply the queued chat changes over a freshly loaded chat list. */
+/** Reducer actions (idempotent) that re-apply the queued chat changes over a freshly loaded chat list. `hasNew`: messages
+ *  came in after I deleted the chat (deleting emptied it on this phone), so it stays. */
 export type ChatOverlay =
   | { type: 'PIN_CHATS'; ids: ChatId[]; pinned: boolean }
   | { type: 'MUTE_CHATS'; ids: ChatId[]; muted: boolean; until?: number | null }
@@ -77,7 +79,7 @@ export type ChatOverlay =
   | { type: 'DELETE_CHATS'; ids: ChatId[] }
   | { type: 'UPDATE_CHAT'; chatId: ChatId; patch: { left: true; pinned: false } };
 
-export function chatOverlay(ops: PendingOp[]): ChatOverlay[] {
+export function chatOverlay(ops: PendingOp[], hasNew: (id: ChatId) => boolean = () => false): ChatOverlay[] {
   const out: ChatOverlay[] = [];
   for (const o of ops) {
     if (o.kind === 'chat') {
@@ -90,8 +92,9 @@ export function chatOverlay(ops: PendingOp[]): ChatOverlay[] {
         case 'read': case 'unread': out.push({ type: 'MARK_CHATS', ids, read: o.action === 'read' }); break;
         case 'favorite': case 'unfavorite': out.push({ type: 'FAVORITE_CHATS', ids, favorite: o.action === 'favorite' }); break;
       }
-    } else if (o.kind === 'deleteChat') out.push({ type: 'DELETE_CHATS', ids: [o.chatId] });
-    else if (o.kind === 'exitGroup') out.push({ type: 'UPDATE_CHAT', chatId: o.chatId, patch: { left: true, pinned: false } });
+    } else if (o.kind === 'deleteChat') {
+      if (!hasNew(o.chatId)) out.push({ type: 'DELETE_CHATS', ids: [o.chatId] });
+    } else if (o.kind === 'exitGroup') out.push({ type: 'UPDATE_CHAT', chatId: o.chatId, patch: { left: true, pinned: false } });
   }
   return out;
 }

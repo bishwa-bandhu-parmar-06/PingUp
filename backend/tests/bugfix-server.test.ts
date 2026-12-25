@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { and, eq } from 'drizzle-orm';
-import { passkeys, pendingMessages, relayMedia, scheduledMessages, scheduledStatuses, statuses, twoStepPins } from '../src/db/schema.js';
+import { passkeys, pendingMessages, relayMedia, scheduledMessages, scheduledStatuses, statuses, twoStepPins, users } from '../src/db/schema.js';
 import { createLimiters } from '../src/middleware/rateLimit.js';
 import { webauthn, MAX_PASSKEYS } from '../src/services/passkey.service.js';
 import { cleanupRelayMedia } from '../src/services/relay.service.js';
@@ -30,6 +30,12 @@ const api = (method: 'get' | 'post' | 'put' | 'delete' | 'patch', p: string, bod
   return (u ? r.set(auth(u)) : r).send(body ?? {});
 };
 const device = { name: 'Phone', platform: 'android' as const };
+/** a new account with its email confirmed (two-step needs that) */
+const proven = async () => {
+  const u = await signup(s);
+  await s.ctx.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, u.id));
+  return u;
+};
 const b64 = (n: number) => randomBytes(n).toString('base64');
 const opaque = () => JSON.stringify({ v: 1, h: { dh: b64(32), pn: 0, n: 3 }, ct: b64(80) });
 const groupBody = () => JSON.stringify({ v: 1, g: { kid: 1, it: 0, ct: b64(60), sig: b64(64) } });
@@ -74,7 +80,7 @@ describe('H1: two-step needs re-authentication; Forgot PIN can always wait', { t
   });
 
   test('with a verified recovery email, Forgot PIN still offers the 7-day wait', async () => {
-    const u = await signup(s);
+    const u = await proven();
     const rec = `rec.${cid()}@example.org`;
     await api('post', '/auth/two-step', { pin: '482913', email: rec, currentPassword: PASSWORD }, u);
     await api('post', '/auth/two-step/email/verify', { code: s.mailer.lastCode(rec) }, u);
@@ -94,7 +100,7 @@ describe('H1: two-step needs re-authentication; Forgot PIN can always wait', { t
 
 describe('two-step small fixes', { timeout: 120_000 }, () => {
   test('a challenge signs in once, even with parallel right PINs', async () => {
-    const u = await signup(s);
+    const u = await proven();
     await api('post', '/auth/two-step', { pin: '482913', currentPassword: PASSWORD }, u);
     const ch = await loginChallenge(u);
     const rs = await Promise.all([1, 2, 3].map(() => api('post', '/auth/two-step/verify', { challengeToken: ch, pin: '482913', device })));
@@ -105,7 +111,7 @@ describe('two-step small fixes', { timeout: 120_000 }, () => {
   });
 
   test('sign-in guesses lock sign-in, not the owner’s own settings', async () => {
-    const u = await signup(s);
+    const u = await proven();
     await api('post', '/auth/two-step', { pin: '482913', currentPassword: PASSWORD }, u);
     const ch = await loginChallenge(u);
     for (let i = 0; i < PIN_MAX_FAILURES; i++) await api('post', '/auth/two-step/verify', { challengeToken: ch, pin: '000001', device });

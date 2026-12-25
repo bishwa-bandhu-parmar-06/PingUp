@@ -3,7 +3,7 @@ import { AppState, Pressable } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Phone, Users, Video } from 'lucide-react-native';
-import { groupCall, useGroupCall } from '@/lib/groupCall';
+import { groupCall, useGroupCall, groupIsVideo } from '@/lib/groupCall';
 import type { CallEvent } from '@/lib/callLinks';
 import { createCallReminders, onMyCallEventChange } from '@/lib/callEventReminders';
 import { cancelCallEventAlarms, scheduleCallEventAlarms } from '@/lib/callEventAlarms';
@@ -142,6 +142,11 @@ export function GroupCallHost() {
 
   // a group call rings → the call screen (answer / decline there)
   const ringing = incoming?.roomId;
+  // answered, declined or over: a call alert that arrives late doesn't ring
+  useEffect(() => {
+    if (!ringing) return;
+    return () => nativeNotify.callOver(ringing);
+  }, [ringing]);
   useEffect(() => {
     if (!ringing || pathname.startsWith('/call/group')) return;
     router.push('/call/group');
@@ -154,7 +159,8 @@ export function GroupCallHost() {
     if (!resume) return;
     // not while a Hold & accept answer is still pending; returnToGroup also holds a 1-to-1 call the server swapped
     const timer = setTimeout(() => {
-      if (groupCall.held && shouldResumeGroup(true, null, null, groupCall.answering)) void callControls.returnToGroup();
+      // a hold for another app's call comes back when that call ends (CallTelecomHost)
+      if (groupCall.held && !groupCall.externalHold && shouldResumeGroup(true, null, null, groupCall.answering)) void callControls.returnToGroup();
     }, 2_000);
     return () => clearTimeout(timer);
   }, [resume]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -182,7 +188,7 @@ export function GroupCallHost() {
 
   // held for a 1-to-1 call: that call's own "tap to return" shows instead
   if (!room || pathname.startsWith('/call') || (groupHeld && state.activeCall)) return null;
-  const Icon = room.media === 'voice' ? Phone : Video;
+  const Icon = groupIsVideo(room) ? Video : Phone;
   return (
     <Pressable
       onPress={() => router.push('/call/group')}

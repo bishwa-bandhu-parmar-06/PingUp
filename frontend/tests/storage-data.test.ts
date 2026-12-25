@@ -107,6 +107,14 @@ test('free up storage lists chats biggest first', () => {
   assert.deepEqual(spaceByChat(rows), [{ chatId: 'b', bytes: 900, count: 1 }, { chatId: 'a', bytes: 150, count: 2 }]);
 });
 
+test('locked chats stay hidden in the storage screens until unlocked', () => {
+  const list = readFileSync('src/app/free-up-storage.tsx', 'utf8');
+  assert.match(list, /chatLock\.known\(callControls\.myId, state\.live\) \? allChats\.filter\(\(c\) => !locked\.has\(c\.chatId\)\) : \[\]/);
+  const one = readFileSync('src/app/chat-storage.tsx', 'utf8');
+  assert.ok(one.indexOf('if (!lockKnown || mustUnlock) return') < one.indexOf('if (!chat) return'));
+  assert.match(one, /nav\.replace\(\{ pathname: '\/chat-unlock'/);
+});
+
 test('clear all app data asks first', () => {
   const src = readFileSync('src/app/free-up-storage.tsx', 'utf8');
   assert.match(src, /title=\{t\('storage\.clearAllTitle'\)\}/);

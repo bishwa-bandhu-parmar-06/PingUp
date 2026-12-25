@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BackHandler, FlatList, Pressable, ScrollView, TextInput, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, ArrowRight, Check, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
@@ -90,11 +90,11 @@ export default function PickGroupMembers() {
   }, [state.chats, state.blocked, book, found, term]);
 
   // hardware back clears the search first
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!q) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setQ(''); return true; });
     return () => sub.remove();
-  }, [q]);
+  }, [q]));
 
   const next = () => {
     if (!selected.length) return toast(addTo ? t('groups.selectAtLeastOne') : t('groups.atLeastOneMust'));

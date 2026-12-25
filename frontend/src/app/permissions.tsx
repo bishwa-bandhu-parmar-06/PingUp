@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { AppState, Pressable, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
-import { Bell, Camera, Check, Contact, Mic, Settings as SettingsIcon, ShieldCheck, type LucideIcon } from 'lucide-react-native';
+import { Bell, Camera, Check, Contact, Mic, PhoneIncoming, Settings as SettingsIcon, ShieldCheck, type LucideIcon } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Controls';
 import { BottomInset, Screen } from '@/components/Screen';
 import {
-  checkPermission, markPermissionsOnboardingDone, openAppSettings, requestPermission, type PermKey, type PermState,
+  checkPermission, markPermissionsOnboardingDone, needsFullScreenPermission, openAppSettings, requestPermission, type PermKey, type PermState,
 } from '@/lib/appPermissions';
 import { appLockSession } from '@/lib/appLock';
 import { useContacts } from '@/lib/useContacts';
@@ -29,6 +29,8 @@ const ITEMS: { key: PermKey; icon: LucideIcon; title: TKey; why: TKey }[] = [
   { key: 'notifications', icon: Bell, title: 'onboarding.permNotifications', why: 'onboarding.permNotificationsWhy' },
   { key: 'camera', icon: Camera, title: 'onboarding.permCamera', why: 'onboarding.permCameraWhy' },
   { key: 'microphone', icon: Mic, title: 'onboarding.permMicrophone', why: 'onboarding.permMicrophoneWhy' },
+  // Android 14+ only: incoming calls over the lock screen
+  ...(needsFullScreenPermission() ? [{ key: 'fullScreen' as const, icon: PhoneIncoming, title: 'onboarding.permFullScreen' as const, why: 'onboarding.permFullScreenWhy' as const }] : []),
 ];
 
 /** One-time onboarding step (after sign-in / profile setup): every permission in one place, each with a one-line
@@ -38,6 +40,7 @@ export default function Permissions() {
   const contacts = useContacts();
   const [status, setStatus] = useState<Partial<Record<PermKey, PermState>>>({});
   const [busy, setBusy] = useState(false);
+  const [askedFullScreen, setAskedFullScreen] = useState(false);
 
   // shown once: opening it counts (back / "Not now" / "Allow & Continue" all leave it done)
   useEffect(() => { void markPermissionsOnboardingDone(); }, []);
@@ -68,13 +71,19 @@ export default function Permissions() {
     // contacts just allowed: find friends in the background (offline → it runs later)
     if (next.contacts === 'granted' && state.live && contacts.enabled) void contacts.refresh().catch(() => {});
     setBusy(false);
+    // full-screen calls are a Settings switch: open it once, and stay here so Continue follows on return
+    if (next.fullScreen === 'blocked' && !askedFullScreen) {
+      setAskedFullScreen(true);
+      void ask('fullScreen', contacts.ask);
+      return;
+    }
     await finish();
   };
 
   const askOne = async (key: PermKey) => {
     const s = status[key];
     if (s === 'granted') return;
-    if (s === 'blocked') return openAppSettings();
+    if (s === 'blocked' && key !== 'fullScreen') return openAppSettings();
     const r = await ask(key, contacts.ask);
     setStatus((p) => ({ ...p, [key]: r }));
   };

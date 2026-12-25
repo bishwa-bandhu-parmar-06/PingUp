@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { AtSign, Ban, Camera, Hourglass, Keyboard as KeyboardIcon, Mic, Paperclip, Pencil, Reply, SendHorizontal, Smile, X } from 'lucide-react-native';
 import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
@@ -7,7 +8,7 @@ import { nowMs } from '@/lib/time';
 import { LIMITS } from '@/lib/validation';
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
-import { micHoldAction, quoteText } from './screenLogic';
+import { composerButton, micHoldAction, quoteText } from './screenLogic';
 import { IconButton } from './IconButton';
 import { PopOnChange, PressableScale } from './Motion';
 import { EMOJI, EMOJI_GROUPS } from '@/lib/emoji';
@@ -27,6 +28,8 @@ export interface InputBarProps {
   onAttach: () => void;
   onCamera?: () => void;
   onMic?: () => void;
+  /** a voice note is being recorded: the round button shows Send and sends it (onMic) */
+  recording?: boolean;
   attachOpen?: boolean;
   replyTo?: Message | null;
   editing?: Message | null;
@@ -80,17 +83,17 @@ export const EMOJI_GROUP_LABEL: Record<string, TKey> = {
 };
 export const emojiGroupLabel = (g: { key: string; label: string }) => (EMOJI_GROUP_LABEL[g.key] ? t(EMOJI_GROUP_LABEL[g.key]) : g.label);
 
-/** Emoji · text · attach · camera, with the round mic button morphing into Send once there's text. Settings ›
+/** Emoji · text · attach · camera, with the round mic button morphing into Send once there's text or a recording. Settings ›
  *  Chats: Enter is send (the return key sends), sticker suggestions (typing one emoji offers big versions to send). */
-export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMic, attachOpen, replyTo, editing, onCancelContext, bottomInset, blockedName, onUnblock, onQuickSend, onMicHoldStart, onMicHoldEnd, onMicHoldMove, canMentionEveryone, slowWait = 0, replyFromTitle, aboveInput, onSendLongPress, panelTabs }: InputBarProps) {
+export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMic, recording = false, attachOpen, replyTo, editing, onCancelContext, bottomInset, blockedName, onUnblock, onQuickSend, onMicHoldStart, onMicHoldEnd, onMicHoldMove, canMentionEveryone, slowWait = 0, replyFromTitle, aboveInput, onSendLongPress, panelTabs }: InputBarProps) {
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [emojiGroup, setEmojiGroup] = useState(EMOJI_GROUPS[0].key);
   // hardware Back closes the emoji panel first (like WhatsApp), instead of leaving the chat
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!emojiOpen) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setEmojiOpen(false); return true; });
     return () => sub.remove();
-  }, [emojiOpen]);
+  }, [emojiOpen]));
   /** the cursor / selection in the box: emoji go in there, not at the end */
   const cursor = useRef<{ start: number; end: number } | null>(null);
   const settings = useChatSettings();
@@ -104,9 +107,11 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
   const everyone = canMentionEveryone && !editing && !hasSelection ? everyoneQuery(value, selection.end) : null;
   /** slow mode: sending waits (an edit isn't a new message) */
   const waiting = slowWait > 0 && !editing;
-  /** hold-to-record: where the finger went down, and whether this press became a hold */
-  const hold = useRef<{ x: number; y: number; on: boolean }>({ x: 0, y: 0, on: false });
+  /** hold-to-record: where the finger went down, whether it is holding now, and whether this press was a hold */
+  const hold = useRef<{ x: number; y: number; on: boolean; held: boolean }>({ x: 0, y: 0, on: false, held: false });
   const hasText = value.trim().length > 0;
+  const button = composerButton(recording, hasText);
+  const isText = button === 'sendText';
   const ctx = editing ?? replyTo;
   const remaining = LIMITS.message.max - value.length;
   // ignore repeat taps within 400 ms (double-tap / rapid-fire guard; the store also rate-limits)
@@ -257,10 +262,11 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
           {!hasText ? <IconButton icon={Camera} label={t('composer.camera')} color={colors.textSecondary} onPress={onCamera} /> : null}
         </View>
         <PressableScale
-          disabled={hasText && waiting}
-          onPress={hasText ? guardedSend : onMic}
-          onPressIn={(e) => { hold.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, on: false }; }}
-          onLongPress={hasText ? (onSendLongPress && !editing && !waiting ? onSendLongPress : undefined) : !onMicHoldStart ? undefined : () => { hold.current.on = true; onMicHoldStart(); }}
+          disabled={isText && waiting}
+          // letting go after a hold is onPressOut's job (send, cancel or lock); onPress still comes after it
+          onPress={() => { if (!hold.current.held) (isText ? guardedSend : onMic)?.(); }}
+          onPressIn={(e) => { hold.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, on: false, held: false }; }}
+          onLongPress={isText ? (onSendLongPress && !editing && !waiting ? onSendLongPress : undefined) : recording || !onMicHoldStart ? undefined : () => { hold.current.on = true; hold.current.held = true; onMicHoldStart(); }}
           delayLongPress={300}
           // the press must survive the slide (left to cancel / up to lock) until the finger lifts
           pressRetentionOffset={{ top: 400, left: 400, right: 400, bottom: 400 }}
@@ -272,14 +278,17 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
           }}
           scaleTo={0.88}
           accessibilityRole="button"
-          accessibilityLabel={hasText ? (editing ? t('composer.saveEdit') : t('composer.sendMessage')) : t('composer.recordVoice')}
-          accessibilityHint={hasText ? (onSendLongPress && !editing ? t('misc.holdToSchedule') : undefined) : t('composer.recordHint')}
-          style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: hasText && waiting ? 0.45 : 1 }}
+          accessibilityLabel={isText ? (editing ? t('composer.saveEdit') : t('composer.sendMessage')) : recording ? t('composer.sendVoice') : t('composer.recordVoice')}
+          accessibilityHint={isText ? (onSendLongPress && !editing ? t('misc.holdToSchedule') : undefined) : recording ? undefined : t('composer.recordHint')}
+          style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: isText && waiting ? 0.45 : 1 }}
 
         >
-          <PopOnChange trigger={hasText} peak={1.2}>
-            {hasText ? <SendHorizontal size={22} color={colors.white} /> : <Mic size={22} color={colors.white} />}
+          {/* the icon changes under a held finger: touches must land on the button, or letting go is never heard */}
+          <View pointerEvents="none">
+          <PopOnChange trigger={button !== 'record'} peak={1.2}>
+            {button !== 'record' ? <SendHorizontal size={22} color={colors.white} /> : <Mic size={22} color={colors.white} />}
           </PopOnChange>
+          </View>
         </PressableScale>
       </View>
       {emojiOpen ? (

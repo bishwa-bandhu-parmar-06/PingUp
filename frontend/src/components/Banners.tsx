@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Phone, Video, X } from 'lucide-react-native';
 import { getPerson } from '@/data/people';
 import type { Banner } from '@/data/types';
-import { permissionsOnboardingDone } from '@/lib/appPermissions';
+import { fullScreenAskDue, permissionsOnboardingDone } from '@/lib/appPermissions';
 import { waitingChoice } from '@/lib/callWaiting';
 import { useGroupCall } from '@/lib/groupCall';
 import { useApp } from '@/store/AppStore';
@@ -142,7 +142,9 @@ export function PermissionsWatcher() {
     if (!ready) return;
     let cancelled = false;
     const t = setTimeout(() => {
-      void permissionsOnboardingDone().then((done) => { if (!done && !cancelled) router.push('/permissions'); });
+      void permissionsOnboardingDone()
+        .then(async (done) => !done || (await fullScreenAskDue()))
+        .then((show) => { if (show && !cancelled) router.push('/permissions'); });
     }, 600); // let Chats settle after the sign-in transition
     return () => { cancelled = true; clearTimeout(t); };
   }, [ready]);

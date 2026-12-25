@@ -1,3 +1,4 @@
+import { withSystemUi } from '@/lib/appLock';
 import { Album, Asset, getPermissionsAsync, requestPermissionsAsync } from 'expo-media-library';
 import { chatPrefs } from './chatPrefs';
 import { chatSettings, shouldSaveToGallery } from './chatSettings';
@@ -8,7 +9,7 @@ const ALBUM = 'PingUp';
 
 export async function galleryAccess(ask: boolean): Promise<boolean> {
   try {
-    const p = ask ? await requestPermissionsAsync(true) : await getPermissionsAsync(true);
+    const p = ask ? await withSystemUi(() => requestPermissionsAsync(true)) : await getPermissionsAsync(true);
     return p.granted;
   } catch {
     return false;

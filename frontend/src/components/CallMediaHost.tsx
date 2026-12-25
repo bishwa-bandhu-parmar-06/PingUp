@@ -3,13 +3,15 @@ import { Linking } from 'react-native';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import { createAudioPlayer, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, type AudioPlayer } from 'expo-audio';
+import { withSystemUi } from '@/lib/appLock';
 import type { ActiveCall } from '@/data/types';
 import { getPerson } from '@/data/people';
 import { contactsStore } from '@/lib/contactsStore';
 import { nav } from '@/lib/nav';
 import { rtcAvailable } from '@/lib/features';
-import { groupCall, useGroupCall, type AdoptedRoom } from '@/lib/groupCall';
+import { groupCall, useGroupCall, type AdoptedRoom, groupIsVideo } from '@/lib/groupCall';
 import { callEngine, useCallEngine } from '@/lib/rtc';
+import { kindStep, speakerFor } from '@/lib/rtc/callKind';
 import '@/lib/rtc/callTask';
 import { noteDirectCall } from '@/lib/rtc/crashEnd';
 import { buildRtcConfig } from '@/lib/rtc/ice';
@@ -39,7 +41,7 @@ function playChime() {
 
 /** Mounted once in the root layout. */
 export function CallMediaHost() {
-  const { state, callControls, toast, endCall } = useApp();
+  const { state, callControls, toast, endCall, setCall } = useApp();
   const ready = callControls.ready;
   const call = state.activeCall;
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -83,9 +85,10 @@ export function CallMediaHost() {
 
   // Foreground service that keeps the mic / camera alive in the background (Android 14+).
   // Started while dialling, because Android refuses the mic to a service started later; a repeat only updates it.
+  const roomVideo = !!room && groupIsVideo(room);
   const serviceKey = call && call.media !== 'group'
     ? `${callKey}:${call.media}:${call.phase === 'connected'}:${engine.micOn}:${!!engine.localUrl}`
-    : room && !room.waiting ? `room:${room.roomId}:${room.media}:${room.micOn}:${!!room.localUrl}` : null;
+    : room && !room.waiting ? `room:${room.roomId}:${roomVideo}:${room.micOn}:${!!room.localUrl}` : null;
   const serviceOn = useRef(false);
   useEffect(() => {
     if (!serviceKey) {
@@ -95,7 +98,7 @@ export function CallMediaHost() {
     }
     serviceOn.current = true;
     if (call && call.media !== 'group') nativeCall.startService(getPerson(call.personId).name, call.media === 'video');
-    else if (room) nativeCall.startService(room.media === 'video' ? t('callScreen.groupVideo') : t('callScreen.groupVoice'), room.media === 'video');
+    else if (room) nativeCall.startService(roomVideo ? t('callScreen.groupVideo') : t('callScreen.groupVoice'), roomVideo);
   }, [serviceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the camera was refused (call start or voice → video): the call goes on audio-only — say why, and how to fix it
@@ -103,6 +106,12 @@ export function CallMediaHost() {
     if (engine.mediaError !== 'camera') return;
     toast(t('callScreen.camUnavailable'), { label: t('common.settings'), onPress: () => void Linking.openSettings().catch(() => {}) });
   }, [engine.mediaError]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // sharing ended without the Stop button (Android's own stop, a lost permission): the other person is told too
+  useEffect(() => {
+    if (!rtcAvailable || !call?.callId || call.screenShare !== 'me' || engine.callId !== call.callId || engine.sharing) return;
+    void callControls.shareScreen(false);
+  }, [engine.sharing, engine.callId, call?.callId, call?.screenShare]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the phone's in-call audio: loudspeaker or earpiece / headset, and back to normal after the call
   const out = call ? engine : room;
@@ -130,13 +139,45 @@ export function CallMediaHost() {
     nativeCall.setSilence(silence, silence ? (contacts.book?.onPingUp ?? []).map((r) => r.user.id) : []);
   }, [silence, contacts.book, contacts.enabled, contacts.permission]);
 
-  // voice → video (either phone switched): loudspeaker, like a video call starts
+  // tell the other person when my camera goes on or off, and switch between voice and video call with both cameras
+  const announced = useRef(new Map<string, boolean | null>());
+  const online = state.online;
+  useEffect(() => {
+    // it may not have reached them while I was offline: say it again
+    if (!online) for (const id of announced.current.keys()) announced.current.set(id, null);
+  }, [online]);
+  useEffect(() => {
+    if (!call?.callId || call.phase !== 'connected' || call.media === 'group') return;
+    const e = callEngine.getState();
+    if (e.callId && e.callId !== call.callId) return; // the engine is still on the other call
+    const { mine, tell, said, next } = kindStep(call, e.cameraOff, announced.current.get(call.callId), online);
+    announced.current.set(call.callId, said);
+    if (tell) callControls.setMediaState(mine, !!call.lowData);
+    if (!next) return;
+    // the camera is released: ending low data mode later must not light it by itself
+    if (next.media === 'voice') callEngine.freeCamera();
+    setCall(next);
+    if (next.media === 'voice') toast(t('callExtras.nowVoice'));
+    else if (!mine) toast(t('callScreen.turnedOnVideo', { name: getPerson(call.personId).name }));
+  }, [call, engine.cameraOff, engine.callId, online]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a group call where everyone turned the camera off
+  const roomKind = room && !room.waiting ? `${room.roomId}:${roomVideo}` : null;
+  const prevRoom = useRef<string | null>(null);
+  useEffect(() => {
+    if (room && prevRoom.current === `${room.roomId}:true` && roomKind === `${room.roomId}:false`) toast(t('callExtras.nowVoice'));
+    prevRoom.current = roomKind;
+  }, [roomKind]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // voice ↔ video: loudspeaker for video, back to the earpiece for voice
   const mediaKey = call?.callId ? `${call.callId}:${call.media}` : null;
   const prevMedia = useRef<string | null>(null);
   useEffect(() => {
     const before = prevMedia.current;
     prevMedia.current = mediaKey;
-    if (before && mediaKey && before === `${call?.callId}:voice` && call?.media === 'video') callEngine.setSpeaker(true, callEngine.getState().speaker && callEngine.getState().speakerPicked);
+    if (!before || !mediaKey || before === mediaKey || !before.startsWith(`${call?.callId}:`) || !call || call.media === 'group') return;
+    const to = speakerFor(call.media, callEngine.getState());
+    callEngine.setSpeaker(to.speaker, to.picked);
   }, [mediaKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "Add participant" (mine or theirs): the call became a group call room — move into it before the
@@ -156,7 +197,7 @@ export function CallMediaHost() {
         startedAt: c?.callId === m.callId ? c.startedAt : Date.now(),
         muted: e.muted,
         video: m.room.media === 'video' && camera,
-        speaker: e.speaker || m.room.media === 'video',
+        speaker: e.speaker || Object.values((m.room as AdoptedRoom).video ?? {}).some(Boolean),
         speakerPicked: e.speaker && e.speakerPicked,
       });
     });
@@ -181,6 +222,9 @@ export function CallMediaHost() {
   const callId = call?.callId;
   const connected = call?.phase === 'connected';
   const media = call?.media;
+  // once per call: a switch between voice and video must not run the start-up checks (they can hang up) again
+  const mediaNow = useRef(media);
+  useEffect(() => { mediaNow.current = media; }, [media]);
   useEffect(() => {
     if (!callId || !connected || media === 'group' || !media) {
       // a call that moved into a group call room is stopped once the room's media is up (above)
@@ -208,7 +252,7 @@ export function CallMediaHost() {
         toast(t('callScreen.noRelay'), { label: t('common.settings'), onPress: () => nav.push('/privacy-calls') });
         return;
       }
-      return callEngine.start({ callId, media, outgoing: !!call?.outgoing, lowData: call?.lowData ?? state.callPrefs.lowData, iceServers: cfg.config.iceServers, iceTransportPolicy: cfg.config.iceTransportPolicy, refreshIce }).then((ok) => {
+      return callEngine.start({ callId, media: mediaNow.current === 'video' ? 'video' : 'voice', outgoing: !!call?.outgoing, lowData: call?.lowData ?? state.callPrefs.lowData, iceServers: cfg.config.iceServers, iceTransportPolicy: cfg.config.iceTransportPolicy, refreshIce }).then((ok) => {
         if (ok || cancelled) return;
         // no microphone: a call nobody can hear is no call — hang up and point to the permission
         log.event('call_dropped', { errorCode: 'mic_unavailable' });
@@ -217,7 +261,7 @@ export function CallMediaHost() {
       });
     });
     return () => { cancelled = true; };
-  }, [callId, connected, media]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [callId, connected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // auto-record (Settings → Calls → Auto-record) — announced to the other person before anything is captured
   useEffect(() => {
@@ -228,7 +272,7 @@ export function CallMediaHost() {
 
   async function start(c: ActiveCall) {
     try {
-      const perm = await requestRecordingPermissionsAsync();
+      const perm = await withSystemUi(() => requestRecordingPermissionsAsync());
       if (!perm.granted) throw new Error('mic_permission');
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       restoreRoute();

@@ -11,7 +11,7 @@ import { createLocalStore } from '@/lib/localExtras';
 import { cleanPreview, linkInText } from '@/lib/linkPreview';
 import { scrubMp4Location } from '@/lib/mediaMeta';
 import { noticeText, previewAfterEdit, senderExtra, withEdit } from '@/lib/messageExtras';
-import { cancelOutcome, orphanItems, parseScheduled, reconcile, type ScheduledDTO, type ScheduledItem } from '@/lib/scheduledMessages';
+import { cancelOutcome, mergeSynced, orphanItems, parseScheduled, reconcile, type ScheduledDTO, type ScheduledItem } from '@/lib/scheduledMessages';
 import { contactText, locationText } from '@/lib/shareCards';
 import { FORMAT_LIMIT, parseFormatted, plainPreview, wrapSelection } from '@/lib/textFormat';
 import { reducer, initialState } from '@/store/reducer';
@@ -188,6 +188,39 @@ describe('H7: a scheduled message that already went out', () => {
 });
 
 /* ------------------------------ H4 / H13 and scheduled extras ------------------------------ */
+describe('Scheduled messages: lining up with the server', () => {
+  const item = (id: string, over: Partial<ScheduledItem> = {}): ScheduledItem => ({
+    id, chatId: 'c1', sendAt: 2_000_000_000_000, recipients: [], state: 'scheduled', createdAt: 1,
+    message: { id: `m-${id}`, chatId: 'c1', senderId: 'me', kind: 'text', text: id, createdAt: 1 }, ...over,
+  });
+  const row = (id: string, state: ScheduledDTO['state'] = 'scheduled'): ScheduledDTO => ({ id, chatId: 'c1', messageId: `m-${id}`, sendAt: new Date(2_000_000_000_000).toISOString(), state, error: null, releasedAt: null });
+
+  it('keeps what was scheduled, changed or cancelled while the server answered, with its text', () => {
+    const before = [item('stay'), item('cancelled'), item('changed'), item('lost')];
+    const r = reconcile(before, [row('stay'), row('cancelled'), row('changed'), row('new'), row('elsewhere')]);
+    const cur = [before[0], { ...before[2], error: 'x' }, before[3], item('new')];
+    const out = mergeSynced(cur, before, r, new Set(), 5);
+    assert.deepEqual(out.map((x) => [x.id, x.state, x.error, x.message.text, x.orphan]), [
+      ['stay', 'scheduled', undefined, 'stay', undefined],
+      ['changed', 'scheduled', 'x', 'changed', undefined],
+      ['lost', 'failed', 'unknown', 'lost', undefined],
+      ['new', 'scheduled', undefined, 'new', undefined],
+      ['elsewhere', 'scheduled', undefined, undefined, true],
+    ]);
+  });
+  it('one that went out leaves the list only once it is in the chat', () => {
+    const before = [item('a'), item('b')];
+    const r = reconcile(before, [row('a', 'sent'), row('b', 'sent')]);
+    assert.deepEqual(mergeSynced(before, before, r, new Set(['a']), 5), [before[1]]);
+  });
+  it('a sync stops when another account signs in meanwhile', () => {
+    const s = src('lib/scheduledStore.ts');
+    assert.match(s, /'\/scheduled-messages'\);\s*if \(switched\(\)\) return;/);
+    assert.match(s, /syncing\.owner === owner/);
+    assert.doesNotMatch(s, /scheduledStore\.set\(\[/, 'never replaces the whole list');
+  });
+});
+
 describe('H4 / H13: scheduling from the composer', () => {
   it('scheduled videos are compressed for the upload quality and lose their location, with the size check', () => {
     const s = src('app/schedule-message.tsx');
@@ -308,7 +341,7 @@ describe('Privacy fixes', () => {
     assert.match(src('lib/accountWipe.ts'), /cancelMessageReminders\(\)/);
     const app = src('store/AppStore.tsx');
     assert.match(app, /onSignedOut: [^\n]*cancelMessageReminders\(\)/);
-    assert.match(app, /dispatch\(\{ type: 'DELETE', chatId, id, forEveryone \}\);\n\s*reminderHooks\.gone\(chatId, \[id\]\);/);
+    assert.match(app, /dispatch\(\{ type: 'DELETE', chatId, id, forEveryone \}\);\r?\n\s*reminderHooks\.gone\(chatId, \[id\]\);/);
     assert.match(src('store/secure.ts'), /reminderHooks\.gone\(chatId, \[p\.id\]\)/);
   });
   it('incognito keyboard on the schedule, broadcast and caption fields', () => {

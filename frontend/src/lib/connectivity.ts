@@ -8,12 +8,17 @@ export const offlineMessage = () => t('onboarding.noInternet');
 let live = false;
 let online = true;
 let toast: (msg: string) => void = () => {};
+const backOnline = new Set<() => void>();
+/** Runs each time the connection comes back. */
+export const onBackOnline = (fn: () => void) => { backOnline.add(fn); return () => { backOnline.delete(fn); }; };
 
 /** AppStore keeps this current (live mode + socket connected). */
 export function setConnectivity(next: { live: boolean; online: boolean; toast?: (msg: string) => void }) {
+  const back = next.live && next.online && !(live && online);
   live = next.live;
   online = next.online;
   if (next.toast) toast = next.toast;
+  if (back) backOnline.forEach((f) => f());
 }
 
 /** Offline (live mode only — the demo has no server). */

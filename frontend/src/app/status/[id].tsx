@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Animated, Image, KeyboardAvoidingView, PanResponder, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Image, Keyboard, KeyboardAvoidingView, PanResponder, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +17,7 @@ import { ReportSheet, type ReportTarget } from '@/components/ReportSheet';
 import { Screen, useStatusBarStyle } from '@/components/Screen';
 import { BottomSheet } from '@/components/Sheets';
 import { StatusMusicLoop, StatusVideo, StatusVoice } from '@/components/status/StatusPlayback';
+import { useStatusLoading } from '@/components/status/useStatusLoading';
 import { StatusBackdrop, StatusWords } from '@/components/status/StatusLook';
 import { StoryProgress } from '@/components/StoryProgress';
 import { useAppActive } from '@/components/useAppActive';
@@ -65,8 +66,6 @@ export default function StatusViewer() {
   const [soundOff, setSoundOff] = useState(false);
   const [typing, setTyping] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
-  /** the photo that has finished loading: its time starts only then */
-  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const focused = useIsFocused();
   const active = useAppActive();
   const [trayOpen, setTrayOpen] = useState(false);
@@ -79,6 +78,14 @@ export default function StatusViewer() {
   const item = s?.items?.[seg];
   /** what views / reactions / replies refer to: the current update (live) or the person's row (demo) */
   const key = item?.id ?? s?.id;
+  const [mediaLoading, onMediaLoading] = useStatusLoading(key, !!item?.mediaUrl && item.kind !== 'text');
+  const [songLoading, onSongLoading] = useStatusLoading(key, !!item?.music, 8_000);
+  // a half-written reply belongs to the update it was written under, never to the next one
+  const [replyKey, setReplyKey] = useState(key);
+  if (replyKey !== key) {
+    setReplyKey(key);
+    setReply('');
+  }
   const itemLive = !item || isStatusLive(item.at, nowMs());
   useEffect(() => { if (key && itemLive) viewStatus(key); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -142,8 +149,9 @@ export default function StatusViewer() {
     }
   };
   // another screen on top (Send to…, the editor) or the app in the background pauses it too
-  const held = typing || sendingReply || trayOpen || shareOpen || !!sharing || !!report || holding || !focused || !active;
-  const photoLoading = item?.kind === 'image' && !!item.mediaUrl && loadedKey !== statusKey;
+  const held = typing || !!reply.trim() || sendingReply || trayOpen || shareOpen || !!sharing || !!report || holding || !focused || !active;
+  // while typing, a tap on the picture only closes the keyboard
+  const tap = (go: () => void) => () => (typing ? Keyboard.dismiss() : go());
   const shareable = !!item && (canForward(item) || canRepost(item));
   const doShare = async (how: 'forward' | 'repost') => {
     if (!item || sharing) return;
@@ -181,14 +189,13 @@ export default function StatusViewer() {
   return (
     <Animated.View {...pan.panHandlers} style={{ flex: 1, backgroundColor: '#000', transform: [{ translateY: dragY }], opacity: dragY.interpolate({ inputRange: [0, 400], outputRange: [1, 0.6], extrapolate: 'clamp' }) }}>
       {item?.kind === 'video' && item.mediaUrl ? (
-        <StatusVideo uri={item.mediaUrl} paused={held} muted={soundOff} label={caption ? t('status.videoCaption', { caption }) : t('status.videoStatus')} overlayUrl={item.overlayUrl} />
+        <StatusVideo key={statusKey} onLoading={onMediaLoading} uri={item.mediaUrl} paused={held} muted={soundOff} label={caption ? t('status.videoCaption', { caption }) : t('status.videoStatus')} overlayUrl={item.overlayUrl} />
       ) : item?.kind === 'voice' && item.mediaUrl ? (
-        <StatusVoice uri={item.mediaUrl} personId={s.personId} durationSec={item.durationSec ?? 10} background={item.background} paused={held} muted={soundOff} seed={item.id} />
+        <StatusVoice key={statusKey} onLoading={onMediaLoading} uri={item.mediaUrl} personId={s.personId} durationSec={item.durationSec ?? 10} background={item.background} paused={held} muted={soundOff} seed={item.id} />
       ) : scene === 'media' && item?.mediaUrl ? (
         <>
           <Image key={statusKey} source={{ uri: item.mediaUrl }} style={StyleSheet.absoluteFill} resizeMode="contain" accessibilityLabel={caption ? t('status.photoCaption', { caption }) : t('status.photoStatus')}
-            onLoad={() => setLoadedKey(statusKey)} onError={() => setLoadedKey(statusKey)} />
-          {photoLoading ? <ActivityIndicator color="#fff" size="large" style={StyleSheet.absoluteFill} /> : null}
+            onLoad={() => onMediaLoading(false)} onError={() => onMediaLoading(false)} />
         </>
       ) : item?.kind === 'text' && (item.background || item.style?.gradient) ? (
         <StatusBackdrop background={item.background} style={item.style} />
@@ -197,19 +204,20 @@ export default function StatusViewer() {
       ) : (
         <LinearGradient colors={[p.gradient[0], p.gradient[1], '#0F0F12']} style={StyleSheet.absoluteFill} start={{ x: 0.2, y: 0 }} end={{ x: 0.8, y: 1 }} />
       )}
-      {item?.music ? <StatusMusicLoop key={item.id} music={item.music} paused={held} muted={soundOff} /> : null}
+      {mediaLoading ? <ActivityIndicator color="#fff" size="large" style={StyleSheet.absoluteFill} /> : null}
+      {item?.music ? <StatusMusicLoop key={item.id} onLoading={onSongLoading} music={item.music} paused={held || mediaLoading} muted={soundOff} /> : null}
       <LinearGradient colors={['rgba(0,0,0,0.55)', 'transparent']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 170 }} />
       <LinearGradient colors={['transparent', 'rgba(0,0,0,0.85)']} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 320 }} />
 
       {/* tap zones */}
       <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
         {/* tap = previous / next; press and hold = pause */}
-        <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={prev} onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={220} accessibilityLabel={t('status.prevUpdate')} accessibilityHint={t('status.holdToPause')} />
-        <Pressable accessibilityRole="button" style={{ flex: 2 }} onPress={next} onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={220} accessibilityLabel={t('status.nextUpdate')} accessibilityHint={t('status.nextHint')} />
+        <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={tap(prev)} onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={220} accessibilityLabel={t('status.prevUpdate')} accessibilityHint={t('status.holdToPause')} />
+        <Pressable accessibilityRole="button" style={{ flex: 2 }} onPress={tap(next)} onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={220} accessibilityLabel={t('status.nextUpdate')} accessibilityHint={t('status.nextHint')} />
       </View>
 
       <View pointerEvents={holding ? 'none' : 'box-none'} style={{ paddingTop: insets.top + 8, paddingHorizontal: 10, opacity: holding ? 0 : 1 }}>
-        <StoryProgress key={statusKey} count={segments} index={seg} duration={timedFor(item)} paused={held || photoLoading} onDone={next} />
+        <StoryProgress key={statusKey} count={segments} index={seg} duration={timedFor(item)} paused={held || mediaLoading || songLoading} onDone={next} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 }}>
           <IconButton icon={ArrowLeft} label={t('common.back')} color="#fff" onPress={() => nav.back()} />
           <Avatar id={s.personId} size={38} />

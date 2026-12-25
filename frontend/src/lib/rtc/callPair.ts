@@ -76,8 +76,16 @@ export function createCallPair(make: () => Engine) {
     /** fresh controls for a new call only: a call coming back from hold keeps its own (muted stays muted) */
     resetControls: (media: 'voice' | 'video', callId?: string) => { if (find(callId) < 0) active().resetControls(media); },
     setLowData: (on: boolean) => active().setLowData(on),
-    startScreenShare: () => active().startScreenShare(),
+    /** Android has one screen capture: a share left running in the call on hold ends first */
+    async startScreenShare(opts?: { audio?: boolean }) {
+      const e = active();
+      await Promise.all(engines.map((x) => (x === e ? undefined : x.stopScreenShare())));
+      return e.startScreenShare(opts);
+    },
+    /** a group call starts sharing: no 1-to-1 call shares any more */
+    async stopAllShares() { await Promise.all(engines.map((e) => e.stopScreenShare())); },
     stopScreenShare: () => active().stopScreenShare(),
+    freeCamera: () => active().freeCamera(),
     beginHandover: () => active().beginHandover(),
     /** the active call's camera is really sending (Add participant carries only that into the room) */
     cameraLive: () => active().cameraLive(),

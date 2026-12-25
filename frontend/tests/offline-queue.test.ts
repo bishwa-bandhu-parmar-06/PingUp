@@ -17,6 +17,11 @@ test('other flag families are kept; deleting a chat drops its queued flags', () 
   assert.deepEqual(q, [{ kind: 'deleteChat', chatId: 'a' }]);
 });
 
+test('a chat deleted offline is not deleted again once something new came in', () => {
+  const ops: PendingOp[] = [{ kind: 'deleteChat', chatId: 'a', at: 5 }, { kind: 'deleteChat', chatId: 'b', at: 5 }];
+  assert.deepEqual(chatOverlay(ops, (id) => id === 'a'), [{ type: 'DELETE_CHATS', ids: ['b'] }]);
+});
+
 test('the op being sent is never changed under the sender', () => {
   const busy: PendingOp = { kind: 'chat', ids: ['a'], action: 'pin' };
   const q = addOp([busy], { kind: 'chat', ids: ['a'], action: 'unpin' }, busy);

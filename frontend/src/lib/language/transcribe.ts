@@ -1,6 +1,7 @@
 /** Voice note → transcript on this phone (Android's on-device recognizer). The audio is never uploaded. */
 import { useSyncExternalStore } from 'react';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { withSystemUi } from '@/lib/appLock';
 import type { Message } from '@/data/types';
 import { getLocale, translate } from '@/i18n/core';
 import { LOCALE_INFO, languageOf, type Locale } from '@/i18n/locales';
@@ -56,7 +57,7 @@ export async function transcribe(m: Message, tag: string, save: (t: NonNullable<
   const uri = voiceFileOf(m);
   if (!uri) return fail('noFile');
   // the recognizer service checks the microphone permission even though it only reads the file
-  const perm = await requestRecordingPermissionsAsync().catch(() => null);
+  const perm = await withSystemUi(() => requestRecordingPermissionsAsync()).catch(() => null);
   if (!perm?.granted) return fail('permission');
   jobs.set(m.id, { state: 'running', lang: tag });
   emit();

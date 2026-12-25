@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, Pressable, View } from 'react-native';
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, type AudioPlayer } from 'expo-audio';
 import { Mic, Pause, Play } from 'lucide-react-native';
+import { createOneAtATime } from '@/lib/oneAtATime';
 import { seekFraction, voiceTime, waveFor } from '@/lib/voiceWave';
 import { useBubbleInk } from '@/lib/bubbleTheme';
 import { colors, fonts, inkOn, rgba } from '@/theme';
@@ -17,6 +18,7 @@ const nextSpeed = (s: Speed) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length];
 
 /** voice notes played on this phone (the mic badge turns from accent to grey, like WhatsApp) */
 const played = new Set<string>();
+const playing1 = createOneAtATime<AudioPlayer>();
 
 export interface VoiceShared {
   /** message id (waveform shape, played state) */
@@ -60,6 +62,7 @@ export function LiveVoiceNote({ uri, durationSec, loader, ...shared }: VoiceShar
   const status = useAudioPlayerStatus(player);
   const [speed, setSpeed] = useState<Speed>(1);
   const duration = status.duration || durationSec || 1;
+  useEffect(() => () => playing1.gone(player), [player]);
   useEffect(() => {
     if (status.didJustFinish) { player.pause(); void player.seekTo(0); }
   }, [status.didJustFinish, player]);
@@ -70,6 +73,7 @@ export function LiveVoiceNote({ uri, durationSec, loader, ...shared }: VoiceShar
         if (status.playing) return player.pause();
         // play through the speaker even when the phone is on silent
         void setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+        playing1.started(player);
         player.play();
       }}
       onSpeed={() => {

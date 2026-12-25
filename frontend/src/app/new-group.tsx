@@ -34,7 +34,7 @@ export default function NewGroup() {
 
   const pick = async (from: 'camera' | 'gallery') => {
     setIconSheet(false);
-    const perm = from === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : { granted: true };
+    const perm = from === 'camera' ? await withSystemUi(() => ImagePicker.requestCameraPermissionsAsync()) : { granted: true };
     if (!perm.granted) return toast(t('groups.allowCameraIcon'));
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 1 };
     const r = await withSystemUi(() => (from === 'camera' ? ImagePicker.launchCameraAsync(opts) : ImagePicker.launchImageLibraryAsync(opts))).catch(() => null);

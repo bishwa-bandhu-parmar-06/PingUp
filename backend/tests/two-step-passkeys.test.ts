@@ -29,10 +29,14 @@ const login = (u: TestUser) => api('post', '/auth/login', { identifier: u.email,
 const db = () => s.ctx.db;
 const mails = (to: string) => s.mailer.outbox.filter((m) => m.to === to);
 
-async function withPin(pin = '482913', email?: string) {
+const setProven = (u: TestUser, on: boolean) => db().update(users).set({ emailVerifiedAt: on ? new Date() : null }).where(eq(users.id, u.id));
+/** `proven: false`: a PIN set before a confirmed email was required */
+async function withPin(pin = '482913', email?: string, proven = true) {
   const u = await signup(s);
+  await setProven(u, true);
   const r = await api('post', '/auth/two-step', { pin, currentPassword: PASSWORD, ...(email ? { email } : {}) }, u);
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  if (!proven) await setProven(u, false);
   return u;
 }
 async function challenge(u: TestUser) {
@@ -67,9 +71,6 @@ describe('two-step PIN', { timeout: 120_000 }, () => {
 
   test('password, code and Google sign-in all stop at the PIN; no session before it', async () => {
     const u = await withPin('482913');
-    // a proven email, so the code login below doesn't remove the password
-    await api('post', '/auth/email/verify/request', {}, u);
-    assert.equal((await api('post', '/auth/email/verify', { code: s.mailer.lastCode(u.email) }, u)).status, 200);
     const ch = await challenge(u);
     assert.equal(ch.recoveryEmail, null);
     // code login
@@ -153,7 +154,7 @@ describe('two-step PIN', { timeout: 120_000 }, () => {
 
   test('recovery email: verified by code, then Forgot PIN resets by code', async () => {
     const rec = `rec.${Date.now()}@example.org`;
-    const u = await withPin('482913', rec);
+    const u = await withPin('482913', rec, false);
     let st = await api('get', '/auth/two-step', undefined, u);
     assert.equal(st.body.recoveryEmailVerified, false);
     // the account email stays unverified: this code proves only the recovery inbox
@@ -229,7 +230,7 @@ describe('two-step PIN', { timeout: 120_000 }, () => {
   };
 
   test('only the inbox: a password reset, code login or Google link changes nothing before the PIN', async () => {
-    const u = await withPin('482913');
+    const u = await withPin('482913', undefined, false);
     await db().insert(passkeys).values({ userId: u.id, credentialId: `own${Date.now()}`, publicKey: 'AAAA', name: 'mine' });
     const before = await account(u.id);
     assert.equal(before.verified, null, 'unproven email: a code login would drop the password');

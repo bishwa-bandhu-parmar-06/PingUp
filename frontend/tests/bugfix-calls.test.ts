@@ -70,7 +70,7 @@ const original = loader._load;
 loader._load = function (id, ...rest) { return id in fakes ? fakes[id] : original.call(this, id, ...rest); };
 
 const { groupCall } = load('../src/lib/groupCall') as typeof import('../src/lib/groupCall');
-const { createCallEngine, keepPending, HANDOVER_LIMIT_MS } = load('../src/lib/rtc/engine') as typeof import('../src/lib/rtc/engine');
+const { createCallEngine, keepPending, HANDOVER_LIMIT_MS, OFFER_AGAIN_MS } = load('../src/lib/rtc/engine') as typeof import('../src/lib/rtc/engine');
 const { createCallPair } = load('../src/lib/rtc/callPair') as typeof import('../src/lib/rtc/callPair');
 const { cacheIce, freshIce, fallbackIce, stunOnly } = load('../src/lib/rtc/ice') as typeof import('../src/lib/rtc/ice');
 const { shouldResumeGroup } = load('../src/lib/groupHoldCore') as typeof import('../src/lib/groupHoldCore');
@@ -113,6 +113,19 @@ describe('add participant: only a camera the person really had on', () => {
     assert.equal(groupCall.getState().room!.peerMedia.a?.video, false);
   });
 
+  it('a camera turned on in a voice call stays on while the room keeps changing', async () => {
+    groupCall.adopt({ ...ROOM, media: 'voice' }, { startedAt: 1, muted: false, video: false, speaker: false });
+    await tick();
+    groupCall.setVideo(true);
+    for (let i = 0; i < 30; i++) { groupCall.setSpeaker(i % 2 === 0); await Promise.resolve(); }
+    await tick();
+    const room = groupCall.getState().room!;
+    assert.equal(room.video, true);
+    assert.ok(room.localUrl);
+    assert.equal(captures.at(-1)!.video, true);
+    assert.ok(captures.at(-1)!.stream.getVideoTracks().every((t) => !t.stopped));
+  });
+
   it('a voice room never opens a camera', async () => {
     groupCall.adopt({ ...ROOM, media: 'voice' }, { startedAt: 1, muted: false, video: false, speaker: false });
     await tick();
@@ -149,6 +162,25 @@ describe('1-to-1 engine', () => {
     push('call:ice-candidate', { callId: 'two', candidate: { candidate: 'c' } });
     await e.start({ ...opts, callId: 'one' });
     assert.deepEqual(signals.filter((s) => s.ev === 'call:answer').map((s) => s.callId), ['one']);
+    e.stop();
+  });
+
+  it('an offer nobody answered is sent again until the answer comes', async (c) => {
+    const { e, signals, push } = make();
+    const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+    const offers = () => signals.filter((s) => s.ev === 'call:offer').length;
+    c.mock.timers.enable({ apis: ['setTimeout'] });
+    await e.start({ ...opts, outgoing: true, callId: 'one' });
+    await flush();
+    assert.equal(offers(), 1);
+    c.mock.timers.tick(OFFER_AGAIN_MS);
+    await flush();
+    assert.equal(offers(), 2);
+    push('call:answer', { callId: 'one', sdp: { type: 'answer', sdp: 'y' } });
+    await flush();
+    c.mock.timers.tick(OFFER_AGAIN_MS * 2);
+    await flush();
+    assert.equal(offers(), 2);
     e.stop();
   });
 

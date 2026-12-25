@@ -2,6 +2,7 @@
 import { getLocale, translate } from '@/i18n/core';
 
 export interface TokenStorage {
+  /** null = signed out; throws when it couldn't be read just now */
   get(): Promise<StoredSession | null>;
   set(session: StoredSession): Promise<void>;
   clear(): Promise<void>;
@@ -72,6 +73,7 @@ const CODE_TEXT: Record<string, string> = {
   passkey_challenge_expired: 'errors.tryAgainFresh',
   two_step_expired: 'errors.twoStepExpired',
   weak_pin: 'errors.weakPin',
+  email_not_verified: 'errors.emailNotVerified',
   community_full: 'errors.communityFull',
   too_many_groups: 'errors.tooManyGroups',
   group_full: 'errors.groupFull',
@@ -184,7 +186,8 @@ export function createApiClient(opts: ApiClientOptions) {
   function refresh(): Promise<string> {
     refreshing ??= (async () => {
       try {
-        const stored = await opts.storage.get();
+        // unreadable just now: tried again later like being offline, never a sign-out
+        const stored = await opts.storage.get().catch(() => { throw new ApiError(0, 'storage', translate('auth.cantReachPingUp')); });
         if (!stored) throw new ApiError(401, 'no_session', 'Please log in');
         const r = await raw<AuthPayload>('/auth/refresh', { body: { refreshToken: stored.refreshToken, device: opts.device } }, null);
         await opts.storage.set({ refreshToken: r.refreshToken, deviceId: r.deviceId, userId: r.user.id });
@@ -229,8 +232,11 @@ export function createApiClient(opts: ApiClientOptions) {
     return r;
   }
 
+  /** the server didn't act on it (offline, down, too many requests): the token still works */
+  const notRevoked = (err: unknown) => err instanceof ApiError && (err.isNetwork || err.status >= 500 || err.status === 429);
+
   let flushing: Promise<void> | null = null;
-  /** Retry the server-side revoke of tokens from offline logouts. Kept only while the network fails. */
+  /** Retry the server-side revoke of tokens from offline logouts. Kept only while the server can't be asked. */
   function flushRevokes(): Promise<void> {
     const q = opts.revokeQueue;
     if (!q) return Promise.resolve();
@@ -242,8 +248,8 @@ export function createApiClient(opts: ApiClientOptions) {
         try {
           await raw('/auth/logout', { body: { refreshToken } }, null);
         } catch (err) {
-          // a 4xx means the token is already dead (expired / revoked): nothing left to do
-          if (err instanceof ApiError && (err.isNetwork || err.status >= 500)) keep.push(refreshToken);
+          // any other 4xx means the token is already dead (expired / revoked): nothing left to do
+          if (notRevoked(err)) keep.push(refreshToken);
         }
       }
       await q.set(keep).catch(() => {});
@@ -257,17 +263,18 @@ export function createApiClient(opts: ApiClientOptions) {
     refresh,
     /** for the socket handshake */
     getAccessToken: validAccess,
-    hasSession: async () => !!(await opts.storage.get()),
+    /** (true when it can't be read just now: someone may well be signed in) */
+    hasSession: () => opts.storage.get().then((s) => !!s, () => true),
     /** server id of the signed-in user (stored with the session) */
-    currentUserId: async () => (await opts.storage.get())?.userId,
+    currentUserId: async () => (await opts.storage.get().catch(() => null))?.userId,
     /** Logout this device: the server revokes its refresh token. Local state is cleared even offline. */
     async logout() {
-      const stored = await opts.storage.get();
+      const stored = await opts.storage.get().catch(() => null);
       try {
         if (stored) await raw('/auth/logout', { body: { refreshToken: stored.refreshToken } }, null);
       } catch (err) {
-        // offline (or the server is down): still sign out locally, and revoke the token later
-        if (stored && opts.revokeQueue && err instanceof ApiError && (err.isNetwork || err.status >= 500)) {
+        // offline (or the server refused for now): still sign out locally, and revoke the token later
+        if (stored && opts.revokeQueue && notRevoked(err)) {
           const q = opts.revokeQueue;
           await q.get().then((list) => q.set([...list.filter((t) => t !== stored.refreshToken), stored.refreshToken].slice(-10))).catch(() => {});
         }

@@ -77,7 +77,8 @@ describe('@everyone push', () => {
     const { owner, a, b, gid } = await group();
     const mute = await api().post('/api/v1/chats/actions').set(auth(b)).send({ chatIds: [gid], action: 'mute' });
     assert.ok(mute.status < 300, JSON.stringify(mute.body));
-    const sentTo = (id: string) => s.push.sent.filter((x) => x.userId === id);
+    // muted chats still get a quiet 'delivered' push (for ✓✓), never an alert
+    const sentTo = (id: string) => s.push.sent.filter((x) => x.userId === id && x.payload.data?.type !== 'delivered');
 
     s.push.sent.length = 0;
     assert.equal((await sendTo(owner, gid, [a, b])).status, 200);

@@ -232,6 +232,20 @@
       "when": 1800000013000,
       "tag": "0032_reauth_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1800000014000,
+      "tag": "0033_push_delivered",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1800000015000,
+      "tag": "0034_relay_checked",
+      "breakpoints": true
     }
   ]
 }

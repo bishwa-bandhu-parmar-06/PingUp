@@ -38,13 +38,15 @@ export const gcallSignalSchema = z.object({
   sdp: z.object({ type: z.enum(['offer', 'answer']), sdp: z.string().max(20_000) }).optional(),
   candidate: z.object({ candidate: z.string().max(2_000), sdpMid: z.string().max(64).nullable().optional(), sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional() }).optional(),
 });
-export const gcallMediaSchema = z.object({ roomId: uuid, muted: z.boolean(), video: z.boolean() });
+/** `screen`: the video is their shared screen */
+export const gcallMediaSchema = z.object({ roomId: uuid, muted: z.boolean(), video: z.boolean(), screen: z.boolean().optional() });
 /** In-call reactions: a fixed set, so nothing else can ride along. */
 export const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '👏', '🎉'] as const;
 const reaction = z.enum(CALL_REACTIONS);
 export const gcallReactSchema = z.object({ roomId: uuid, emoji: reaction });
 export const gcallHandSchema = z.object({ roomId: uuid, raised: z.boolean() });
-export const gcallHoldSchema = z.object({ roomId: uuid, held: z.boolean() });
+// external: held for a call in another app (SIM, WhatsApp), not a PingUp 1-to-1 call
+export const gcallHoldSchema = z.object({ roomId: uuid, held: z.boolean(), external: z.boolean().optional() });
 export const callReactSchema = z.object({ callId: uuid, emoji: reaction });
 export const linkJoinSchema = z.object({ code: linkCode });
 export const admitSchema = z.object({ roomId: uuid, userId: uuid, allow: z.boolean() });

@@ -114,7 +114,7 @@ export default function ScheduleCall() {
 
   const pickPhoto = async (from: 'camera' | 'gallery') => {
     setSheet(null);
-    const perm = from === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : null; // the gallery is Android's own photo picker
+    const perm = from === 'camera' ? await withSystemUi(() => ImagePicker.requestCameraPermissionsAsync()) : null; // the gallery is Android's own photo picker
     if (perm && !perm.granted) return toast(t('events.allowCamera'));
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.9 };
     const r = await withSystemUi(() => (from === 'camera' ? ImagePicker.launchCameraAsync(opts) : ImagePicker.launchImageLibraryAsync(opts))).catch(() => null);

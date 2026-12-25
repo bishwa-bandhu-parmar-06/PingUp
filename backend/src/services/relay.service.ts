@@ -5,6 +5,8 @@ import type { Q } from '../db/index.js';
 import { AppError, badRequest, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { deleteStoredObject } from './media.service.js';
+import { deliveryToken } from './delivery.service.js';
+import type { PushOptions } from './push.service.js';
 import { blockedBetween } from './user.service.js';
 
 /** Store-and-forward relay for end-to-end encrypted messages. The server is an untrusted courier. */
@@ -33,6 +35,8 @@ export interface RelayMessageDTO {
   type: EnvelopeType;
   body: string;
   createdAt: string;
+  /** the server checked it against the group's settings when it was sent; missing on controls */
+  checked?: true;
 }
 
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -75,6 +79,7 @@ const MAX_FANOUT_CHARS = 32 * 1024 * 1024;
 
 const toDTO = (r: typeof pendingMessages.$inferSelect): RelayMessageDTO => ({
   id: r.id, messageId: r.messageId, senderId: r.senderId, chatId: r.chatId, type: r.type, body: r.body, createdAt: r.createdAt.toISOString(),
+  ...(r.checked ? { checked: true as const } : {}),
 });
 
 /** Control envelopes (receipts, reactions, edits, deletes, votes) per sender per chat per minute, from config. The
@@ -173,7 +178,7 @@ export async function relaySend(ctx: AppContext, me: string, input: RelaySendInp
   const insert = (db: Q) => (unique.length
     ? db
       .insert(pendingMessages)
-      .values(unique.map((e) => ({ messageId: input.messageId, senderId: me, recipientId: e.to, chatId: chat.id, type: e.type, body: e.body, pushKind: pushKind(e.to), createdAt: now })))
+      .values(unique.map((e) => ({ messageId: input.messageId, senderId: me, recipientId: e.to, chatId: chat.id, type: e.type, body: e.body, pushKind: pushKind(e.to), checked: !input.control, createdAt: now })))
       .onConflictDoNothing()
       .returning()
     : Promise.resolve([] as (typeof pendingMessages.$inferSelect)[]));
@@ -201,7 +206,9 @@ export async function relaySend(ctx: AppContext, me: string, input: RelaySendInp
     await ctx.db.update(chatMembers).set({ deletedAt: null, markedUnread: false, accepted: true, engagedAt: sql`coalesce(${chatMembers.engagedAt}, now())` }).where(and(eq(chatMembers.chatId, chat.id), eq(chatMembers.userId, me)));
     if (input.mediaKeys?.length) await registerMedia(ctx, me, input.mediaKeys, recipients);
   }
-  void pushWaiting(ctx, inserted.filter((r) => r.pushKind).map((r) => r.recipientId));
+  const owed = [...new Set(inserted.filter((r) => r.pushKind).map((r) => r.recipientId))];
+  void pushWaiting(ctx, owed);
+  pushIfUnacked(ctx, owed.filter((id) => ctx.presence.isForeground(id)));
   return { accepted: inserted.length, duplicates: unique.length - inserted.length, rejected, at: now.toISOString() };
 }
 
@@ -243,31 +250,58 @@ const REQUEST_PUSH_GAP_MS = 15 * 60_000;
 const requestPushAt = new Map<string, number>();
 
 /** Notify these people about everything still waiting, if they have no live connection: one push per chat, none for
- *  muted chats, only who + which chat. Rows are claimed first, so no message ever alerts twice. */
-export async function pushWaiting(ctx: AppContext, userIds: string[], since = new Date(0)): Promise<void> {
+ *  muted chats, only who + which chat. An app in the background counts as away. Rows are claimed first, so no
+ *  message ever alerts twice.
+ *  `force`: also over a connection that is up but never took them (a frozen or dozing app). */
+export async function pushWaiting(ctx: AppContext, userIds: string[], since = new Date(0), opts: { force?: boolean; before?: Date } = {}): Promise<void> {
   if (!ctx.push.enabled) return;
   try {
-    const offline = userIds.filter((id) => !ctx.presence.isOnline(id));
+    const offline = opts.force ? [...new Set(userIds)] : userIds.filter((id) => !ctx.presence.isForeground(id));
     if (!offline.length) return;
     const ids = sql.join(offline.map((id) => sql`${id}::uuid`), sql`, `);
+    const before = opts.before ? sql` and created_at < ${opts.before.toISOString()}::timestamptz` : sql``;
     // `old` reads the kind before it is cleared (RETURNING alone gives the new value)
     const claimed = await ctx.db.execute(sql`
       with old as materialized (
         select id, push_kind from pending_messages
-        where recipient_id in (${ids}) and push_kind is not null and created_at > ${since.toISOString()}::timestamptz for update skip locked)
+        where recipient_id in (${ids}) and push_kind is not null and created_at > ${since.toISOString()}::timestamptz${before} for update skip locked)
       update pending_messages p set push_kind = null from old where p.id = old.id
-      returning p.recipient_id, p.sender_id, p.chat_id, p.seq, old.push_kind as kind`);
-    type Row = { recipient_id: string; sender_id: string; chat_id: string; seq: string | number; kind: 'message' | 'reaction' | 'everyone' };
+      returning p.recipient_id, p.sender_id, p.chat_id, p.seq, p.message_id, old.push_kind as kind`);
+    type Row = { recipient_id: string; sender_id: string; chat_id: string; seq: string | number; message_id: string; kind: 'message' | 'reaction' | 'everyone' };
     const rows = (claimed as unknown as { rows: Row[] }).rows ?? [];
     if (!rows.length) return;
     // the newest message of a chat speaks for it; a reaction only when no message waits
     const rank = (k: Row['kind']) => (k === 'everyone' ? 2 : k === 'message' ? 1 : 0);
     const newer = (a: Row, b: Row) => (a.kind === b.kind ? Number(a.seq) > Number(b.seq) : rank(a.kind) > rank(b.kind));
     const latest = new Map<string, Row>();
+    /** per recipient + chat: the messages this push stands for (✓✓ once the phone has it) */
+    const seqsOf = new Map<string, number[]>();
+    const rowsOf = new Map<string, Row[]>();
     for (const r of rows) {
-      const best = latest.get(`${r.recipient_id}:${r.chat_id}`);
-      if (!best || newer(r, best)) latest.set(`${r.recipient_id}:${r.chat_id}`, r);
+      const k = `${r.recipient_id}:${r.chat_id}`;
+      rowsOf.set(k, [...(rowsOf.get(k) ?? []), r]);
+      const best = latest.get(k);
+      if (!best || newer(r, best)) latest.set(k, r);
+      if (r.kind !== 'reaction') seqsOf.set(k, [...(seqsOf.get(k) ?? []), Number(r.seq)]);
     }
+    const ack = (r: Row): Record<string, string> => {
+      const seqs = (seqsOf.get(`${r.recipient_id}:${r.chat_id}`) ?? []).sort((a, b) => a - b);
+      return seqs.length ? { to: r.recipient_id, dk: deliveryToken(ctx.config.jwt.accessSecret, r.recipient_id, seqs) } : {};
+    };
+    // a failed push is tried again while the message still waits; after the last try it is owed again
+    const retry = (r: Row): PushOptions => {
+      const mine = rowsOf.get(`${r.recipient_id}:${r.chat_id}`) ?? [r];
+      const waiting = (list: Row[]) => and(eq(pendingMessages.recipientId, r.recipient_id), inArray(pendingMessages.messageId, list.map((x) => x.message_id)));
+      return {
+        still: async () => (await ctx.db.select({ id: pendingMessages.id }).from(pendingMessages).where(waiting(mine)).limit(1)).length > 0,
+        onFailed: async () => {
+          for (const kind of ['message', 'reaction', 'everyone'] as const) {
+            const list = mine.filter((x) => x.kind === kind);
+            if (list.length) await ctx.db.update(pendingMessages).set({ pushKind: kind }).where(waiting(list));
+          }
+        },
+      };
+    };
     const picked = [...latest.values()];
     const [members, senders] = await Promise.all([
       ctx.db
@@ -294,25 +328,38 @@ export async function pushWaiting(ctx: AppContext, userIds: string[], since = ne
         if (requestPushAt.size > 10_000) requestPushAt.clear();
         requestPushAt.set(r.recipient_id, Date.now());
         if ((await blockedBetween(ctx.db, r.recipient_id, [r.sender_id])).size) return;
-        await ctx.push.sendToUser(r.recipient_id, { title: 'Message requests', body: 'You have a new message request', data: { type: 'message_request' } });
+        await ctx.push.sendToUser(r.recipient_id, { title: 'Message requests', body: 'You have a new message request', data: { type: 'message_request' } }, retry(r));
         return;
       }
-      // muted: only an admin's @everyone gets through
-      if (chat.mutedUntil && chat.mutedUntil > new Date() && r.kind !== 'everyone') return;
       const group = chat.type === 'group';
       // blocked after the message was sent
       if (!group && (await blockedBetween(ctx.db, r.recipient_id, [r.sender_id])).size) return;
+      // muted: only an admin's @everyone alerts; the phone still confirms delivery, silently
+      if (chat.mutedUntil && chat.mutedUntil > new Date() && r.kind !== 'everyone') {
+        const a = ack(r);
+        if (a.dk) await ctx.push.sendToUser(r.recipient_id, { title: 'PingUp', body: '', data: { type: 'delivered', chatId: r.chat_id, ...a }, priority: 'normal' }, retry(r));
+        return;
+      }
       const name = names.get(r.sender_id) ?? 'Someone';
       const what = r.kind === 'reaction' ? 'Reacted to your message' : 'New message';
       await ctx.push.sendToUser(r.recipient_id, {
         title: group ? chat.title ?? 'Group' : name,
         body: group ? `${name}: ${what}` : what,
-        data: { type: r.kind === 'reaction' ? 'reaction' : 'message', chatId: r.chat_id, senderId: r.sender_id, group: group ? '1' : '0' },
-      });
+        data: { type: r.kind === 'reaction' ? 'reaction' : 'message', chatId: r.chat_id, senderId: r.sender_id, group: group ? '1' : '0', mid: r.message_id, ...ack(r) },
+      }, retry(r));
     }));
   } catch (err) {
     logger.warn('relay push failed', { err: (err as Error).message });
   }
+}
+
+/** A message went into a live connection: if the app hasn't taken it by then, it is pushed anyway. */
+export const pushTimings = { unackedMs: 10_000 };
+export function pushIfUnacked(ctx: AppContext, userIds: string[], delayMs = pushTimings.unackedMs) {
+  if (!ctx.push.enabled || !userIds.length) return;
+  const sentBefore = new Date(Date.now() + 1);
+  const since = new Date(sentBefore.getTime() - 3_600_000);
+  setTimeout(() => void pushWaiting(ctx, userIds, since, { force: true, before: sentBefore }), delayMs).unref();
 }
 
 /** Everything waiting for me, oldest first (in pages). */

@@ -1,6 +1,7 @@
 import { Contact, ContactField, getPermissionsAsync, requestPermissionsAsync } from 'expo-contacts';
 import { CryptoDigestAlgorithm, CryptoEncoding, digestStringAsync } from 'expo-crypto';
 import type { BookEntry } from './contactSync';
+import { withSystemUi } from '@/lib/appLock';
 
 /** Contacts permission without prompting (used to skip the disclosure once already granted). */
 export async function contactsPermission(): Promise<'granted' | 'denied' | 'undetermined'> {
@@ -11,7 +12,7 @@ export async function contactsPermission(): Promise<'granted' | 'denied' | 'unde
 
 /** Ask the OS for contacts (READ_CONTACTS only) — only after PingUp's disclosure. */
 export async function askContactsPermission(): Promise<boolean> {
-  return (await requestPermissionsAsync()).granted;
+  return (await withSystemUi(() => requestPermissionsAsync())).granted;
 }
 
 /** Names + phone numbers from the address book. Stays on the phone: only hashes are ever sent. */

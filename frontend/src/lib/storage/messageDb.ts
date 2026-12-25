@@ -43,7 +43,7 @@ export interface QueuedControl {
   undo?: Message;
 }
 /** Who sent an opened envelope, where and when (what applying it later needs). */
-export interface InboxItem { env: { id: string; chatId: ChatId; senderId: UserId; createdAt: string }; payload: Payload }
+export interface InboxItem { env: { id: string; chatId: ChatId; senderId: UserId; createdAt: string; checked?: true }; payload: Payload }
 
 /** Home-screen data cached for offline cold starts (see saveSnapshot). */
 export type SnapshotKind = 'me' | 'chats' | 'calls' | 'statuses' | 'sync' | 'call';
@@ -208,11 +208,13 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
     /** The latest message of every chat (chat list previews; notices don't count). */
     async latestPerChat(): Promise<Message[]> {
       const o = await go();
-      return parse(await db.getAllAsync<{ data: string }>(
-        // the preview falls back to the newest message that hasn't disappeared
-        `SELECT data FROM local_messages m WHERE owner = ? AND ${LIVE} AND sender_id != 'system' AND created_at = (SELECT MAX(created_at) FROM local_messages x WHERE x.owner = m.owner AND x.chat_id = m.chat_id AND x.sender_id != 'system' AND (x.expires_at IS NULL OR x.expires_at > ?)) GROUP BY chat_id`,
-        [o, clock(), clock()],
-      ));
+      const rows = await db.getAllAsync<{ data: string | null }>(
+        // newest message still here, per chat, read backwards on the time index (no scan of every row)
+        `SELECT (SELECT data FROM local_messages x WHERE x.owner = c.owner AND x.chat_id = c.chat_id AND x.sender_id != 'system' AND ${LIVE} ORDER BY x.created_at DESC, x.id DESC LIMIT 1) AS data
+           FROM (SELECT DISTINCT owner, chat_id FROM local_messages WHERE owner = ?) c`,
+        [clock(), o],
+      );
+      return parse(rows.filter((r): r is { data: string } => !!r.data));
     },
     /** My messages that never went out (the offline queue survives restarts). */
     async pendingOutbox(): Promise<Message[]> {

@@ -6,6 +6,7 @@ import { FormError } from '@/components/AuthBits';
 import { Button } from '@/components/Controls';
 import { TwoStepPinField } from '@/components/TwoStepPinField';
 import { useAppLock } from '@/lib/appLock';
+import { useGroupCall } from '@/lib/groupCall';
 import { clearReminder, loadReminder, saveReminder } from '@/lib/twoStep';
 import { reminderDue, reminderPassed, reminderSnoozed, reminderStart } from '@/lib/twoStepCore';
 import { ApiError, api, auth, errorText, isApiConfigured } from '@/services/api';
@@ -18,6 +19,8 @@ import { t } from '@/i18n';
 export function TwoStepReminderHost() {
   const { state, callControls, toast } = useApp();
   const app = useAppLock();
+  const group = useGroupCall();
+  const inCall = !!state.activeCall || !!state.incomingCall || !!group.room || !!group.incoming;
   const signedIn = isApiConfigured && state.live && !!callControls.myId;
   const [owner, setOwner] = useState<string | null>(null);
   const [pin, setPin] = useState('');
@@ -52,8 +55,8 @@ export function TwoStepReminderHost() {
     return () => sub.remove();
   }, [signedIn]);
 
-  // never on top of the App lock pad
-  if (!owner || !signedIn || !app.ready || app.locked || app.covered) return null;
+  // never on top of the App lock pad or a call (it comes back after the call)
+  if (inCall || !owner || !signedIn || !app.ready || app.locked || app.covered) return null;
 
   const close = () => { setOwner(null); setPin(''); setError(null); setHelp(false); };
   const snooze = async () => {

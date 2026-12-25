@@ -1,15 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, AppState, Easing, StyleSheet, View, useAnimatedValue } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { Lock, MessageSquareText, Phone, Video } from 'lucide-react-native';
+import { Lock, MessageSquareText, Phone } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { PulseRing } from '@/components/Feedback';
+import { OtherCallNote } from '@/components/OtherCallNote';
 import { PressableScale } from '@/components/Motion';
 import { BottomSheet } from '@/components/Sheets';
+import { SwipeToAnswer } from '@/components/SwipeToAnswer';
 import { getPerson } from '@/data/people';
 import { safeId } from '@/lib/validation';
 import { nativeNotify } from '@/lib/nativeNotify';
@@ -28,7 +30,7 @@ const RING_LIMIT_MS = 45_000;
 /** sent to the caller in my own app language */
 const quickReplies = () => [t('callExtras.quickReply1'), t('callExtras.quickReply2'), t('callExtras.quickReply3'), t('callExtras.quickReply4')];
 
-/** Incoming call — pulsing avatar, swing-in accept button, decline, or reply with a message. */
+/** Incoming call — pulsing avatar, swipe up to answer, decline, or reply with a message. */
 export default function IncomingCall() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const pid = safeId(id);
@@ -51,25 +53,18 @@ function IncomingCallScreen({ pid }: { pid: string }) {
   const [handled, setHandled] = useState(false);
   const insets = useSafeAreaInsets();
   const [replyOpen, setReplyOpen] = useState(false);
-  const bob = useAnimatedValue(0);
   // latest toast, so a store update never restarts the ringing effect below
   const say = useRef(toast);
   useEffect(() => { say.current = toast; });
 
-  // gentle bounce on the accept button + ring haptic every 1.6 s (stops when the screen closes)
+  // ring haptic every 1.6 s (stops when the screen closes)
   useEffect(() => {
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(bob, { toValue: 1, duration: 500, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-      Animated.timing(bob, { toValue: 0, duration: 500, easing: Easing.in(Easing.quad), useNativeDriver: true }),
-      Animated.delay(600),
-    ]));
-    loop.start();
     // the native build rings + vibrates with Settings › Notifications › Calls; elsewhere a haptic buzz
     const buzz = nativeNotify.available ? undefined : setInterval(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {}), 1600);
     // demo: auto-miss after 30 s like a real call (live: the server times the call out)
     const timeout = callId ? undefined : setTimeout(() => { say.current(t(media === 'video' ? 'callScreen.missedVideoFrom' : 'callScreen.missedVoiceFrom', { name: p.name })); leave(); }, 30_000);
-    return () => { loop.stop(); clearInterval(buzz); clearTimeout(timeout); };
-  }, [bob, media, p.name, callId]);
+    return () => { clearInterval(buzz); clearTimeout(timeout); };
+  }, [media, p.name, callId]);
 
   // live: the caller hung up, it timed out, or I answered on another device → close
   useEffect(() => {
@@ -131,6 +126,7 @@ function IncomingCallScreen({ pid }: { pid: string }) {
         </View>
         <AppText color={colors.text} variant="h1" style={{ fontSize: 30, marginTop: 18, paddingHorizontal: 24, textAlign: 'center' }} numberOfLines={2} adjustsFontSizeToFit>{p.name}</AppText>
         <AppText color="rgba(255,255,255,0.8)" style={{ fontSize: 16 }}>{t(media === 'video' ? 'callScreen.incomingVideo' : 'callScreen.incomingVoice')}</AppText>
+        <OtherCallNote />
       </View>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ width: 150, height: 150, alignItems: 'center', justifyContent: 'center' }}>
@@ -155,14 +151,7 @@ function IncomingCallScreen({ pid }: { pid: string }) {
             </PressableScale>
             <AppText variant="caption" color={colors.textSecondary}>{t('common.message')}</AppText>
           </View>
-          <View style={{ alignItems: 'center', gap: 10 }}>
-            <Animated.View style={{ transform: [{ translateY: bob.interpolate({ inputRange: [0, 1], outputRange: [0, -10] }) }] }}>
-              <PressableScale onPress={() => void accept()} disabled={handled} accessibilityRole="button" accessibilityLabel={t(media === 'video' ? 'callScreen.acceptVideo' : 'callScreen.acceptVoice')} style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: '#16A34A', alignItems: 'center', justifyContent: 'center', shadowColor: '#22C55E', shadowOpacity: 0.6, shadowRadius: 16, elevation: 10 }}>
-                {media === 'video' ? <Video size={30} color="#fff" /> : <Phone size={30} color="#fff" />}
-              </PressableScale>
-            </Animated.View>
-            <AppText variant="caption" color={colors.textSecondary}>{t('callScreen.accept')}</AppText>
-          </View>
+          <SwipeToAnswer media={media} disabled={handled} onAnswer={() => void accept()} />
         </View>
       </View>
 

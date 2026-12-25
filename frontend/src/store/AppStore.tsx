@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { contactLabel, locationLabel, type SharedContact, type SharedLocation } from '@/lib/shareCards';
 import { Image as RNImage, AppState as RNAppState } from 'react-native';
 import { envIce } from '@/lib/rtc/ice';
@@ -57,7 +57,8 @@ import { countdown, slowModeWait } from '@/lib/messageExtras';
 import { setSessionOwner } from '@/lib/sessionOwner';
 import { slowMode } from '@/lib/slowModeStore';
 import { mentionsEveryone, plainPreview } from '@/lib/textFormat';
-import type { ReadTickColor } from '@/theme';
+import { readTickColors, type ReadTickColor } from '@/theme';
+import { createRenderBatcher } from './renderBatch';
 import { MAX_PINNED, canPin, chatFlagsSnapshot, initialState, pendingMessages, reducer, type Action, type AppState, type CallPrefs, type ChatFlags, type DisappearingTimer, type SettingKey } from './reducer';
 
 /** Resizing a photo must finish within this (else the original is sent). */
@@ -107,6 +108,7 @@ export interface Api {
   keepMessage: (chatId: ChatId, id: MessageId, keep: boolean) => Promise<boolean>;
   deleteMessage: (chatId: ChatId, id: MessageId, forEveryone: boolean) => void;
   /** a view-once photo was looked at: mark it opened and remove the file from this phone */
+  /** when it shows, so closing the app can't make it openable again; the viewer deletes the file as it closes */
   markViewOnceOpened: (chatId: ChatId, id: MessageId) => void;
   vote: (chatId: ChatId, id: MessageId, optionId: string) => void;
   /** Everything unread in this chat is read, also what isn't loaded yet. Safe to call again and again. */
@@ -325,7 +327,7 @@ async function checkBackups(myId: string, reloadChats: () => Promise<void>, toas
 }
 
 export function AppProvider({ children, transport = mockTransport }: { children: React.ReactNode; transport?: MessageTransport }) {
-  const [state, reactDispatch] = useReducer(reducer, { live: isApiConfigured }, initialState);
+  const [state, setState] = useState(() => initialState({ live: isApiConfigured }));
   const stateRef = useRef(state);
   /** E2EE: the phone's database is the source of truth for history. Every action also runs through the (pure)
    *  reducer on a shadow copy so exactly what changed is written to SQLite, in order. */
@@ -334,13 +336,16 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     () => (isApiConfigured && storageSupported ? createPersister(getMessageDb(), (e) => log.warn('local_db_write_failed', { err: e })) : null),
     [],
   );
+  // React shows the shadow copy: a burst of sync actions is one redraw, not one per message
+  const render = useMemo(() => createRenderBatcher<AppState>(setState), []);
+  useEffect(() => () => render.cancel(), [render]);
   const dispatch = useCallback((a: Action) => {
     const prev = shadow.current;
     const next = reducer(prev, a);
     shadow.current = next;
     persister?.apply(a, prev, next);
-    reactDispatch(a);
-  }, [persister]);
+    if (next !== prev) render.push(a.type, next);
+  }, [persister, render]);
   useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => noteRequestChats(state.chats, (id) => !!savedNameOf(id)), [state.chats]);
   /** Live mode (EXPO_PUBLIC_API_URL set): sync with the PingUp API; null = offline demo */
@@ -358,7 +363,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       // in the background a missed call / status reaction becomes a phone notification instead of a banner
       notify: (b) => {
         const kind = b.href === '/calls' ? 'missed_call' : b.href === '/my-status' ? 'status_reaction' : null;
-        if (kind && onBackgroundEvent(kind, b.title, b.body, b.href!.slice(1), `${kind}:${b.personId}`, b.media === 'video' || (!b.media && /video/i.test(b.body)) ? 'video' : 'voice')) return;
+        if (kind && onBackgroundEvent(kind, b.title, b.body, b.href!.slice(1), b.tag ?? `${kind}:${b.personId}`, b.media === 'video' || (!b.media && /video/i.test(b.body)) ? 'video' : 'voice', b.callId)) return;
         bannerRef.current(b);
       },
       // a new message / reaction: conversation tone + banner in the open app, a notification in the background
@@ -373,7 +378,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
           ? t('store.reactedToMessage', { emoji: e.emoji ?? '', text: messagePreview(e.message.kind, e.message.text, e.message.caption).slice(0, 40) })
           : messagePreview(e.message.kind, e.message.kind === 'poll' ? e.message.poll?.question : e.message.kind === 'contact' ? contactLabel(e.message.contact) : e.message.text, e.message.caption, e.message.viewOnce);
         // an admin's @everyone gets through a muted group, like a mention
-        const banner = onIncoming({ chatId: e.chatId, kind: e.kind, group, title, sender, text, muted: isMutedNow(chat, nowMs()) && !e.mention });
+        const banner = onIncoming({ chatId: e.chatId, kind: e.kind, group, title, sender, text, muted: isMutedNow(chat, nowMs()) && !e.mention, messageId: e.kind === 'message' ? e.message.id : undefined });
         if (banner) bannerRef.current({ personId: e.from, chatId: e.chatId, title: group ? `${sender} · ${chat.title}` : sender, body: text, href: `/chat/${e.chatId}` });
       },
       media: getMediaStore(), log,
@@ -489,7 +494,11 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       const saved = v ? (JSON.parse(v) as Record<string, unknown>) : {};
       for (const key of LOCAL_SETTINGS) if (typeof saved[key] === 'boolean') dispatch({ type: 'SET_SETTING', key, value: saved[key] as boolean });
     }).catch(() => {});
-  }, [dispatch]);
+    void getCatalog().getPref('readTick').then((v) => {
+      if (v && Object.hasOwn(readTickColors, v)) dispatch({ type: 'SET_READ_TICK', value: v as ReadTickColor });
+    }).catch(() => {});
+    // again after signing in or out: that resets the state to its defaults
+  }, [dispatch, myId]);
   /** in-flight deliveries → cancel function */
   const inFlight = useRef(new Map<string, () => void>());
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -911,6 +920,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const m = stateRef.current.messages[chatId]?.find((x) => x.id === id);
         dispatch({ type: 'STAR', chatId, id });
         if (m?.server) void live()?.star(id, !m.starred);
+        else if (!m) void live()?.starStored(chatId, id);
       },
       editMessage: (chatId, id, raw) => {
         const text = sanitizeMessage(raw);
@@ -929,11 +939,11 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         if (!m || !m.viewOnce || m.senderId === 'me' || m.opened) return;
         // the link and key go too: nothing can download it again
         dispatch({ type: 'PATCH_MESSAGE', chatId, id, patch: { opened: true, media: m.media && { mimeType: m.media.mimeType, width: m.media.width, height: m.media.height } } });
-        void getMediaStore()?.removeForMessage(id).catch(() => {});
       },
       deleteMessage: (chatId, id, forEveryone) => {
         const m = stateRef.current.messages[chatId]?.find((x) => x.id === id);
         if (m) void live()?.deleteMessage(chatId, m, forEveryone);
+        else if (!forEveryone) void live()?.deleteStored(chatId, id);
         // live: a message the server never confirmed just disappears (the sync layer tombstones it)
         if (m && live() && !m.server) forEveryone = false;
         const key = flightKey(chatId, id);
@@ -1166,7 +1176,10 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         if (online) l.reconnect();
         else l.disconnect();
       },
-      setReadTick: (value) => dispatch({ type: 'SET_READ_TICK', value }),
+      setReadTick: (value) => {
+        dispatch({ type: 'SET_READ_TICK', value });
+        void getCatalog().setPref('readTick', value).catch(() => {});
+      },
       setDisappearing: (value) => {
         dispatch({ type: 'SET_DISAPPEARING', value });
         // kept on my account: the server applies it to every new chat or group I start (queued offline;

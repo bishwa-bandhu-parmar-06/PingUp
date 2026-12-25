@@ -17,4 +17,8 @@
   <string name="pingup_call_channel_incoming">Incoming calls</string>
   <string name="pingup_call_channel_ongoing">Ongoing calls</string>
   <string name="pingup_call_connecting">Connecting call…</string>
+  <string name="pingup_call_screen_voice">PingUp voice call</string>
+  <string name="pingup_call_screen_video">PingUp video call</string>
+  <string name="pingup_call_screen_group_voice">PingUp group voice call</string>
+  <string name="pingup_call_screen_group_video">PingUp group video call</string>
 </resources>

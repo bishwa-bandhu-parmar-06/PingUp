@@ -16,4 +16,8 @@
   <string name="pingup_call_channel_incoming">ইনকামিং কল</string>
   <string name="pingup_call_channel_ongoing">চলমান কল</string>
   <string name="pingup_call_connecting">কল কানেক্ট হচ্ছে…</string>
+  <string name="pingup_call_screen_voice">PingUp ভয়েস কল</string>
+  <string name="pingup_call_screen_video">PingUp ভিডিও কল</string>
+  <string name="pingup_call_screen_group_voice">PingUp গ্রুপ ভয়েস কল</string>
+  <string name="pingup_call_screen_group_video">PingUp গ্রুপ ভিডিও কল</string>
 </resources>

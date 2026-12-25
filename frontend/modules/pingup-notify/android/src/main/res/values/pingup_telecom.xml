@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- a ringing PingUp call while a phone / WhatsApp call is on (Telecom holds that call on answer) -->
+  <string name="pingup_telecom_holds_other">Answering will put your other call on hold</string>
+</resources>

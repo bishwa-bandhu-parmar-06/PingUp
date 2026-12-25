@@ -3,6 +3,8 @@ import { rtcAvailable } from '@/lib/features';
 import type { Logger } from '@/lib/logger';
 import { callDataSaver, recordUsage } from '@/lib/dataSettingsCore';
 import { audioBitrate, classify, QualityTracker, readStats, transportBytes, videoProfile, type Counters, type Quality, type StatEntry } from './quality';
+import { applyMic, captureScreen, releaseScreen } from './screenCapture';
+import { endStream, endTrack } from './endMedia';
 import { preferOpus } from './sdp';
 
 type Signal = 'call:offer' | 'call:answer' | 'call:ice-candidate';
@@ -34,6 +36,10 @@ export interface EngineState {
   remoteUrl: string | null;
   quality: Quality;
   sharing: boolean;
+  /** the phone's own sound is shared with the screen */
+  sharingAudio: boolean;
+  /** Android is asking whether to share the screen */
+  shareAsking: boolean;
   error: string | null;
   /** the call screen's controls: kept here so minimising and reopening the screen shows the truth */
   muted: boolean;
@@ -61,11 +67,13 @@ export interface EngineState {
 
 type Controls = Pick<EngineState, 'muted' | 'cameraOff' | 'frontCamera' | 'speaker' | 'speakerPicked'>;
 const controlsOf = (s: EngineState): Controls => ({ muted: s.muted, cameraOff: s.cameraOff, frontCamera: s.frontCamera, speaker: s.speaker, speakerPicked: s.speakerPicked });
-const IDLE: EngineState = { callId: null, localUrl: null, remoteUrl: null, quality: 'good', sharing: false, error: null, muted: false, cameraOff: false, frontCamera: true, speaker: false, speakerPicked: false, micOn: false, reconnecting: false, mediaError: null, remoteVideo: false, remoteRev: 0, handover: false, held: false, peerHeld: false };
+const IDLE: EngineState = { callId: null, localUrl: null, remoteUrl: null, quality: 'good', sharing: false, sharingAudio: false, shareAsking: false, error: null, muted: false, cameraOff: false, frontCamera: true, speaker: false, speakerPicked: false, micOn: false, reconnecting: false, mediaError: null, remoteVideo: false, remoteRev: 0, handover: false, held: false, peerHeld: false };
 /** while the media path is down: the caller restarts ICE this often (each try finds new network routes) */
 const ICE_RESTART_EVERY_MS = 4000;
 /** 'disconnected' often heals by itself; wait this long before restarting */
 const DISCONNECTED_GRACE_MS = 2000;
+/** an offer (camera on, screen shared) nobody answered this long was lost on the way: it is sent again */
+export const OFFER_AGAIN_MS = 5000;
 /** live captions ride a pre-agreed data channel (DTLS-encrypted, phone to phone; the server never sees the text) */
 export const CAPTION_CHANNEL = { label: 'pingup-cc', id: 7 } as const;
 type DataChannel = { readyState?: string; send(data: string): void; close(): void; addEventListener(ev: 'message', cb: (e: { data?: unknown }) => void): void };
@@ -89,6 +97,10 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
   let pc: PC | null = null;
   let local: RTCMediaStream | null = null;
   let screen: RTCMediaStream | null = null;
+  let screenTrack: RTCTrack | null = null;
+  /** the shared screen isn't being sent (on hold) */
+  let screenPaused = false;
+  let audioShared = false;
   let cameraTrack: RTCTrack | null = null;
   let audioSender: RTCRtpSender | null = null;
   let videoSender: RTCRtpSender | null = null;
@@ -117,14 +129,32 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
   let starting: Promise<boolean> | null = null;
   let channel: DataChannel | null = null;
   const dataListeners = new Set<(msg: unknown) => void>();
+  let offerTimer: ReturnType<typeof setTimeout> | null = null;
+  const signalingState = () => (pc as unknown as { signalingState?: string } | null)?.signalingState;
+  /** Sends my offer, and again while no answer comes (the connection to the server dropped). */
+  const sendOffer = async (sdp: string) => {
+    if (offerTimer) clearTimeout(offerTimer);
+    offerTimer = setTimeout(() => {
+      offerTimer = null;
+      const own = signalingState() === 'have-local-offer' ? pc?.localDescription?.sdp : undefined;
+      if (own) void sendOffer(own).catch(() => {});
+    }, OFFER_AGAIN_MS);
+    (offerTimer as unknown as { unref?: () => void }).unref?.();
+    await signal?.sendSignal('call:offer', { callId: state.callId!, sdp: { type: 'offer', sdp } });
+  };
   const clearRestart = () => { if (restartTimer) clearTimeout(restartTimer); restartTimer = null; };
   /** on hold (either side): nothing is sent and nothing is played; otherwise the person's own choices */
   const paused = () => state.held || state.peerHeld;
   const applyTracks = () => {
-    for (const t of local?.getAudioTracks() ?? []) t.enabled = !paused() && !state.muted;
-    if (cameraTrack && !screen) cameraTrack.enabled = !paused() && !lowData && !state.cameraOff;
-    // a shared screen pauses on hold too
-    for (const t of screen?.getVideoTracks() ?? []) t.enabled = !paused();
+    applyMic(local?.getAudioTracks() ?? [], { paused: paused(), muted: state.muted, shared: state.sharingAudio, wasShared: audioShared });
+    audioShared = state.sharingAudio;
+    // one video at a time: the camera rests while the screen is shared
+    if (cameraTrack) cameraTrack.enabled = !screen && !paused() && !lowData && !state.cameraOff;
+    // on hold the screen isn't sent; its track is never disabled: that ends Android's capture for good
+    if (screen && screenPaused !== paused()) {
+      screenPaused = paused();
+      void videoSender?.replaceTrack(screenPaused ? null : screenTrack).catch(() => {});
+    }
     for (const r of (pc as unknown as { getReceivers?: () => { track?: { enabled: boolean } | null }[] } | null)?.getReceivers?.() ?? []) {
       if (r.track) r.track.enabled = !paused();
     }
@@ -141,8 +171,8 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       const offer = await pc.createOffer({ iceRestart: true } as never);
       const sdp = preferOpus(offer.sdp ?? '', { maxAverageBitrate: lowData ? 16_000 : 24_000 });
       await pc.setLocalDescription({ type: 'offer', sdp });
-      // offline right now: the next try (or the socket coming back) sends it
-      await signal?.sendSignal('call:offer', { callId: state.callId, sdp: { type: 'offer', sdp } });
+      // offline right now: the next try sends it
+      await sendOffer(sdp);
       deps.log?.event('call_ice_restart', {});
     } catch (err) {
       deps.log?.warn('rtc_ice_restart_failed', { err });
@@ -167,7 +197,7 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       const offer = await pc.createOffer({} as never);
       const sdp = preferOpus(offer.sdp ?? '', { maxAverageBitrate: lowData ? 16_000 : 24_000 });
       await pc.setLocalDescription({ type: 'offer', sdp });
-      await signal?.sendSignal('call:offer', { callId: state.callId, sdp: { type: 'offer', sdp } });
+      await sendOffer(sdp);
     } catch (err) {
       deps.log?.warn('rtc_renegotiate_failed', { err });
     }
@@ -175,7 +205,7 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
 
   const tune = async () => {
     const q = tracker.current;
-    if (audioSender) await applyEncoding(audioSender, { maxBitrate: audioBitrate(q, lowData, callDataSaver()), priority: 'high', networkPriority: 'high' });
+    if (audioSender) await applyEncoding(audioSender, { maxBitrate: audioBitrate(q, lowData, callDataSaver(), state.sharingAudio), priority: 'high', networkPriority: 'high' });
     if (videoSender) {
       const p = videoProfile(q, { lowData, screen: !!screen, saver: callDataSaver() });
       await applyEncoding(videoSender, { active: p.enabled, maxBitrate: p.maxBitrate, scaleResolutionDownBy: p.scaleResolutionDownBy, maxFramerate: p.maxFramerate });
@@ -287,7 +317,7 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       const over = () => run !== mine;
       const capture = async (video: unknown) => {
         const s = await R.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } as never, video: video as never });
-        if (over()) { for (const t of s.getTracks()) t.stop(); return null; }
+        if (over()) { endStream(s); return null; }
         return s;
       };
       lowData = opts.lowData;
@@ -379,7 +409,7 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
           const offer = await pc.createOffer((opts.media === 'video' && !cameraTrack ? { offerToReceiveVideo: true } : {}) as never);
           const sdp = preferOpus(offer.sdp ?? '', { maxAverageBitrate: lowData ? 16_000 : 24_000 });
           await pc.setLocalDescription({ type: 'offer', sdp });
-          await signal?.sendSignal('call:offer', { callId: opts.callId, sdp: { type: 'offer', sdp } });
+          await sendOffer(sdp);
         }
         return true;
       } catch (err) {
@@ -407,14 +437,17 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
         const track = cam.getVideoTracks()[0];
         if (!track) throw new Error('no_track');
         // the call ended / moved meanwhile, or a second tap already opened the camera
-        if (run !== mine || !pc || !local || cameraTrack || state.handover) { track.stop(); return run === mine && cameraTrack ? 'ok' : 'unavailable'; }
+        if (run !== mine || !pc || !local || cameraTrack || state.handover) { endStream(cam); return run === mine && cameraTrack ? 'ok' : 'unavailable'; }
         local.addTrack(track);
+        endStream(cam, { tracks: false });
         cameraTrack = track;
         // switched to video while on hold: the camera stays dark until Resume
-        track.enabled = !lowData && !paused();
-        videoSender = pc.addTrack(track, local);
+        track.enabled = !screen && !lowData && !paused();
+        const added = !videoSender;
+        if (!videoSender) videoSender = pc.addTrack(track, local);
+        else if (!screen) await videoSender.replaceTrack(track);
         set({ localUrl: local.toURL(), cameraOff: false, mediaError: null });
-        await renegotiate();
+        if (added) await renegotiate();
         await tune();
         return 'ok';
       } catch (err) {
@@ -465,51 +498,71 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       await tune();
     },
 
-    /** Android MediaProjection (the system asks the user first; a foreground service shows while sharing). */
-    async startScreenShare(): Promise<boolean> {
+    /** Android MediaProjection (the system asks the user first; a foreground service shows while sharing).
+     *  `audio`: also what the phone plays (sharingAudio says whether that worked). */
+    async startScreenShare(opts: { audio?: boolean } = {}): Promise<boolean> {
       const R = rtc();
-      if (!R || !pc || !videoSender) return false;
+      if (!R || !pc || !local || screen || state.shareAsking) return false;
+      const mine = run;
+      set({ shareAsking: true });
       try {
-        const mine = run;
-        const shared = await R.mediaDevices.getDisplayMedia({ video: true } as never);
+        const got = await captureScreen(R.mediaDevices, { audio: !!opts.audio, maxSide: 1600 });
         // the call ended or moved while the phone was asking
-        if (run !== mine || !videoSender || state.handover) { for (const t of shared.getTracks()) t.stop(); return false; }
-        screen = shared;
-        const track = screen.getVideoTracks()[0];
-        if (!track) throw new Error('no_track');
-        (track as unknown as { addEventListener: (e: string, cb: () => void) => void }).addEventListener('ended', () => void engine.stopScreenShare());
-        await videoSender.replaceTrack(track);
-        set({ sharing: true, localUrl: screen.toURL() });
+        if (run !== mine || !pc || !local || state.handover) { releaseScreen(got.stream); return false; }
+        screen = got.stream;
+        screenTrack = got.track;
+        screenPaused = paused();
+        (screenTrack as unknown as { addEventListener: (e: string, cb: () => void) => void }).addEventListener('ended', () => { if (screen === got.stream) void engine.stopScreenShare(); });
+        set({ sharing: true, sharingAudio: got.audio });
+        applyTracks();
+        if (videoSender) await videoSender.replaceTrack(screenPaused ? null : screenTrack);
+        else {
+          // no camera in this call: the screen brings its own video line
+          videoSender = pc.addTrack(screenTrack, local);
+          if (screenPaused) await videoSender.replaceTrack(null);
+          await renegotiate();
+        }
         await tune();
-        return true;
+        return run === mine && screen === got.stream;
       } catch (err) {
         deps.log?.warn('screen_share_failed', { err });
-        screen = null;
+        if (run === mine && screen) await engine.stopScreenShare();
         return false;
+      } finally {
+        if (run === mine) set({ shareAsking: false });
       }
     },
     async stopScreenShare() {
-      if (!screen) return;
-      for (const t of screen.getTracks()) t.stop();
+      const shared = screen;
+      if (!shared) return;
       screen = null;
+      screenTrack = null;
+      set({ sharing: false, sharingAudio: false });
+      applyTracks();
       await videoSender?.replaceTrack(cameraTrack).catch(() => {});
-      set({ sharing: false, localUrl: local?.toURL() ?? null });
+      releaseScreen(shared);
       await tune();
     },
 
+    /** Camera off for good (now a voice call): the phone's camera is released; turning it on opens it again. */
+    freeCamera() {
+      if (cameraTrack) {
+        const cam = cameraTrack;
+        cam.stop();
+        local?.removeTrack(cam);
+        if (!screen) void videoSender?.replaceTrack(null).catch(() => {});
+        cameraTrack = null;
+        endTrack(cam);
+      }
+      set({ localUrl: null, cameraOff: true });
+    },
     /** "Add participant": the call is moving into a group call room. Free the camera (the room opens its own) and
      *  keep only this connection's audio until the room's media is up — then stop(). */
     beginHandover() {
       if (!state.callId || state.handover) return;
-      for (const t of screen?.getTracks() ?? []) t.stop();
-      screen = null;
-      if (cameraTrack) {
-        cameraTrack.stop();
-        local?.removeTrack(cameraTrack);
-        void videoSender?.replaceTrack(null).catch(() => {});
-        cameraTrack = null;
-      }
-      set({ handover: true, sharing: false, localUrl: null, cameraOff: true });
+      void engine.stopScreenShare();
+      engine.freeCamera();
+      set({ handover: true, sharing: false });
       // the room never came up (or nobody stopped this engine): free the microphone anyway
       if (handoverTimer) clearTimeout(handoverTimer);
       handoverTimer = setTimeout(() => { handoverTimer = null; if (state.handover) engine.stop(); }, HANDOVER_LIMIT_MS);
@@ -519,18 +572,24 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       run += 1;
       starting = null;
       clearRestart();
+      if (offerTimer) clearTimeout(offerTimer);
+      offerTimer = null;
       if (handoverTimer) clearTimeout(handoverTimer);
       handoverTimer = null;
       refreshIce = undefined;
       offerer = false;
       if (statsTimer) clearInterval(statsTimer);
       statsTimer = null;
-      for (const t of screen?.getTracks() ?? []) t.stop();
+      const shared = screen;
+      if (audioShared) applyMic(local?.getAudioTracks() ?? [], { paused: true, muted: true, shared: false, wasShared: true });
+      audioShared = false;
       for (const t of local?.getTracks() ?? []) t.stop();
       try { channel?.close(); } catch { /* already closed */ }
       channel = null;
       try { pc?.close(); } catch { /* already closed */ }
-      pc = null; local = null; screen = null; cameraTrack = null; audioSender = null; videoSender = null;
+      if (local) endStream(local);
+      if (shared) releaseScreen(shared);
+      pc = null; local = null; screen = null; screenTrack = null; cameraTrack = null; audioSender = null; videoSender = null;
       counters = undefined; wire = { sent: 0, received: 0 }; pendingIce = []; remoteSet = false; offered = false; needOffer = false;
       if (state.callId) set({ ...IDLE, ...controlsOf(state) });
     },

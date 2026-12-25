@@ -10,6 +10,7 @@ import { complianceController } from '../controllers/compliance.controller.js';
 import { extrasController } from '../controllers/extras.controller.js';
 import { securityController } from '../controllers/security.controller.js';
 import { me, requireAuth } from '../middleware/auth.js';
+import { markPushDelivered } from '../services/delivery.service.js';
 import { saveCrashReports } from '../services/crashReport.service.js';
 import { parse } from '../validators/common.js';
 import { crashReportsSchema } from '../validators/crash.js';
@@ -38,7 +39,7 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.post('/auth/password/verify', limit.otpVerify, a.verifyResetOtp);
   r.post('/auth/password/reset', limit.otpVerify, a.resetPassword);
   r.post('/auth/refresh', limit.refresh, a.refresh);
-  r.post('/auth/logout', limit.refresh, a.logout);
+  r.post('/auth/logout', limit.logout, a.logout);
   r.post('/auth/logout-all', ...authed, a.logoutAll);
   r.get('/auth/devices', ...authed, a.devices);
   r.delete('/auth/devices/:deviceId', ...authed, a.revokeDevice);
@@ -150,6 +151,11 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.get('/relay/pending', ...authed, e.pending);
   r.post('/relay/ack', ...authed, e.ack);
   r.post('/relay/media-downloaded', ...authed, e.mediaDownloaded);
+  // the phone got a message push (PingUp closed): ✓✓ for the messages that push names; its signed token is the proof
+  r.post('/relay/delivered', limit.pushDelivered, async (req, res) => {
+    const b = (req.body ?? {}) as { u?: unknown; k?: unknown };
+    res.json(await markPushDelivered(ctx, String(b.u ?? ''), String(b.k ?? '')));
+  });
 
   /* scheduled messages (ciphertext), message requests, broadcast reach, GIF proxy ------------- */
   const x = extrasController(ctx);

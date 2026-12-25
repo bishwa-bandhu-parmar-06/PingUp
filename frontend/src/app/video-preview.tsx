@@ -318,7 +318,7 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
     if (busy) return;
     setBusy(t('msgScreens.saving'));
     try {
-      const perm = await requestPermissionsAsync(true);
+      const perm = await withSystemUi(() => requestPermissionsAsync(true));
       if (!perm.granted) return toast(t('msgScreens.allowGallerySaveAny'));
       // save what's on screen: the trimmed part, without sound when muted (full quality, no re-encode)
       const edited = isTrimmed(trim, total) || mute;

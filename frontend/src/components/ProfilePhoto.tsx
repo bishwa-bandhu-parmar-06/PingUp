@@ -33,7 +33,7 @@ export function ProfilePhoto({ size = 124, trigger }: { size?: number; trigger?:
   const pick = async (source: 'camera' | 'gallery') => {
     setSheet(false);
     // the gallery is Android's own photo picker: it needs no permission
-    const perm = source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : null;
+    const perm = source === 'camera' ? await withSystemUi(() => ImagePicker.requestCameraPermissionsAsync()) : null;
     if (perm && !perm.granted) {
       if (perm.canAskAgain === false) {
         Alert.alert(t('prefs.profileAllowCamera'), t('prefs.profileCameraNeeded'), [

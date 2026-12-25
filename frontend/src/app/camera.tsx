@@ -9,6 +9,7 @@ import { AppText } from '@/components/AppText';
 import { useLatest } from '@/components/editor/EditCanvas';
 import { openAppSettings } from '@/lib/appPermissions';
 import { pinchZoom } from '@/lib/editorMath';
+import { micReady } from '@/lib/micReady';
 import { nav } from '@/lib/nav';
 import { photoMime, PICK_CHAT, setPendingPhotos, setPendingVideo } from '@/lib/pendingMedia';
 import { nowMs } from '@/lib/time';
@@ -70,6 +71,7 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
   const [hdCapture] = useState(() => dataSettings.get().uploadQuality !== 'standard');
   const [camPerm, askCam, getCam] = useCameraPermissions();
   const [micPerm, askMic] = useMicrophonePermissions();
+  const micOn = useLatest(micPerm?.granted ?? false);
   const [video, setVideo] = useState(startVideo);
   const [front, setFront] = useState(false);
   const [flash, setFlash] = useState<Flash>('off');
@@ -94,7 +96,7 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
   }, []);
 
   useEffect(() => {
-    if (camPerm && !camPerm.granted && camPerm.canAskAgain) void askCam();
+    if (camPerm && !camPerm.granted && camPerm.canAskAgain) void withSystemUi(askCam);
   }, [camPerm, askCam]);
   // back from the phone's Settings (after "Open settings"): pick up the new answer
   useEffect(() => {
@@ -169,7 +171,11 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
       return;
     }
     let mic = micPerm?.granted ?? false;
-    if (!mic && (micPerm?.canAskAgain ?? true)) mic = (await askMic()).granted;
+    if (!mic && (micPerm?.canAskAgain ?? true)) {
+      mic = (await withSystemUi(askMic)).granted;
+      if (mic) await micReady(micOn);
+      if (!cam.current || closed.current) return;
+    }
     // "Don't allow" chosen for good: the system won't ask again, so point to Settings
     if (!mic) toast(t(micPerm && !micPerm.canAskAgain ? 'msgScreens.noSoundSettings' : 'msgScreens.noSoundAllow'));
     const began = nowMs();
@@ -243,7 +249,7 @@ function Camera({ chatId, startVideo, kit }: { chatId: string; startVideo: boole
         <AppText color="#fff" style={{ textAlign: 'center' }}>
           {t(blocked ? 'msgScreens.cameraBlocked' : 'msgScreens.cameraAsk')}
         </AppText>
-        <Pressable onPress={() => (blocked ? openAppSettings() : void askCam())} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, minHeight: 44, justifyContent: 'center' }}>
+        <Pressable onPress={() => (blocked ? openAppSettings() : void withSystemUi(askCam))} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, minHeight: 44, justifyContent: 'center' }}>
           <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{t(blocked ? 'msgScreens.openSettings' : 'msgScreens.allowCamera')}</AppText>
         </Pressable>
         <Pressable onPress={nav.back} accessibilityRole="button"><AppText color={colors.textSecondary}>{t('common.notNow')}</AppText></Pressable>

@@ -89,7 +89,7 @@ export default function Login() {
     setProfile(r.user.name, r.user.about);
     connectSocket();
     if (r.passwordRemoved) toast(PASSWORD_REMOVED_MESSAGE);
-    nav.replace('/chats');
+    nav.home();
   };
 
   const switchTab = (t: Tab) => {
@@ -104,7 +104,7 @@ export default function Login() {
     if (!pwValid || busy) return;
     setError(null);
     if (!isApiConfigured) {
-      nav.replace('/chats');
+      nav.home();
       return;
     }
     setBusy(true);
@@ -136,7 +136,7 @@ export default function Login() {
     setBusy(true);
     try {
       const r = await auth.requestLoginCode(otpEmail.trim());
-      setSentNote(t('auth.codeSentNote', { message: r.message, count: r.expiresInMinutes }));
+      setSentNote(t('auth.codeSentNote', { count: r.expiresInMinutes }));
       setOtpStep('code');
       cooldown.start(r.resendAfterSeconds);
     } catch (e) {
@@ -154,7 +154,7 @@ export default function Login() {
     if (!isOtpCode(code) || busy) return;
     setError(null);
     if (!isApiConfigured) {
-      nav.replace('/chats');
+      nav.home();
       return;
     }
     setBusy(true);

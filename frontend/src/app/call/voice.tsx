@@ -15,7 +15,9 @@ import { IconButton } from '@/components/IconButton';
 import { devBuildNotice, rtcAvailable } from '@/lib/features';
 import { callEngine, useCallEngine } from '@/lib/rtc';
 import { getPerson } from '@/data/people';
-import { useCallSession } from '@/lib/useCallSession';
+import { useCallSession, useFollowCallKind } from '@/lib/useCallSession';
+import { ShareSheet } from '@/components/ShareScreen';
+import { usePip } from '@/lib/pip';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
 import { t } from '@/i18n';
@@ -54,15 +56,15 @@ function VoiceCallScreen({ pid }: { pid: string }) {
   const { height } = useWindowDimensions();
   const short = height < 780;
   const photo = height < 680 ? 84 : 136;
-  const { state, toast, setCall, callControls } = useApp();
+  const { state, toast, callControls } = useApp();
   // speaker / mute live in the call engine, so minimising and reopening the screen shows the truth
-  const { speaker, muted, remoteVideo } = useCallEngine();
+  const { speaker, muted } = useCallEngine();
   const actions = useCallActions(call.call);
   const [switching, setSwitching] = useState(false);
   const [adding, setAdding] = useState(false);
-  /** "Not now" on the other person's video: don't ask again for this call */
-  const [declinedVideo, setDeclinedVideo] = useState<string | null>(null);
-  /** Voice → video in a live call: adds the camera track, renegotiates, and tells the other person. */
+  useFollowCallKind(call.call, 'voice', adding);
+  const inPip = usePip();
+  /** Voice → video in a live call: my camera opens; CallMediaHost tells the other person and shows the video screen. */
   const toVideo = async () => {
     const c = call.call;
     if (!state.live || !c) return router.replace({ pathname: '/call/video', params: { id: p.id } });
@@ -74,14 +76,25 @@ function VoiceCallScreen({ pid }: { pid: string }) {
       const r = await callEngine.upgradeToVideo();
       if (r === 'unavailable') return toast(t('callScreen.stillConnecting'));
       if (r === 'camera') return; // explained by CallMediaHost (with a Settings shortcut)
-      setCall({ ...c, media: 'video' });
-      callControls.setMediaState(!c.lowData, !!c.lowData);
-      router.replace({ pathname: '/call/video', params: { id: p.id } });
+      // low data mode keeps the camera off: asking for video ends it
+      if (c.lowData) {
+        callControls.setMediaState(true, false);
+        await callEngine.setLowData(false);
+      }
     } finally {
       setSwitching(false);
     }
   };
-  const peerAsksVideo = !!call.call && call.call.media === 'voice' && remoteVideo && declinedVideo !== call.call.callId;
+
+  // the picture-in-picture window stays open when a video call turns into voice
+  if (inPip) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+        <Avatar id={p.id} size={72} />
+        <CaptionBar userId={p.id} compact />
+      </View>
+    );
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -97,7 +110,7 @@ function VoiceCallScreen({ pid }: { pid: string }) {
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           {/* adding people turns this call into a group call (up to 4) */}
           <IconButton color={colors.text} icon={UserPlus} label={t('callScreen.addParticipant')} onPress={() => { if (actions.canAddPeople()) setAdding(true); }} />
-          <CallMoreMenu call={call.call} />
+          <CallMoreMenu call={call.call} onShare={() => void actions.toggleShare()} sharing={actions.sharing} />
         </View>
       </View>
 
@@ -122,20 +135,6 @@ function VoiceCallScreen({ pid }: { pid: string }) {
           {call.call ? <RecordingBanner call={call.call} /> : null}
           {call.call ? <CallNotices call={call.call} /> : null}
         </View>
-        {peerAsksVideo ? (
-          <View accessibilityLiveRegion="polite" style={{ marginTop: 14, marginHorizontal: 24, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 18, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.border, alignItems: 'center', gap: 10 }}>
-            <AppText color={colors.text} style={{ fontFamily: fonts.medium, textAlign: 'center' }}>{t('callScreen.turnedOnVideo', { name: p.name })}</AppText>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Pressable onPress={() => setDeclinedVideo(call.call?.callId ?? null)} accessibilityRole="button" style={({ pressed }) => ({ paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999, backgroundColor: pressed ? colors.pressedStrong : colors.pressed })}>
-                <AppText color={colors.text} style={{ fontFamily: fonts.semibold }}>{t('common.notNow')}</AppText>
-              </Pressable>
-              <Pressable onPress={() => void toVideo()} disabled={switching} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999, backgroundColor: pressed ? colors.accentHover : colors.accent })}>
-                <Video size={16} color={colors.white} />
-                <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{t('callScreen.switchToVideo')}</AppText>
-              </Pressable>
-            </View>
-          </View>
-        ) : null}
         {muted ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
             <MicOff size={13} color={colors.danger} />
@@ -168,6 +167,7 @@ function VoiceCallScreen({ pid }: { pid: string }) {
           </Pressable>
         </View>
       </View>
+      <ShareSheet visible={actions.askingShare} onClose={actions.closeShare} onStart={(audio) => void actions.startShare(audio)} />
       <AddCallPeople visible={adding} peerId={p.id} onClose={() => setAdding(false)} />
     </View>
   );

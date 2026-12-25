@@ -22,6 +22,9 @@ dependencies {
   implementation 'com.facebook.react:react-android'
   implementation 'com.google.firebase:firebase-messaging:25.0.1'
   implementation 'androidx.core:core-ktx:1.16.0'
+  // Android Telecom (self-managed calls): another app's call holds a PingUp call instead of cutting it
+  implementation 'androidx.core:core-telecom:1.1.0'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
   // Google Play in-app updates (flexible download / immediate)
   implementation 'com.google.android.play:app-update:2.1.0'
 }

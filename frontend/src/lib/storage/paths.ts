@@ -18,6 +18,9 @@ const EXT: Record<string, string> = {
   'application/msword': 'doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
   'application/vnd.ms-excel': 'xls', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
   'application/vnd.ms-powerpoint': 'ppt', 'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'text/x-vcard': 'vcf', 'text/csv': 'csv', 'text/comma-separated-values': 'csv', 'text/html': 'html', 'text/calendar': 'ics', 'application/json': 'json', 'application/rtf': 'rtf',
+  'application/epub+zip': 'epub', 'application/vnd.rar': 'rar', 'application/x-rar-compressed': 'rar', 'application/x-7z-compressed': '7z',
+  'image/svg+xml': 'svg', 'image/bmp': 'bmp', 'image/tiff': 'tiff', 'image/avif': 'avif', 'video/x-msvideo': 'avi', 'video/x-matroska': 'mkv',
 };
 export const extFor = (mime: string) => EXT[mime.toLowerCase()] ?? 'bin';
 

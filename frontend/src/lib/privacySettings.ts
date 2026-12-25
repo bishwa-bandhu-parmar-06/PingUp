@@ -11,6 +11,8 @@ const KEY = 'privacy.v1';
 interface Snapshot { choices: PrivacyChoices; loaded: boolean }
 let snap: Snapshot = { choices: DEFAULT_PRIVACY, loaded: false };
 let started = false;
+/** which sign-in an answer belongs to: one that arrives after signing out is dropped */
+let gen = 0;
 const subs = new Set<() => void>();
 const set = (patch: Partial<Snapshot>) => {
   snap = { ...snap, ...patch };
@@ -20,9 +22,11 @@ const set = (patch: Partial<Snapshot>) => {
 function start() {
   if (started) return;
   started = true;
+  const mine = gen;
   void (async () => {
     const cat = getCatalog();
     const saved = await cat?.getPref(KEY).catch(() => null);
+    if (mine !== gen) return;
     if (saved) set({ choices: parsePrivacy(JSON.parse(saved)), loaded: true });
     await privacy.refresh();
   })().catch(() => undefined);
@@ -43,14 +47,16 @@ export const privacy = {
       set({ loaded: true });
       return true;
     }
+    const mine = gen;
     try {
       const r = await api.request<unknown>('/users/me/privacy');
+      if (mine !== gen) return false;
       const choices = parsePrivacy(r);
       keep(choices);
       set({ choices, loaded: true });
       return true;
     } catch {
-      set({ loaded: true });
+      if (mine === gen) set({ loaded: true });
       return false;
     }
   },
@@ -75,6 +81,7 @@ export const privacy = {
   },
   /** sign-out: forget this account's copy */
   reset() {
+    gen += 1;
     snap = { choices: DEFAULT_PRIVACY, loaded: false };
     started = false;
     void getCatalog()?.setPref(KEY, '').catch(() => undefined);

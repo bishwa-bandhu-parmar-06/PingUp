@@ -96,13 +96,15 @@ export interface VideoProfile {
 export function videoProfile(q: Quality, opts: { lowData?: boolean; screen?: boolean; saver?: boolean } = {}): VideoProfile {
   // Use less data for calls: never above the "fair" profile (video stays on)
   if (opts.saver && q === 'good') q = 'fair';
-  if (opts.lowData) return { enabled: false, maxBitrate: 0, scaleResolutionDownBy: 4, maxFramerate: 1 };
+  // a screen someone chose to share is always sent; low data only makes it smaller
+  if (opts.lowData && opts.screen) q = 'poor';
+  else if (opts.lowData) return { enabled: false, maxBitrate: 0, scaleResolutionDownBy: 4, maxFramerate: 1 };
   if (opts.screen) {
     return q === 'good'
-      ? { enabled: true, maxBitrate: 1_000_000, scaleResolutionDownBy: 1, maxFramerate: 10 }
+      ? { enabled: true, maxBitrate: 1_500_000, scaleResolutionDownBy: 1, maxFramerate: 15 }
       : q === 'fair'
-        ? { enabled: true, maxBitrate: 450_000, scaleResolutionDownBy: 1.5, maxFramerate: 5 }
-        : { enabled: true, maxBitrate: 200_000, scaleResolutionDownBy: 2, maxFramerate: 3 };
+        ? { enabled: true, maxBitrate: 700_000, scaleResolutionDownBy: 1.25, maxFramerate: 10 }
+        : { enabled: true, maxBitrate: 250_000, scaleResolutionDownBy: 2, maxFramerate: 5 };
   }
   return q === 'good'
     ? { enabled: true, maxBitrate: 900_000, scaleResolutionDownBy: 1, maxFramerate: 24 }
@@ -112,7 +114,8 @@ export function videoProfile(q: Quality, opts: { lowData?: boolean; screen?: boo
 }
 
 /** Opus target for the link: voice stays first — it never drops below intelligible wideband. */
-export const audioBitrate = (q: Quality, lowData?: boolean, saver?: boolean) => (lowData || q === 'poor' ? 16_000 : q === 'fair' || saver ? 20_000 : 28_000);
+/** `shared`: music or a video's sound travels with it, which needs more than speech */
+export const audioBitrate = (q: Quality, lowData?: boolean, saver?: boolean, shared?: boolean) => (shared ? (lowData || q === 'poor' ? 24_000 : q === 'fair' || saver ? 40_000 : 64_000) : lowData || q === 'poor' ? 16_000 : q === 'fair' || saver ? 20_000 : 28_000);
 
 /** Bytes sent / received so far on the call's transport (for Network usage). */
 export function transportBytes(entries: Iterable<StatEntry>): { sent: number; received: number } {

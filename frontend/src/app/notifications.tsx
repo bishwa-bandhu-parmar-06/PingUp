@@ -1,13 +1,15 @@
 import React, { useCallback, useState } from 'react';
-import { ScrollView } from 'react-native';
+import { AppState, ScrollView } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { notificationsLib } from '@/lib/notificationsLib';
-import { BellOff, BellRing, ChevronRight, EllipsisVertical, Lightbulb, MessageCircleHeart, Music, PhoneIncoming, RotateCcw, Smartphone, Sparkles, Vibrate, Volume2, Zap } from 'lucide-react-native';
+import { BatteryCharging, BellOff, BellRing, EyeOff, Power, ChevronRight, EllipsisVertical, Lightbulb, MessageCircleHeart, Music, PhoneIncoming, RotateCcw, Smartphone, Sparkles, Vibrate, Volume2, Zap } from 'lucide-react-native';
 import { Card, Row, SectionLabel, Toggle } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
 import { BottomInset, Screen } from '@/components/Screen';
 import { ConfirmDialog, PopupMenu, RadioDialog } from '@/components/Sheets';
+import { withSystemUi } from '@/lib/appLock';
+import { backgroundHelp } from '@/lib/backgroundHelp';
 import { nativeNotify } from '@/lib/nativeNotify';
 import { nav } from '@/lib/nav';
 import {
@@ -31,13 +33,20 @@ export default function NotificationsScreen() {
   const [light, setLight] = useState<LightTarget | null>(null);
   const [allowed, setAllowed] = useState(true);
   const [fullScreen, setFullScreen] = useState(true);
+  const [bgHelp, setBgHelp] = useState(false);
 
   // the phone's own switches win over these settings: say so when PingUp's notifications are off there
   useFocusEffect(useCallback(() => {
     let alive = true;
-    void (notificationsLib()?.getPermissionsAsync() ?? Promise.resolve({ granted: false })).then((p) => { if (alive) setAllowed(p.granted); }).catch(() => {});
-    setFullScreen(nativeNotify.canUseFullScreenIntent());
-    return () => { alive = false; };
+    const read = () => {
+      void (notificationsLib()?.getPermissionsAsync() ?? Promise.resolve({ granted: false })).then((p) => { if (alive) setAllowed(p.granted); }).catch(() => {});
+      setFullScreen(nativeNotify.canUseFullScreenIntent());
+      setBgHelp(backgroundHelp.shouldShow());
+    };
+    read();
+    // back from the phone's settings: this screen never lost focus
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') read(); });
+    return () => { alive = false; sub.remove(); };
   }, []));
 
   const chevron = <ChevronRight size={16} color={colors.textSecondary} />;
@@ -46,7 +55,7 @@ export default function NotificationsScreen() {
   const tone = (cat: VibTarget) => nav.push({ pathname: '/notification-tone', params: { cat } });
 
   const askPermission = async () => {
-    const p = await (notificationsLib()?.requestPermissionsAsync() ?? Promise.resolve(null)).catch(() => null);
+    const p = await withSystemUi(() => notificationsLib()?.requestPermissionsAsync() ?? Promise.resolve(null)).catch(() => null);
     if (p?.granted) setAllowed(true);
     else nativeNotify.openNotificationSettings();
   };
@@ -59,6 +68,20 @@ export default function NotificationsScreen() {
           <Card style={{ marginBottom: 12 }}>
             <Row icon={BellOff} iconColor={colors.danger} title={t('notify.offTitle')} subtitle={t('notify.offSub')} onPress={() => void askPermission()} wrap />
           </Card>
+        ) : null}
+
+        {bgHelp ? (
+          <>
+            <SectionLabel>{t('notify.bgTitle')}</SectionLabel>
+            <Card style={{ marginBottom: 12 }}>
+              <Row icon={Smartphone} title={backgroundHelp.restricted() ? t('notify.bgRestrictedSub') : t('notify.bgSub')} wrap />
+              <Row icon={Power} title={t('notify.bgAutostart')} subtitle={t('notify.bgAutostartSub')} onPress={() => backgroundHelp.openAutostart()} wrap />
+              <Row icon={BatteryCharging} title={t('notify.bgBattery')} subtitle={t('notify.bgBatterySub')} onPress={() => backgroundHelp.openBattery()} wrap />
+              {backgroundHelp.restricted() ? null : (
+                <Row icon={EyeOff} title={t('notify.bgHide')} onPress={() => { backgroundHelp.hide(); setBgHelp(false); }} />
+              )}
+            </Card>
+          </>
         ) : null}
 
         <Card>

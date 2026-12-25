@@ -64,6 +64,17 @@ export const MIC_LOCK_PX = 80;
 export const micHoldAction = (dx: number, dy: number): 'send' | 'cancel' | 'lock' =>
   dx <= -MIC_CANCEL_PX ? 'cancel' : dy <= -MIC_LOCK_PX ? 'lock' : 'send';
 
+/** What the round composer button does now. A running recording wins over typed text, which stays in the box. */
+export const composerButton = (recording: boolean, hasText: boolean): 'sendVoice' | 'sendText' | 'record' =>
+  recording ? 'sendVoice' : hasText ? 'sendText' : 'record';
+
+/** let go of the voice status mic sooner than this = a tap: it keeps recording hands-free */
+export const VOICE_TAP_MS = 300;
+/** Finger lifted from the voice status button. A tap starts hands-free recording and the next one posts it;
+ *  after a hold the recording is kept, to listen to before posting. */
+export const voiceStatusRelease = (handsFree: boolean, heldMs: number): 'send' | 'handsFree' | 'keep' =>
+  handsFree ? 'send' : heldMs < VOICE_TAP_MS ? 'handsFree' : 'keep';
+
 /* ---------------- photo / video editor ---------------- */
 type Marks = { strokes: readonly unknown[]; overlays: readonly { type: string; card?: string }[] };
 /** Drawings, blur, stickers and text can cover something private: without them the photo or video must not go out.

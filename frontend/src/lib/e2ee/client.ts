@@ -29,10 +29,14 @@ const MAX_ARCHIVED = 3;
 const MAX_RETIRED = 4;
 /** Longer than the server keeps an undelivered message (30 days). */
 const RETIRED_MS = 35 * 86_400_000;
+/** A first message can be scheduled 30 days ahead, then wait 30 days on the server: its signed key must still be here. */
+const SPK_KEEP_MS = 65 * 86_400_000;
 const BUNDLE_CHUNK = 100;
 
 interface StoredIdentity { pub: string; priv: string; registrationId: number }
-interface StoredSpk { keyId: number; pub: string; priv: string; signature: string; createdAt: number }
+interface StoredSpk { keyId: number; pub: string; priv: string; signature: string; createdAt: number; retiredAt?: number }
+/** `older`: replaced before `previous` */
+interface StoredSpks { current: StoredSpk; previous?: StoredSpk; older?: StoredSpk[] }
 interface StoredOtks { next: number; keys: Record<string, { pub: string; priv: string }> }
 interface SessionRecord {
   ratchet: RatchetState;
@@ -144,8 +148,8 @@ export function createE2ee(deps: E2eeDeps) {
     return id;
   }
 
-  async function signedPreKeys(): Promise<{ current: StoredSpk; previous?: StoredSpk }> {
-    const rec = await getJson<{ current: StoredSpk; previous?: StoredSpk }>('spk');
+  async function signedPreKeys(): Promise<StoredSpks> {
+    const rec = await getJson<StoredSpks>('spk');
     if (rec) return rec;
     const id = await identity();
     const spk = generateSignedPreKey(id, 1, now());
@@ -172,7 +176,8 @@ export function createE2ee(deps: E2eeDeps) {
     const mine = toB64(id.pub);
     if (now() - spks.current.createdAt > SPK_ROTATE_MS) {
       const spk = generateSignedPreKey(id, spks.current.keyId + 1, now());
-      spks = { current: { keyId: spk.keyId, pub: toB64(spk.pair.pub), priv: toB64(spk.pair.priv), signature: toB64(spk.signature), createdAt: spk.createdAt }, previous: spks.current };
+      const older = [spks.previous, ...(spks.older ?? [])].filter((s): s is StoredSpk => !!s && now() - (s.retiredAt ?? s.createdAt) < SPK_KEEP_MS);
+      spks = { current: { keyId: spk.keyId, pub: toB64(spk.pair.pub), priv: toB64(spk.pair.priv), signature: toB64(spk.signature), createdAt: spk.createdAt }, previous: { ...spks.current, retiredAt: now() }, older };
       await putJson('spk', spks);
     }
     const spkView = { keyId: spks.current.keyId, pair: { pub: fromB64(spks.current.pub), priv: fromB64(spks.current.priv) }, signature: fromB64(spks.current.signature), createdAt: spks.current.createdAt };
@@ -276,7 +281,7 @@ export function createE2ee(deps: E2eeDeps) {
         // a new session started by them (X3DH as the responder)
         const id = await identity();
         const spks = await signedPreKeys();
-        const spk = [spks.current, spks.previous].find((s) => s?.keyId === body.pk!.spk);
+        const spk = [spks.current, spks.previous, ...(spks.older ?? [])].find((s) => s?.keyId === body.pk!.spk);
         if (!spk) throw new Error('unknown_signed_prekey');
         const otks = (await getJson<StoredOtks>('otks')) ?? { next: 1, keys: {} };
         const otk = body.pk.opk !== undefined ? otks.keys[body.pk.opk] : undefined;

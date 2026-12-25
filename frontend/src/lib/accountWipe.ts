@@ -7,6 +7,7 @@ import { CRASH_SECURE_KEYS } from '@/lib/crashReportsCore';
 import { getMediaStore, getSqlDb, storageSupported } from '@/lib/storage/expo';
 import { ROOT_NAME } from '@/lib/storage/paths';
 import { appLockSession } from '@/lib/appLock';
+import { reloadLocalStores } from '@/lib/localExtras';
 import { clearPinVault } from '@/services/pinVault';
 import { removeBackupFor } from '@/lib/backup/device';
 import { PENDING_DELETION_KEY } from '@/lib/backup/manager';
@@ -41,6 +42,8 @@ export async function wipeLocalData(myId?: string): Promise<{ failed: string[] }
       for (const t of tables) await db.execAsync(`DELETE FROM "${t.name.replace(/"/g, '""')}";`);
       if (pending) await db.runAsync('INSERT INTO prefs (k, v) VALUES (?, ?)', [PENDING_DELETION_KEY, pending.v]);
     });
+    // broadcast lists, scheduled texts and sticker packs still in memory would be saved again
+    await step('memory', () => reloadLocalStores());
     await step('files', () => {
       const root = new Directory(Paths.document, ROOT_NAME);
       if (root.exists) root.delete();

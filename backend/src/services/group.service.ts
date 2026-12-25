@@ -296,6 +296,8 @@ export async function joinByInvite(ctx: AppContext, me: string, code: string) {
     .insert(chatMembers)
     .values({ chatId: chat.id, userId: me, joinedAt: now })
     .onConflictDoUpdate({ target: [chatMembers.chatId, chatMembers.userId], set: { leftAt: null, role: 'member', joinedAt: now, deletedAt: null, clearedAt: null } });
+  // asked before approval was turned off: nothing is left to approve
+  await ctx.db.delete(groupJoinRequests).where(and(eq(groupJoinRequests.chatId, chat.id), eq(groupJoinRequests.userId, me)));
   await postSystemMessage(ctx, chat.id, me, 'joined using this group’s invite link');
   ctx.realtime.toUsers((await activeMemberIds(ctx.db, chat.id)).filter((id) => id !== me), 'chat:member', { chatId: chat.id, change: 'added' });
   await followIntoCommunity(ctx, chat, [me], me);

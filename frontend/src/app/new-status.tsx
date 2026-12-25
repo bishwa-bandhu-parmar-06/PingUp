@@ -3,14 +3,14 @@ import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, Vie
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
-import { AlignCenter, AlignLeft, AlignRight, AtSign, Check, Mic, Palette, X, type LucideIcon } from 'lucide-react-native';
+import { AlignCenter, AlignLeft, AlignRight, AtSign, Check, Mic, Palette, SendHorizontal, X, type LucideIcon } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { PressableScale } from '@/components/Motion';
 import { ConfirmDialog } from '@/components/Sheets';
 import { StatusCamera, MAX_STATUS_VIDEO_SEC, type CapturedPhoto, type CapturedVideo } from '@/components/status/StatusCamera';
 import { StatusVideo } from '@/components/status/StatusPlayback';
 import { useStatusPostedOnFocus, useStatusShare } from '@/components/status/StatusShare';
-import { VoiceCard, VoiceDots, VoiceLive, VoicePlayer, VoiceRecordingStrip, useVoiceStatusRecorder } from '@/components/status/VoiceStatus';
+import { VoiceCard, VoiceDots, VoiceLive, VoicePlayer, VoiceRecordingStrip, useVoiceStatusRecorder, type VoiceClip } from '@/components/status/VoiceStatus';
 import { t, type TKey } from '@/i18n';
 import { nav } from '@/lib/nav';
 import { photoMime, setPendingPhotos, setPendingVideo } from '@/lib/pendingMedia';
@@ -67,7 +67,7 @@ export default function NewStatus() {
   const [video, setVideo] = useState<CapturedVideo | null>(null);
   const [mode, setMode] = useState<Mode>(() => (params.uri || params.source === 'camera' || params.source === 'gallery' ? 'photo' : 'text'));
   const [camRecording, setCamRecording] = useState(false);
-  const voice = useVoiceStatusRecorder(toast);
+  const voice = useVoiceStatusRecorder(toast, (c) => void post(c));
   const [posting, setPosting] = useState(false);
   const [posted, setPosted] = useState(false);
   const [asked, setAsked] = useState(false);
@@ -139,13 +139,15 @@ export default function NewStatus() {
     if (posted) nav.back();
   }, [posted]);
 
-  async function post() {
-    if (!canPost || !share.checkMentions()) return;
+  /** `sent`: a voice recording posted straight from its send button */
+  async function post(sent?: VoiceClip) {
+    const clip = sent ?? voice.clip;
+    if (posting || !(sent || canPost) || !share.checkMentions()) return;
     setPosting(true);
     const who = { audience: share.audience, mentions: share.mentions, allowShare: share.allowShare, scheduleAt: share.scheduleAt };
     const ok = await postStatus(
       mode === 'video' && video ? { kind: 'video', uri: video.uri, mimeType: video.mimeType, caption: caption.trim() || undefined, durationSec: video.durationSec, ...who }
-        : mode === 'voice' && voice.clip ? { kind: 'voice', uri: voice.clip.uri, mimeType: 'audio/mp4', background: look.background, durationSec: voice.clip.durationSec, ...who }
+        : mode === 'voice' && clip ? { kind: 'voice', uri: clip.uri, mimeType: 'audio/mp4', background: look.background, durationSec: clip.durationSec, ...who }
           : { kind: 'text', text: text.trim(), background: look.background, font, style: styleToSend(look, align), ...who },
     );
     setPosting(false);
@@ -308,24 +310,25 @@ export default function NewStatus() {
           </View>
         ) : null}
 
-        {/* bottom: with something to post → audience + send; voice → modes (or the recording strip) + hold-to-record mic */}
+        {/* bottom: with something to post → audience + send; voice → modes (or the recording strip) + the mic, which becomes Send while recording */}
         {hasContent ? share.renderBar({ canPost, posting, onPost: () => void post(), bottomInset: insets.bottom }) : (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 12, paddingRight: 10, paddingTop: 10, paddingBottom: insets.bottom + 10, backgroundColor: BAR }}>
-            {mode === 'voice' && voice.recording ? <VoiceRecordingStrip elapsed={voice.elapsed} slide={voice.slide} /> : modesBar}
+            {mode === 'voice' && voice.recording ? <VoiceRecordingStrip elapsed={voice.elapsed} slide={voice.slide} handsFree={voice.handsFree} onDelete={voice.cancel} /> : modesBar}
             {mode === 'voice' ? (
               <View
                 {...voice.micHandlers}
                 accessible
                 accessibilityRole="button"
-                accessibilityLabel={t('status.holdToRecordVoice')}
-                accessibilityHint={t('status.slideLeftCancel')}
+                accessibilityLabel={voice.handsFree ? t('status.postStatus') : t('status.holdToRecordVoice')}
+                accessibilityHint={voice.handsFree ? undefined : t('status.slideLeftCancel')}
                 style={{
                   width: voice.recording ? 66 : 56, height: voice.recording ? 66 : 56, borderRadius: 33,
                   backgroundColor: voice.recording ? colors.accent : 'rgba(0,0,0,0.6)',
                   alignItems: 'center', justifyContent: 'center',
                   transform: [{ translateX: voice.slide }],
                 }}>
-                <Mic size={voice.recording ? 28 : 24} color="#fff" />
+                {/* the icon changes under a held finger: touches must land on the button, or letting go is never heard */}
+                <View pointerEvents="none">{voice.recording ? <SendHorizontal size={28} color="#fff" /> : <Mic size={24} color="#fff" />}</View>
               </View>
             ) : null}
           </View>

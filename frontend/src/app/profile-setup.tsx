@@ -39,7 +39,7 @@ export default function ProfileSetup() {
   const save = () => {
     // editing: About is changed on its own screen (and saved there) — keep whatever is current
     setProfile(name.trim() || t('misc.defaultProfileName'), editing ? state.profile.about : about.trim());
-    if (editing) { toast(t('onboarding.profileUpdated')); router.back(); } else router.replace('/chats');
+    if (editing) { toast(t('onboarding.profileUpdated')); router.back(); } else nav.home();
   };
 
   return (
@@ -87,7 +87,7 @@ export default function ProfileSetup() {
           ) : null}
           <Button title={editing ? t('common.save') : t('common.continue')} onPress={save} disabled={!sanitizeName(name)} style={{ marginTop: 32 }} />
           {!editing ? (
-            <Pressable accessibilityRole="button" onPress={() => router.replace('/chats')} style={{ alignItems: 'center', paddingVertical: 16 }}>
+            <Pressable accessibilityRole="button" onPress={() => nav.home()} style={{ alignItems: 'center', paddingVertical: 16 }}>
               <AppText style={{ fontFamily: fonts.medium, fontSize: 14 }} color={colors.textSecondary}>{t('onboarding.skipForNow')}</AppText>
             </Pressable>
           ) : null}

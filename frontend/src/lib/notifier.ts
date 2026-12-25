@@ -1,9 +1,11 @@
+import { withSystemUi } from '@/lib/appLock';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { notificationsLib } from './notificationsLib';
 import { nativeNotify, type CallAction, type RingingNotice } from './nativeNotify';
 import { channelSpecs, clearsOnOpen, REMINDER_DELAY_MS, reminderText, vibrationPattern } from './notifySettingsCore';
 import { notifySettings, syncNativeNotify } from './notifySettings';
+import { startAppStateBeacon } from './appStateBeacon';
 
 /** Notifications while PingUp runs (pushes while it's closed are handled natively, see modules/pingup-notify). */
 
@@ -49,6 +51,8 @@ export interface IncomingChatEvent {
   /** preview: "Hi!", "📷 Photo", "Reacted 👍 to “hi”" */
   text: string;
   muted: boolean;
+  /** merges with the push for the same message (the push may come first, or second) */
+  messageId?: string;
 }
 
 /** A message / reaction for me arrived over the live connection. Returns true when the caller should show its
@@ -61,16 +65,17 @@ export function onIncoming(e: IncomingChatEvent): boolean {
     play('in');
     return viewingChat !== e.chatId;
   }
-  nativeNotify.showChat(e.chatId, e.kind, e.group, e.title, e.sender, e.text);
+  nativeNotify.showChat(e.chatId, e.kind, e.group, e.title, e.sender, e.text, e.messageId);
   return false;
 }
 
 /** missed call / status reaction etc. while in the background (in the open app the banner shows it) */
-export function onBackgroundEvent(kind: 'missed_call' | 'status_reaction' | 'status_mention' | 'call_event', title: string, text: string, link: string, tag: string, media?: string) {
+export function onBackgroundEvent(kind: 'missed_call' | 'status_reaction' | 'status_mention' | 'call_event', title: string, text: string, link: string, tag: string, media?: string, callId?: string) {
   // Status › Reactions off: no notification and no in-app banner either (true = handled, nothing to show)
   if (kind === 'status_reaction' && !notifySettings.get().status.reactions) return true;
   if (appActive()) return false;
-  if (kind === 'missed_call') nativeNotify.showMissedCall(title, media ?? 'voice');
+  // callId: the hang-up push reports the same call; it is listed once
+  if (kind === 'missed_call') nativeNotify.showMissedCall(title, media ?? 'voice', callId);
   else nativeNotify.showSimple(kind, title, text, link, tag);
   return true;
 }
@@ -96,7 +101,8 @@ export function onCallCleared(callId?: string) {
   if (callId && ringing && ringing.callId !== callId) return;
   ringing = null;
   stopRinging();
-  nativeNotify.cancelCall(callId);
+  if (callId) nativeNotify.callOver(callId);
+  else nativeNotify.cancelCall();
 }
 
 /** Leaving the app while it rings moves the ringing to the call notification, and back again. */
@@ -220,7 +226,7 @@ export async function registerPush(request: Request): Promise<'ok' | 'denied' | 
   if (!Notifications) return 'unavailable';
   try {
     const perm = await Notifications.getPermissionsAsync();
-    const granted = perm.granted || (perm.canAskAgain && (await Notifications.requestPermissionsAsync()).granted);
+    const granted = perm.granted || (perm.canAskAgain && (await withSystemUi(() => Notifications.requestPermissionsAsync())).granted);
     if (!granted) return 'denied';
     const send = async (token: string) => {
       if (!token || token === lastToken) return;
@@ -257,6 +263,7 @@ export function startNotifier(probe: typeof unreadProbe, onAction: (a: CallActio
   if (markRead) onMarkRead = markRead;
   if (started) return;
   started = true;
+  startAppStateBeacon();
   syncNativeNotify();
   AppState.addEventListener('change', onAppState);
   onAppState((AppState.currentState ?? 'active') as AppStateStatus);

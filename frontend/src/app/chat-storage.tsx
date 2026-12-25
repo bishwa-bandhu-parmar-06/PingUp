@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Image, Pressable, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { File } from 'expo-file-system';
@@ -16,7 +16,9 @@ import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
 import { chatMediaOf, fmtBytes } from '@/lib/chatMedia';
 import { t, type TKey } from '@/i18n';
+import { chatLock, useChatLock, useLockHold } from '@/lib/chatLock';
 import { nav } from '@/lib/nav';
+import { useChatMediaMessages } from '@/components/useChatMediaMessages';
 import { openWithDefaultApp } from '@/lib/openFile';
 import { pinnedMessages } from '@/lib/pinnedMessage';
 import { getMediaStore } from '@/lib/storage/expo';
@@ -89,12 +91,30 @@ export default function ChatStorage() {
   const [picked, setPicked] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
   const chat = state.chats.find((c) => c.id === id);
-  const messages = state.messages[id];
+  // also what isn't loaded: a chat that hasn't been opened yet has only its latest messages in memory
+  const shared = useChatMediaMessages(id);
+  /** changes made here to those, until the list is read again */
+  const [changed, setChanged] = useState<Record<string, { gone?: boolean; starred?: boolean }>>({});
+  const messages = useMemo(() => shared.filter((m) => !changed[m.id]?.gone).map((m) => (changed[m.id] ? { ...m, starred: changed[m.id].starred } : m)), [shared, changed]);
+  const noteChange = (list: { m: Message }[], what: { gone?: boolean; starred?: boolean }) => {
+    const loaded = new Set(state.messages[id]?.map((m) => m.id));
+    const rest = list.filter((x) => !loaded.has(x.m.id));
+    if (rest.length) setChanged((c) => ({ ...c, ...Object.fromEntries(rest.map((x) => [x.m.id, what])) }));
+  };
+  // same gate as the chat itself: a locked chat's files ask first (and wait for the locked list)
+  const lockState = useChatLock();
+  const chatLocked = !!chat && lockState.locked.has(chat.id);
+  const lockKnown = chatLock.known(app.callControls.myId, state.live);
+  const mustUnlock = chatLocked && !lockState.unlocked;
+  useEffect(() => {
+    if (chat && mustUnlock) nav.replace({ pathname: '/chat-unlock', params: { then: chat.id } });
+  }, [chat, mustUnlock]);
+  useLockHold(chatLocked && lockState.unlocked, () => {});
 
   const items = useMemo(() => {
     // photos, videos, documents and voice notes — everything Free up storage counts for this chat
-    const media = chatMediaOf(messages ?? []);
-    const voice = (messages ?? []).filter((m) => m.kind === 'voice' && !m.deleted && !!m.media && !m.media.expired);
+    const media = chatMediaOf(messages);
+    const voice = messages.filter((m) => m.kind === 'voice' && !m.deleted && !!m.media && !m.media.expired);
     const visual = [...media.visual, ...media.docs, ...voice].map((m) => ({ m, bytes: sizeOf(m) }));
     if (sort === 'largest') return visual.sort((a, b) => b.bytes - a.bytes || b.m.createdAt - a.m.createdAt);
     return visual.sort((a, b) => (sort === 'newest' ? b.m.createdAt - a.m.createdAt : a.m.createdAt - b.m.createdAt));
@@ -112,12 +132,14 @@ export default function ChatStorage() {
   const toggle = (mid: string) => setPicked((p) => (p.includes(mid) ? p.filter((x) => x !== mid) : [...p, mid]));
   const tileSize = Math.floor((width - GAP * (COLS - 1)) / COLS);
 
+  if (!lockKnown || mustUnlock) return <Screen>{null}</Screen>;
   if (!chat) return <Screen><EmptyState title={t('storage.chatNotFound')} sub={t('storage.chatNotFoundSub')} /></Screen>;
   const me = getPerson('me');
   const allStarred = chosen.length > 0 && chosen.every((x) => x.m.starred);
 
   const star = () => {
     for (const x of chosen) if (!!x.m.starred === allStarred) app.toggleStar(chat.id, x.m.id);
+    noteChange(chosen, { starred: !allStarred });
     toast(allStarred ? t('storage.unstarred') : t('storage.starredItems', { count: chosen.length }));
     setPicked([]);
   };
@@ -130,6 +152,7 @@ export default function ChatStorage() {
   };
   const remove = () => {
     for (const x of chosen) app.deleteMessage(chat.id, x.m.id, false);
+    noteChange(chosen, { gone: true });
     toast(t('storage.deletedItems', { count: chosen.length, size: fmtBytes(chosenBytes) }));
     setConfirm(false);
     setPicked([]);

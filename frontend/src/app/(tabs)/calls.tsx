@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { useLatest } from '@/components/editor/EditCanvas';
 import { BackHandler, Pressable, ScrollView, TextInput, View } from 'react-native';
@@ -136,18 +136,18 @@ export default function Calls() {
   }, [state.live])); // eslint-disable-line react-hooks/exhaustive-deps
 
   // hardware back ends selecting first
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!selecting) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setSelected([]); return true; });
     return () => sub.remove();
-  }, [selecting]);
+  }, [selecting]));
 
   // hardware back closes the search first
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!searching) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setSearching(false); setQ(''); return true; });
     return () => sub.remove();
-  }, [searching]);
+  }, [searching]));
 
   const call = (personId: string, media: 'voice' | 'video') =>
     state.blocked.includes(personId) ? toast(t('calls.unblockToCall', { name: firstName(personId) })) : startCall(personId, media);

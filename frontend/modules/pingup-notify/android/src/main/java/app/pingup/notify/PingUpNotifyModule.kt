@@ -25,6 +25,21 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONObject
 
+/** Phone makers' auto-start screens (Xiaomi, Oppo/Realme, Vivo/iQOO, OnePlus, Huawei/Honor, Asus). */
+private val AUTOSTART_SCREENS = listOf(
+  "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+  "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+  "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+  "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
+  "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+  "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
+  "com.oneplus.security" to "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity",
+  "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+  "com.huawei.systemmanager" to "com.huawei.systemmanager.optimize.process.ProtectActivity",
+  "com.hihonor.systemmanager" to "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+  "com.asus.mobilemanager" to "com.asus.mobilemanager.autostart.AutoStartActivity",
+)
+
 /** Native side of Settings › Notifications: channels, tone picker, previews and call notifications. */
 class PingUpNotifyModule : Module() {
   private val context: Context
@@ -73,10 +88,11 @@ class PingUpNotifyModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("PingUpNotify")
-    Events("onCallAction", "onPlayUpdateState")
+    Events("onCallAction", "onPlayUpdateState", "onTelecom", "onCallFocus")
 
     OnCreate {
       appContext.reactContext?.let { CrashLog.install(it) }
+      CallEvents.sink = { name, data -> sendEvent(name, data) }
       // channel names follow the app language (it may have changed since they were made)
       appContext.reactContext?.let { try { Notifier.refreshChannelNames(it) } catch (_: Exception) {} }
     }
@@ -87,14 +103,15 @@ class PingUpNotifyModule : Module() {
     Function("sync") { json: String -> Notifier.sync(context, json) }
 
     /** From the running app (it decrypted the message, so it can show the real preview). */
-    Function("showChat") { chatId: String, kind: String, group: Boolean, title: String, sender: String, text: String ->
-      Notifier.showChat(context, chatId, kind, group, title, sender, text, true)
+    Function("showChat") { chatId: String, kind: String, group: Boolean, title: String, sender: String, text: String, messageId: String? ->
+      Notifier.showChat(context, chatId, kind, group, title, sender, text, true, messageId)
     }
     Function("showSimple") { kind: String, title: String, text: String, link: String, tag: String ->
       Notifier.showSimple(context, kind, title, text, link, tag)
     }
-    Function("showMissedCall") { name: String, media: String -> Notifier.showMissedCall(context, name, media) }
+    Function("showMissedCall") { name: String, media: String, callId: String? -> Notifier.showMissedCall(context, name, media, false, callId) }
     Function("showCall") { json: String, timeoutMs: Double -> Notifier.showCall(context, JSONObject(json), timeoutMs.toLong()) }
+    Function("callOver") { callId: String -> Notifier.callOver(context, callId) }
     Function("cancelCall") { callId: String? -> Notifier.cancelCall(context, callId) }
     /** Silence unknown callers for call pushes while PingUp is closed: { on, contacts: [userId] }. */
     Function("setCallSilence") { json: String -> Notifier.setSilence(context, json) }
@@ -109,6 +126,12 @@ class PingUpNotifyModule : Module() {
     /** Call audio: "speaker", "auto" (speaker unless a headset is connected), "earpiece" (a headset wins) or
      *  "off" once no call is left. */
     Function("setCallAudio") { route: String -> CallAudio.set(context, route) }
+    /** Android Telecom (CallTelecom): the PingUp call's state as JSON; whether Telecom runs it; another call is on. */
+    Function("telecomUpdate") { json: String -> CallTelecom.update(context, json) }
+    Function("telecomManaged") { CallTelecom.managed() }
+    Function("telecomOtherCall") { CallTelecom.otherCallActive(context) }
+    /** held / resumed because of another app's call: its audio is released meanwhile (CallFocus) */
+    Function("setCallFocusHeld") { held: Boolean -> CallFocus.setHeld(context, held) }
     Function("cancelChat") { chatId: String -> Notifier.cancelChat(context, chatId) }
     Function("cancelMissedCalls") { Notifier.cancelMissedCalls(context) }
     Function("cancelAll") { Notifier.cancelAll(context) }
@@ -191,6 +214,28 @@ class PingUpNotifyModule : Module() {
       } else {
         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
       }
+      context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    /** "Get calls and messages when PingUp is closed": the phone maker, and whether Android restricts PingUp. */
+    Function("deviceMaker") { Build.MANUFACTURER.orEmpty().lowercase() }
+    Function("isBackgroundRestricted") {
+      if (Build.VERSION.SDK_INT < 28) false else (context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isBackgroundRestricted ?: false
+    }
+    /** The maker's auto-start list (known screens, tried in turn). False when none opened. */
+    Function("openAutostartSettings") {
+      for ((pkg, cls) in AUTOSTART_SCREENS) {
+        try {
+          context.startActivity(Intent().setClassName(pkg, cls).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          return@Function true
+        } catch (_: Exception) {
+          // not this phone's screen
+        }
+      }
+      false
+    }
+    /** App info, where Battery › Unrestricted is (no special permission needed). */
+    Function("openAppDetails") {
+      val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
       context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     Function("openNotificationSettings") {
@@ -288,6 +333,8 @@ class PingUpNotifyModule : Module() {
     }
 
     OnDestroy {
+      CallEvents.sink = null
+      CallTelecom.jsGone()
       play?.stop()
       // JavaScript is gone, and the call with it
       PingUpCallService.stop()

@@ -11,6 +11,9 @@ const CALL_PERMISSIONS = [
   'android.permission.FOREGROUND_SERVICE',
   'android.permission.FOREGROUND_SERVICE_MICROPHONE',
   'android.permission.FOREGROUND_SERVICE_CAMERA',
+  // phoneCall type with Telecom (needs MANAGE_OWN_CALLS, a normal permission)
+  'android.permission.FOREGROUND_SERVICE_PHONE_CALL',
+  'android.permission.MANAGE_OWN_CALLS',
   'android.permission.POST_NOTIFICATIONS',
 ];
 const SCREEN_SHARE_PERMISSIONS = [
@@ -45,7 +48,7 @@ function withPingUpCalls(config, props = {}) {
     manifest.$ = { ...manifest.$, 'xmlns:tools': 'http://schemas.android.com/tools' };
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(c.modResults);
     app.service = (app.service ?? []).filter((s) => s.$['android:name'] !== SERVICE && s.$['android:name'] !== CALL_SERVICE);
-    app.service.push({ $: { 'android:name': CALL_SERVICE, 'android:exported': 'false', 'android:foregroundServiceType': 'microphone|camera' } });
+    app.service.push({ $: { 'android:name': CALL_SERVICE, 'android:exported': 'false', 'android:foregroundServiceType': 'phoneCall|microphone|camera' } });
     app.service.push({
       $: screenShare
         ? { 'android:name': SERVICE, 'android:exported': 'false', 'android:foregroundServiceType': 'mediaProjection', 'tools:replace': 'android:foregroundServiceType' }

@@ -40,13 +40,13 @@ export interface SelectionActions {
 export const EDIT_WINDOW_MS = 15 * 60_000;
 
 /** Which buttons the top action bar shows for these selected messages. */
-export function selectionActions(selected: readonly Message[], now: number, opts: { canSend?: boolean; moderate?: (m: Message) => boolean } = {}): SelectionActions {
+export function selectionActions(selected: readonly Message[], now: number, opts: { canSend?: boolean; /** new messages allowed (not in an admins-only group) */ canReply?: boolean; moderate?: (m: Message) => boolean } = {}): SelectionActions {
   const live = selected.filter((m) => isSelectable(m));
   const alive = live.filter((m) => !m.deleted);
   const count = live.length;
   return {
     count,
-    reply: count === 1 && alive.length === 1 && opts.canSend !== false,
+    reply: count === 1 && alive.length === 1 && opts.canSend !== false && opts.canReply !== false,
     // WhatsApp: Copy only when every selected item has text (a photo/video/file without caption hides it)
     copy: alive.length > 0 && alive.length === count && alive.every((m) => !!(m.text || m.caption)),
     star: alive.length === 0 ? null : alive.every((m) => m.starred) ? 'unstar' : 'star',

@@ -12,7 +12,7 @@ import { BottomInset, Screen } from '@/components/Screen';
 import { getPerson } from '@/data/people';
 import type { Chat, Message } from '@/data/types';
 import { chatFocus } from '@/lib/chatExtras';
-import { useChatLock } from '@/lib/chatLock';
+import { useChatLock, useLockHold } from '@/lib/chatLock';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
 import { t } from '@/i18n';
@@ -20,12 +20,20 @@ import { starredMessages } from '@/store/reducer';
 import { colors, fonts, rgba } from '@/theme';
 
 /** Starred messages across every chat. Tap → open the chat at that message, long-press → unstar. Locked chats'
- *  messages never show here (like search). */
+ *  messages show only in that chat's own list, while it is unlocked. */
 export default function Starred() {
   // chat ⋮ › Starred messages and Contact / Group info › Starred messages: just that chat's
   const { chatId, kept } = useLocalSearchParams<{ chatId?: string; kept?: string }>();
   if (kept === '1' && chatId) return <Kept chatId={chatId} />;
   return <StarredList chatId={chatId} />;
+}
+
+/** One chat's list: hidden while that chat is locked; open, it keeps the chat unlocked like the chat screen does. */
+function useLockedOut(chatId?: string) {
+  const { locked, unlocked } = useChatLock();
+  const mine = !!chatId && locked.has(chatId);
+  useLockHold(mine && unlocked, () => {});
+  return mine && !unlocked;
 }
 
 /** Chat ⋮ › Kept messages: messages someone kept in a disappearing-messages chat. Tap → the message in the chat. */
@@ -45,8 +53,8 @@ function Kept({ chatId }: { chatId: string }) {
     const onScreen = new Set((state.messages[chatId] ?? []).map((m) => m.id));
     return [...loaded, ...(stored ?? []).filter((m) => !ids.has(m.id) && !onScreen.has(m.id) && !m.deleted)].sort((a, b) => b.createdAt - a.createdAt);
   }, [state.messages, stored, chatId]);
-  const { locked } = useChatLock();
-  if (!chat || locked.has(chatId)) return <Screen><Header title={t('msgScreens.keptMessages')} /><EmptyState icon={Bookmark} title={t('msgScreens.nothingToShow')} sub={t('msgScreens.chatUnavailable')} /></Screen>;
+  const lockedOut = useLockedOut(chatId);
+  if (!chat || lockedOut) return <Screen><Header title={t('msgScreens.keptMessages')} /><EmptyState icon={Bookmark} title={t('msgScreens.nothingToShow')} sub={t('msgScreens.chatUnavailable')} /></Screen>;
   return (
     <Screen>
       <Header title={t('msgScreens.keptIn', { name: chat.title })} subtitle={items.length ? t('msgScreens.messageCount', { count: items.length }) : undefined} />
@@ -85,6 +93,7 @@ function StarredList({ chatId }: { chatId?: string }) {
 
   const only = chatId ? state.chats.find((c) => c.id === chatId) : undefined;
   const { locked } = useChatLock();
+  const lockedOut = useLockedOut(chatId);
   const [stored, setStored] = useState<Message[] | null>(null);
   useEffect(() => {
     let alive = true;
@@ -101,9 +110,9 @@ function StarredList({ chatId }: { chatId?: string }) {
       extra.push({ chat, message: m });
     }
     return [...loaded, ...extra]
-      .filter(({ chat }) => !locked.has(chat.id) && (!chatId || chat.id === chatId))
+      .filter(({ chat }) => (chatId ? chat.id === chatId && !lockedOut : !locked.has(chat.id)))
       .sort((a, b) => b.message.createdAt - a.message.createdAt);
-  }, [state, stored, locked, chatId]);
+  }, [state, stored, locked, lockedOut, chatId]);
   const unstar = (chatId: string, id: string) => {
     if (state.messages[chatId]?.some((x) => x.id === id)) toggleStar(chatId, id);
     else {

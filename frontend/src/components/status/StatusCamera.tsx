@@ -4,7 +4,9 @@ import * as ImagePicker from 'expo-image-picker';
 import { ChevronUp, Image as GalleryIcon, RefreshCcw, X, Zap, ZapOff } from 'lucide-react-native';
 import type { CameraView as CameraViewType } from 'expo-camera';
 import { AppText } from '@/components/AppText';
+import { useLatest } from '@/components/editor/EditCanvas';
 import { t } from '@/i18n';
+import { micReady } from '@/lib/micReady';
 import { openAppSettings } from '@/lib/appPermissions';
 import { photoMime } from '@/lib/pendingMedia';
 import { nowMs } from '@/lib/time';
@@ -49,7 +51,7 @@ function NoCamera({ video, onPhoto, onVideo, onClose }: { video: boolean; onPhot
   const { toast } = useApp();
   async function open(source: 'camera' | 'gallery') {
     // the gallery is Android's own photo picker: it needs no permission
-    const perm = source === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : null;
+    const perm = source === 'camera' ? await withSystemUi(() => ImagePicker.requestCameraPermissionsAsync()) : null;
     if (perm && !perm.granted) {
       // blocked for good: Android won't ask again, so open the app's settings page instead
       if (!perm.canAskAgain) {
@@ -85,6 +87,7 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
   const cam = useRef<CameraViewType>(null);
   const [camPerm, askCam, getCam] = useCameraPermissions();
   const [micPerm, askMic] = useMicrophonePermissions();
+  const micOn = useLatest(micPerm?.granted ?? false);
   const [front, setFront] = useState(false);
   const [flash, setFlash] = useState(false);
   const [ready, setReady] = useState(false);
@@ -100,7 +103,7 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
   }, []);
 
   useEffect(() => {
-    if (camPerm && !camPerm.granted && camPerm.canAskAgain) void askCam();
+    if (camPerm && !camPerm.granted && camPerm.canAskAgain) void withSystemUi(askCam);
   }, [camPerm, askCam]);
   // back from the phone's Settings (after "Open settings"): pick up the new answer
   useEffect(() => {
@@ -144,7 +147,11 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
       return;
     }
     let mic = micPerm?.granted ?? false;
-    if (!mic && (micPerm?.canAskAgain ?? true)) mic = (await askMic()).granted;
+    if (!mic && (micPerm?.canAskAgain ?? true)) {
+      mic = (await withSystemUi(askMic)).granted;
+      if (mic) await micReady(micOn);
+      if (!cam.current || closed.current) return;
+    }
     if (!mic) toast(micPerm && !micPerm.canAskAgain ? t('status.recNoSoundSettings') : t('status.recNoSoundAllow'));
     const began = nowMs();
     setRecStart(began);
@@ -198,7 +205,7 @@ function Camera({ video, onPhoto, onVideo, onClose, onRecording, kit }: { video:
         <AppText color={colors.white} style={{ textAlign: 'center' }}>
           {blocked ? t('status.cameraBlocked') : t('status.cameraAsk')}
         </AppText>
-        <Pressable onPress={() => (blocked ? openAppSettings() : void askCam())} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, minHeight: 44, justifyContent: 'center' }}>
+        <Pressable onPress={() => (blocked ? openAppSettings() : void withSystemUi(askCam))} accessibilityRole="button" style={{ backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 22, minHeight: 44, justifyContent: 'center' }}>
           <AppText color={colors.white} style={{ fontFamily: fonts.semibold }}>{blocked ? t('status.openSettings') : t('status.allowCamera')}</AppText>
         </Pressable>
         <Pressable onPress={() => void openGallery()} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}><AppText color="rgba(255,255,255,0.75)">{t('status.chooseFromGallery')}</AppText></Pressable>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Animated, Image, Pressable, Share, View, useAnimatedValue, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,7 +23,7 @@ import { firstName, getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
 import { withSystemUi } from '@/lib/appLock';
 import { startCall } from '@/lib/calls';
-import { useChatLock } from '@/lib/chatLock';
+import { chatLock, useChatLock, useLockHold } from '@/lib/chatLock';
 import { chatMediaOf, fmtBytes } from '@/lib/chatMedia';
 import { nav } from '@/lib/nav';
 import { nowMs } from '@/lib/time';
@@ -90,6 +90,15 @@ export default function ContactInfo() {
   const messages = useMemo(() => (chat ? state.messages[chat.id] ?? [] : []), [state.messages, chat]);
   const allMedia = useChatMediaMessages(chat?.id);
   const media = useMemo(() => chatMediaOf(allMedia), [allMedia]);
+  // same gate as the chat: a locked chat's info asks first, and closes when it locks again
+  const chatLocked = !!chat && lockState.locked.has(chat.id);
+  const lockKnown = chatLock.known(app.callControls.myId, state.live);
+  const mustUnlock = chatLocked && !lockState.unlocked;
+  useEffect(() => {
+    if (chat && mustUnlock) nav.replace({ pathname: '/chat-unlock', params: { then: chat.id } });
+  }, [chat, mustUnlock]);
+  useLockHold(chatLocked && lockState.unlocked, () => {});
+  if (!lockKnown || mustUnlock) return <Screen>{null}</Screen>;
 
   if (!chat) return <Screen><Header title={t('contacts.contactInfo')} /><EmptyState title={t('contacts.chatNotFound')} sub={t('contacts.chatNotFoundSub')} /></Screen>;
 

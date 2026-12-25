@@ -362,6 +362,11 @@ describe('call fixes', T, () => {
       assert.equal(now.direct.heldByPeer, false);
       assert.equal(now.direct.heldByMe, false);
       assert.equal(now.direct.peerVideo, false);
+      assert.equal(now.direct.sharing, null);
+      // a screen shared while a phone was away is in what it asks for when it's back
+      assert.ok((await emitAck(sb, 'call:media-state', { callId, video: true, lowData: false })).ok);
+      assert.ok((await emitAck(sb, 'call:screen-share-start', { callId })).ok);
+      assert.deepEqual([(await current(a)).direct.sharing, (await current(b)).direct.sharing], ['peer', 'me']);
     } finally { sa.close(); sb.close(); sa2?.close(); }
   });
 

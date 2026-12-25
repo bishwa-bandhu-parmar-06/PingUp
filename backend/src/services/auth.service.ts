@@ -4,7 +4,7 @@ import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { otps, passkeys, twoStepPins, users, type User } from '../db/schema.js';
 import { hmacHex, randomDigits, safeEqual, sha256Hex } from '../utils/crypto.js';
-import { AppError, badRequest, conflict, unauthorized, unavailable, uniqueViolation } from '../utils/errors.js';
+import { AppError, badRequest, conflict, forbidden, unauthorized, unavailable, uniqueViolation } from '../utils/errors.js';
 import { USERNAME_RE, classifyIdentifier, isIndianMobile, isNumericUsername, isReservedUsername, maskEmail, normalizeEmail, normalizeMobile, normalizeUsername } from '../utils/identity.js';
 import { LIMITS, sanitizeText } from '../utils/text.js';
 import { logger } from '../utils/logger.js';
@@ -51,6 +51,11 @@ async function restoreReviewer(ctx: AppContext, email: string): Promise<User | u
     if (!uniqueViolation(err)) logger.error('review account not restored', { err: (err as Error).message });
   }
   return (await ctx.db.select().from(users).where(eq(users.email, email)).limit(1))[0];
+}
+
+/** The next Play reviewer signs in with the same email, password and code: nothing may change them. */
+export function refuseReviewer(ctx: AppContext, user: Pick<User, 'email'>) {
+  if (ctx.config.review && user.email === ctx.config.review.email) throw forbidden('review_account', 'This is the app review account, so its email, password and PIN can’t be changed');
 }
 
 export interface AuthResult extends TokenPair {
@@ -324,6 +329,7 @@ export async function applyGoogleLink(ctx: AppContext, target: User, googleSub: 
       .set({ googleId: googleSub, emailVerifiedAt: now, passwordHash: null, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: now })
       .where(eq(users.id, target.id))
       .returning();
+    if (!target.emailVerifiedAt) await dropPasskeys(ctx, user.id, 'google_link');
     await revokeAllForUser(ctx, user.id);
     ctx.realtime.disconnectUser(user.id);
   } else {
@@ -510,7 +516,10 @@ function guestGuess(ctx: AppContext, guest: Guest) {
 export async function consumeOtp(ctx: AppContext, identifier: string, purpose: Purpose, code: string, ip?: string): Promise<ProvenUser> {
   const user = await findByIdentifier(ctx, identifier);
   const guest = { name: guardKey(ctx, identifier), ip };
-  if (!user) throw guestGuess(ctx, guest).fail();
+  if (!user) {
+    const guess = guestGuess(ctx, guest);
+    throw guess.fail(guess.left); // the same answer a real account gives
+  }
   return consumeOtpForUser(ctx, user, purpose, code, guest);
 }
 
@@ -540,7 +549,7 @@ export async function consumeOtpForUser(ctx: AppContext, user: User, purpose: Pu
     .where(and(eq(otps.userId, user.id), eq(otps.purpose, purpose), isNull(otps.consumedAt), gt(otps.expiresAt, new Date())))
     .orderBy(desc(otps.createdAt))
     .limit(SIGNED_OUT.includes(purpose) ? 2 : 1);
-  if (!live.length) throw guess.fail();
+  if (!live.length) throw guess.fail(guess.left);
   const [newest] = live;
   // Counted before the check, so tries sent together can't get more than `max` guesses. Signed out: per address,
   // whatever name was typed. Signed in: per code, apart from guesses strangers make at the same account.
@@ -563,7 +572,7 @@ export async function consumeOtpForUser(ctx: AppContext, user: User, purpose: Pu
   if (!otp) throw guess.fail(left);
   // single use, even under concurrent verifies
   const used = await ctx.db.update(otps).set({ consumedAt: new Date() }).where(and(eq(otps.id, otp.id), isNull(otps.consumedAt))).returning({ id: otps.id });
-  if (!used.length) throw guess.fail();
+  if (!used.length) throw guess.fail(guess.left);
   // a right code is no guess, and it ends the other one that was still valid
   if (guest) await ctx.db.update(otps).set({ attempts: sql`greatest(${otps.attempts} - 1, 0)` }).where(eq(otps.id, newest.id));
   if (live.length > 1) await ctx.db.update(otps).set({ consumedAt: new Date() }).where(and(inArray(otps.id, live.map((o) => o.id)), isNull(otps.consumedAt)));
@@ -579,7 +588,13 @@ export async function consumeOtpForUser(ctx: AppContext, user: User, purpose: Pu
 const hasPin = async (ctx: AppContext, userId: string) =>
   !!(await ctx.db.select({ id: twoStepPins.userId }).from(twoStepPins).where(eq(twoStepPins.userId, userId)).limit(1))[0];
 
-/** Marks the inbox proven; a first proof by a login code also drops the password nobody proved. */
+/** Whoever added them may not be the inbox's owner: they must not keep a way in. */
+async function dropPasskeys(ctx: AppContext, userId: string, by: 'reset' | 'inbox_proof' | 'google_link') {
+  const dropped = await ctx.db.delete(passkeys).where(eq(passkeys.userId, userId)).returning({ id: passkeys.id });
+  if (dropped.length) logger.security('passkeys_removed', { userId, by, count: dropped.length });
+}
+
+/** Marks the inbox proven; a first proof by a login code also drops the password and passkeys nobody proved. */
 export async function applyInboxProof(ctx: AppContext, user: User, purpose: Purpose): Promise<ProvenUser> {
   if (user.emailVerifiedAt) return user;
   const drop = purpose === 'login' && !!user.passwordHash;
@@ -588,7 +603,10 @@ export async function applyInboxProof(ctx: AppContext, user: User, purpose: Purp
     .set({ emailVerifiedAt: new Date(), ...(drop ? { passwordHash: null, tokenVersion: sql`${users.tokenVersion} + 1` } : {}) })
     .where(and(eq(users.id, user.id), isNull(users.emailVerifiedAt)))
     .returning();
-  if (u) return { ...u, passwordRemoved: drop };
+  if (u) {
+    if (purpose === 'login') await dropPasskeys(ctx, user.id, 'inbox_proof');
+    return { ...u, passwordRemoved: drop };
+  }
   return (await ctx.db.select().from(users).where(eq(users.id, user.id)).limit(1))[0] ?? user; // verified a moment ago
 }
 
@@ -642,8 +660,7 @@ export async function applyPasswordReset(ctx: AppContext, proven: User, tv: numb
   if (!user) throw usedResetToken();
   await ctx.db.update(otps).set({ consumedAt: new Date() }).where(and(eq(otps.userId, user.id), eq(otps.purpose, 'reset'), isNull(otps.consumedAt)));
   // a passkey added from a stolen session must not outlive the reset (the reset email says so)
-  const dropped = await ctx.db.delete(passkeys).where(eq(passkeys.userId, user.id)).returning({ id: passkeys.id });
-  if (dropped.length) logger.security('passkeys_removed_by_reset', { userId: user.id, count: dropped.length });
+  await dropPasskeys(ctx, user.id, 'reset');
   await revokeAllForUser(ctx, user.id);
   ctx.realtime.disconnectUser(user.id);
   logger.security('password_reset', { userId: user.id });
@@ -740,6 +757,7 @@ export async function requestReauthCode(ctx: AppContext, me: string) {
  *  account (`password` purpose). Signs out every other device; this one stays. */
 export async function setPassword(ctx: AppContext, me: string, deviceId: string, input: { newPassword: string; currentPassword?: string; code?: string }) {
   const u = await loadUser(ctx, me);
+  refuseReviewer(ctx, u);
   if (input.currentPassword !== undefined) {
     await checkCurrentPassword(ctx, u, input.currentPassword);
   } else if (input.code !== undefined) {
@@ -779,6 +797,7 @@ export async function requestEmailProofCode(ctx: AppContext, me: string) {
 export async function requestEmailChange(ctx: AppContext, me: string, newEmail: string, proof: { currentPassword?: string; currentCode?: string }) {
   const u = await loadUser(ctx, me);
   const email = normalizeEmail(newEmail);
+  refuseReviewer(ctx, u);
   if (email === normalizeEmail(u.email)) throw badRequest('same_email', 'That’s already your email');
   const [hit] = await ctx.db.select({ id: users.id }).from(users).where(and(eq(users.email, email), sql`${users.id} <> ${me}`)).limit(1);
   if (hit) throw conflict('email_taken', 'Another PingUp account uses this email', { field: 'email' });
@@ -796,6 +815,7 @@ export async function requestEmailChange(ctx: AppContext, me: string, newEmail: 
 export async function confirmEmailChange(ctx: AppContext, me: string, newEmail: string, code: string) {
   const u = await loadUser(ctx, me);
   const email = normalizeEmail(newEmail);
+  refuseReviewer(ctx, u);
   if (email === normalizeEmail(u.email)) throw badRequest('same_email', 'That’s already your email');
   await consumeOtpForUser(ctx, u, 'change_email', code, undefined, email);
   let updated: User | undefined;

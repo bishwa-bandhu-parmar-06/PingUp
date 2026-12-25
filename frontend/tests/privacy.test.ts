@@ -68,7 +68,7 @@ test('read receipts: 1-to-1 only and mutual; groups unaffected', () => {
   assert.equal(shownReceipt('read', true, 'direct'), 'read');
   const secure = readFileSync('src/store/secure.ts', 'utf8');
   assert.match(secure, /sendsReadReceipt\(getState\(\)\.settings\.readReceipts, chat\.type\)/);
-  assert.match(secure, /shownReceipt\(p\.status/);
+  assert.match(secure, /shownReceipt\(status, getState\(\)\.settings\.readReceipts, chat\?\.type\)/);
 });
 
 test('every Privacy row opens its page, and every page exists', () => {

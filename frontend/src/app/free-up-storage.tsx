@@ -12,6 +12,7 @@ import { BottomInset, Screen } from '@/components/Screen';
 import { ConfirmDialog } from '@/components/Sheets';
 import { getPerson } from '@/data/people';
 import { t, type TKey } from '@/i18n';
+import { chatLock, useChatLock } from '@/lib/chatLock';
 import { spaceByChat, type ChatSpace } from '@/lib/dataSettingsCore';
 import { nav } from '@/lib/nav';
 import { getMediaStore, log } from '@/lib/storage/expo';
@@ -28,10 +29,11 @@ const chevron = <ChevronRight size={16} color={colors.textSecondary} />;
 /** Settings › Storage and data › Free up storage: what PingUp uses on this phone, the chats that take the most
  *  space (tap one to review and delete its files), and "Clear all app data". */
 export default function FreeUpStorage() {
-  const { state, toast } = useApp();
+  const { state, toast, callControls } = useApp();
+  const { locked } = useChatLock();
   const store = getMediaStore();
   const [usage, setUsage] = useState<Usage | null>(null);
-  const [chats, setChats] = useState<ChatSpace[]>([]);
+  const [allChats, setChats] = useState<ChatSpace[]>([]);
   const [confirm, setConfirm] = useState<'logs' | 'all' | null>(null);
   /** "delete this chat's files from this phone" (any type — also documents, voice notes, deleted chats) */
   const [clearChat, setClearChat] = useState<ChatSpace | null>(null);
@@ -49,6 +51,8 @@ export default function FreeUpStorage() {
   useEffect(() => store?.subscribe(() => void refresh()), [store, refresh]);
 
   const total = usage?.total ?? 0;
+  // locked chats never show here, and nothing does until this phone knows which ones are locked
+  const chats = chatLock.known(callControls.myId, state.live) ? allChats.filter((c) => !locked.has(c.chatId)) : [];
   const buckets: Bucket[] = ['sent', 'received', 'recordings', 'logs'];
   const chatOf = (id: string) => state.chats.find((c) => c.id === id);
 

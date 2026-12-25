@@ -564,12 +564,17 @@ export const pendingMessages = pgTable(
     body: text('body').notNull(),
     /** a notification still owed for this one; null = already sent, or none needed (receipts, edits) */
     pushKind: varchar('push_kind', { length: 8 }).$type<'message' | 'reaction' | 'everyone'>(),
+    /** the recipient's phone got the push (✓✓ before the app could decrypt it) */
+    deliveredAt: ts('delivered_at'),
+    /** passed the group's "only admins can send" / slow mode check when it was sent (never set on a control) */
+    checked: boolean('checked').notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex('pending_messages_recipient_msg_uq').on(t.recipientId, t.senderId, t.messageId),
     index('pending_messages_recipient_seq_idx').on(t.recipientId, t.seq),
     index('pending_messages_created_idx').on(t.createdAt),
+    index('pending_messages_sender_delivered_idx').on(t.senderId).where(sql`${t.deliveredAt} is not null`),
   ],
 );
 

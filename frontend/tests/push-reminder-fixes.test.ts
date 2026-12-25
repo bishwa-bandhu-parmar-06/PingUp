@@ -37,7 +37,8 @@ describe('push texts (string resources)', () => {
   it('every resource the Kotlin code names exists', () => {
     const kt = fs.readdirSync(path.join(NOTIFY, 'java/app/pingup/notify')).map((f) => fs.readFileSync(path.join(NOTIFY, 'java/app/pingup/notify', f), 'utf8')).join('\n');
     const calls = strings(path.join(NOTIFY, 'res/values/pingup_calls.xml'));
-    for (const m of kt.matchAll(/R\.(?:string|plurals)\.([a-z_]+)/g)) assert.ok(en.has(m[1]) || calls.has(m[1]), m[1]);
+    const telecom = strings(path.join(NOTIFY, 'res/values/pingup_telecom.xml'));
+    for (const m of kt.matchAll(/R\.(?:string|plurals)\.([a-z_]+)/g)) assert.ok(en.has(m[1]) || calls.has(m[1]) || telecom.has(m[1]), m[1]);
   });
 
   it('the phone handles every push type the server sends', () => {

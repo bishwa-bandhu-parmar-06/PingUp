@@ -4,7 +4,7 @@ import type { Message } from '@/data/types';
 import type { ApiClient, ApiUser } from '@/services/api/client';
 import { LEGAL_CONTACT, LEGAL_DOCS, LEGAL_MIN_AGE, LEGAL_VERSION } from './legalDocs.generated';
 import type { LegalDocId } from './legalTypes';
-import { t } from '@/i18n/core';
+import { t, type TKey } from '@/i18n/core';
 
 export { LEGAL_CONTACT, LEGAL_DOCS, LEGAL_MIN_AGE, LEGAL_VERSION };
 export type { LegalDocId };
@@ -32,6 +32,18 @@ export const REPORT_REASONS: { value: ReportReason; label: string; sub: string }
   { value: 'illegal', label: 'Illegal activity', sub: 'Drugs, weapons, gambling or other crimes' },
   { value: 'other', label: 'Something else', sub: 'Tell us in your own words' },
 ];
+
+/** REPORT_REASONS in the app language: [label, sub] */
+export const REASON_KEYS: Record<ReportReason, [TKey, TKey]> = {
+  spam: ['chat.reasonSpam', 'chat.reasonSpamSub'], scam: ['chat.reasonScam', 'chat.reasonScamSub'],
+  harassment: ['chat.reasonHarassment', 'chat.reasonHarassmentSub'], hate: ['chat.reasonHate', 'chat.reasonHateSub'],
+  violence: ['chat.reasonViolence', 'chat.reasonViolenceSub'], sexual: ['chat.reasonSexual', 'chat.reasonSexualSub'],
+  child_safety: ['chat.reasonChild', 'chat.reasonChildSub'], impersonation: ['chat.reasonImpersonation', 'chat.reasonImpersonationSub'],
+  illegal: ['chat.reasonIllegal', 'chat.reasonIllegalSub'], other: ['chat.reasonOther', 'chat.reasonOtherSub'],
+};
+export const REPORT_STATUS_KEYS: Record<MyReport['status'], TKey> = {
+  open: 'notify.reportOpen', reviewing: 'notify.reportReviewing', actioned: 'notify.reportActioned', dismissed: 'notify.reportDismissed',
+};
 
 /** Most messages a reporter can attach (the server's limit). */
 export const MAX_REPORT_EVIDENCE = 10;
@@ -89,10 +101,3 @@ export function complianceApi(api: ApiClient) {
     myReports: async () => (await api.request<{ reports: MyReport[] }>('/reports/mine')).reports,
   };
 }
-
-export const REPORT_STATUS_LABEL: Record<MyReport['status'], string> = {
-  open: 'Received',
-  reviewing: 'Under review',
-  actioned: 'Action taken',
-  dismissed: 'No violation found',
-};

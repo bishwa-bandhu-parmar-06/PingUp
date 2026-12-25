@@ -160,7 +160,7 @@ export async function postStatus(ctx: AppContext, me: string, input: StatusInput
     ctx.realtime.toUsers(mentions, 'status:mention', { userId: me, statusId: row.id });
     const [owner] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, me));
     for (const id of mentions) {
-      if (!ctx.presence.isOnline(id)) void ctx.push.sendToUser(id, { title: owner?.name ?? 'PingUp', body: 'Mentioned you in their status', data: { type: 'status_mention', statusId: row.id } });
+      if (!ctx.presence.isForeground(id)) void ctx.push.sendToUser(id, { title: owner?.name ?? 'PingUp', body: 'Mentioned you in their status', data: { type: 'status_mention', statusId: row.id } });
     }
   }
   return toDto(row, me);
@@ -306,7 +306,7 @@ export async function reactToStatus(ctx: AppContext, me: string, statusId: strin
     // the view row (the owner's viewers list shows it), so this reveals nothing new
     const [viewer] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, me));
     ctx.realtime.toUser(s.userId, 'status:reaction', { statusId, userId: me, name: viewer?.name, emoji, at: now.toISOString() });
-    if (!ctx.presence.isOnline(s.userId)) {
+    if (!ctx.presence.isForeground(s.userId)) {
       void ctx.push.sendToUser(s.userId, { title: viewer?.name ?? 'PingUp', body: `Reacted ${emoji} to your status`, data: { type: 'status_reaction', statusId, emoji } });
     }
   } else if (!emoji && prev?.reaction) {

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { router } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
 import type { ActiveCall } from '@/data/types';
 import { isGroupId } from '@/lib/calls';
 import { groupCall } from '@/lib/groupCall';
@@ -11,6 +11,17 @@ const leave = () => (router.canGoBack() ? router.back() : router.replace('/calls
 /** a call's own screen */
 export const callScreen = (c: Pick<ActiveCall, 'personId' | 'media'>) =>
   ({ pathname: c.media === 'group' ? '/call/group' : c.media === 'video' ? '/call/video' : '/call/voice', params: { id: c.personId } }) as const;
+
+/** The call turned into a voice or video call (cameras): its other screen takes over, once this one is in front.
+ *  `wait`: something is open on this screen that must not close. */
+export function useFollowCallKind(call: ActiveCall | null, shown: 'voice' | 'video', wait = false) {
+  const { state } = useApp();
+  const move = state.live && !wait && !!call?.callId && call.phase === 'connected' && call.media !== 'group' && call.media !== shown;
+  const personId = call?.personId;
+  useFocusEffect(useCallback(() => {
+    if (move && personId) router.replace(callScreen({ personId, media: shown === 'video' ? 'voice' : 'video' }));
+  }, [move, personId, shown]));
+}
 
 /** The screen's call, as the app's active call (minimising shows the "Tap to return" banner and the timer keeps
  *  counting), and `end()`. */

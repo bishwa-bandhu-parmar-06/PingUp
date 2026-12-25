@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { usePathname } from 'expo-router';
 import { captions, captionsNative, useCaptions } from '@/lib/captions';
 import { shouldTranscribe, WANT_REPEAT_MS, type CaptionMsg, type CaptionUnavailable } from '@/lib/captionsCore';
-import { groupCall, useGroupCall } from '@/lib/groupCall';
+import { groupCall, useGroupCall, groupIsVideo } from '@/lib/groupCall';
 import { pip, pipWanted } from '@/lib/pip';
 import { callEngine, useCallEngine } from '@/lib/rtc';
 import { useApp } from '@/store/AppStore';
@@ -99,8 +99,9 @@ export function CallFeaturesHost() {
   /* ---------------- picture-in-picture (video calls on their call screen) ---------------- */
   const onCallScreen = pathname.startsWith('/call/video') || pathname.startsWith('/call/group');
   const pipOn = onCallScreen && pipWanted({
+    sharing: direct ? engine.sharing || engine.shareAsking : !!room?.sharing || !!room?.shareAsking,
     direct: direct ? { media: direct.media, connected: true, held } : null,
-    room: inRoom ? { media: room.media, joined: true } : null,
+    room: inRoom ? { media: groupIsVideo(room) ? 'video' : 'voice', joined: true } : null,
   });
   useEffect(() => {
     pip.setEnabled(pipOn, { muted });

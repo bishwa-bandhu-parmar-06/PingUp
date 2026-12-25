@@ -5,6 +5,8 @@
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <!-- incoming calls ring over the lock screen like a phone call -->
   <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+  <!-- self-managed calls in Android Telecom (normal permission): other calls hold PingUp's, not end it -->
+  <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
 
   <application>
     <!-- default priority (0) wins over expo-notifications' own service (-1): every push comes here first -->
@@ -18,5 +20,16 @@
     <receiver
       android:name="app.pingup.notify.NotifyActionReceiver"
       android:exported="false" />
+    <!-- incoming-call screen (the call notification's full-screen intent): over the lock screen, own task -->
+    <activity
+      android:name="app.pingup.notify.IncomingCallActivity"
+      android:exported="false"
+      android:showWhenLocked="true"
+      android:turnScreenOn="true"
+      android:excludeFromRecents="true"
+      android:launchMode="singleInstance"
+      android:taskAffinity="app.pingup.incomingcall"
+      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+      android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
   </application>
 </manifest>

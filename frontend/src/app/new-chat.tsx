@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Linking, Pressable, Share, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft, Ban, BookUser, CircleHelp, EllipsisVertical, RefreshCw, Search, Settings as SettingsIcon, Share2,
   QrCode, User, UserCog, UserPlus, Users, Phone, Video, type LucideIcon,
@@ -108,11 +108,11 @@ export default function NewChat() {
   }, [live, enabled, check, refresh]);
 
   // hardware back closes the search first, like WhatsApp
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!searchOpen) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setSearchOpen(false); setQ(''); return true; });
     return () => sub.remove();
-  }, [searchOpen]);
+  }, [searchOpen]));
   const closeSearch = () => { setSearchOpen(false); setQ(''); };
 
   const runSync = async (announce: boolean) => {

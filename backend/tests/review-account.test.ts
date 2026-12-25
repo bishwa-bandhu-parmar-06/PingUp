@@ -72,9 +72,9 @@ describe('review account', () => {
       await assert.rejects(consumeOtp(s.ctx, EMAIL, purpose, CODE), { code: 'invalid_code' });
     }
     await requestPasswordCode(s.ctx, me.user.id);
-    await assert.rejects(setPassword(s.ctx, me.user.id, me.deviceId, { newPassword: 'Another#Pass1', code: CODE }), { code: 'invalid_code' });
-    await requestEmailChange(s.ctx, me.user.id, 'victim@example.test', { currentPassword: PW });
-    await assert.rejects(confirmEmailChange(s.ctx, me.user.id, 'victim@example.test', CODE), { code: 'invalid_code' });
+    await assert.rejects(setPassword(s.ctx, me.user.id, me.deviceId, { newPassword: 'Another#Pass1', code: CODE }), { code: 'review_account' });
+    await assert.rejects(requestEmailChange(s.ctx, me.user.id, 'victim@example.test', { currentPassword: PW }), { code: 'review_account' });
+    await assert.rejects(confirmEmailChange(s.ctx, me.user.id, 'victim@example.test', CODE), { code: 'review_account' });
     assert.equal(mailed(EMAIL), 0);
   });
 });

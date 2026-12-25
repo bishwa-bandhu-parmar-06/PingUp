@@ -13,13 +13,27 @@ export interface PushPayload {
   data?: Record<string, string>;
   /** drop it if it can't be delivered in time (calls: ~ring time) */
   ttlSeconds?: number;
+  /** 'normal': nothing to show (e.g. only a delivery tick), so it needn't wake a dozing phone */
+  priority?: 'high' | 'normal';
 }
-export interface PushService { readonly enabled: boolean; sendToUser(userId: string, payload: PushPayload): Promise<void> }
+export interface PushOptions {
+  /** asked before each new try: false = no longer worth sending (message read, call over) */
+  still?: () => boolean | Promise<boolean>;
+  /** every try failed */
+  onFailed?: () => void | Promise<void>;
+}
+export interface PushService { readonly enabled: boolean; sendToUser(userId: string, payload: PushPayload, opts?: PushOptions): Promise<void> }
 
 export class NoPush implements PushService {
   readonly enabled = false;
   async sendToUser() {}
 }
+
+/** Waits between tries when Google's push service fails. */
+export const pushRetry = { delaysMs: [2_000, 10_000, 60_000, 300_000, 900_000] };
+const MAX_RETRY_AFTER_MS = 900_000;
+/** worth another try: our access token, too many requests, or Google's own error */
+const isTemporary = (status: number) => status === 401 || status === 429 || status >= 500;
 
 /** For tests: records what would have been pushed. */
 export class MemoryPush implements PushService {
@@ -42,7 +56,7 @@ export function fcmMessage(token: string, p: PushPayload) {
       token,
       data,
       android: {
-        priority: 'HIGH' as const,
+        priority: p.priority === 'normal' ? ('NORMAL' as const) : ('HIGH' as const),
         ttl: `${Math.max(0, Math.round(p.ttlSeconds ?? DEFAULT_TTL))}s`,
       },
     },
@@ -65,32 +79,67 @@ export class FcmPush implements PushService {
     this.url = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(fcm.projectId)}/messages:send`;
   }
 
-  async sendToUser(userId: string, payload: PushPayload) {
+  /** Resolves after the first try; later tries run in the background. */
+  async sendToUser(userId: string, payload: PushPayload, opts: PushOptions = {}) {
+    await this.attempt(userId, payload, opts, 0, Date.now() + (payload.ttlSeconds ?? DEFAULT_TTL) * 1000);
+  }
+
+  /** `only`: the devices the last try didn't reach (none given = every device). */
+  private async attempt(userId: string, payload: PushPayload, opts: PushOptions, tries: number, until: number, only?: Set<string>): Promise<void> {
+    let failed: Set<string> | undefined = only;
+    let again = false;
+    let wait = 0;
     try {
       const rows = await this.db
         .select({ id: sessions.id, token: sessions.pushToken })
         .from(sessions)
         .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), isNotNull(sessions.pushToken)));
-      const tokens = [...new Map(rows.filter((r) => r.token).map((r) => [r.token!, r.id])).entries()];
+      const tokens = [...new Map(rows.filter((r) => r.token && (!only || only.has(r.token))).map((r) => [r.token!, r.id])).entries()];
       if (!tokens.length) return;
       const { token: access } = await this.jwt.getAccessToken();
       if (!access) throw new Error('no FCM access token');
+      const ttlSeconds = tries && payload.ttlSeconds !== undefined ? Math.max(1, Math.ceil((until - Date.now()) / 1000)) : payload.ttlSeconds;
+      const body = { ...payload, ttlSeconds };
+      failed = new Set();
       await Promise.all(tokens.map(async ([token, sessionId]) => {
         const res = await this.fetchFn(this.url, {
           method: 'POST',
           headers: { authorization: `Bearer ${access}`, 'content-type': 'application/json' },
-          body: JSON.stringify(fcmMessage(token, payload)),
+          body: JSON.stringify(fcmMessage(token, body)),
+        }).catch((err: Error) => {
+          logger.warn('push failed', { err: err.message, type: payload.data?.type });
+          return null;
         });
+        if (!res) {
+          failed!.add(token);
+          return;
+        }
         if (res.ok) return;
         const text = await res.text().catch(() => '');
         if (isDeadToken(res.status, text)) {
           await this.db.update(sessions).set({ pushToken: null }).where(eq(sessions.id, sessionId));
         } else {
           logger.warn('fcm send failed', { status: res.status, type: payload.data?.type });
+          if (!isTemporary(res.status)) return;
+          failed!.add(token);
+          wait = Math.max(wait, Math.min((Number(res.headers.get('retry-after')) || 0) * 1000, MAX_RETRY_AFTER_MS));
         }
       }));
+      again = failed.size > 0;
     } catch (err) {
       logger.warn('push failed', { err: (err as Error).message, type: payload.data?.type });
+      again = true;
     }
+    if (!again) return;
+    const delay = Math.max(wait, pushRetry.delaysMs[tries] ?? 0);
+    if (tries >= pushRetry.delaysMs.length || Date.now() + delay >= until) {
+      await Promise.resolve(opts.onFailed?.()).catch(() => {});
+      return;
+    }
+    const t = setTimeout(() => void (async () => {
+      if (opts.still && !(await opts.still())) return;
+      await this.attempt(userId, payload, opts, tries + 1, until, failed);
+    })().catch((err: Error) => logger.warn('push retry failed', { err: err.message, type: payload.data?.type })), delay);
+    t.unref?.();
   }
 }

@@ -46,7 +46,7 @@ export default function NotificationToneScreen() {
     nativeNotify.stopTone();
     if (!nativeNotify.available) return toast(t('notify.phoneSoundsNeedApp'));
     try {
-      const picked = await nativeNotify.pickTone(ringtone, current.uri);
+      const picked = await withSystemUi(() => nativeNotify.pickTone(ringtone, current.uri));
       if (picked) choose(picked, false);
     } catch {
       toast(t('notify.phoneSoundsFailed'));

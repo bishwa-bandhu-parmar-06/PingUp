@@ -22,6 +22,7 @@ const MIME_EXT: Record<string, string> = {
   'application/zip': 'zip',
   'text/plain': 'txt',
   'text/csv': 'csv',
+  'text/x-vcard': 'vcf',
 };
 
 /** File extension from the name, else from the MIME type ("" when unknown). */

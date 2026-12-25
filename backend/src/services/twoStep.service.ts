@@ -6,11 +6,11 @@ import jwt from 'jsonwebtoken';
 import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { twoStepPins, users, type User } from '../db/schema.js';
-import { AppError, badRequest, conflict, notFound, unauthorized } from '../utils/errors.js';
+import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from '../utils/errors.js';
 import { maskEmail, normalizeEmail } from '../utils/identity.js';
 import { logger } from '../utils/logger.js';
 import {
-  applyGoogleLink, applyInboxProof, applyPasswordReset, consumeOtpForUser, noticePasswordRemoved, proveIdentity, requestOtpForUser, type Reauth,
+  applyGoogleLink, applyInboxProof, applyPasswordReset, consumeOtpForUser, noticePasswordRemoved, proveIdentity, refuseReviewer, requestOtpForUser, type Reauth,
 } from './auth.service.js';
 import { twoStepNotice, type TwoStepEvent } from './mail.service.js';
 import { issueSession, revokeOtherDevices, type Device } from './token.service.js';
@@ -32,6 +32,8 @@ export type SignInVia = 'password' | 'otp' | 'google' | 'google_link' | 'passkey
 /** gs/gd: the Google account to link after the PIN, and whether by emailed code; pr: from older tokens */
 interface ChallengeClaims { sub: string; tv: number; via: SignInVia; pr?: boolean; gs?: string; gd?: boolean; jti: string; exp: number }
 export interface ChallengeExtra { googleSub?: string; viaCode?: boolean }
+
+const emailNotVerified = () => forbidden('email_not_verified', 'Confirm your email first: use a code sent to it instead of your password');
 
 const loadPin = async (ctx: AppContext, userId: string) => (await ctx.db.select().from(twoStepPins).where(eq(twoStepPins.userId, userId)).limit(1))[0];
 const loadUser = async (ctx: AppContext, userId: string): Promise<User> => {
@@ -112,7 +114,7 @@ const COUNTERS = {
 
 /** Checks a PIN with a per-account lockout kept in the database (survives restarts and spans every device). Each try
  *  is claimed atomically before the hash is checked, so parallel guesses can't exceed the limit. */
-export async function checkPin(ctx: AppContext, user: Pick<User, 'id' | 'email' | 'name'>, pin: string, scope: PinScope = 'signin'): Promise<void> {
+export async function checkPin(ctx: AppContext, user: Pick<User, 'id' | 'email' | 'name' | 'emailVerifiedAt'>, pin: string, scope: PinScope = 'signin'): Promise<void> {
   const row = await loadPin(ctx, user.id);
   if (!row) throw badRequest('two_step_off', 'Two-step verification is off');
   const c = COUNTERS[scope];
@@ -130,9 +132,9 @@ export async function checkPin(ctx: AppContext, user: Pick<User, 'id' | 'email' 
   }
   const ok = /^\d{6}$/.test(pin) && (await verify(row.pinHash, pin).catch(() => false));
   if (ok) {
-    // a right PIN also cancels a pending "Forgot PIN" wait: the owner still knows it
-    await ctx.db.update(twoStepPins).set({ [fKey]: 0, [lKey]: 0, [uKey]: null, resetRequestedAt: null }).where(eq(twoStepPins.userId, user.id));
-    if (row.resetRequestedAt) logger.security('two_step_reset_cancelled', { userId: user.id, by: 'pin' });
+    // a right PIN also cancels a pending "Forgot PIN" wait: the owner still knows it (if the email was ever proven)
+    await ctx.db.update(twoStepPins).set({ [fKey]: 0, [lKey]: 0, [uKey]: null, ...(user.emailVerifiedAt ? { resetRequestedAt: null } : {}) }).where(eq(twoStepPins.userId, user.id));
+    if (row.resetRequestedAt && user.emailVerifiedAt) logger.security('two_step_reset_cancelled', { userId: user.id, by: 'pin' });
     return;
   }
   logger.security('two_step_pin_wrong', { userId: user.id, failures: claimed.failures, scope });
@@ -268,9 +270,12 @@ const sendRecoveryCode = async (ctx: AppContext, u: User, email: string) =>
 /** Turning it on needs re-authentication: a stolen session alone must not be able to lock the owner out. */
 export async function enableTwoStep(ctx: AppContext, me: string, input: { pin: string; email?: string } & Reauth) {
   const u = await loadUser(ctx, me);
+  refuseReviewer(ctx, u);
   if (weakPin(input.pin)) throw badRequest('weak_pin', 'Choose a PIN that’s harder to guess');
   if (await loadPin(ctx, me)) throw conflict('two_step_on', 'Two-step verification is already on');
   await proveIdentity(ctx, u, input);
+  // an emailed code has just proven the inbox; a password alone hasn't, and the PIN would shut its real owner out
+  if (!(await loadUser(ctx, me)).emailVerifiedAt) throw emailNotVerified();
   const email = input.email ? normalizeEmail(input.email) : null;
   const inserted = await ctx.db
     .insert(twoStepPins)
@@ -309,8 +314,9 @@ export async function disableTwoStep(ctx: AppContext, me: string, pin: string) {
 export async function setRecoveryEmail(ctx: AppContext, me: string, pin: string, email: string | null, proof: Reauth = {}) {
   const u = await loadUser(ctx, me);
   const next = email ? normalizeEmail(email) : null;
-  if (next) await proveIdentity(ctx, u, proof);
+  // the PIN first: a wrong one must not use up the emailed code
   await checkPin(ctx, u, pin, 'owner');
+  if (next) await proveIdentity(ctx, u, proof);
   await ctx.db.update(twoStepPins).set({ recoveryEmail: next, recoveryEmailVerifiedAt: null, updatedAt: new Date() }).where(eq(twoStepPins.userId, me));
   logger.security('two_step_email_changed', { userId: me, removed: !next });
   const codeSent = next ? await sendRecoveryCode(ctx, u, next) : false;
@@ -344,8 +350,10 @@ export async function confirmPin(ctx: AppContext, me: string, pin: string) {
   return { ok: true };
 }
 
-/** The signed-in owner stops a "Forgot PIN" wait someone started. */
+/** The signed-in owner stops a "Forgot PIN" wait someone started. Not with an unproven email (a PIN from before that
+ *  was required): the inbox's real owner may be the one waiting. */
 export async function cancelPinReset(ctx: AppContext, me: string) {
+  if (!(await loadUser(ctx, me)).emailVerifiedAt) throw emailNotVerified();
   const [row] = await ctx.db.update(twoStepPins).set({ resetRequestedAt: null }).where(eq(twoStepPins.userId, me)).returning({ userId: twoStepPins.userId });
   if (row) logger.security('two_step_reset_cancelled', { userId: me, by: 'owner' });
   return twoStepStatus(ctx, me);

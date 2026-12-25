@@ -23,7 +23,8 @@ class NotifyActionReceiver : BroadcastReceiver() {
       ACTION_MARK_READ -> intent.getStringExtra("chatId")?.let { Notifier.markReadLater(context, it) }
       ACTION_DECLINE -> {
         val callId = intent.getStringExtra("callId")
-        Notifier.cancelCall(context, callId)
+        Notifier.callOver(context, callId)
+        CallTelecom.ringEnded(callId)
         val url = intent.getStringExtra("url").orEmpty()
         val token = intent.getStringExtra("token").orEmpty()
         if (url.startsWith("http") && token.isNotEmpty()) {

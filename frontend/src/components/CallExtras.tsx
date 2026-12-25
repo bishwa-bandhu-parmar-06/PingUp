@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, View, useAnimatedValue, type StyleProp, type ViewStyle } from 'react-native';
 import { Circle, Gauge, MonitorUp, Signal, SignalLow, SignalMedium, Square, X } from 'lucide-react-native';
 import type { ActiveCall } from '@/data/types';
 import { firstName } from '@/data/people';
 import { devBuildNotice, rtcAvailable, screenShareSupported } from '@/lib/features';
+import { groupCall } from '@/lib/groupCall';
 import { callEngine, useCallEngine } from '@/lib/rtc';
 import { recordingLabel } from '@/lib/rtc/recording';
 import { useApp } from '@/store/AppStore';
@@ -11,6 +12,7 @@ import { t } from '@/i18n';
 import { fonts } from '@/theme';
 import { callColors } from '@/lib/callsTheme';
 import { AppText } from './AppText';
+import { askForScreen } from './ShareScreen';
 
 const Q = {
   good: { label: 'callScreen.qGood', color: '#34D399', icon: Signal },
@@ -80,8 +82,7 @@ export function CallNotices({ call }: { call: ActiveCall }) {
   const name = firstName(call.personId);
   const lines: { text: string; screen?: boolean }[] = [];
   if (call.screenShare === 'peer') lines.push({ text: t('callScreen.sharingScreen', { name }), screen: true });
-  if (call.screenShare === 'me') lines.push({ text: t('callScreen.youSharing'), screen: true });
-  if (call.peerVideoPaused && call.media === 'video') lines.push({ text: t('callScreen.pausedVideo', { name }) });
+  if (call.peerVideoPaused && call.media === 'video' && call.screenShare !== 'peer') lines.push({ text: t('callScreen.pausedVideo', { name }) });
   if (call.lowData) lines.push({ text: t('callScreen.lowDataNotice') });
   if (!lines.length) return null;
   return (
@@ -100,6 +101,7 @@ export function CallNotices({ call }: { call: ActiveCall }) {
 export function useCallActions(call: ActiveCall | null) {
   const { callControls, toast } = useApp();
   const busy = useRef(false);
+  const [askingShare, setAskingShare] = useState(false);
   const connected = call?.phase === 'connected';
   return {
     connected,
@@ -127,27 +129,42 @@ export function useCallActions(call: ActiveCall | null) {
     async toggleLowData() {
       if (!call) return;
       const next = !call.lowData;
-      callControls.setMediaState(call.media === 'video' && !next && !callEngine.getState().cameraOff, next);
+      callControls.setMediaState(!next && !callEngine.getState().cameraOff, next);
       await callEngine.setLowData(next);
       toast(next ? t('callScreen.lowDataOn') : t('callScreen.lowDataOff'));
     },
     async toggleShare() {
       if (!call || busy.current) return;
-      if (call.media !== 'video') return toast(t('callScreen.shareVideoOnly'));
       if (!screenShareSupported) return toast(rtcAvailable ? t('callScreen.shareAndroid') : devBuildNotice());
-      if (!connected) return toast(t('callScreen.shareAfterConnect'));
+      // stopping always works, also on hold
+      if (call.screenShare !== 'me' && (!connected || call.heldByMe || call.heldByPeer)) return toast(t('callScreen.shareAfterConnect'));
+      if (call.screenShare === 'peer') return toast(t('callScreen.alreadySharing', { name: firstName(call.personId) }));
+      // first: only the screen, or the phone's sound too?
+      if (call.screenShare !== 'me') return setAskingShare(true);
       busy.current = true;
       try {
-        if (call.screenShare === 'me') {
+        await callEngine.stopScreenShare();
+        await callControls.shareScreen(false);
+      } finally {
+        busy.current = false;
+      }
+    },
+    askingShare,
+    closeShare: () => setAskingShare(false),
+    async startShare(audio: boolean) {
+      if (!call || busy.current) return;
+      busy.current = true;
+      try {
+        if (!(await askForScreen(async () => { await groupCall.stopScreenShare(); return callEngine.startScreenShare({ audio }); }))) return toast(t('callScreen.shareCancelled'));
+        // a shared screen makes a voice call a video call: the server shares only in those
+        const upgrade = call.media === 'voice';
+        if (upgrade) callControls.setMediaState(true, !!call.lowData);
+        if (!(await callControls.shareScreen(true))) {
           await callEngine.stopScreenShare();
-          await callControls.shareScreen(false);
-        } else if (call.screenShare === 'peer') {
-          toast(t('callScreen.alreadySharing', { name: firstName(call.personId) }));
-        } else if (await callEngine.startScreenShare()) {
-          if (!(await callControls.shareScreen(true))) await callEngine.stopScreenShare();
-        } else {
-          toast(t('callScreen.shareCancelled'));
+          if (upgrade) callControls.setMediaState(false, !!call.lowData);
+          return;
         }
+        if (audio && !callEngine.getState().sharingAudio) toast(t('callScreen.shareNoAudio'));
       } finally {
         busy.current = false;
       }
@@ -155,13 +172,4 @@ export function useCallActions(call: ActiveCall | null) {
   };
 }
 
-type RTCViewType = typeof import('react-native-webrtc').RTCView;
-let RTCViewImpl: RTCViewType | null = null;
-/** Live video surface (development build); `null` in Expo Go so callers keep their illustration. */
-export function RtcVideo({ url, mirror, style, fit = 'cover' }: { url: string | null; mirror?: boolean; style?: StyleProp<ViewStyle>; fit?: 'cover' | 'contain' }) {
-  if (!url || !rtcAvailable) return null;
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  RTCViewImpl ??= (require('react-native-webrtc') as typeof import('react-native-webrtc')).RTCView;
-  const V = RTCViewImpl;
-  return <V streamURL={url} mirror={mirror} objectFit={fit} style={style as never} zOrder={mirror ? 1 : 0} />;
-}
+export { RtcVideo } from './RtcVideo';

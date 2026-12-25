@@ -40,7 +40,7 @@ const SLOW_SLACK_MS = 3_000;
 /** a received message that still couldn't be applied after this long is given up */
 const INBOX_KEEP_MS = 7 * 86_400_000;
 
-export interface RelayMessageDTO { id: string; messageId: string; senderId: string; chatId: string; type: 'prekey' | 'msg' | 'group'; body: string; createdAt: string; seq?: number }
+export interface RelayMessageDTO { id: string; messageId: string; senderId: string; chatId: string; type: 'prekey' | 'msg' | 'group'; body: string; createdAt: string; seq?: number; checked?: true }
 
 /** Platform pieces (expo in the app, node:fs / node:sqlite in tests). */
 export interface SecureDeps {
@@ -598,25 +598,55 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
   /* ------------------------------ receiving ------------------------------ */
   let queue: Promise<void> = Promise.resolve();
   const acks = new Set<string>();
-  let ackTimer: ReturnType<typeof setTimeout> | undefined;
+  /** an ACK is on the wire (the ones arriving meanwhile go in the next batch) */
+  let ackBusy = false;
   const receipts = new Map<string, { chatId: ChatId; to: UserId; ids: Set<MessageId> }>();
 
   async function flushAcks() {
-    ackTimer = undefined;
-    if (!acks.size || !ctx.getSocket()?.connected) return;
-    const ids = [...acks].slice(0, 500);
+    if (ackBusy || !acks.size || !ctx.getSocket()?.connected) return;
+    ackBusy = true;
     const s = session;
-    const r = await ctx.emitWithAck('message:ack', { ids }).catch(() => null);
-    if (s !== session) return;
-    if (r?.ok) for (const id of ids) acks.delete(id);
-    if (!r?.ok) ctx.retryLater();
-    else if (acks.size) ackTimer ??= setTimeout(() => void flushAcks(), 20);
+    try {
+      while (acks.size && ctx.getSocket()?.connected) {
+        const ids = [...acks].slice(0, 500);
+        const r = await ctx.emitWithAck('message:ack', { ids }).catch(() => null);
+        if (s !== session) return;
+        if (!r?.ok) return ctx.retryLater();
+        for (const id of ids) acks.delete(id);
+      }
+    } finally {
+      if (s === session) ackBusy = false;
+    }
   }
-  /** ACK = "decrypted and saved on this phone" → the server deletes its copy */
+  /** ACK = "decrypted and saved on this phone" → the server deletes its copy. Not on a timer: Android pauses
+   *  timers in the background, and the server pushes a message nobody ACKed. */
   const ackLater = (id: string) => {
     acks.add(id);
-    ackTimer ??= setTimeout(() => void flushAcks(), 40);
+    void Promise.resolve().then(flushAcks);
   };
+  /** A receipt (encrypted, from their app) or "on their phone" (from the push, see relay:delivered). */
+  async function applyReceipt(chatId: ChatId, from: UserId, ids: MessageId[], status: 'delivered' | 'read', s = session) {
+    for (const id of ids) {
+      await mutate(chatId, id, (m) => {
+        if (m.senderId !== 'me' || !m.status) return null;
+        const chat = chatOf(chatId);
+        if (chat?.type === 'group') {
+          const r = { delivered: [...(m.receipts?.delivered ?? [])], read: [...(m.receipts?.read ?? [])] };
+          const list = status === 'read' ? r.read : r.delivered;
+          if (list.includes(from)) return null;
+          list.push(from);
+          const others = chat.memberIds.filter((x) => x !== 'me');
+          const allRead = others.length > 0 && others.every((x) => r.read.includes(x));
+          const allGot = others.length > 0 && others.every((x) => r.read.includes(x) || r.delivered.includes(x));
+          const next = allRead ? 'read' : allGot ? 'delivered' : m.status;
+          return { ...m, receipts: r, status: rank(next) > rank(m.status) ? next : m.status };
+        }
+        // 1-to-1 with my read receipts off: I don't see theirs either
+        const shown = shownReceipt(status, getState().settings.readReceipts, chat?.type);
+        return rank(shown) > rank(m.status) ? { ...m, status: shown } : null;
+      }, s);
+    }
+  }
   function queueReceipt(chatId: ChatId, to: UserId, id: MessageId) {
     const k = `${chatId}|${to}`;
     const r = receipts.get(k) ?? { chatId, to, ids: new Set<MessageId>() };
@@ -712,6 +742,10 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
     const a = await rolesAt(chatId, sentAt);
     return canModerate(roleOf(a, who), roleOf(a, author));
   }
+  const notePosted = (chatId: ChatId, from: UserId, at: number) => {
+    const key = `${chatId}|${from}`;
+    lastPosted.set(key, Math.max(lastPosted.get(key) ?? 0, at));
+  };
   /** Slow mode, checked here too: a message can be relayed as a "control" the server doesn't time. One that came
    *  sooner than the wait allows from a member (not admin / moderator) is dropped, after a fresh look at the group. */
   async function tooSoon(chatId: ChatId, from: UserId, relayAt: number): Promise<boolean> {
@@ -753,16 +787,17 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
       case 'msg': {
         if (from === 'me') return;
         const chat = chatOf(chatId);
-        // "only admins can send" (announcement groups too): the server can't tell a message from a reaction, so
-        // every phone checks
-        if (chat?.type === 'group' && (chat.adminOnlyMessages || chat.announcement) && !(chat.adminIds ?? []).includes(from) && !(await mayWrite(chatId, from, Date.parse(env.createdAt) || now()))) {
+        // "only admins can send" (announcement groups too): sent as a "control" the server can't check it, so every phone
+        // does. One it did check fit the rules when it was sent, whatever they are now.
+        if (!env.checked && chat?.type === 'group' && (chat.adminOnlyMessages || chat.announcement) && !(chat.adminIds ?? []).includes(from) && !(await mayWrite(chatId, from, Date.parse(env.createdAt) || now()))) {
           log?.warn('e2ee_admin_only_dropped');
           return;
         }
         const { db: d } = await ready(s);
         if (stateMsg(chatId, p.id) || (await d.get(chatId, p.id))) return queueReceipt(chatId, env.senderId, p.id); // already have it
         const relayAt = Date.parse(env.createdAt) || now();
-        if (chat?.type === 'group' && (await tooSoon(chatId, from, relayAt))) {
+        if (env.checked) notePosted(chatId, from, relayAt);
+        else if (chat?.type === 'group' && (await tooSoon(chatId, from, relayAt))) {
           log?.warn('e2ee_slow_mode_dropped');
           return;
         }
@@ -808,25 +843,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         return;
       }
       case 'receipt':
-        for (const id of p.ids) {
-          await mutate(chatId, id, (m) => {
-            if (m.senderId !== 'me' || !m.status) return null;
-            const chat = chatOf(chatId);
-            if (chat?.type === 'group') {
-              const r = { delivered: [...(m.receipts?.delivered ?? [])], read: [...(m.receipts?.read ?? [])] };
-              const list = p.status === 'read' ? r.read : r.delivered;
-              if (!list.includes(from)) list.push(from);
-              const others = chat.memberIds.filter((x) => x !== 'me');
-              const allRead = others.length > 0 && others.every((x) => r.read.includes(x));
-              const allGot = others.length > 0 && others.every((x) => r.read.includes(x) || r.delivered.includes(x));
-              const status = allRead ? 'read' : allGot ? 'delivered' : m.status;
-              return { ...m, receipts: r, status: rank(status) > rank(m.status) ? status : m.status };
-            }
-            // 1-to-1 with my read receipts off: I don't see theirs either
-            const shown = shownReceipt(p.status, getState().settings.readReceipts, chat?.type);
-            return rank(shown) > rank(m.status) ? { ...m, status: shown } : null;
-          }, s);
-        }
+        await applyReceipt(chatId, from, p.ids, p.status, s);
         return;
       case 'reaction': {
         await mutate(chatId, p.id, (m) => withReaction(m, from, p.emoji), s);
@@ -898,7 +915,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
     const { e2ee: x, db: d } = await ready(s);
     if (await d.isSeen(env.id)) return ackLater(env.id);
     let p: Payload | null = null;
-    const item = { id: env.id, chatId: env.chatId, senderId: env.senderId, createdAt: env.createdAt };
+    const item = { id: env.id, chatId: env.chatId, senderId: env.senderId, createdAt: env.createdAt, ...(env.checked ? { checked: true as const } : {}) };
     try {
       // the message and the new encryption state are saved together: a crash here loses neither
       await x.decrypt(env, async (opened, state) => {
@@ -1021,6 +1038,11 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
   /* ------------------------------ socket ------------------------------ */
   function attach(listen: (event: string, fn: (...args: never[]) => void) => void) {
     listen('relay:message', (env: RelayMessageDTO) => void receive(env));
+    // their phone got the push while PingUp was closed: ✓✓ now, the encrypted receipt follows when it opens
+    listen('relay:delivered', (p: { chatId: ChatId; userId: UserId; messageIds: MessageId[] }) => {
+      if (!p?.chatId || !p.userId || !Array.isArray(p.messageIds)) return;
+      void inTurn(() => applyReceipt(p.chatId, asMe(p.userId, me()), p.messageIds.slice(0, 500), 'delivered'));
+    });
     listen('keys:changed', (p: { userId: string }) => void ready().then(({ e2ee: x }) => x.refreshIdentity(p.userId)).catch(() => {}));
     listen('keys:low', () => void ready().then(({ e2ee: x }) => x.ensureKeys()).catch(() => {}));
   }
@@ -1063,16 +1085,20 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
   async function overlayChats() {
     const { e2ee: x, db: d } = await ready();
     const latest = new Map((await d.latestPerChat()).map((m) => [m.chatId, m]));
+    const before = getState().chats;
+    const sessions = new Map(await Promise.all(before.filter((c) => !c.isSelf && !c.e2ee && c.type === 'direct')
+      .map(async (c) => [c.id, await x.hasSession(c.avatarId).catch(() => false)] as const)));
+    // every chat is patched in one go (one redraw of the list, not one per chat)
     const s = getState();
     for (const c of s.chats) {
       const patch: Partial<Chat> = {};
       // the server never sees end-to-end encrypted (or self) messages' times: sort by what's on this phone
-      const local = latest.get(c.id);
-      if (local && local.createdAt > (c.lastActivity ?? 0)) patch.lastActivity = local.createdAt;
-      if (!c.isSelf && !c.e2ee && (c.type === 'direct' ? await x.hasSession(c.avatarId) : latest.has(c.id))) patch.e2ee = true;
-      if (Object.keys(patch).length) dispatch({ type: 'UPDATE_CHAT', chatId: c.id, patch });
       const last = latest.get(c.id);
-      if (last && !s.messages[c.id]?.length) dispatch({ type: 'SET_MESSAGES', chatId: c.id, messages: [last], now: now() });
+      if (last && last.createdAt > (c.lastActivity ?? 0)) patch.lastActivity = last.createdAt;
+      if (!c.isSelf && !c.e2ee && (c.type === 'direct' ? sessions.get(c.id) : latest.has(c.id))) patch.e2ee = true;
+      if (Object.keys(patch).length) dispatch({ type: 'UPDATE_CHAT', chatId: c.id, patch });
+      // the preview is the newest message on this phone, even when an older one (e.g. unsent) is loaded
+      if (last && !s.messages[c.id]?.some((m) => m.id === last.id || m.createdAt > last.createdAt)) dispatch({ type: 'PREPEND_MESSAGES', chatId: c.id, messages: [last], now: now() });
     }
     // everyone I share a chat or group with: catches reinstalls that happened while I was offline
     const peers = [...new Set(s.chats.filter((c) => !c.isSelf).flatMap((c) => (c.type === 'direct' ? [c.avatarId] : c.memberIds)))].filter((u) => u && u !== 'me' && u !== 'system');
@@ -1136,6 +1162,9 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
       const r = await d.page(chatId, { limit: 100 });
       dispatch({ type: 'SET_MESSAGES', chatId, messages: r.messages, now: now() });
       dispatch({ type: 'SET_HISTORY', chatId, hasMore: r.hasMore, loading: false });
+      // a view-once photo that was showing when the app was closed: its file goes now
+      const seen = r.messages.filter((m) => m.viewOnce && m.opened && m.senderId !== 'me' && ctx.store?.localUri({ id: m.id, clientId: m.clientId }));
+      if (seen.length) removeFiles(seen);
       for (const m of r.messages) if (m.senderId !== 'me' && m.media?.enc && !m.deleted && !m.opened) fetchMedia(m);
       // a self note whose tick animation was interrupted (app closed) finishes as read
       if (chatOf(chatId)?.isSelf) {
@@ -1331,6 +1360,19 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
       if (forEveryone && (m.senderId === 'me' || chatOf(chatId)?.type === 'group') && !chatOf(chatId)?.isSelf) await control(chatId, 'chat', { t: 'delete', chatId, id: m.id }, m);
       else removeFiles([{ id: m.id, clientId: m.clientId }]);
     },
+    /** Delete for me, for a message that is only in this phone's database */
+    async deleteStored(chatId: ChatId, id: MessageId) {
+      const { db: d } = await ready();
+      const m = await d.get(chatId, id);
+      if (!m) return;
+      await d.remove(chatId, [id]);
+      removeFiles([{ id: m.id, clientId: m.clientId }]);
+    },
+    async starStored(chatId: ChatId, id: MessageId) {
+      const { db: d } = await ready();
+      const m = await d.get(chatId, id);
+      if (m && !m.deleted) await d.upsert([{ ...m, starred: !m.starred }]);
+    },
     /** A chat was cleared or deleted: its files leave this phone too (starred ones stay when asked). */
     async removeChatFiles(chatId: ChatId, keepStarred: boolean) {
       const keep = keepStarred ? (await (await ready()).db.starred()).filter((m) => m.chatId === chatId) : [];
@@ -1353,7 +1395,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
           const copy: Message = {
             id, clientId: id, chatId, senderId: 'me', kind: s.kind, text: s.text, caption: s.caption, durationSec: s.durationSec,
             media: s.media ? { localUri: local, mimeType: s.media.mimeType, fileName: s.media.fileName, width: s.media.width, height: s.media.height, durationSec: s.media.durationSec, thumb: s.media.thumb, gif: s.media.gif } : undefined,
-            contact: s.contact, location: s.location,
+            contact: s.contact, location: s.location, sticker: s.sticker, linkPreview: s.linkPreview,
             forwarded: true, createdAt: now(), status: 'pending', local: true,
           };
           dispatch({ type: 'ADD_MESSAGE', message: copy });
@@ -1435,8 +1477,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
       lastResync.clear();
       selfTicks.forEach((cancel) => cancel());
       selfTicks.clear();
-      if (ackTimer) clearTimeout(ackTimer);
-      ackTimer = undefined;
+      ackBusy = false;
     },
   };
 }

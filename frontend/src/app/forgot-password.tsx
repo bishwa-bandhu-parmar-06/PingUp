@@ -59,7 +59,7 @@ export default function ForgotPassword() {
     setBusy(true);
     try {
       const r = await auth.requestResetCode(identifier.trim());
-      setSentNote(t('auth.codeSentNote', { message: r.message, count: r.expiresInMinutes }));
+      setSentNote(t('auth.codeSentNote', { count: r.expiresInMinutes }));
       setStep('code');
       cooldown.start(r.resendAfterSeconds);
     } catch (e) {
@@ -97,7 +97,7 @@ export default function ForgotPassword() {
     setError(null);
     if (!isApiConfigured) {
       toast(t('auth.passwordUpdated'));
-      nav.replace('/chats');
+      nav.home();
       return;
     }
     setBusy(true);
@@ -108,7 +108,7 @@ export default function ForgotPassword() {
       setProfile(r.user.name, r.user.about);
       connectSocket();
       toast(t('auth.passwordUpdatedOthersOut'));
-      nav.replace('/chats');
+      nav.home();
     } catch (e) {
       // two-step on: nothing changed yet; the PIN screen sends the new password with the PIN
       if (openTwoStepIfRequired(e, { newPassword: pw })) { setPw(''); setPw2(''); return; }

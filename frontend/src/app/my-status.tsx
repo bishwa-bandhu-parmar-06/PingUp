@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsFocused } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -34,14 +34,15 @@ import { useStatusBarStyle } from '@/components/Screen';
 export default function MyStatus() {
   useStatusBarStyle('light'); // always dark: light status-bar icons while focused
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const { state, toast, seenStatusReactions, openChatWith, loadViewers, deleteStatus } = useApp();
   const [seg, setSeg] = useState(0);
   const scheduled = useScheduledStatuses();
   const liveItems = state.live ? state.myStatuses : null;
   const item = liveItems?.[Math.min(seg, liveItems.length - 1)];
   const segments = liveItems ? liveItems.length : myStatus.segments;
-  // live: who viewed / reacted to the update on screen
-  useEffect(() => { if (item) loadViewers(item.id); }, [item?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // live: who viewed / reacted to the update on screen (again when its counts change)
+  useEffect(() => { if (item) loadViewers(item.id); }, [item?.id, item?.viewCount, item?.reactionCount]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (liveItems && !liveItems.length) nav.back(); }, [liveItems]);
   const [sheetOpen, setSheetOpen] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -83,8 +84,9 @@ export default function MyStatus() {
   useEffect(() => { seenStatusReactions(); }, [seenStatusReactions]);
 
   const words = item ? item.text ?? item.caption ?? '' : myStatus.text;
-  const reactions = state.myViewers.filter((v) => v.reaction);
-  const list = onlyReactions ? reactions : state.myViewers;
+  const viewers = !item || state.myViewersOf === item.id ? state.myViewers : [];
+  const reactions = viewers.filter((v) => v.reaction);
+  const list = onlyReactions ? reactions : viewers;
   const summary = Object.entries(reactions.reduce<Record<string, number>>((acc, v) => ({ ...acc, [v.reaction!]: (acc[v.reaction!] ?? 0) + 1 }), {}))
     .sort((a, b) => b[1] - a[1]);
 
@@ -127,10 +129,12 @@ export default function MyStatus() {
       {item?.kind === 'video' && item.mediaUrl ? (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { top: 90 }]}><StatusVideo key={item.id} onLoading={onMediaLoading} uri={item.mediaUrl} paused={held} label={t('status.myVideoStatus')} overlayUrl={item.overlayUrl} /></View>
       ) : item?.kind === 'voice' && item.mediaUrl ? (
-        <View style={[StyleSheet.absoluteFill, { top: 90 }]}><StatusVoice key={item.id} onLoading={onMediaLoading} uri={item.mediaUrl} personId="me" durationSec={item.durationSec ?? 10} background={item.background} paused={held} seed={item.id} /></View>
-      ) : item?.mediaUrl ? <Image key={item.id} source={{ uri: item.mediaUrl }} style={[StyleSheet.absoluteFill, { top: 90 }]} resizeMode="contain" accessibilityLabel={t('status.myPhotoStatus')} onLoad={() => onMediaLoading(false)} onError={() => onMediaLoading(false)} /> : null}
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { top: 90 }]}><StatusVoice key={item.id} onLoading={onMediaLoading} uri={item.mediaUrl} personId="me" durationSec={item.durationSec ?? 10} background={item.background} paused={held} seed={item.id} /></View>
+      ) : item?.mediaUrl ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { top: 90 }]}><Image key={item.id} source={{ uri: item.mediaUrl }} style={StyleSheet.absoluteFill} resizeMode="contain" accessibilityLabel={t('status.myPhotoStatus')} onLoad={() => onMediaLoading(false)} onError={() => onMediaLoading(false)} /></View>
+      ) : null}
       {mediaLoading ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: 'center' }]}><ActivityIndicator color="#fff" size="large" /></View> : null}
-      <View pointerEvents="none" style={{ flex: 1, overflow: 'hidden', justifyContent: item?.mediaUrl ? 'flex-end' : 'center', paddingHorizontal: 28, paddingBottom: sheetOpen ? 300 : 24 }}>
+      <View pointerEvents="none" style={{ flex: 1, overflow: 'hidden', justifyContent: item?.mediaUrl ? 'flex-end' : 'center', paddingHorizontal: 28, paddingBottom: sheetOpen ? Math.min(300, height * 0.4) : insets.bottom + 76 }}>
         {item?.kind === 'text' ? <StatusWords text={words} font={item.font} style={item.style} />
           : <AppText variant="h1" color="#fff" style={[{ textAlign: 'center' }, item?.mediaUrl ? { fontSize: 18, lineHeight: 24 } : statusTextStyle(words)]}>{words}</AppText>}
         {!item ? <AppText color="rgba(255,255,255,0.7)" style={{ textAlign: 'center', marginTop: 10, fontSize: 16 }}>{myStatus.sub}</AppText> : null}

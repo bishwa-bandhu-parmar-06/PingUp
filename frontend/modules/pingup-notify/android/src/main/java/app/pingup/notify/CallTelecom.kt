@@ -295,8 +295,10 @@ internal object CallTelecom {
   private fun answerFromNotification(ctx: Context, call: JSONObject) {
     val out = bundleOf("action" to "answer", "callId" to call.optString("callId"), "chatId" to call.optString("chatId"), "media" to call.optString("media"), "callerId" to call.optString("callerId"), "group" to call.optBoolean("group"))
     try {
-      Notifier.callOver(ctx, call.optString("callId"), closeScreen = false)
-      ctx.startActivity(Notifier.callIntent(ctx, "answer", call))
+      val id = call.optString("callId")
+      Notifier.callOver(ctx, id, closeScreen = false)
+      // the incoming-call screen is in front: it opens PingUp (Android 10+ blocks starts from the background)
+      if (!IncomingCallActivity.answerFromSystem(id)) Notifier.openToAnswer(ctx, call)
     } catch (e: Exception) {
       Log.w(TAG, "couldn't open PingUp to answer", e)
     }

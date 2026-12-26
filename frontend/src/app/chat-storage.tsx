@@ -10,7 +10,7 @@ import { Checkbox, EmptyState } from '@/components/Controls';
 import { Radio } from '@/components/GroupBits';
 import { IconButton } from '@/components/IconButton';
 import { useLocalMedia } from '@/components/MediaBits';
-import { Screen } from '@/components/Screen';
+import { BottomInset, Screen } from '@/components/Screen';
 import { BottomSheet, ConfirmDialog } from '@/components/Sheets';
 import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
@@ -188,6 +188,7 @@ export default function ChatStorage() {
         data={items}
         numColumns={COLS}
         keyExtractor={(x) => x.m.id}
+        ListFooterComponent={<BottomInset extra={16} />}
         columnWrapperStyle={{ gap: GAP }}
         contentContainerStyle={{ gap: GAP, flexGrow: 1 }}
         extraData={picked}

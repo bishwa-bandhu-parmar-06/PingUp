@@ -9,6 +9,8 @@ export function startAppStateBeacon() {
   if (started) return;
   started = true;
   const background = () => AppState.currentState === 'background';
+  // the handshake says it too, so a reconnect while locked counts as background at once
+  sockets.setBackgroundProbe(background);
   const tell = (s: Socket | null) => { if (s?.connected) s.emit('app:state', { background: background() }); };
   sockets.onLifecycle((s) => { s.on('connect', () => tell(s)); tell(s); }, () => {});
   AppState.addEventListener('change', () => tell(sockets.get()));

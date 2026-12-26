@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import type { Q } from '../db/index.js';
 import { chatMembers, chats, messages, starredMessages, users, type Chat, type ChatMember } from '../db/schema.js';
@@ -103,6 +103,18 @@ async function openExisting(ctx: AppContext, chatId: string, me: string): Promis
   return chatId;
 }
 
+/** One change of a group's admins at a time: wait for the others inside this transaction. */
+export const lockChat = (tx: Q, chatId: string) => tx.execute(sql`select 1 from chats where id = ${chatId} for no key update`);
+
+/** Someone left or was removed: with no admin left, the longest-standing member takes over. */
+export async function keepOneAdmin(tx: Q, chatId: string) {
+  const active = and(eq(chatMembers.chatId, chatId), isNull(chatMembers.leftAt));
+  const [still] = await tx.select({ id: chatMembers.userId }).from(chatMembers).where(and(active, eq(chatMembers.role, 'admin'))).limit(1);
+  if (still) return;
+  const [next] = await tx.select({ id: chatMembers.userId }).from(chatMembers).where(active).orderBy(asc(chatMembers.joinedAt)).limit(1);
+  if (next) await tx.update(chatMembers).set({ role: 'admin' }).where(and(active, eq(chatMembers.userId, next.id)));
+}
+
 export interface ChatDTO {
   id: string;
   type: 'direct' | 'group';
@@ -155,12 +167,19 @@ export async function listChats(ctx: AppContext, me: string, only?: string[]): P
       lastMessageId: sql<string | null>`(select m.id from messages m where ${visible('m')} order by m.created_at desc, m.id desc limit 1)`,
       memberCount: sql<number>`(select count(*) from chat_members x where x.chat_id = "chats"."id" and x.left_at is null)`.mapWith(Number),
       announcement: sql<boolean>`exists (select 1 from communities c where c.announcement_chat_id = "chats"."id")`,
+      called: sql<boolean>`exists (select 1 from calls k where k.chat_id = "chats"."id")`,
     })
     .from(chatMembers)
     .innerJoin(chats, eq(chats.id, chatMembers.chatId))
     .where(and(eq(chatMembers.userId, me), only ? inArray(chatMembers.chatId, only) : undefined));
 
-  const kept = rows.filter((r) => !(r.member.deletedAt && !r.lastMessageId && !(r.chat.lastMessageAt && r.chat.lastMessageAt > r.member.deletedAt)));
+  const kept = rows.filter((r) => {
+    if (r.lastMessageId) return true;
+    // deleted: listed again only by something newer that reached me (a group I left never does)
+    if (r.member.deletedAt) return !r.member.leftAt && !!r.chat.lastMessageAt && r.chat.lastMessageAt > r.member.deletedAt;
+    // someone only opened a chat with me: nothing to show until they write or call
+    return !!only || r.chat.type !== 'direct' || r.chat.isSelf || !!r.member.engagedAt || !!r.chat.lastMessageAt || r.called;
+  });
   const directIds = kept.filter((r) => r.chat.type === 'direct').map((r) => r.chat.id);
   const peerRows = directIds.length
     ? await ctx.db.select({ chatId: chatMembers.chatId, userId: chatMembers.userId }).from(chatMembers).where(and(inArray(chatMembers.chatId, directIds), ne(chatMembers.userId, me)))
@@ -175,6 +194,10 @@ export async function listChats(ctx: AppContext, me: string, only?: string[]): P
   ]);
   const lastDtos = new Map((await hydrateMessages(ctx, me, lastRows)).map((m) => [m.id, m]));
   const now = Date.now();
+
+  // after I left, what the others write no longer moves the group up my list
+  const activeAt = (chat: { lastMessageAt: Date | null }, leftAt: Date | null) =>
+    (chat.lastMessageAt && leftAt && leftAt < chat.lastMessageAt ? leftAt : chat.lastMessageAt)?.toISOString();
 
   const out = kept.map(({ chat, member, unread, lastMessageId, memberCount, announcement }): ChatDTO => {
     const peer = chat.type === 'direct' ? (profiles.get(peerOf.get(chat.id)!) ?? null) : null;
@@ -199,7 +222,7 @@ export async function listChats(ctx: AppContext, me: string, only?: string[]): P
       unreadCount: unread,
       lastMessage: last,
       // E2EE chats have no server-side messages: the relay keeps chats.lastMessageAt current
-      lastActivityAt: [last?.createdAt, chat.lastMessageAt?.toISOString(), chat.createdAt.toISOString()].filter((x): x is string => !!x).sort().pop()!,
+      lastActivityAt: [last?.createdAt, activeAt(chat, member.leftAt), chat.createdAt.toISOString()].filter((x): x is string => !!x).sort().pop()!,
       disappearingSeconds: chat.disappearingSeconds,
       adminOnlyMessages: chat.adminOnlyMessages,
       adminOnlyEdit: chat.adminOnlyEdit,

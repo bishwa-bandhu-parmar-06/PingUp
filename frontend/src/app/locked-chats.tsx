@@ -8,7 +8,7 @@ import { EmptyState } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
 import { useProfilePeek } from '@/components/ProfilePeek';
-import { Screen } from '@/components/Screen';
+import { BottomInset, Screen } from '@/components/Screen';
 import { PopupMenu } from '@/components/Sheets';
 import { lockSession, useChatLock, useLockHold } from '@/lib/chatLock';
 import { onlyLocked } from '@/lib/chatLockCore';
@@ -52,6 +52,7 @@ export default function LockedChats() {
       <FlatList
         data={chats}
         keyExtractor={(c) => c.id}
+        ListFooterComponent={<BottomInset extra={16} />}
         renderItem={({ item }) => <ChatListItem chat={item} messages={state.messages[item.id]} onPhotoPress={() => openPeek(item.id)} onPress={() => nav.push({ pathname: '/chat/[id]', params: { id: item.id } })} />}
         ListHeaderComponent={
           <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14 }}>

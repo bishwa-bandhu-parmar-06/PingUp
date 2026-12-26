@@ -374,7 +374,8 @@ describe('calls (93, 99, 100, 101, 115, 116, 118)', T, () => {
 
       const roomId = (await emitAck<Room>(sa, 'gcall:start', { userIds: [b.id], media: 'voice' })).data!.roomId;
       assert.deepEqual((await current(a)).group, { roomId, state: 'joined' });
-      assert.deepEqual((await current(b)).group, { roomId, state: 'ringing' });
+      const gb = (await current(b)).group;
+      assert.deepEqual([gb.roomId, gb.state, gb.incoming?.roomId], [roomId, 'ringing', roomId]); // + the ring payload again
       await emitAck(sa, 'gcall:leave', { roomId });
 
       const link = (await api().post('/api/v1/calls/links').set(auth(a)).send({ media: 'voice', requireApproval: true })).body;
@@ -631,7 +632,8 @@ describe('calls (93, 99, 100, 101, 115, 116, 118)', T, () => {
       await emitAck(sb, 'call:accept', { callId });
       sb.close();
       await sleep(300);
-      const left = waitFor(sa, 'gcall:left', (p) => p.userId === b.id, 4_000);
+      // moved while offline: the reconnect grace plus 10 s to learn of the room and rejoin (G3)
+      const left = waitFor(sa, 'gcall:left', (p) => p.userId === b.id, 16_000);
       assert.ok((await emitAck(sa, 'call:add-people', { callId, userIds: [c.id] })).ok);
       await left;
       assert.equal((await current(b)).group, null);

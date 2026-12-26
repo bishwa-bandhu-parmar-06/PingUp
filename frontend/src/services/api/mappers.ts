@@ -268,6 +268,7 @@ export function autoGroupTitle(names: string[]): string {
 export function fromGroupInfo(g: GroupInfoDTO, myId: string) {
   return {
     memberIds: g.members.map((m) => asMe(m.user.id, myId)),
+    memberJoinedAt: Object.fromEntries(g.members.map((m) => [asMe(m.user.id, myId), Date.parse(m.joinedAt)])),
     adminIds: g.members.filter((m) => m.role === 'admin').map((m) => asMe(m.user.id, myId)),
     moderatorIds: g.members.filter((m) => m.role === 'moderator').map((m) => asMe(m.user.id, myId)),
     people: g.members.filter((m) => m.user.id !== myId).map((m) => toPerson(m.user)),

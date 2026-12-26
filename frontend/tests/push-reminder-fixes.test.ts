@@ -38,7 +38,8 @@ describe('push texts (string resources)', () => {
     const kt = fs.readdirSync(path.join(NOTIFY, 'java/app/pingup/notify')).map((f) => fs.readFileSync(path.join(NOTIFY, 'java/app/pingup/notify', f), 'utf8')).join('\n');
     const calls = strings(path.join(NOTIFY, 'res/values/pingup_calls.xml'));
     const telecom = strings(path.join(NOTIFY, 'res/values/pingup_telecom.xml'));
-    for (const m of kt.matchAll(/R\.(?:string|plurals)\.([a-z_]+)/g)) assert.ok(en.has(m[1]) || calls.has(m[1]) || telecom.has(m[1]), m[1]);
+    const ringer = strings(path.join(NOTIFY, 'res/values/pingup_ringer.xml'));
+    for (const m of kt.matchAll(/R\.(?:string|plurals)\.([a-z_]+)/g)) assert.ok(en.has(m[1]) || calls.has(m[1]) || telecom.has(m[1]) || ringer.has(m[1]), m[1]);
   });
 
   it('the phone handles every push type the server sends', () => {

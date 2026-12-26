@@ -32,7 +32,7 @@ export default function ManageLists() {
     const id = listIdOf(k);
     const list = id ? prefs.lists.find((l) => l.id === id) : undefined;
     const label = list ? list.name : PRESETS.find((p) => p.key === k)?.label ?? k;
-    const sub = list ? chats(list.chatIds.length) : isPreset(k) ? t('contacts.presetChats', { count: countOf(k) }) : '';
+    const sub = list ? chats(state.chats.filter((c) => list.chatIds.includes(c.id) && !locked.has(c.id)).length) : isPreset(k) ? t('contacts.presetChats', { count: countOf(k) }) : '';
     if (!list && !isPreset(k)) return null;
     return (
       <Pressable key={k} onPress={() => nav.push({ pathname: '/list/[id]', params: { id: list ? list.id : k } })} accessibilityRole="button" accessibilityLabel={`${label}, ${sub}`}

@@ -34,6 +34,8 @@ import { firstName, getPerson, savedNameOf } from '@/data/people';
 import type { Message } from '@/data/types';
 import { startCall } from '@/lib/calls';
 import { callRowsFor, mergeByTime } from '@/lib/callEvents';
+import { useCallDeletions } from '@/lib/callDeletions';
+import { callsDeletedRow } from '@/lib/chatCallCore';
 import { CallBubble } from '@/components/CallBubble';
 import { useAppLock } from '@/lib/appLock';
 import { chatLock, useChatLock, useLockHold } from '@/lib/chatLock';
@@ -45,6 +47,7 @@ import { groupAlbums, type Row as AlbumRow } from '@/lib/mediaLayout';
 import { copyText, EDIT_WINDOW_MS, isSelectable, MAX_FORWARD, selectedInOrder, selectionActions, toggleSelection } from '@/lib/selection';
 import { canModerate, memberTag, roleOf } from '@/lib/groupRoles';
 import { PIN_DURATIONS, pinnedMessages, type PinDuration } from '@/lib/pinnedMessage';
+import { nativeNotify } from '@/lib/nativeNotify';
 import { chatDrafts, chatFocus, composerSchedule, firstUnreadId, isNearBottom, searchChat } from '@/lib/chatExtras';
 import { useChatExport } from '@/lib/useChatExport';
 import { useChatWallpaper } from '@/lib/useChatWallpaper';
@@ -121,11 +124,13 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   const messages = useMemo(() => (id ? state.messages[id] ?? [] : []), [state.messages, id]);
   // this chat's calls sit between the messages (WhatsApp's call bubbles), in time order
   const callLogs = state.callLogs;
+  const callsDeleted = useCallDeletions();
   const withCalls = useMemo(() => {
     if (!chat) return messages;
-    const calls = callRowsFor(chat, callLogs);
+    // plus "Call log deleted" where its deleted calls were
+    const calls = [...callRowsFor(chat, callLogs), ...callsDeletedRow(chat.id, callsDeleted[chat.id])].sort((a, b) => a.createdAt - b.createdAt);
     return calls.length ? labelDays(mergeByTime(messages, calls), nowMs()) : messages;
-  }, [messages, chat, callLogs]);
+  }, [messages, chat, callLogs, callsDeleted]);
   // consecutive photos from one person show as a WhatsApp-style album
   const rows = useMemo(() => groupAlbums(withCalls), [withCalls]);
   /** the photo / video a reply quotes, for its small picture */
@@ -155,6 +160,8 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   // Contact / group info › Search opens the chat with its search bar
   const [searchQ, setSearchQ] = useState<string | null>(() => (params.search === '1' ? '' : null));
   const [hit, setHit] = useState(0);
+  /** the search text whose matches are being stepped through (the first ↑ goes to the newest) */
+  const stepping = useRef<string | null>(null);
   /** pin: which message is waiting for its duration (24 h / 7 d / 30 d) */
   const [pinFor, setPinFor] = useState<Message | null>(null);
   const [blockAsk, setBlockAsk] = useState(false);
@@ -167,7 +174,8 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   const { exportChat, exporting } = useChatExport();
 
   // the unsent text is kept per chat (survives leaving the chat and a theme change re-creating the screen)
-  const [text, setText] = useState(() => (id ? chatDrafts.get(id) : ''));
+  // a reply typed into a notification that couldn't be sent from there waits here too
+  const [text, setText] = useState(() => (id ? [chatDrafts.get(id), nativeNotify.consumeReplyDraft(id)].filter(Boolean).join('\n') : ''));
   const [attachOpen, setAttachOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Chat lock: a locked chat opened any other way (a link, a notification…) asks first; while it's
@@ -540,9 +548,10 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
     if (!hits.length) return;
     const k = ((n % hits.length) + hits.length) % hits.length;
     setHit(k);
+    stepping.current = searchTerm;
     goTo(hits[hits.length - 1 - k]);
   };
-  const endSearch = () => { setSearchQ(null); setHit(0); };
+  const endSearch = () => { setSearchQ(null); setHit(0); stepping.current = null; };
   // a stranger's first messages: "not in your contacts" card with Block / Report (WhatsApp's safety tools)
   const stranger = !strangerOk && live && !!partnerId && !blocked && !savedNameOf(partnerId) && chat.accepted !== false
     && messages.some((m) => m.senderId === partnerId) && !messages.some((m) => m.senderId === 'me' && m.kind !== 'system');
@@ -652,7 +661,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
               </AppText>
             ) : null}
             {/* hits run newest → oldest from the bottom, like WhatsApp: ↑ goes further back */}
-            <IconButton icon={ChevronUp} label={t('chat.olderMatch')} onPress={() => showHit(hit + 1)} />
+            <IconButton icon={ChevronUp} label={t('chat.olderMatch')} onPress={() => showHit(stepping.current === searchTerm ? hit + 1 : hit)} />
             <IconButton icon={ChevronDown} label={t('chat.newerMatch')} onPress={() => showHit(hit - 1)} />
           </View>
         ) : (
@@ -695,7 +704,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
           <View style={{ flex: 1, minWidth: 0 }}>
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 12.5 }} color={colors.accentText}>{pinnedMsg.senderId === 'me' ? t('common.you') : firstName(pinnedMsg.senderId)}</AppText>
             <AppText numberOfLines={1} style={{ fontSize: 14 }} color={colors.textSecondary}>
-              {pinnedMsg.text || pinnedMsg.caption || (pinnedMsg.kind === 'image' ? `📷 ${t('common.photo')}` : pinnedMsg.kind === 'video' ? `🎥 ${t('common.video')}` : pinnedMsg.kind === 'document' ? `📄 ${pinnedMsg.media?.fileName ?? t('common.document')}` : pinnedMsg.kind === 'voice' ? `🎤 ${t('common.voiceMessage')}` : pinnedMsg.kind === 'poll' ? `📊 ${t('common.poll')}` : pinnedMsg.kind === 'contact' ? `👤 ${contactLabel(pinnedMsg.contact)}` : pinnedMsg.kind === 'location' ? `📍 ${t('common.location')}` : t('common.message'))}
+              {plainPreview(pinnedMsg.text || pinnedMsg.caption || '') || (pinnedMsg.kind === 'image' ? `📷 ${t('common.photo')}` : pinnedMsg.kind === 'video' ? `🎥 ${t('common.video')}` : pinnedMsg.kind === 'document' ? `📄 ${pinnedMsg.media?.fileName ?? t('common.document')}` : pinnedMsg.kind === 'voice' ? `🎤 ${t('common.voiceMessage')}` : pinnedMsg.kind === 'poll' ? `📊 ${t('common.poll')}` : pinnedMsg.kind === 'contact' ? `👤 ${contactLabel(pinnedMsg.contact)}` : pinnedMsg.kind === 'location' ? `📍 ${t('common.location')}` : t('common.message'))}
             </AppText>
           </View>
           <IconButton icon={X} label={t('common.unpin')} onPress={() => { pinnedMessages.set(chat.id, null); app.toast(t('chat.unpinned')); }} />
@@ -714,7 +723,8 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
               const newestMsg = messages.at(-1);
               const newest = newestMsg?.id;
               if (newest === scrolledTo.current) return;
-              const first = scrolledTo.current === undefined;
+              const seenTo = scrolledTo.current;
+              const first = seenTo === undefined;
               scrolledTo.current = newest;
               if (first) {
                 // opened with unread messages: start at the "N unread messages" divider, not the very end
@@ -728,7 +738,9 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
                 listRef.current?.scrollToEnd({ animated: true });
                 return;
               }
-              if (newestMsg && newestMsg.kind !== 'system') setNewBelow((n) => n + 1);
+              // several may have come at once
+              const came = messages.slice(messages.findIndex((x) => x.id === seenTo) + 1).filter((x) => x.senderId !== 'me' && x.kind !== 'system').length;
+              if (came) setNewBelow((n) => n + (messages.some((x) => x.id === seenTo) ? came : 1));
             }}
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
             // the keyboard (or a taller input) made the list shorter: the newest message stays in view
@@ -770,7 +782,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
             ListEmptyComponent={
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingTop: 80 }}>
                 <Avatar id={chat.avatarId} size={72} />
-                <AppText variant="bodyStrong">{t('chat.sayHi', { name: firstName(chat.avatarId) })}</AppText>
+                <AppText variant="bodyStrong">{t('chat.sayHi', { name: chat.type === 'group' ? chat.title : firstName(chat.avatarId) })}</AppText>
                 <AppText variant="caption" color={colors.textSecondary}>{t('chat.emptySub')}</AppText>
               </View>
             }

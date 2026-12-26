@@ -54,6 +54,8 @@ export interface AppState {
   mutedStatus: UserId[];
   /** Who viewed / reacted to MY status */
   myViewers: StatusViewer[];
+  /** live: the update `myViewers` belongs to */
+  myViewersOf?: string;
   myViewCount: number;
   /** Unseen reactions on my status (dot on the Updates tab) */
   unseenReactions: number;
@@ -146,7 +148,7 @@ export type Action =
   | { type: 'VIEW_STATUS'; id: string }
   | { type: 'REACT_STATUS'; id: string; emoji: string | null }
   | { type: 'TOGGLE_MUTE_STATUS'; personId: UserId }
-  | { type: 'INCOMING_STATUS_REACTION'; personId: UserId; emoji: string; time: string }
+  | { type: 'INCOMING_STATUS_REACTION'; personId: UserId; emoji: string; time: string; statusId?: string }
   | { type: 'SEEN_STATUS_REACTIONS' }
   | { type: 'SET_CALL'; call: ActiveCall | null }
   /** update the active call only if it's still the same call (late events are ignored) */
@@ -207,7 +209,7 @@ export type Action =
   | { type: 'PRESENCE'; userId: UserId; online: boolean; lastSeenAt?: number }
   | { type: 'SET_BLOCKED'; ids: UserId[] }
   | { type: 'SET_STATUS_FEED'; statuses: StatusUpdate[]; mine: MyStatusItem[]; muted: UserId[]; reactions: Record<string, string> }
-  | { type: 'SET_MY_VIEWERS'; viewers: StatusViewer[] }
+  | { type: 'SET_MY_VIEWERS'; viewers: StatusViewer[]; statusId?: string }
   | { type: 'REMOVE_MY_STATUS'; id: string };
 
 /** The per-chat list flags that selection actions change (what an Undo needs to restore). */
@@ -346,6 +348,8 @@ export function reducer(s: AppState, a: Action): AppState {
     case 'TOGGLE_MUTE_STATUS':
       return { ...s, mutedStatus: toggleIn(s.mutedStatus, a.personId) };
     case 'INCOMING_STATUS_REACTION': {
+      // live: the list shown may be another update's; counts come with the reloaded feed
+      if (a.statusId && a.statusId !== s.myViewersOf) return { ...s, unseenReactions: s.unseenReactions + 1 };
       const existing = s.myViewers.find((v) => v.personId === a.personId);
       const viewer: StatusViewer = { personId: a.personId, time: a.time, reaction: a.emoji };
       return {
@@ -590,7 +594,7 @@ export function reducer(s: AppState, a: Action): AppState {
         myViewCount: a.mine.reduce((n, x) => n + x.viewCount, 0),
       };
     case 'SET_MY_VIEWERS':
-      return { ...s, myViewers: a.viewers };
+      return { ...s, myViewers: a.viewers, myViewersOf: a.statusId };
     case 'REMOVE_MY_STATUS': {
       const myStatuses = s.myStatuses.filter((x) => x.id !== a.id);
       return { ...s, myStatuses, myViewCount: myStatuses.reduce((n, x) => n + x.viewCount, 0) };
@@ -615,6 +619,8 @@ function mergeChat(old: Chat | undefined, next: Chat, keepUnread = false): Chat 
   return {
     ...old,
     ...next,
+    // an unnamed group is titled by its members as this phone knows them, not by the server's text
+    title: old.named === false && next.type === 'group' ? old.title : next.title,
     memberIds: old.memberIds.length > next.memberIds.length ? old.memberIds : next.memberIds,
     adminIds: next.adminIds && old.adminIds && old.adminIds.length > next.adminIds.length ? old.adminIds : next.adminIds ?? old.adminIds,
     moderatorIds: next.moderatorIds && old.moderatorIds && old.moderatorIds.length > next.moderatorIds.length ? old.moderatorIds : next.moderatorIds ?? old.moderatorIds,

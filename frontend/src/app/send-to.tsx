@@ -127,7 +127,7 @@ export default function SendTo() {
         )}
         ListEmptyComponent={<AppText color={colors.textSecondary} style={{ textAlign: 'center', padding: 32 }}>{q.trim() ? t('msgScreens.noChatsMatch', { q: q.trim() }) : t('msgScreens.noChatsYet')}</AppText>}
         renderItem={({ item: c }) => (
-          <Row id={c.id} title={c.isSelf ? t('msgScreens.meYou', { name: c.title }) : c.title} sub={c.type === 'group' ? t('common.group') : c.isSelf ? t('msgScreens.messageYourself') : t('msgScreens.chat')} on={picked.includes(c.id)} onPress={() => toggle(c.id)}
+          <Row id={c.id} title={c.isSelf ? t('msgScreens.meYou', { name: state.profile.name }) : c.title} sub={c.type === 'group' ? t('common.group') : c.isSelf ? t('msgScreens.messageYourself') : t('msgScreens.chat')} on={picked.includes(c.id)} onPress={() => toggle(c.id)}
             lead={<Avatar id={c.avatarId} size={46} />} />
         )}
       />

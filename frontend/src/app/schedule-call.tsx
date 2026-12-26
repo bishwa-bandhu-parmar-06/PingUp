@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, Pressable, ScrollView, TextInput, View } f
 import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowRight, Bell, CalendarDays, Camera, Check, ImagePlus, Images, Link as LinkIcon, Phone, ShieldCheck, User, UserRoundCheck, Video, X, type LucideIcon,
 } from 'lucide-react-native';
@@ -54,6 +55,7 @@ function Line({ icon: Icon, children, onPress, right }: { icon: LucideIcon; chil
 /** Calls → Schedule call (WhatsApp "Create event"): cover picture, name, description, start / end, call type,
  *  require approval, reminder, hosted by; then invite people (up to 3) and create. `?id=` edits an event you host. */
 export default function ScheduleCall() {
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { state, callControls, toast } = useApp();
   const port = callControls.group;
@@ -251,7 +253,7 @@ export default function ScheduleCall() {
         disabled={saving}
         accessibilityRole="button"
         accessibilityLabel={editing ? t('events.saveEvent') : t('events.createEvent')}
-        style={{ position: 'absolute', right: 16, bottom: 24, width: 60, height: 60, borderRadius: 18, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: problem ? 0.6 : 1 }}
+        style={{ position: 'absolute', right: 16, bottom: insets.bottom + 24, width: 60, height: 60, borderRadius: 18, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: problem ? 0.6 : 1 }}
       >
         {saving ? <ActivityIndicator color={colors.white} /> : editing ? <Check size={26} color={colors.white} /> : <ArrowRight size={26} color={colors.white} />}
       </Pressable>

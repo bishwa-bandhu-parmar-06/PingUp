@@ -19,7 +19,10 @@ export function startCall(personId: string, media: 'voice' | 'video') {
   if (!requireOnline()) return;
   if (isGroupId(personId)) {
     // live: a real group call with the group's members (up to 4 people); demo: the sample call
-    if (groupCall.available) void groupCall.start({ chatId: personId, media }).then((ok) => { if (ok) router.push('/call/group'); });
+    if (groupCall.available) void groupCall.start({ chatId: personId, media }).then((ok) => {
+      if (ok === 'pick') router.push({ pathname: '/new-call', params: { group: personId } });
+      else if (ok) router.push('/call/group');
+    });
     else router.push({ pathname: '/call/group', params: { id: personId } });
     return;
   }

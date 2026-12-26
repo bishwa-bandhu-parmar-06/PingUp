@@ -5,6 +5,7 @@ import { Archive, ChevronRight, Star } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Card, RadioRow, Row, SectionLabel, Toggle } from '@/components/Controls';
 import { Header } from '@/components/Header';
+import { LoadError } from '@/components/LoadError';
 import { BottomInset, Screen } from '@/components/Screen';
 import { nav } from '@/lib/nav';
 import { archiveEnabled, setArchiveEnabled } from '@/lib/statusArchiveStore';
@@ -15,8 +16,9 @@ import { t } from '@/i18n';
 
 /** Settings › Privacy › Status: who sees my status updates, plus Close friends. */
 export default function StatusPrivacy() {
-  const { getStatusAudience, setStatusAudience, toast } = useApp();
+  const { state, getStatusAudience, setStatusAudience, toast } = useApp();
   const [a, setA] = useState<StatusAudience | null>(null);
+  const [failed, setFailed] = useState(false);
   const [archiveOn, setArchiveOn] = useState(true);
   useEffect(() => { void archiveEnabled().then(setArchiveOn).catch(() => undefined); }, []);
   const toggleArchive = (v: boolean) => {
@@ -24,11 +26,13 @@ export default function StatusPrivacy() {
     void setArchiveEnabled(v).catch(() => { setArchiveOn(!v); toast(t('privacy.settingChangeFailed')); });
   };
 
-  useFocusEffect(useCallback(() => {
+  const load = useCallback(() => {
     let live = true;
-    void getStatusAudience().then((r) => { if (live) setA(r); });
+    // a failed refresh keeps what was already shown
+    void getStatusAudience().then((r) => { if (!live) return; setFailed(!r); if (r) setA(r); });
     return () => { live = false; };
-  }, [getStatusAudience]));
+  }, [getStatusAudience]);
+  useFocusEffect(load);
 
   const choose = async (audience: StatusAudience['audience']) => {
     if (!a) return toast(t('privacy.statusNeedsConnection'));
@@ -46,6 +50,7 @@ export default function StatusPrivacy() {
       <Header title={t('privacy.statusPrivacy')} />
       <ScrollView>
         <SectionLabel>{t('privacy.statusWho')}</SectionLabel>
+        {failed && !a && state.live ? <LoadError compact onRetry={load} /> : null}
         <Card>
           <RadioRow label={t('privacy.levelContacts')} selected={a?.audience === 'contacts'} onPress={() => void choose('contacts')} />
           <RadioRow label={t('privacy.levelExcept')} sub={a?.audience === 'except' ? count('except') : undefined} selected={a?.audience === 'except'}

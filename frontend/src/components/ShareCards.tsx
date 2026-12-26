@@ -7,6 +7,7 @@ import type { ChatId } from '@/data/types';
 import { useApp } from '@/store/AppStore';
 import { askContactsPermission, contactsPermission } from '@/lib/phoneBook';
 import { inviteText } from '@/lib/contactSync';
+import { BubbleInk } from '@/lib/bubbleTheme';
 import { normalizeE164 } from '@/lib/phone';
 import { openNewContact } from '@/lib/phoneContactsApp';
 import { withSystemUi } from '@/lib/appLock';
@@ -127,6 +128,7 @@ export function ContactSheet({ contact, onClose }: { contact: SharedContact | nu
   const invite = () => { if (contact) void withSystemUi(() => Share.share({ message: inviteText(contact.name) })).catch(() => {}); };
 
   return (
+    <BubbleInk.Provider value={null}>
     <BottomSheet visible={!!contact} onClose={close} title={contact?.name}>
       {contact ? (
         <View style={{ paddingHorizontal: 16, paddingBottom: 12, gap: 4 }}>
@@ -145,7 +147,7 @@ export function ContactSheet({ contact, onClose }: { contact: SharedContact | nu
           ))}
           {notOnPingUp ? (
             <AppText variant="caption" color={colors.textSecondary} style={{ paddingVertical: 6 }}>
-              {contact.name} isn’t on PingUp yet.
+              {t('calls.notOnPingUp', { number: contact.name })}
             </AppText>
           ) : null}
           <View style={{ gap: 10, paddingTop: 8 }}>
@@ -157,6 +159,7 @@ export function ContactSheet({ contact, onClose }: { contact: SharedContact | nu
         </View>
       ) : null}
     </BottomSheet>
+    </BubbleInk.Provider>
   );
 }
 

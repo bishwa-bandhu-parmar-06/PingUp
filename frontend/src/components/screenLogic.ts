@@ -2,6 +2,7 @@
 import { contactLabel, locationLabel } from '@/lib/shareCards';
 import type { Message, QuotedMessage } from '@/data/types';
 import { t } from '@/i18n/core';
+import { plainPreview } from '@/lib/textFormat';
 
 /* ---------------- quotes ---------------- */
 type Quotable = Pick<Message, 'kind' | 'text' | 'caption' | 'media' | 'poll' | 'contact'>;
@@ -19,7 +20,8 @@ export function kindLabel(m: Pick<Message, 'kind' | 'media' | 'poll' | 'contact'
     default: return t('common.message');
   }
 }
-export const quoteText = (m: Quotable): string => m.text || m.caption || kindLabel(m);
+/** no formatting marks, and spoilers stay hidden */
+export const quoteText = (m: Quotable): string => plainPreview(m.text || m.caption || '') || kindLabel(m);
 export const quoteOf = (m: Message): QuotedMessage => ({ id: m.id, senderId: m.senderId, text: quoteText(m), kind: m.kind });
 
 /* ---------------- chat screen ---------------- */
@@ -53,8 +55,7 @@ export const groupSizeText = (c: { left?: boolean; memberIds: readonly string[] 
 
 /* ---------------- signing in ---------------- */
 /** After Google or an emailed code proved an address that had never been confirmed. */
-export const PASSWORD_REMOVED_MESSAGE =
-  'You’re logged in. For your security, the old password on this account was removed. Set a new one in Settings › Account › Sign-in methods.';
+export const passwordRemovedMessage = () => t('auth.passwordRemoved', { path: [t('common.settings'), t('tabs.sAccount'), t('tabs.sSignIn')].join(' › ') });
 
 /* ---------------- hold to record ---------------- */
 /** how far (px) to slide the held mic left to cancel / up to lock */

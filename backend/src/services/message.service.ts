@@ -336,21 +336,27 @@ async function findByClientId(ctx: AppContext, me: string, clientMessageId: stri
   return row ? (await hydrateMessages(ctx, me, [row]))[0] : undefined;
 }
 
-/** Push to members who are offline and haven't muted the chat. */
+/** Push to members whose app isn't in front and who haven't muted the chat (legacy plaintext path; same rules as
+ *  the relay: no push across a block, a message request only as a quiet summary). */
 async function notifyOffline(ctx: AppContext, me: string, chatId: string, groupTitle: string | null, recipients: string[], dto: MessageDTO) {
   if (!ctx.push.enabled) return;
   try {
-    const offline = recipients.filter((id) => !ctx.presence.isOnline(id));
+    const away = recipients.filter((id) => !ctx.presence.isForeground(id));
+    if (!away.length) return;
+    const blocked = groupTitle ? new Set<string>() : await blockedBetween(ctx.db, me, away);
+    const offline = away.filter((id) => !blocked.has(id));
     if (!offline.length) return;
     const unmuted = await ctx.db
-      .select({ id: chatMembers.userId })
+      .select({ id: chatMembers.userId, accepted: chatMembers.accepted })
       .from(chatMembers)
       .where(and(eq(chatMembers.chatId, chatId), inArray(chatMembers.userId, offline), or(isNull(chatMembers.mutedUntil), lt(chatMembers.mutedUntil, new Date()))));
     const [sender] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, me));
     // a push never carries message text, even with ALLOW_PLAINTEXT_MESSAGES on: it goes through Google's servers
     const body = dto.kind === 'text' ? 'New message' : dto.kind === 'poll' ? '📊 Poll' : dto.kind === 'image' ? '📷 Photo' : dto.kind === 'video' ? '🎥 Video' : dto.kind === 'audio' ? '🎤 Voice message' : '📄 Document';
     await Promise.all(
-      unmuted.map((u) => ctx.push.sendToUser(u.id, { title: groupTitle ?? sender?.name ?? 'PingUp', body: groupTitle ? `${sender?.name}: ${body}` : body, data: { type: 'message', chatId, senderId: me, group: groupTitle ? '1' : '0', messageId: dto.id, kind: dto.kind } })),
+      unmuted.map((u) => (!groupTitle && !u.accepted
+        ? ctx.push.sendToUser(u.id, { title: 'Message requests', body: 'You have a new message request', data: { type: 'message_request' } })
+        : ctx.push.sendToUser(u.id, { title: groupTitle ?? sender?.name ?? 'PingUp', body: groupTitle ? `${sender?.name}: ${body}` : body, data: { type: 'message', chatId, senderId: me, group: groupTitle ? '1' : '0', messageId: dto.id, kind: dto.kind } }))),
     );
   } catch (err) {
     logger.warn('notifyOffline failed', { err: (err as Error).message });

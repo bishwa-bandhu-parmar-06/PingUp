@@ -50,7 +50,7 @@ export interface CallView {
 /** A dead connection is noticed within about 30 s. */
 const UNNOTICED_DROP_MS = 45_000;
 /** after a call became a group call: a hang-up the other phone sent before it knew still counts */
-const MOVED_GRACE_MS = 15_000;
+export const MOVED_GRACE_MS = 45_000;
 /** a connected callee's app must say "ringing" within this, or the phone is rung by push as well */
 export const callTimings = { unreachedMs: 6_000 };
 const MAX_UNSEEN = 10;
@@ -131,6 +131,18 @@ export class CallManager {
   leaveGroup: (userId: string, callId: string) => Promise<boolean> = async () => false;
   /** calls becoming group calls: whose "end" still means hanging up (their phone may not know yet) */
   private readonly moving = new Map<string, Set<string>>();
+  /** people moved into a group call by "Add participant": `call:to-group` again after a reconnect (it may be lost) */
+  private readonly moved = new Map<string, { callId: string; payload: Record<string, unknown>; timer: NodeJS.Timeout }>();
+  /** what `call:to-group` told this person, while their move is recent and they're still in that room */
+  movedTo(userId: string) {
+    const m = this.moved.get(userId);
+    if (!m || !this.groupOf(userId)) return null;
+    // sent again: the room now, and they offer everyone (the host's first offer never reached their room)
+    const now = this.groupRoomFor(userId, m.callId);
+    return { callId: m.callId, ...m.payload, ...(now ? { room: { ...(m.payload.room as object), ...now } } : {}) };
+  }
+  /** set by the group call manager: that room as it is now, with `peers` = everyone else in it */
+  groupRoomFor: (userId: string, roomId: string) => Record<string, unknown> | null = () => null;
   /** set by the group call manager: a group call rings for me / stop that ringing (I answered a 1-to-1 call) */
   groupRinging: (userId: string) => boolean = () => false;
   declineGroupRinging: (userId: string) => Promise<void> = async () => {};
@@ -240,14 +252,14 @@ export class CallManager {
     const from = (await publicProfiles(this.ctx, toUserId, [me])).get(me);
     // `dt`: the backgrounded app's call notification can Decline with it (same token as the push)
     this.ctx.realtime.toUser(toUserId, 'call:incoming', {
-      callId: call.id, chatId, media, from, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, toUserId), ...(call.waiting ? { waiting: true } : {}),
+      callId: call.id, chatId, media, from, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, toUserId), ringUntil: call.ringUntil, ...(call.waiting ? { waiting: true } : {}),
     });
     // an app in the background may be paused: it rings by push (the same notification as its own)
     if (!this.ctx.presence.isForeground(toUserId)) this.pushRing(call, chatId, from?.name);
     else {
       // connected, but the app never said it rings (frozen in the background): ring by push too
       const t = setTimeout(() => {
-        if (this.live.get(call.id) === call && call.state === 'ringing' && !call.reached) this.pushRing(call, chatId, from?.name);
+        if (this.live.get(call.id) === call && call.state === 'ringing' && !call.reached && !call.pushed) this.pushRing(call, chatId, from?.name);
       }, callTimings.unreachedMs);
       t.unref?.();
     }
@@ -271,16 +283,22 @@ export class CallManager {
       title: callerName ?? 'PingUp',
       // the phone writes this text in its own language (Notifier.kt); English is only a fallback
       body: `Incoming ${call.media} call`,
-      data: { type: 'call', callId: call.id, chatId, media: call.media, callerId: call.callerId, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, call.calleeId) },
+      // ru: when the ring ends (epoch ms), so the phone stops ringing on time
+      data: { type: 'call', callId: call.id, chatId, media: call.media, callerId: call.callerId, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, call.calleeId), ru: String(call.ringUntil) },
       ttlSeconds,
-    }, { still: () => this.live.get(call.id) === call && call.state === 'ringing' });
+    }, {
+      still: () => this.live.get(call.id) === call && call.state === 'ringing',
+      // it never rang there: a later drop may push again
+      onFailed: () => { call.pushed = false; },
+    });
   }
 
   /** The callee's connection dropped while ringing (it may have been dead for a while): ring by push instead. */
   private async pushRingLater(call: LiveCall) {
     const chatId = await getOrCreateDirect(this.ctx, call.callerId, call.calleeId);
     const from = (await publicProfiles(this.ctx, call.calleeId, [call.callerId])).get(call.callerId);
-    if (this.live.get(call.id)?.state !== 'ringing' || this.ctx.presence.isOnline(call.calleeId)) return;
+    // already rung by push (and not failed): no second ring
+    if (this.live.get(call.id)?.state !== 'ringing' || this.ctx.presence.isOnline(call.calleeId) || call.pushed) return;
     this.pushRing(call, chatId, from?.name);
   }
 
@@ -382,6 +400,17 @@ export class CallManager {
     return { declined: true };
   }
 
+  /** The phone shows the call from its push (PingUp closed or locked): the caller sees "Ringing". Same token as
+   *  Decline; repeats and calls that are over are harmless. */
+  ringingFromPush(callId: string, token: string) {
+    const userId = verifyDeclineToken(this.ctx.config.jwt.accessSecret, callId, token);
+    if (!userId) throw forbidden('invalid_token', 'This link can’t reach the call');
+    const call = this.live.get(callId);
+    if (!call || call.calleeId !== userId || call.state !== 'ringing') return { ringing: false };
+    this.ctx.realtime.toUser(call.callerId, 'call:ringing', { callId });
+    return { ringing: true };
+  }
+
   /** The callee's app (re)connected while their phone was ringing from a push: give it the call again so the
    *  incoming-call screen can open and Answer works. */
   redeliver(userId: string) {
@@ -391,7 +420,7 @@ export class CallManager {
       if (this.live.get(call.id)?.state !== 'ringing') return;
       void getOrCreateDirect(this.ctx, call.callerId, userId).then((chatId) => {
         this.ctx.realtime.toUser(userId, 'call:incoming', {
-          callId: call.id, chatId, media: call.media, from: p.get(call.callerId), dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, userId), ...(call.waiting ? { waiting: true } : {}),
+          callId: call.id, chatId, media: call.media, from: p.get(call.callerId), dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, userId), ringUntil: call.ringUntil, ...(call.waiting ? { waiting: true } : {}),
         });
       });
     }).catch(() => {});
@@ -543,9 +572,12 @@ export class CallManager {
     const [byMe, byPeer] = await Promise.all([blockedBetween(this.ctx.db, me, found), blockedBetween(this.ctx.db, peer, found)]);
     const ok = found.filter((id) => !byMe.has(id) && !byPeer.has(id));
     if (!ok.length) throw forbidden('user_unavailable', wanted.length === 1 ? 'This person can’t be added to the call' : 'These people can’t be added to the call');
-    if (ok.every((id) => this.busy(id))) throw conflict('busy', ok.length === 1 ? 'They’re on another call' : 'They’re all on other calls');
+    // on a call, or already ringing for another one (1-to-1 or group): the room would ring nobody
+    if (ok.every((id) => this.busy(id) || this.groupRinging(id))) throw conflict('busy', ok.length === 1 ? 'They’re on another call' : 'They’re all on other calls');
     if (!this.live.has(callId)) throw new AppError(404, 'call_not_found', 'This call has already ended');
 
+    // calls ringing for us as call waiting stay call waiting once we're in the room (finish() can't know yet)
+    const waitingBefore = [me, peer].flatMap((u) => this.callsOf(u).filter((c) => c.id !== callId && c.waiting && c.state === 'ringing'));
     // no waiting between this check and the room: a hang-up in between would be lost
     // only this call moves: a call either of us has on hold stays held, like after Hold & accept from a group call
     this.finish(call);
@@ -557,8 +589,16 @@ export class CallManager {
     try {
       adopted = await group.adoptOneToOne({ callId, hostId: me, peerId: peer, media: call.media, answeredAt: call.answeredAt ?? new Date(), video }, ok);
     } catch (err) {
-      // the room couldn't open: the call is over for both, not left hanging
       this.moving.delete(callId);
+      // nobody could be rung and neither of us hung up meanwhile: the 1-to-1 call simply goes on
+      if (err instanceof AppError && err.code === 'busy' && moving.size === 2 && !this.live.has(callId)) {
+        this.live.set(callId, call);
+        this.link(me, callId);
+        this.link(peer, callId);
+        for (const c of waitingBefore) if (this.live.get(c.id) === c && c.state === 'ringing') c.waiting = true;
+        throw err;
+      }
+      // the room couldn't open: the call is over for both, not left hanging
       const now = new Date();
       const durationSec = call.answeredAt ? Math.round((now.getTime() - call.answeredAt.getTime()) / 1000) : 0;
       await this.ctx.db.update(calls).set({ state: 'ended', endedAt: now }).where(eq(calls.id, callId)).catch(() => {});
@@ -567,13 +607,31 @@ export class CallManager {
       this.ctx.realtime.toUser(me, 'call:ended', { callId, reason: 'hangup', durationSec });
       throw err;
     }
+    for (const c of waitingBefore) if (this.live.get(c.id) === c && c.state === 'ringing') c.waiting = true;
     await this.ctx.db.update(calls).set({ isGroup: true, chatId: null }).where(eq(calls.id, callId))
       .catch((err: Error) => logger.warn('call log group mark failed', { callId, err: err.message }));
     const { room, rung } = adopted;
     const [forPeer, forMe] = await Promise.all([publicProfiles(this.ctx, peer, [me, ...ok]), publicProfiles(this.ctx, me, [peer, ...ok])]);
+    // I hung up during that wait: the other person isn't moved into a room I already left
+    if (!this.groupOf(me)) {
+      this.moving.delete(callId);
+      if (this.groupOf(peer)) await this.leaveGroup(peer, callId).catch(() => false);
+      const durationSec = call.answeredAt ? Math.round((Date.now() - call.answeredAt.getTime()) / 1000) : 0;
+      this.ctx.realtime.toUser(peer, 'call:ended', { callId, reason: 'hangup', durationSec });
+      throw new AppError(404, 'call_not_found', 'This call has already ended');
+    }
     // the other person's phone moves into the room and waits for my offer (no ring)
     // they may have hung up meanwhile
-    if (this.groupOf(peer)) this.ctx.realtime.toUser(peer, 'call:to-group', { callId, from: me, room: { ...room, peers: [] }, people: [...forPeer.values()] });
+    if (this.groupOf(peer)) {
+      const payload = { from: me, room: { ...room, peers: [] }, people: [...forPeer.values()] };
+      this.ctx.realtime.toUser(peer, 'call:to-group', { callId, ...payload });
+      // sent once: a reconnect (or /calls/current) gets it again while the move is recent
+      const prev = this.moved.get(peer);
+      if (prev) clearTimeout(prev.timer);
+      const timer = setTimeout(() => { if (this.moved.get(peer)?.timer === timer) this.moved.delete(peer); }, MOVED_GRACE_MS);
+      timer.unref?.();
+      this.moved.set(peer, { callId, payload, timer });
+    }
     // my app hears of the room with this answer; theirs may just have sent a hang-up
     moving.delete(me);
     setTimeout(() => this.moving.delete(callId), MOVED_GRACE_MS).unref?.();
@@ -621,6 +679,9 @@ export class CallManager {
   onUserOnline(userId: string) {
     // back already: their app loads the call log itself
     this.clearUnseen(userId);
+    // moved into a group call while away: the one-time call:to-group again
+    const mv = this.movedTo(userId);
+    if (mv) this.ctx.realtime.toUser(userId, 'call:to-group', { ...mv, again: true });
     const mine = this.callsOf(userId);
     for (const call of mine) {
       if (call.callerId === userId) call.callerReturned = true;

@@ -1,6 +1,7 @@
 package app.pingup.notify
 
 import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -39,6 +40,11 @@ object Notifier {
   private const val MISSED_ID = 3
   const val EXTRA_ACTION = "pingup.callAction"
   const val EXTRA_CALL = "pingup.call"
+  /** when the call notification (and its buttons) was made: an old tap replayed later is ignored */
+  const val EXTRA_AT = "pingup.callAt"
+  private const val K_CALL_TAPS = "callTapsSeen"
+  /** userId → E.164 of my saved contacts (on this phone only): DND exceptions for their calls */
+  private const val K_CALLER_TEL = "callerTel"
   private val CHANNEL_BASES = Regex("^(msg|grp|call|status|other)_")
   private const val QUIET_CHANNEL = "requests_quiet"
   /** PingUpCallService's ongoing-call channel */
@@ -46,6 +52,7 @@ object Notifier {
   private const val SCHEDULED_ID = 4
   private const val STATUS_SCHEDULE_ID = 5
   private val SAFE_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
+  private val TEL = Regex("^\\+?[0-9]{4,20}$")
   private const val ACCENT = 0xFF8B1E3F.toInt()
 
   fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -142,6 +149,7 @@ object Notifier {
         ch.id.endsWith("_default") && CHANNEL_BASES.containsMatchIn(ch.id) -> defaultName(ctx, ch.id.substringBefore('_'))
         ch.id == QUIET_CHANNEL -> ctx.getString(R.string.pingup_push_requests_title)
         ch.id == ONGOING_CHANNEL -> ctx.getString(R.string.pingup_call_channel_ongoing)
+        ch.id == CallRinger.QUIET_CHANNEL -> ctx.getString(R.string.pingup_call_channel_ringing)
         else -> null
       } ?: continue
       rename(nm, ch, name)
@@ -163,6 +171,8 @@ object Notifier {
         val call = base == "call"
         val ch = NotificationChannel(id, defaultName(ctx, base), NotificationManager.IMPORTANCE_HIGH)
         if (call) ch.setSound(Settings.System.DEFAULT_RINGTONE_URI, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        // message channels feed the launcher badge
+        ch.setShowBadge(true)
         nm?.createNotificationChannel(ch)
       }
     }
@@ -220,6 +230,7 @@ object Notifier {
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
       .putExtra(EXTRA_ACTION, action)
       .putExtra(EXTRA_CALL, call.toString())
+      .putExtra(EXTRA_AT, System.currentTimeMillis())
 
   /** The native incoming-call screen (full-screen intent): shows over the lock screen before React Native starts. */
   private fun callScreen(ctx: Context, call: JSONObject, until: Long): PendingIntent {
@@ -255,7 +266,6 @@ object Notifier {
     val base = route(ctx, kind, group) ?: return
     // the same message from the push and from the running app: one alert, the app's preview wins
     if (!preview && messageId != null && wasShown(ctx, messageId)) return
-    val channel = channelId(ctx, base)
     val p = prefs(ctx)
     val stored = try { JSONObject(p.getString(chatKey(chatId), null) ?: "{}") } catch (_: Exception) { JSONObject() }
     val lines = stored.optJSONArray("lines") ?: JSONArray()
@@ -263,15 +273,36 @@ object Notifier {
     if (messageId != null) for (i in 0 until lines.length()) if (lines.getJSONObject(i).optString("m") == messageId) same = i
     // already alerted by the push and dismissed or opened since: not again
     if (same < 0 && messageId != null && wasShown(ctx, messageId)) return
+    val locked = isLocked(ctx, chatId)
+    // launcher badge: +1 per new message (locked chats never count)
+    if (kind == "message" && same < 0 && !locked) try { Badge.increment(ctx, chatId) } catch (_: Exception) {}
     val count = stored.optInt("count", 0) + if (same >= 0) 0 else 1
-    val line = JSONObject().put("s", sender).put("t", text.take(300)).put("p", preview).put("at", System.currentTimeMillis())
+    // a background run that doesn't know a group member's name keeps the push's
+    val who = if (sender.isEmpty() && same >= 0) lines.getJSONObject(same).optString("s") else sender
+    // a locked chat's text is never kept
+    val line = JSONObject().put("s", if (locked) "" else who).put("t", if (locked) "" else text.take(300)).put("p", preview && !locked).put("at", System.currentTimeMillis())
     if (messageId != null) line.put("m", messageId)
     if (same >= 0) line.put("at", lines.getJSONObject(same).optLong("at")) else lines.put(line)
     if (same >= 0) lines.put(same, line)
     while (lines.length() > 7) lines.remove(0)
     if (messageId != null) rememberShown(ctx, messageId)
-    p.edit().putString(chatKey(chatId), JSONObject().put("count", count).put("lines", lines).put("title", title).put("group", group).toString()).apply()
+    val next = JSONObject().put("count", count).put("lines", lines).put("title", title).put("group", group).put("base", base)
+    p.edit().putString(chatKey(chatId), next.toString()).apply()
+    // only the text of an alert already given changes: no second sound
+    postChat(ctx, chatId, next, same >= 0)
+  }
 
+  /** Builds and posts a chat's notification from its saved lines. */
+  private fun postChat(ctx: Context, chatId: String, stored: JSONObject, quiet: Boolean, failed: Boolean = false) {
+    val group = stored.optBoolean("group")
+    val title = stored.optString("title").ifEmpty { "PingUp" }
+    val channel = channelId(ctx, stored.optString("base").ifEmpty { if (group) "grp" else "msg" })
+    val lines = stored.optJSONArray("lines") ?: JSONArray()
+    val count = stored.optInt("count", 1).coerceAtLeast(1)
+    val last = if (lines.length() > 0) lines.getJSONObject(lines.length() - 1) else JSONObject()
+    val locked = isLocked(ctx, chatId)
+    // the badge number: this chat's unread (launchers add up all notifications)
+    val unread = if (locked) 0 else Badge.count(ctx, chatId)
     val b = NotificationCompat.Builder(ctx, channel)
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)
@@ -279,25 +310,24 @@ object Notifier {
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setGroup(GROUP_MESSAGES)
-      .setNumber(count)
+      .setNumber(unread)
+      .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
       .setWhen(System.currentTimeMillis())
       .setShowWhen(true)
       .setDeleteIntent(broadcast(ctx, NotifyActionReceiver.ACTION_DISMISS_CHAT, mapOf("chatId" to chatId), chatNotifId(chatId)))
-      // only the text of an alert already given changes: no second sound
-      .setOnlyAlertOnce(same >= 0)
+      .setOnlyAlertOnce(quiet)
 
     val newCount = newMessages(ctx, count)
-    if (isLocked(ctx, chatId)) {
-      // Chat lock: never who or what
+    if (locked) {
+      // Chat lock: never who or what, and no reply
       b.setContentTitle("PingUp")
         .setContentText(newCount)
         .setContentIntent(openLink(ctx, "chats", chatNotifId(chatId)))
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
     } else {
       b.setContentIntent(openLink(ctx, "chat/$chatId", chatNotifId(chatId)))
-      // WhatsApp-style buttons. Replies are end-to-end encrypted by the app, so Reply opens the chat;
-      // Mark as read works without opening PingUp (the read receipt goes out when the app next connects)
-      b.addAction(0, ctx.getString(R.string.pingup_push_reply), openLink(ctx, "chat/$chatId", chatNotifId(chatId) + 1))
+      // WhatsApp-style: Reply right here (sent end-to-end encrypted by a background run, ReplyReceiver), Mark as read
+      b.addAction(ReplyReceiver.action(ctx, chatId, chatNotifId(chatId) + 1, smallIcon(ctx)))
       b.addAction(0, ctx.getString(R.string.pingup_push_mark_read), broadcast(ctx, NotifyActionReceiver.ACTION_MARK_READ, mapOf("chatId" to chatId), chatNotifId(chatId) + 2))
       var anyPreview = false
       for (i in 0 until lines.length()) if (lines.getJSONObject(i).optBoolean("p")) anyPreview = true
@@ -307,22 +337,114 @@ object Notifier {
         if (group) style.setConversationTitle(title)
         for (i in 0 until lines.length()) {
           val l = lines.getJSONObject(i)
-          style.addMessage(l.optString("t"), l.optLong("at"), Person.Builder().setName(l.optString("s").ifEmpty { title }).build())
+          // my reply from the notification (null person = me)
+          if (l.optBoolean("me")) style.addMessage(l.optString("t"), l.optLong("at"), null as Person?)
+          else style.addMessage(l.optString("t"), l.optLong("at"), Person.Builder().setName(l.optString("s").ifEmpty { title }).build())
         }
+        if (failed) style.addMessage(ctx.getString(R.string.pingup_push_reply_failed), System.currentTimeMillis(), null as Person?)
         b.setStyle(style)
-        b.setContentTitle(title).setContentText(text)
+        b.setContentTitle(title).setContentText(last.optString("t"))
       } else {
-        val body = if (count == 1) text else newCount
+        val body = if (count == 1) last.optString("t") else newCount
         b.setContentTitle(title).setContentText(body)
       }
       b.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .setPublicVersion(
           NotificationCompat.Builder(ctx, channel).setSmallIcon(smallIcon(ctx)).setColor(ACCENT)
-            .setContentTitle("PingUp").setContentText(newCount).build()
+            .setContentTitle("PingUp").setContentText(newCount).setNumber(unread).build()
         )
     }
-    notify(ctx, "chat", chatNotifId(chatId), b.build())
+    val n = b.build()
+    Badge.applyMiui(n, unread)
+    notify(ctx, "chat", chatNotifId(chatId), n)
     summary(ctx, channel)
+  }
+
+  /** A reply typed into the notification: shown at once as "You: …" (this also ends Android's spinner), quietly. */
+  @Synchronized
+  fun showMyReply(ctx: Context, chatId: String, text: String, replyId: String? = null) {
+    val p = prefs(ctx)
+    val stored = try { JSONObject(p.getString(chatKey(chatId), null) ?: return) } catch (_: Exception) { return }
+    val lines = stored.optJSONArray("lines") ?: JSONArray()
+    val mine = JSONObject().put("me", true).put("t", text.take(300)).put("p", true).put("at", System.currentTimeMillis())
+    if (replyId != null) mine.put("r", replyId)
+    lines.put(mine)
+    while (lines.length() > 7) lines.remove(0)
+    stored.put("lines", lines)
+    p.edit().putString(chatKey(chatId), stored.toString()).apply()
+    postChat(ctx, chatId, stored, true)
+  }
+
+  /** A notification reply settled (result: sent / queued / failed; replyId null = all of the chat's still sending).
+   *  Sent with nothing else waiting → the notification goes (read now, like WhatsApp); queued → it goes out from
+   *  the message database, no "not sent"; failed → "Not sent" stays with the texts that didn't go. */
+  @Synchronized
+  fun replyDone(ctx: Context, chatId: String, replyId: String?, result: String) {
+    val ids = if (replyId != null) listOf(replyId)
+      else ReplyDrafts.forChat(ctx, chatId).filter { it.second.optString("st") == ReplyDrafts.SENDING }.map { it.first }
+    var changed = false
+    for (id in ids) {
+      if (result == "failed") changed = ReplyDrafts.markFailed(ctx, id) || changed
+      else { ReplyDrafts.remove(ctx, id); changed = true }
+    }
+    // settled already (a late timeout after JavaScript answered): nothing to show
+    if (!changed && replyId != null) return
+    val left = ReplyDrafts.forChat(ctx, chatId)
+    val failed = left.any { it.second.optString("st") == ReplyDrafts.FAILED }
+    if (result == "sent" && left.isEmpty()) return cancelChat(ctx, chatId)
+    val p = prefs(ctx)
+    val stored = try { JSONObject(p.getString(chatKey(chatId), null) ?: return) } catch (_: Exception) { return }
+    if (result == "sent") {
+      // its "You: …" line goes; the replies still waiting keep theirs
+      val lines = stored.optJSONArray("lines") ?: JSONArray()
+      val keep = JSONArray()
+      for (i in 0 until lines.length()) lines.getJSONObject(i).let { if (!(it.optBoolean("me") && it.optString("r") in ids)) keep.put(it) }
+      stored.put("lines", keep)
+      p.edit().putString(chatKey(chatId), stored.toString()).apply()
+    } else if (!failed) return
+    postChat(ctx, chatId, stored, true, failed = failed)
+  }
+
+  /** A message edited (text) or deleted for everyone / disappeared (null): its line changes or goes, quietly. When
+   *  no message line is left the notification goes too. A locked chat never keeps text. */
+  @Synchronized
+  fun updateChatLines(ctx: Context, chatId: String, messageIds: List<String>, text: String?) {
+    val p = prefs(ctx)
+    val stored = try { JSONObject(p.getString(chatKey(chatId), null) ?: return) } catch (_: Exception) { return }
+    val lines = stored.optJSONArray("lines") ?: return
+    val locked = isLocked(ctx, chatId)
+    val next = JSONArray()
+    var removed = 0
+    var edited = false
+    for (i in 0 until lines.length()) {
+      val l = lines.getJSONObject(i)
+      val hit = !l.optBoolean("me") && l.optString("m").let { it.isNotEmpty() && it in messageIds }
+      when {
+        !hit -> next.put(l)
+        text == null -> removed++
+        locked -> next.put(l)
+        else -> { next.put(l.put("t", text.take(300)).put("p", true)); edited = true }
+      }
+    }
+    if (removed == 0 && !edited) return
+    val count = stored.optInt("count", 1) - removed
+    repeat(removed) { try { Badge.decrement(ctx, chatId) } catch (_: Exception) {} }
+    var others = false
+    for (i in 0 until next.length()) if (!next.getJSONObject(i).optBoolean("me")) others = true
+    if (count <= 0 || !others) {
+      NotificationManagerCompat.from(ctx).cancel("chat", chatNotifId(chatId))
+      return forgetChat(ctx, chatId)
+    }
+    stored.put("count", count).put("lines", next)
+    p.edit().putString(chatKey(chatId), stored.toString()).apply()
+    postChat(ctx, chatId, stored, true)
+  }
+
+  /** Android shows a spinner on Reply until the notification is posted again (an empty reply, say). */
+  @Synchronized
+  fun repostChat(ctx: Context, chatId: String) {
+    val stored = try { JSONObject(prefs(ctx).getString(chatKey(chatId), null) ?: return) } catch (_: Exception) { return }
+    postChat(ctx, chatId, stored, true)
   }
 
   private const val K_SHOWN = "shownMessages"
@@ -360,7 +482,10 @@ object Notifier {
       .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
       .setAutoCancel(true)
       .setContentIntent(openLink(ctx, "chats", SUMMARY_ID))
+      .setNumber(0)
       .build()
+    // the chats under it carry the counts: the header adds nothing to the badge
+    Badge.applyMiui(n, 0)
     notify(ctx, "summary", SUMMARY_ID, n)
   }
 
@@ -369,7 +494,9 @@ object Notifier {
     if (prefs(ctx).all.keys.none { it.startsWith(K_CHAT) }) NotificationManagerCompat.from(ctx).cancel("summary", SUMMARY_ID)
   }
 
+  /** Read (opened, Mark as read, replied): its notification and badge count go. */
   fun cancelChat(ctx: Context, chatId: String) {
+    try { Badge.clear(ctx, chatId) } catch (_: Exception) {}
     NotificationManagerCompat.from(ctx).cancel("chat", chatNotifId(chatId))
     forgetChat(ctx, chatId)
   }
@@ -429,26 +556,31 @@ object Notifier {
     if (prefs(ctx).getString("ringing", null) != callId) return false
     if (ringPostedAt > 0 && SystemClock.elapsedRealtime() - ringPostedAt < 3_000) return true
     val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    return try { nm.activeNotifications.any { it.tag == "call" && it.id == CALL_ID } } catch (_: Exception) { false }
+    // no tag: the same key as CallRinger's foreground notification ("call" tag from older versions)
+    return try { nm.activeNotifications.any { (it.tag == null || it.tag == "call") && it.id == CALL_ID } } catch (_: Exception) { false }
   }
 
   /** Incoming call: rings over the lock screen until answered, declined, cancelled or `timeoutMs` passes.
-   *  call = { callId, chatId, media, callerId, name, token?, declineUrl?, group?, caller? } */
+   *  call = { callId, chatId, media, callerId, name, token?, declineUrl?, group?, caller? }. true: it rings now. */
   @Synchronized
-  fun showCall(ctx: Context, call: JSONObject, timeoutMs: Long) {
+  fun showCall(ctx: Context, call: JSONObject, timeoutMs: Long): Boolean {
     val callId = call.optString("callId")
     // already over: the hang-up push can overtake the ring push
-    if (callId.isEmpty()) return
+    if (callId.isEmpty()) return false
     // answered or declined already; asked again into a group call, it rings again
-    if (!call.optBoolean("again") && (wasMissed(ctx, callId) || isOver(ctx, callId))) return
+    if (!call.optBoolean("again") && (wasMissed(ctx, callId) || isOver(ctx, callId))) return false
     // the push and the running app both show this call; posting it again would make Android stop the ringtone
-    if (isRinging(ctx, callId)) return
-    val channel = channelId(ctx, route(ctx, "call", false) ?: "call")
+    if (isRinging(ctx, callId)) { CallRinger.resume(callId); return false }
+    // call waiting: never a ring or the full-screen screen over my PingUp call; the open app's sheet beeps itself
+    val waiting = waitingAlert(CallAudio.inCall && CallEvents.jsAlive, appInForeground(ctx))
+    if (waiting == "none") return false
+    val loud = callChannel(ctx)
     val name = call.optString("name").ifEmpty { "PingUp" }
     val video = call.optString("media") == "video"
     val group = call.optBoolean("group")
     val callerName = call.optString("caller")
-    val ring = timeoutMs.coerceIn(5_000, 120_000)
+    // the server's deadline may leave only a moment
+    val ring = timeoutMs.coerceIn(1_000, 120_000)
     // in the app's language (string resources); the push's English body is never shown
     val kind = ctx.getString(when {
       !group -> if (video) R.string.pingup_call_incoming_video else R.string.pingup_call_incoming_voice
@@ -457,39 +589,149 @@ object Notifier {
     val plain = if (group && callerName.isNotEmpty() && callerName != name) "$callerName · $kind" else kind
     // a phone / WhatsApp call is on: answering puts it on hold (Telecom)
     val text = if (CallTelecom.otherCallActive(ctx)) "$plain · ${ctx.getString(R.string.pingup_telecom_holds_other)}" else plain
-    val caller = Person.Builder().setName(name).setImportant(true).build()
+    // a saved contact's number: Do Not Disturb exceptions ("calls from contacts") can apply
+    val tel = callerUri(ctx, call.optString("callerId"))
+    val caller = Person.Builder().setName(name).setImportant(true).apply { if (tel != null) setUri(tel.toString()) }.build()
     val open = launchWithCall(ctx, "open", call, 20)
     val answer = launchWithCall(ctx, "answer", call, 21)
     val decline = broadcast(ctx, NotifyActionReceiver.ACTION_DECLINE, mapOf("callId" to callId, "url" to declineUrl(ctx, call), "token" to call.optString("token")), 22)
 
-    val b = NotificationCompat.Builder(ctx, channel)
+    val screen = callScreen(ctx, call, System.currentTimeMillis() + ring)
+
+    fun build(channel: String, fullScreen: Boolean = true): Notification {
+      val b = NotificationCompat.Builder(ctx, channel)
+        .setSmallIcon(smallIcon(ctx))
+        .setColor(ACCENT)
+        .setContentTitle(name)
+        .setContentText(text)
+        .setCategory(NotificationCompat.CATEGORY_CALL)
+        .setPriority(NotificationCompat.PRIORITY_MAX)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setOngoing(true)
+        .setAutoCancel(false)
+        .setContentIntent(open)
+        .setTimeoutAfter(ring)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .addPerson(caller)
+      // Android 14+ without the full-screen permission: a heads-up that still rings
+      if (fullScreen) b.setFullScreenIntent(screen, true)
+      // CallStyle needs a full-screen intent or a foreground service (Android 12+)
+      else return b.addAction(0, ctx.getString(R.string.pingup_call_decline), decline).addAction(0, ctx.getString(R.string.pingup_call_answer), answer).build()
+      return try {
+        b.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer).setIsVideo(video)).build()
+      } catch (_: Exception) {
+        b.setStyle(null)
+          .addAction(0, ctx.getString(R.string.pingup_call_decline), decline)
+          .addAction(0, ctx.getString(R.string.pingup_call_answer), answer)
+          .build()
+      }
+    }
+
+    // before anything is shown: the incoming-call screen checks it
+    prefs(ctx).edit().putString("ringing", callId).apply()
+    ringPostedAt = SystemClock.elapsedRealtime()
+    // CallRinger rings (MIUI and others mute channel sounds); its notification goes on the quiet channel, so
+    // nothing rings twice. During another call, or if it can't ring, the channel rings as before (insistent).
+    var n: Notification? = null
+    val quiet = CallRinger.quietChannel(ctx)
+    if (waiting == "quiet") {
+      // a small heads-up during my call: no insistent ring, no full-screen screen
+      n = build(quiet ?: loud, fullScreen = false)
+    } else if (quiet != null) {
+      if (CallRinger.appRings) {
+        // the open app rings it; leaving the app hands the ring to CallRinger (resume)
+        val plan = RingPlan.of(ctx, loud, tel)
+        val q = build(quiet)
+        if (!plan.rings || !CallRinger.start(ctx, callId, q, plan, ring)) CallRinger.hold(ctx, callId, plan, ring)
+        n = q
+      } else if (!CallTelecom.otherCallActive(ctx)) {
+        val plan = RingPlan.of(ctx, loud, tel)
+        if (plan.rings) {
+          val q = build(quiet)
+          if (CallRinger.start(ctx, callId, q, plan, ring) || CallRinger.ringDirect(ctx, callId, plan, ring)) n = q
+        }
+      }
+    }
+    val shown = n ?: build(loud).also { it.flags = it.flags or Notification.FLAG_INSISTENT }
+    notify(ctx, null, CALL_ID, shown)
+    CallTelecom.ringing(ctx, call, ring)
+    return true
+  }
+
+  /** The call channel the user's call settings route to. */
+  fun callChannel(ctx: Context): String = channelId(ctx, route(ctx, "call", false) ?: "call")
+
+  /** Same rule as ringRulesCore.ts waitingAlert: "ring", "quiet" (heads-up only) or "none" (the open app shows it). */
+  fun waitingAlert(pingUpInCall: Boolean, appForeground: Boolean): String = when {
+    !pingUpInCall -> "ring"
+    appForeground -> "none"
+    else -> "quiet"
+  }
+
+  /** My saved contacts' numbers, written by the app from the phone's own address book (never sent anywhere). */
+  fun setCallerNumbers(ctx: Context, json: String) {
+    prefs(ctx).edit().putString(K_CALLER_TEL, json).apply()
+  }
+
+  /** tel: uri of a caller who is a saved contact, else null. */
+  fun callerUri(ctx: Context, callerId: String?): Uri? {
+    if (callerId.isNullOrEmpty()) return null
+    val tel = try { JSONObject(prefs(ctx).getString(K_CALLER_TEL, null) ?: return null).optString(callerId) } catch (_: Exception) { return null }
+    return if (TEL.matches(tel)) Uri.parse("tel:$tel") else null
+  }
+
+  /** A call-notification tap counts once: never from Recents, never an old one replayed (MIUI restores extras
+   *  after the process dies). Same rules as ringRulesCore.ts callActionStale. */
+  @Synchronized
+  fun claimCallAction(ctx: Context, intent: Intent, callId: String): Boolean {
+    val fromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+    val at = intent.getLongExtra(EXTRA_AT, 0L)
+    val now = System.currentTimeMillis()
+    val seen = try { JSONObject(prefs(ctx).getString(K_CALL_TAPS, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+    if (CallActionGuard.stale(callId, at, now, fromHistory, seen)) return false
+    val kept = JSONObject()
+    for (k in seen.keys()) if (now - seen.optLong(k) in 0 until CallActionGuard.SEEN_TTL_MS) kept.put(k, seen.optLong(k))
+    prefs(ctx).edit().putString(K_CALL_TAPS, kept.put(CallActionGuard.key(callId, at), now).toString()).apply()
+    return true
+  }
+
+  /** Answered from a headset / watch / car with PingUp closed: open it. Android 10+ blocks starts from the
+   *  background, so a "Tap to join" alert (full-screen on a locked phone) stays until it opens. */
+  fun openToAnswer(ctx: Context, call: JSONObject) {
+    val pi = launchWithCall(ctx, "answer", call, 24)
+    if (!appInForeground(ctx)) showJoin(ctx, call, pi)
+    try {
+      if (Build.VERSION.SDK_INT >= 34) {
+        @Suppress("DEPRECATION")
+        val o = ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        pi.send(ctx, 0, null, null, null, null, o.toBundle())
+      } else {
+        pi.send()
+      }
+    } catch (_: Exception) {
+      // the alert opens it
+    }
+  }
+
+  private const val JOIN_TAG = "join"
+
+  private fun showJoin(ctx: Context, call: JSONObject, open: PendingIntent) {
+    val channel = CallRinger.quietChannel(ctx) ?: callChannel(ctx)
+    val n = NotificationCompat.Builder(ctx, channel)
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)
-      .setContentTitle(name)
-      .setContentText(text)
+      .setContentTitle(call.optString("name").ifEmpty { "PingUp" })
+      .setContentText(ctx.getString(R.string.pingup_call_tap_to_join))
       .setCategory(NotificationCompat.CATEGORY_CALL)
       .setPriority(NotificationCompat.PRIORITY_MAX)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setOngoing(true)
-      .setAutoCancel(false)
+      .setSilent(true)
+      .setAutoCancel(true)
       .setContentIntent(open)
-      // Android 14+ without the full-screen permission: a heads-up that still rings (insistent)
-      .setFullScreenIntent(callScreen(ctx, call, System.currentTimeMillis() + ring), true)
-      .setTimeoutAfter(ring)
-      .addPerson(caller)
-    val n = try {
-      b.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer).setIsVideo(video)).build()
-    } catch (_: Exception) {
-      b.setStyle(null)
-        .addAction(0, ctx.getString(R.string.pingup_call_decline), decline)
-        .addAction(0, ctx.getString(R.string.pingup_call_answer), answer)
-        .build()
-    }
-    n.flags = n.flags or Notification.FLAG_INSISTENT
-    prefs(ctx).edit().putString("ringing", callId).apply()
-    ringPostedAt = SystemClock.elapsedRealtime()
-    notify(ctx, "call", CALL_ID, n)
-    CallTelecom.ringing(ctx, call, ring)
+      .setFullScreenIntent(open, true)
+      .setTimeoutAfter(60_000)
+      .build()
+    notify(ctx, JOIN_TAG, CALL_ID, n)
   }
 
   /** Silence unknown callers while PingUp is closed: { on, contacts: [userId] } written by the app.
@@ -522,7 +764,12 @@ object Notifier {
     if (callId != null && ringing != null && ringing != callId) return
     prefs(ctx).edit().remove("ringing").apply()
     ringPostedAt = 0
-    NotificationManagerCompat.from(ctx).cancel("call", CALL_ID)
+    // the ringtone stops at once; a foreground notification goes with its service
+    CallRinger.stop(callId)
+    val nm = NotificationManagerCompat.from(ctx)
+    nm.cancel(CALL_ID)
+    nm.cancel("call", CALL_ID)
+    nm.cancel(JOIN_TAG, CALL_ID)
     if (closeScreen) IncomingCallActivity.dismiss(callId)
   }
 
@@ -675,5 +922,23 @@ object Notifier {
       .setContentIntent(openLink(ctx, "status-scheduled", STATUS_SCHEDULE_ID))
       .build()
     notify(ctx, "status-scheduled", STATUS_SCHEDULE_ID, n)
+  }
+}
+
+/** Which call-notification taps count (see Notifier.claimCallAction). Same rules as ringRulesCore.ts. */
+internal object CallActionGuard {
+  const val MAX_AGE_MS = 3 * 60_000L
+  const val SEEN_TTL_MS = 30 * 60_000L
+
+  /** one tap = this call's notification made at `at` (a group call asked again is a new one) */
+  fun key(callId: String, at: Long) = if (at > 0) "$callId@$at" else callId
+
+  fun stale(callId: String, at: Long, now: Long, fromHistory: Boolean, seen: JSONObject): Boolean {
+    if (fromHistory || callId.isEmpty()) return true
+    if (at > 0 && (now - at > MAX_AGE_MS || at - now > 60_000)) return true
+    val k = key(callId, at)
+    if (!seen.has(k)) return false
+    val t = seen.optLong(k)
+    return now - t >= 0 && now - t < SEEN_TTL_MS
   }
 }

@@ -149,7 +149,8 @@ describe('group call after a network change', () => {
   it('restarts the connection to who is still there and drops who left', async () => {
     replies['gcall:rejoin'] = { ok: true, data: { ...ROOM, joined: ['m', 'a'], peers: ['a'] } };
     await groupCall.rejoin();
-    await tick();
+    // offers, answers and candidates for one person go through one queue
+    await tick(); await tick();
     assert.equal(offersTo('a').length, 1);
     assert.equal(offersTo('z').length, 0);
     assert.equal(pcs.filter((p) => p.closed).length, 1);
@@ -174,12 +175,47 @@ describe('group call after a network change', () => {
   it('both sides offering at once: exactly one side gives way', async () => {
     replies['gcall:rejoin'] = { ok: true, data: { ...ROOM, joined: ['m', 'a', 'z'], peers: ['a', 'z'] } };
     await groupCall.rejoin();
-    await tick();
+    // offers, answers and candidates for one person go through one queue
+    await tick(); await tick();
     sent = [];
     for (const from of ['a', 'z']) fire('gcall:signal', { roomId: 'room', from, kind: 'offer', sdp: { type: 'offer', sdp: 'y' } });
-    await tick();
+    await tick(); await tick();
     // "m" gives way to "a" (answers), and holds its offer against "z" (sends it again)
     assert.deepEqual(sent.map((s) => [s.data.to, s.data.kind]).sort(), [['a', 'answer'], ['z', 'offer']]);
+  });
+});
+
+describe('group call mesh signalling', () => {
+  beforeEach(async () => {
+    await reset();
+    await groupCall.start({ userIds: ['a'], media: 'voice' });
+    fire('gcall:signal', { roomId: 'room', from: 'a', kind: 'offer', sdp: { type: 'offer', sdp: 'x' } });
+    await tick(); await tick();
+    sent = [];
+  });
+  it('a resent copy of an offer I answered gets my answer again, without renegotiating', async () => {
+    fire('gcall:signal', { roomId: 'room', from: 'a', kind: 'offer', sdp: { type: 'offer', sdp: 'x' } });
+    await tick(); await tick();
+    assert.deepEqual(sent.map((s) => s.data.kind), ['answer']);
+    assert.equal(logged('gcall_signal_failed').length, 0);
+  });
+  it('a late answer (nothing of mine waiting) is dropped, not an error', async () => {
+    fire('gcall:signal', { roomId: 'room', from: 'a', kind: 'answer', sdp: { type: 'answer', sdp: 'late' } });
+    await tick(); await tick();
+    assert.equal(pcs[0].signalingState, 'stable');
+    assert.equal(logged('gcall_signal_failed').length, 0);
+  });
+  it('each person\'s connection state for their tile, gone when they leave', async () => {
+    pcs[0].become('connected');
+    assert.deepEqual(groupCall.getState().room?.peerState, { a: 'connected' });
+    fire('gcall:left', { roomId: 'room', userId: 'a' });
+    assert.deepEqual(groupCall.getState().room?.peerState, {});
+  });
+  it('signals still queued from someone who then left make no new connection', async () => {
+    fire('gcall:signal', { roomId: 'room', from: 'a', kind: 'offer', sdp: { type: 'offer', sdp: 'again' } });
+    fire('gcall:left', { roomId: 'room', userId: 'a' });
+    await tick(); await tick();
+    assert.equal(pcs.filter((p) => !p.closed).length, 0);
   });
 });
 

@@ -10,6 +10,7 @@ import { AppText } from './AppText';
 import { Avatar } from './Avatar';
 import { useLatest } from './editor/EditCanvas';
 import { MediaLoader, type LoaderState } from './MediaLoader';
+import { useBubbleWidth } from './bubbleWidth';
 import { t } from '@/i18n';
 
 const SPEEDS = [1, 1.5, 2] as const;
@@ -124,6 +125,7 @@ function VoiceNoteView({ id, senderId, bubbleColor, meta, onLongPress, loader, p
   const time = playing || elapsed > 0 ? voiceTime(elapsed) : voiceTime(durationSec);
   const mine = senderId === 'me';
   const heard = mine || wasPlayed;
+  const boxWidth = useBubbleWidth(268);
   const toggle = () => {
     if (!onToggle) return;
     if (!played.has(id)) { played.add(id); setWasPlayed(true); }
@@ -136,7 +138,7 @@ function VoiceNoteView({ id, senderId, bubbleColor, meta, onLongPress, loader, p
   const accent = ink?.accent ?? colors.accentText;
 
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: 268, paddingTop: 2 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: boxWidth, paddingTop: 2 }}>
       <View style={{ width: 40, alignItems: 'center', justifyContent: 'center' }}>
         {busy ? (
           <MediaLoader state={loader!} size={38} />

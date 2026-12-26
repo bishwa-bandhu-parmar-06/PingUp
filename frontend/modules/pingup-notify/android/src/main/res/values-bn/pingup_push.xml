@@ -11,6 +11,7 @@
   <string name="pingup_push_reply">উত্তর দিন</string>
   <string name="pingup_push_mark_read">পড়া হয়েছে হিসেবে চিহ্নিত করুন</string>
   <string name="pingup_push_you">আপনি</string>
+  <string name="pingup_push_reply_failed">পাঠানো হয়নি। চ্যাট খুলতে ট্যাপ করুন, আপনার মেসেজ সেখানে থাকবে।</string>
   <string name="pingup_push_event_invited">আপনাকে একটি কলে আমন্ত্রণ জানিয়েছেন</string>
   <string name="pingup_push_event_updated">একটি শিডিউল করা কল বদলেছেন</string>
   <string name="pingup_push_event_cancelled">একটি শিডিউল করা কল বাতিল করেছেন</string>

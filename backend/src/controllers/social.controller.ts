@@ -81,10 +81,16 @@ export const statusController = (ctx: AppContext) => ({
 
 export const callsController = (ctx: AppContext) => ({
   history: async (req: Request, res: Response) => res.json({ calls: await calls.callHistory(ctx, me(req)) }),
-  current: (req: Request, res: Response) => {
+  current: async (req: Request, res: Response) => {
     const all = ctx.calls?.all(me(req)) ?? [];
+    const g = ctx.groupCalls?.current(me(req)) ?? null;
+    // moved into this room by "Add participant" (roomId = the old call id): what call:to-group said, which may be lost
+    const moved = g?.state === 'joined' ? ctx.calls?.movedTo(me(req)) : null;
+    // ringing: the gcall:incoming payload, so a cold-started phone can show the ring screen again
+    const incoming = g?.state === 'ringing' ? await ctx.groupCalls?.incomingFor(me(req)) : null;
+    const group = g && moved?.callId === g.roomId ? { ...g, callId: moved.callId, toGroup: moved } : g && incoming ? { ...g, incoming } : g;
     // `calls` only with call waiting / hold (two calls), so older phones see the same answer as before
-    res.json({ direct: ctx.calls?.current(me(req)) ?? null, group: ctx.groupCalls?.current(me(req)) ?? null, ...(all.length > 1 ? { calls: all } : {}) });
+    res.json({ direct: ctx.calls?.current(me(req)) ?? null, group, ...(all.length > 1 ? { calls: all } : {}) });
   },
   /** WebRTC ICE servers: STUN + the optional TURN relay (credentials only go to signed-in users) */
   iceServers: async (req: Request, res: Response) => {

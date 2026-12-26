@@ -170,21 +170,25 @@ export async function deleteStatus(ctx: AppContext, me: string, id: string) {
   // expired = gone for everyone at once; the row goes when its files are deleted, so a storage error is retried
   const r = await ctx.db.update(statuses).set({ expiresAt: new Date(0) }).where(and(eq(statuses.id, id), eq(statuses.userId, me))).returning();
   if (!r.length) throw notFound('Status');
-  await withdrawCopies(ctx, me, r[0]).catch((e) => logger.warn('status copies cleanup failed', { err: (e as Error).message }));
+  const copies = await withdrawCopies(ctx, me, r[0]).catch((e) => { logger.warn('status copies cleanup failed', { err: (e as Error).message }); return [] as Status[]; });
+  // phones reload their feed on this event, so the deleted status disappears there too
+  for (const x of [r[0], ...copies]) ctx.realtime.toUsers([...(x.viewers ?? []), ...(x.userId === me ? [] : [x.userId])], 'status:new', { userId: x.userId, statusId: x.id });
   void dropStatuses(ctx, r).catch((e) => logger.warn('status cleanup failed', { err: (e as Error).message }));
 }
 
 /** The owner deleted a status: other people's reposts of its files end now and their scheduled copies are dropped,
  *  so the files can go too. */
-async function withdrawCopies(ctx: AppContext, me: string, st: Status) {
+async function withdrawCopies(ctx: AppContext, me: string, st: Status): Promise<Status[]> {
+  const ended: Status[] = [];
   for (const f of statusFiles(st, me)) {
     if (f.owner !== me) continue;
-    await ctx.db.update(statuses).set({ expiresAt: new Date(0) }).where(and(ne(statuses.userId, me), live(), usesKey(f.key)));
+    ended.push(...await ctx.db.update(statuses).set({ expiresAt: new Date(0) }).where(and(ne(statuses.userId, me), live(), usesKey(f.key))).returning());
     const gone = await ctx.db.delete(scheduledStatuses)
       .where(and(ne(scheduledStatuses.userId, me), sql`${scheduledStatuses.payload}::text like ${`%${f.key}%`}`))
       .returning({ id: scheduledStatuses.id, userId: scheduledStatuses.userId });
     for (const g of gone) ctx.realtime.toUser(g.userId, 'status:schedule_failed', { scheduledId: g.id });
   }
+  return ended;
 }
 
 /** The stored files behind a status (media, song, video sticker layer), with their owner-folder keys. */

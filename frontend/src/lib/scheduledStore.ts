@@ -76,7 +76,7 @@ export async function editScheduled(id: string, change: { text?: string; caption
   const text = change.text ?? m.text;
   // changed text: the old link card no longer matches it
   const linkPreview = text !== m.text ? undefined : m.linkPreview;
-  const next = await scheduleMessage({ ...m, id: newId(), clientId: undefined, media, text, caption: change.caption ?? m.caption, linkPreview }, change.sendAt);
+  const next = await scheduleMessage({ ...m, id: newId(), clientId: undefined, media, text, caption: 'caption' in change ? change.caption : m.caption, linkPreview }, change.sendAt);
   try {
     await cancelScheduled(id);
   } catch (e) {

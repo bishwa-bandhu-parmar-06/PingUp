@@ -97,7 +97,7 @@ export default function ListPage() {
           <Pressable key={c.id} onPress={() => nav.push({ pathname: '/chat/[id]', params: { id: c.id } })} accessibilityRole="button"
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
             <Avatar id={c.avatarId} size={48} />
-            <AppText style={{ flex: 1, fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>{c.isSelf ? t('contacts.nameYou', { name: c.title }) : c.title}</AppText>
+            <AppText style={{ flex: 1, fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>{c.isSelf ? t('contacts.nameYou', { name: state.profile.name }) : c.title}</AppText>
           </Pressable>
         ))}
         {included.length > PREVIEW ? (

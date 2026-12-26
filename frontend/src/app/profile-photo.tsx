@@ -8,7 +8,7 @@ import { Avatar } from '@/components/Avatar';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
 import { ProfilePhoto } from '@/components/ProfilePhoto';
-import { Screen } from '@/components/Screen';
+import { LightStatusBar, Screen } from '@/components/Screen';
 import { getPerson } from '@/data/people';
 import { safeId } from '@/lib/validation';
 import { useApp } from '@/store/AppStore';
@@ -49,6 +49,7 @@ export default function ProfilePhotoViewer() {
 
   return (
     <Screen bg="#000">
+      <LightStatusBar />
       <Header
         title={t('prefs.profilePicture')}
         right={

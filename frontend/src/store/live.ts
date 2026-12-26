@@ -29,9 +29,11 @@ import { createSecureMessaging, SIGNED_OUT, signedOut, type SecureCtxIncoming, t
 import { secondsToDefault } from '@/lib/disappearing';
 import { autoDownloadAllowed, recordUsage } from '@/lib/dataSettingsCore';
 import { silenceIncoming, wasSilenced } from '@/lib/callSilenceCore';
+import { noteRingUntil } from '@/lib/ringRulesCore';
 import { pushCallReaction } from '@/lib/callReactions';
 import { cacheIce, fallbackIce, freshIce, hasTurn, type IceCache } from '@/lib/rtc/ice';
 import { callErrorText } from '@/lib/rtc/callErrors';
+import { addErrorText, lostCallRoom, MAX_ROOM_PEOPLE, notRungText } from '@/lib/rtc/groupCallCore';
 import { statusHooks, type ArchiveSource } from '@/lib/statusHooks';
 import { sendAt } from '@/lib/statusSchedule';
 import type { StatusTextStyle } from '@/lib/statusStyle';
@@ -141,6 +143,8 @@ export interface LiveDeps {
   retryPause?: { first: number; max: number };
   /** where the offline action queue is kept, per account (the app: SQLite prefs). Default: memory only. */
   pendingStore?: { load: (userId: string) => Promise<string | null | undefined>; save: (userId: string, json: string) => Promise<void> };
+  /** headless run while PingUp is closed (src/lib/bg): no per-group member fetches */
+  background?: boolean;
 }
 
 /** people in call-event replies (host + guests), so avatars and names resolve */
@@ -149,7 +153,7 @@ function extractPeople(r: unknown): PublicUserDTO[] {
   return evs.flatMap((e) => [e?.host, ...(e?.guests ?? []).map((g) => g.user)]).filter((p): p is PublicUserDTO => !!p?.id);
 }
 
-export function createLiveSync({ api: client, sockets, dispatch, getState, toast, readFile, notify, media: store, log, secure, onSignedIn, onSignedOut, onMediaReceived, onIncoming, pendingStore, prepareMedia, retryPause, peersCanRead }: LiveDeps) {
+export function createLiveSync({ api: client, sockets, dispatch, getState, toast, readFile, notify, media: store, log, secure, onSignedIn, onSignedOut, onMediaReceived, onIncoming, pendingStore, prepareMedia, retryPause, peersCanRead, background }: LiveDeps) {
   const getSocket = sockets.get;
   /** goes up on sign-out: whatever still runs for the previous account stops at its next answer */
   let account = 0;
@@ -316,6 +320,13 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       case 'deleteStatus':
         await api.request(`/statuses/${op.id}`, { method: 'DELETE' }).catch((e) => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
         return;
+      case 'viewStatus':
+        // gone or no longer shown to me: nothing to report
+        await api.request(`/statuses/${op.id}/view`, { body: {} }).catch((e) => { if (retryable(e) || isSignedOut(e)) throw e; });
+        return;
+      case 'acceptChat':
+        await api.request(`/chats/${op.chatId}/accept`, { method: 'POST', body: {} });
+        return;
       case 'postStatus':
         await doPostStatus(op.input as StatusPost);
         return;
@@ -325,7 +336,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
   /** The server refused a change for good: say why and show its real state again (rollback). */
   function undoFailed(op: PendingOp, e: unknown) {
     fail(e, op.kind === 'postStatus' ? t('store.postStatusFailed') : undefined);
-    if (op.kind === 'chat' || op.kind === 'deleteChat' || op.kind === 'exitGroup') reloadChatsSoon();
+    if (op.kind === 'chat' || op.kind === 'deleteChat' || op.kind === 'exitGroup' || op.kind === 'acceptChat') reloadChatsSoon();
     else if (op.kind === 'block') void reloadBlocked();
     else if (op.kind === 'settings' || op.kind === 'profile') void reloadMe();
     else if (op.kind === 'statusMute' || op.kind === 'deleteStatus') reloadStatusesSoon();
@@ -423,7 +434,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     dispatch({
       type: 'UPDATE_CHAT', chatId,
       patch: {
-        memberIds: info.memberIds, adminIds: info.adminIds, moderatorIds: info.moderatorIds, createdBy: info.createdBy, inviteLink: info.inviteLink, createdOn: info.createdOn,
+        memberIds: info.memberIds, memberJoinedAt: info.memberJoinedAt, adminIds: info.adminIds, moderatorIds: info.moderatorIds, createdBy: info.createdBy, inviteLink: info.inviteLink, createdOn: info.createdOn,
         description: g.description ?? undefined, adminOnlyMessages: !!g.adminOnlyMessages,
         adminOnlyEdit: !!g.adminOnlyEdit, adminOnlyAdd: !!g.adminOnlyAdd, adminOnlyInvite: g.adminOnlyInvite !== false, approvalRequired: !!g.approvalRequired,
         slowModeSeconds: g.slowModeSeconds ?? 0,
@@ -432,6 +443,8 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
         communityId: g.community?.id, communityName: g.community?.name, announcement: g.community?.announcement || undefined,
       },
     });
+    // ticks are worked out from the member list: it may have been missing, or changed
+    void sec?.recheckTicks(chatId).catch((e) => log?.warn('ticks_recheck_failed', { errorCode: (e as Error).message }));
     // someone left / was removed → my next group message uses a fresh sender key they never get
     if (sec?.e2ee) await sec.e2ee.membersChanged(chatId, info.memberIds.filter((m) => m !== 'me')).catch(() => {});
     return { memberIds: info.memberIds, adminIds: info.adminIds ?? [], moderatorIds: info.moderatorIds ?? [], adminOnlyMessages: !!g.adminOnlyMessages };
@@ -470,7 +483,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     const hasNew = (id: ChatId) => (getState().messages[id] ?? []).some((m) => m.senderId !== 'system');
     for (const change of chatOverlay(ops, hasNew)) dispatch(change as Action);
     // group members (names for "~ Priya" in bubbles, group info screen) — in the background
-    for (const c of chats) if (c.type === 'group') loadGroupInfo(c.id).catch(() => {});
+    if (!background) for (const c of chats) if (c.type === 'group') loadGroupInfo(c.id).catch(() => {});
   }
   /** Someone wrote before I deleted the chat offline, and their message only arrived now: the server hides that chat,
    *  so it's opened again rather than losing the message. */
@@ -591,10 +604,12 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       heldByMe?: boolean; heldByPeer?: boolean; recording?: { by: 'me' | 'peer'; mode: 'manual' | 'auto' }; peerVideo?: boolean;
     };
     let calls: View[];
+    let group: { roomId?: string; state?: string; callId?: string } | null | undefined;
     try {
-      const r = await api.request<{ direct: View | null; calls?: View[] }>('/calls/current');
+      const r = await api.request<{ direct: View | null; calls?: View[]; group?: typeof group }>('/calls/current');
       // call waiting: every call I'm in (an active one, one on hold, one ringing)
       calls = r.calls ?? (r.direct ? [r.direct] : []);
+      group = r.group;
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return; // an older server
       throw e;
@@ -602,7 +617,11 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     const find = (id: string) => calls.find((c) => c.callId === id);
     if (held && !find(held)) dispatch({ type: 'END_CALL', callId: held });
     const direct = mine ? find(mine) : undefined;
-    if (mine && !direct) {
+    // missed "call:to-group": the call lives on as a group call room, so go there instead of ending it
+    const moved = mine && !direct ? lostCallRoom(mine, group) : null;
+    if (mine && moved && (moved.state === 'moving' || (await enterMovedRoom(mine, moved.roomId)))) {
+      // moving: the server sends "call:to-group" again
+    } else if (mine && !direct) {
       if (getState().activeCall?.callId === mine) toast(t('store.callEnded'));
       dispatch({ type: 'END_CALL', callId: mine });
       reloadCallsSoon();
@@ -693,10 +712,24 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
   /** the call became a group call room: move the media into it first, then the 1-to-1 call ends here.
    *  A call on hold stays on hold (Swap on the group screen). */
   const moveToRoom = (callId: string, room: CallMove['room']) => {
+    // a "call:to-group" sent again (reconnect) moves nothing twice
+    if (movedCalls.has(callId)) return;
+    if (movedCalls.size > 50) movedCalls.clear();
+    movedCalls.add(callId);
     for (const l of moveListeners) l({ callId, room });
     dispatch({ type: 'MOVE_CALL', callId });
     reloadCallsSoon();
   };
+  const movedCalls = new Set<string>();
+  /** a group call ring that came before the group call store listened */
+  let earlyRing: { p: Record<string, unknown>; at: number } | undefined;
+  /** the room my lost 1-to-1 call became: take my place there (true), or it's gone too (false) */
+  async function enterMovedRoom(callId: string, roomId: string) {
+    const r = await emitWithAck<CallMove['room']>('gcall:rejoin', { roomId }).catch(() => null);
+    if (!r?.ok) return false;
+    if (getState().activeCall?.callId === callId) moveToRoom(callId, r.data);
+    return true;
+  }
   const callErr = (ack: { ok: false; error: { code: string; message: string } }) => {
     toast(ack.error.message);
   };
@@ -1133,17 +1166,19 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     });
 
     /* calls */
-    listen('call:incoming', (p: { callId: string; chatId: string; media: 'voice' | 'video'; from: PublicUserDTO; dt?: string; waiting?: boolean }) => {
+    listen('call:incoming', (p: { callId: string; chatId: string; media: 'voice' | 'video'; from: PublicUserDTO; dt?: string; waiting?: boolean; ringUntil?: number | string }) => {
       registerPeople([toPerson(p.from)]);
       if (getState().blocked.includes(p.from.id)) return void emitWithAck('call:decline', { callId: p.callId }).catch(() => {});
-      // tell the caller it's ringing here (their screen switches from "Calling…" to "Ringing…")
-      void emitWithAck('call:ringing', { callId: p.callId }).catch(() => {});
       // Settings › Privacy › Calls › Silence unknown callers: no ring, no call screen — a quiet notice, and
-      // Calls shows it as a silenced call once it's missed
+      // Calls shows it as a silenced call once it's missed (the caller never sees "Ringing")
       if (silenceIncoming(getState().settings.silenceUnknown, p.callId, p.from.id)) {
         notify?.({ personId: p.from.id, title: getPersonName(p.from.id), body: t(p.media === 'video' ? 'store.silencedVideoCall' : 'store.silencedVoiceCall'), href: '/calls', media: p.media, callId: p.callId });
         return;
       }
+      // tell the caller it's ringing here (their screen switches from "Calling…" to "Ringing…")
+      void emitWithAck('call:ringing', { callId: p.callId }).catch(() => {});
+      // the server's ring deadline: the ring here ends with it
+      noteRingUntil(p.callId, p.ringUntil);
       dispatch({ type: 'SET_INCOMING_CALL', call: { callId: p.callId, personId: p.from.id, chatId: p.chatId, media: p.media, dt: p.dt, ...(p.waiting ? { waiting: true } : {}) } });
       limitRing(() => dispatch({ type: 'CLEAR_INCOMING_CALL', callId: p.callId }));
     });
@@ -1188,8 +1223,8 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { recording: { by: 'peer', mode: p.mode, startedAt: now() }, recordingEnded: undefined } });
     });
     listen('call:recording-stopped', (p: { callId: string; reason: 'stopped' | 'declined' }) => {
-      const c = getState().activeCall;
-      if (c?.callId !== p.callId) return;
+      const c = [getState().activeCall, getState().heldCall].find((x) => x?.callId === p.callId);
+      if (!c) return;
       if (c.recording?.by === 'me' && p.reason === 'declined') toast(t('store.recordingDeclined'));
       dispatch({ type: 'PATCH_CALL', callId: p.callId, patch: { recording: undefined, recordingEnded: p.reason } });
     });
@@ -1205,7 +1240,8 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     // the other person added people: this call is a group call now — move into its room (no ring)
     listen('call:to-group', (p: { callId: string; from: string; room: CallMove['room']; people?: PublicUserDTO[] }) => {
       if (p.people?.length) registerPeople(p.people.map(toPerson));
-      if (getState().activeCall?.callId !== p.callId) return;
+      // sent again while the move is pending: already in that room
+      if (getState().activeCall?.callId !== p.callId || movedCalls.has(p.callId)) return;
       toast(t('store.nowGroupCall', { name: getPersonName(p.from) }));
       moveToRoom(p.callId, p.room);
     });
@@ -1215,7 +1251,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       if (!wasSilenced(p.callId)) notify?.({ personId: p.from, title: getPersonName(p.from), body: t(p.media === 'video' ? 'store.missedVideoCall' : 'store.missedVoiceCall'), href: '/calls', media: p.media, callId: p.callId });
       reloadCallsSoon();
     });
-    for (const ev of ['gcall:incoming', 'gcall:state', 'gcall:joined', 'gcall:left', 'gcall:declined', 'gcall:ended', 'gcall:signal', 'gcall:media', 'gcall:hand', 'gcall:react', 'gcall:knock', 'gcall:admitted', 'call-event:changed']) {
+    for (const ev of ['gcall:incoming', 'gcall:state', 'gcall:joined', 'gcall:left', 'gcall:declined', 'gcall:ended', 'gcall:signal', 'gcall:media', 'gcall:hand', 'gcall:hold', 'gcall:react', 'gcall:knock', 'gcall:admitted', 'call-event:changed']) {
       listen(ev, (p: Record<string, unknown>) => {
         const people = [p.from, p.user, ...((p.participants as unknown[] | undefined) ?? []), ...((p.people as unknown[] | undefined) ?? [])].filter(Boolean) as PublicUserDTO[];
         if (people.length) registerPeople(people.map(toPerson));
@@ -1230,6 +1266,8 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
           return;
         }
         if (ev === 'gcall:ended' || ev === 'gcall:declined' || ev === 'gcall:left') reloadCallsSoon();
+        // nobody listens yet (the call host attaches after the connection): keep the ring for it
+        if (!groupListeners.size && ev === 'gcall:incoming') earlyRing = { p, at: Date.now() };
         for (const l of groupListeners) l(ev, p);
       });
     }
@@ -1252,7 +1290,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     listen('status:viewed', reloadStatusesSoon);
     listen('status:reaction', (p: { statusId: string; userId: string; name?: string; emoji: string | null; at: string }) => {
       if (p.emoji) {
-        dispatch({ type: 'INCOMING_STATUS_REACTION', personId: p.userId, emoji: p.emoji, time: statusTime(Date.parse(p.at), now()) });
+        dispatch({ type: 'INCOMING_STATUS_REACTION', statusId: p.statusId, personId: p.userId, emoji: p.emoji, time: statusTime(Date.parse(p.at), now()) });
         notify?.({ personId: p.userId, title: p.name ?? 'PingUp', body: t('store.reactedToStatus', { emoji: p.emoji }), href: '/my-status', tag: `status:${p.statusId}:status_reaction` });
       }
       reloadStatusesSoon();
@@ -1348,6 +1386,9 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     try {
       const u = await api.request<PublicUserDTO>(`/users/${userId}`);
       registerPeople([toPerson(u)]);
+      // the chat list and header show the chat's own title
+      const c = getState().chats.find((x) => x.type === 'direct' && !x.isSelf && x.avatarId === userId);
+      if (c && c.title !== getPersonName(userId)) dispatch({ type: 'UPDATE_CHAT', chatId: c.id, patch: { title: getPersonName(userId) } });
       dispatch({ type: 'PRESENCE', userId, online: !!u.online, lastSeenAt: u.lastSeenAt ? Date.parse(u.lastSeenAt) : undefined });
     } catch {
       /* next chat list load brings it */
@@ -1432,7 +1473,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     }
     const id = newId('m');
     const m: Message = {
-      id, clientId: id, chatId, senderId: 'me', kind: 'text', text: 'Mentioned you in my status', createdAt: now(), status: 'pending', local: true,
+      id, clientId: id, chatId, senderId: 'me', kind: 'text', text: t('store.mentionedInStatus'), createdAt: now(), status: 'pending', local: true,
       replyTo: { id: `status-${st.id}`, senderId: 'me', text: statusQuote(st), kind: 'text' },
     };
     dispatch({ type: 'ADD_MESSAGE', message: m });
@@ -1584,6 +1625,21 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       void flushOps();
       for (const [name, run] of [...undone]) void step(name, run);
       if (sec?.e2ee) void sec.resume().catch(() => {});
+    },
+    /** PingUp closed (headless): this phone's lists, then, with `drain`, what waits on the relay (HTTP only).
+     *  False when not signed in or the keys couldn't open. */
+    async syncInBackground(drain = true): Promise<boolean> {
+      await warmStart();
+      if (!sec?.e2ee) return false;
+      if (drain) await sec.onConnect();
+      return true;
+    },
+    /** Ends this layer's work without resetting shared state (a headless run handing the keys to the app). */
+    halt() {
+      account++;
+      sec?.stop();
+      again.stop();
+      if (chatsReload) clearTimeout(chatsReload);
     },
     searchChat: async (chatId: ChatId, query: string): Promise<Message[]> => (sec ? sec.searchChat(chatId, query) : searchLoaded(chatId, query)),
     chatMedia: async (chatId: ChatId): Promise<Message[]> => (sec ? sec.chatMedia(chatId) : mediaLoaded(chatId)),
@@ -1780,10 +1836,9 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     async acceptChat(chatId: ChatId): Promise<boolean> {
       dispatch({ type: 'UPDATE_CHAT', chatId, patch: { accepted: true } });
       try {
-        await api.request(`/chats/${chatId}/accept`, { method: 'POST', body: {} });
+        await perform({ kind: 'acceptChat', chatId });
         return true;
       } catch (e) {
-        if (e instanceof ApiError && e.isNetwork) return true; // shown here already; the next reply accepts it there too
         dispatch({ type: 'UPDATE_CHAT', chatId, patch: { accepted: false } });
         fail(e);
         return false;
@@ -2037,10 +2092,13 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       if (!c?.callId) return false;
       const r = await emitWithAck<{ room: CallMove['room']; rung: string[]; people: PublicUserDTO[] }>('call:add-people', { callId: c.callId, userIds }).catch(() => null);
       if (!r?.ok) {
-        toast(r && !r.ok ? (r.error.code === 'on_hold' ? callErrorText(r.error.code) : r.error.message) : offlineMessage());
+        toast(r && !r.ok ? addErrorText(r.error.code, MAX_ROOM_PEOPLE) : offlineMessage());
         return false;
       }
       registerPeople(r.data.people.map(toPerson));
+      // someone picked was on another call: say so (the others ring)
+      const missed = notRungText(userIds, r.data.rung, (id) => getPersonName(id).split(' ')[0]);
+      if (missed) toast(missed);
       // I hung up while the server was turning it into a group call: out of that one too
       if (getState().activeCall?.callId !== c.callId && getState().heldCall?.callId !== c.callId) {
         void emitWithAck('gcall:leave', { roomId: c.callId }).catch(() => undefined);
@@ -2146,6 +2204,9 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       },
       on(cb: (event: string, data: Record<string, unknown>) => void) {
         groupListeners.add(cb);
+        const ring = earlyRing;
+        earlyRing = undefined;
+        if (ring && Date.now() - ring.at < RING_LIMIT_MS) cb('gcall:incoming', ring.p);
         return () => void groupListeners.delete(cb);
       },
       async request<T = unknown>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
@@ -2167,7 +2228,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
 
     /* statuses */
     loadStatuses: () => loadStatuses().catch((e) => quiet(e, t('store.loadUpdatesFailed'))),
-    viewStatus: (statusId: string) => api.request(`/statuses/${statusId}/view`, { body: {} }).catch(() => {}),
+    viewStatus: (statusId: string) => perform({ kind: 'viewStatus', id: statusId }).catch(() => {}),
     async reactStatus(statusId: string, emoji: string | null) {
       try {
         const r = await api.request<{ emoji: string | null; message: MessageDTO | null }>(`/statuses/${statusId}/reaction`, { method: 'PUT', body: { emoji } });
@@ -2271,7 +2332,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       try {
         const r = await api.request<{ viewers: StatusViewerDTO[] }>(`/statuses/${id}/viewers`);
         registerPeople(r.viewers.map((v) => toPerson(v.user)));
-        dispatch({ type: 'SET_MY_VIEWERS', viewers: toViewers(r.viewers, now()) });
+        dispatch({ type: 'SET_MY_VIEWERS', statusId: id, viewers: toViewers(r.viewers, now()) });
       } catch {
         /* keep what we have */
       }

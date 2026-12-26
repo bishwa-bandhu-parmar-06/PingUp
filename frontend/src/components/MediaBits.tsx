@@ -16,6 +16,7 @@ import { AppText } from './AppText';
 import { ParkScene } from './Illustrations';
 import { LiveVoiceNote, PendingVoiceNote, VoiceNote } from './VoiceNote';
 import { MediaLoader, type LoaderState } from './MediaLoader';
+import { useBubbleWidth } from './bubbleWidth';
 import { t } from '@/i18n';
 import { requireOnline } from '@/lib/connectivity';
 import { autoDownloadAllowed } from '@/lib/dataSettingsCore';
@@ -144,7 +145,7 @@ export function PhotoBody({ m, onOpen, onLongPress, disabled, overlay, width = P
       accessibilityLabel={m.caption ? t('bubble.photoCaptionOpen', { caption: m.caption }) : t('bubble.photoOpen')}
       style={{ width, height: h, borderRadius: r, overflow: 'hidden', backgroundColor: colors.raised }}
     >
-      {uri ? <Image source={{ uri }} style={{ width, height: h }} resizeMode="cover" /> : <ParkScene width={width} height={h} radius={r} />}
+      {uri ? <Image source={{ uri }} style={{ width, height: h }} resizeMode="cover" /> : m.media ? null : <ParkScene width={width} height={h} radius={r} />}
       {loader ? (
         <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.22)' }}>
           <MediaLoader state={loader} />
@@ -357,6 +358,7 @@ export function QuoteThumb({ m }: { m: Message }) {
 export function DocumentCard({ m, onLongPress }: { m: Message; onLongPress?: () => void }) {
   const { toast, retrySend } = useBubbleApp();
   const local = useLocalMedia(m, { auto: false });
+  const boxWidth = useBubbleWidth(260);
   const { uri, expired, downloading, needsDownload, downloadFailed, download } = local;
   const loader = useMediaLoader(m, local);
   const name = m.media?.fileName ?? t('common.document');
@@ -389,7 +391,7 @@ export function DocumentCard({ m, onLongPress }: { m: Message; onLongPress?: () 
 
   return (
     <Pressable onPress={() => void open()} onLongPress={onLongPress} delayLongPress={LONG_PRESS_MS} accessibilityRole="button" accessibilityLabel={t('bubble.documentA11y', { type: badge.label, name, status })}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, width: 260, borderRadius: 12, backgroundColor: pressed ? 'rgba(0,0,0,0.3)' : 'rgba(0,0,0,0.18)' })}>
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, width: boxWidth, borderRadius: 12, backgroundColor: pressed ? 'rgba(0,0,0,0.3)' : 'rgba(0,0,0,0.18)' })}>
       <View style={{ width: 40, height: 48, borderRadius: 6, backgroundColor: badge.color, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 6 }}>
         <View style={{ position: 'absolute', top: 0, right: 0, width: 12, height: 12, borderBottomLeftRadius: 4, backgroundColor: 'rgba(255,255,255,0.35)' }} />
         <AppText style={{ fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 0.3 }} color={colors.white}>{badge.label}</AppText>
@@ -411,7 +413,7 @@ export function VoiceBody({ m, bubbleColor, meta, onLongPress }: { m: Message; b
   const shared = { id: m.id, senderId: m.senderId, bubbleColor, meta, onLongPress };
   if (local.expired) {
     return (
-      <View style={{ width: 268 }}>
+      <View style={{ maxWidth: 268 }}>
         <AppText variant="caption" color={colors.textSecondary} style={{ paddingVertical: 6 }}>{t('bubble.voiceExpired')}</AppText>
         <View style={{ flexDirection: 'row' }}>{meta}</View>
       </View>

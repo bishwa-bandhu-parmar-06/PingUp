@@ -7,7 +7,7 @@ import { Asset, requestPermissionsAsync } from 'expo-media-library';
 import { ArrowRight, AtSign, Crop, Download, ImagePlus, Music, Pencil, SendHorizontal, Sticker, Trash2, Undo2, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { EditCanvas, editId, emptyEdit, hasMarks, setEditorScreenHeight, useLatest, type Overlay, type PhotoEdit } from '@/components/editor/EditCanvas';
-import { BrushBar, ColorSlider, CropStage, EditorButton, TextComposer, EDIT_ACCENT } from '@/components/editor/EditorParts';
+import { BrushBar, ColorSlider, CropStage, EditorBar, EditorButton, TextComposer, EDIT_ACCENT } from '@/components/editor/EditorParts';
 import { SHAPE_COLORS, StickerPicker, type StickerPick } from '@/components/editor/Stickers';
 import { mustKeepMarks, partPostedText, waitForPictures } from '@/components/screenLogic';
 import { ConfirmDialog } from '@/components/Sheets';
@@ -480,7 +480,7 @@ export default function MediaPreview() {
           <EditorButton label={t('msgScreens.drawing')} onPress={() => setMode('main')} active><Pencil size={20} color={colors.white} /></EditorButton>
         </View>
       ) : (
-        <View style={{ position: 'absolute', top: insets.top + 10, left: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <EditorBar top={insets.top + 10}>
           <EditorButton label={t('common.close')} onPress={nav.back}><X size={22} color={colors.white} /></EditorButton>
           <View style={{ flex: 1 }} />
           {isStatus ? (
@@ -507,7 +507,7 @@ export default function MediaPreview() {
           <EditorButton label={t('msgScreens.addSticker')} onPress={() => setStickers(true)}><Sticker size={20} color={colors.white} /></EditorButton>
           <EditorButton label={t('msgScreens.addText')} onPress={() => setText({})}><AppText style={{ fontFamily: fonts.semibold, fontSize: 19 }} color={colors.white}>Aa</AppText></EditorButton>
           <EditorButton label={t('msgScreens.draw')} onPress={() => setMode('draw')}><Pencil size={20} color={colors.white} /></EditorButton>
-        </View>
+        </EditorBar>
       )}
 
       {drawing ? (

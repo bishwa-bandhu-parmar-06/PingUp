@@ -107,7 +107,7 @@ export default function Updates() {
     : audience.audience === 'except' && audience.except.length ? t('status.footerExcept', { count: audience.except.length })
     : audience.audience === 'only' && audience.only.length ? t('status.footerOnly', { count: audience.only.length })
     : t('status.footerContacts');
-  const reactions = state.myViewers.filter((v) => v.reaction).length;
+  const reactions = state.live ? state.myStatuses.reduce((n, x) => n + x.reactionCount, 0) : state.myViewers.filter((v) => v.reaction).length;
 
   const toggleMutedSection = () => {
     const next = !mutedOpen;
@@ -120,9 +120,11 @@ export default function Updates() {
   };
   const addStatus = () => (state.live ? nav.push('/new-status') : toast(t('status.needsServer')));
   const emptySearch = !!term && !recent.length && !viewed.length && !muted.length;
+  // live: reactions are kept per update, a row is a person
+  const myReactionTo = (s: StatusUpdate) => state.statusReactions[s.id] ?? s.items?.map((i) => state.statusReactions[i.id]).filter(Boolean).at(-1);
   const rows = (section: StatusUpdate[], isSeen: (s: StatusUpdate) => boolean, asMuted?: boolean): Line[] => section.map((s) => ({
     key: s.id,
-    draw: () => <StatusRow s={s} seen={isSeen(s)} muted={asMuted} reaction={state.statusReactions[s.id]} next={queueAfter(ids(section), s.id)} onLongPress={() => longPress(s)} />,
+    draw: () => <StatusRow s={s} seen={isSeen(s)} muted={asMuted} reaction={myReactionTo(s)} next={queueAfter(ids(section), s.id)} onLongPress={() => longPress(s)} />,
   }));
   const lines: Line[] = [
     ...(emptySearch ? [{ key: '#none', draw: () => <EmptyState title={t('status.noMatch', { q: q.trim() })} /> }] : []),
@@ -257,7 +259,7 @@ export default function Updates() {
             { label: t('status.statusArchive'), icon: Archive, onPress: () => nav.push('/status-archive') },
             { label: t('status.scheduledStatuses'), icon: CalendarClock, onPress: () => nav.push('/status-scheduled') },
           ] : []),
-          { label: mutedOpen ? t('status.hideMuted') : t('status.showMuted'), icon: BellOff, onPress: toggleMutedSection },
+          ...(muted.length ? [{ label: mutedOpen ? t('status.hideMuted') : t('status.showMuted'), icon: BellOff, onPress: toggleMutedSection }] : []),
           ...(state.live ? [] : [{ label: t('status.simulateReaction'), icon: Sparkles, onPress: () => simulateStatusReaction(['meera', 'ishita', 'vikram', 'tanvi'][Math.floor(Math.random() * 4)], ['😍', '🔥', '👏', '😂'][Math.floor(Math.random() * 4)]) }]),
         ]}
       />

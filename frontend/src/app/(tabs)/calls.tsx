@@ -25,6 +25,7 @@ import { nativeNotify } from '@/lib/nativeNotify';
 import { nav } from '@/lib/nav';
 import { useContacts } from '@/lib/useContacts';
 import { usePeople } from '@/lib/usePeople';
+import { noteCallsDeleted } from '@/lib/callDeletions';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 import { shortDateTime, t } from '@/i18n';
@@ -133,7 +134,7 @@ export default function Calls() {
     let cancelled = false;
     port.request<{ events: CallEvent[] }>('/calls/events').then((r) => { if (!cancelled) setUpcoming(r.events.slice(0, 3)); }).catch(() => {});
     return () => { cancelled = true; };
-  }, [state.live])); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state.live, state.online, callControls.ready])); // eslint-disable-line react-hooks/exhaustive-deps
 
   // hardware back ends selecting first
   useFocusEffect(useCallback(() => {
@@ -172,6 +173,7 @@ export default function Calls() {
     setSelected([]);
     if (!ids.length) return;
     setHidden((h) => new Set([...h, ...ids]));
+    noteCallsDeleted(state.callLogs.filter((c) => ids.includes(c.id)), state.chats);
     const port = callControls.group;
     if (state.live && port) {
       const r = await port.emit('call:log-delete', { callIds: ids });

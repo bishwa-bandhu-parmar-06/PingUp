@@ -16,6 +16,7 @@ import { getPerson } from '@/data/people';
 import { safeId } from '@/lib/validation';
 import { nativeNotify } from '@/lib/nativeNotify';
 import { consumePendingAnswer, onCallCleared } from '@/lib/notifier';
+import { ANSWER_WAIT_MS, incomingShouldClose } from '@/lib/callLaunchCore';
 import { useApp } from '@/store/AppStore';
 import { t } from '@/i18n';
 import { fonts } from '@/theme';
@@ -41,7 +42,9 @@ export default function IncomingCall() {
 
 function IncomingCallScreen({ pid }: { pid: string }) {
   const colors = callColors();
-  const params = useLocalSearchParams<{ id?: string; media?: string; callId?: string }>();
+  const params = useLocalSearchParams<{ id?: string; media?: string; callId?: string; answer?: string }>();
+  /** opened by Answer (notification / lock screen): "Connecting…" until the call arrives, then answered */
+  const answering = params.answer === '1';
   const id = pid;
   const media: 'voice' | 'video' = params.media === 'video' ? 'video' : 'voice';
   const p = getPerson(id);
@@ -49,6 +52,9 @@ function IncomingCallScreen({ pid }: { pid: string }) {
   /** live: the server's call (it handles the ring timeout → missed call) */
   const callId = state.live && params.callId && /^[0-9a-f-]{36}$/i.test(params.callId) ? params.callId : null;
   const ringing = !!callId && state.incomingCall?.callId === callId;
+  // it reached the app at least once (set while rendering, not in an effect)
+  const [rang, setRang] = useState(ringing);
+  if (ringing && !rang) setRang(true);
   /** I acted on it (answer / decline / reply) — the screen closes itself, not the watcher below */
   const [handled, setHandled] = useState(false);
   const insets = useSafeAreaInsets();
@@ -68,8 +74,14 @@ function IncomingCallScreen({ pid }: { pid: string }) {
 
   // live: the caller hung up, it timed out, or I answered on another device → close
   useEffect(() => {
-    if (callId && !ringing && !handled) leave();
-  }, [callId, ringing, handled]);
+    if (incomingShouldClose({ callId, ringing, handled, answering, rang })) leave();
+  }, [callId, ringing, handled, answering, rang]);
+  // answered from the notification, but the call never reached the app (hung up meanwhile, offline)
+  useEffect(() => {
+    if (!answering || rang || handled) return;
+    const t = setTimeout(() => { if (callId) consumePendingAnswer(callId); leave(); }, ANSWER_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [answering, rang, handled, callId]);
 
   useEffect(() => {
     if (!callId || !ringing || handled) return;
@@ -103,7 +115,8 @@ function IncomingCallScreen({ pid }: { pid: string }) {
   }, [callId, ringing, handled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const decline = () => {
-    if (callId) { setHandled(true); declineCall(callId); }
+    // hung up while still connecting: it must not answer itself when the call arrives
+    if (callId) { consumePendingAnswer(callId); setHandled(true); declineCall(callId); }
     toast(t('callScreen.callDeclined'));
     leave();
   };
@@ -125,7 +138,7 @@ function IncomingCallScreen({ pid }: { pid: string }) {
           <AppText variant="caption" color="rgba(255,255,255,0.7)">{t('callScreen.encryptedCall')}</AppText>
         </View>
         <AppText color={colors.text} variant="h1" style={{ fontSize: 30, marginTop: 18, paddingHorizontal: 24, textAlign: 'center' }} numberOfLines={2} adjustsFontSizeToFit>{p.name}</AppText>
-        <AppText color="rgba(255,255,255,0.8)" style={{ fontSize: 16 }}>{t(media === 'video' ? 'callScreen.incomingVideo' : 'callScreen.incomingVoice')}</AppText>
+        <AppText color="rgba(255,255,255,0.8)" style={{ fontSize: 16 }} accessibilityLiveRegion="polite">{answering ? t('calls.connecting') : t(media === 'video' ? 'callScreen.incomingVideo' : 'callScreen.incomingVoice')}</AppText>
         <OtherCallNote />
       </View>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -138,20 +151,20 @@ function IncomingCallScreen({ pid }: { pid: string }) {
       </View>
 
       <View style={{ paddingHorizontal: 40, paddingBottom: insets.bottom + 40 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <View style={{ flexDirection: 'row', justifyContent: answering ? 'center' : 'space-between', alignItems: 'flex-end' }}>
           <View style={{ alignItems: 'center', gap: 10 }}>
             <PressableScale onPress={decline} accessibilityRole="button" accessibilityLabel={t('callScreen.declineCall')} style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: colors.endCall, alignItems: 'center', justifyContent: 'center' }}>
               <Phone size={30} color="#fff" style={{ transform: [{ rotate: '135deg' }] }} />
             </PressableScale>
             <AppText variant="caption" color={colors.textSecondary}>{t('callScreen.decline')}</AppText>
           </View>
-          <View style={{ alignItems: 'center', gap: 10 }}>
+          {answering ? null : <View style={{ alignItems: 'center', gap: 10 }}>
             <PressableScale onPress={() => setReplyOpen(true)} accessibilityRole="button" accessibilityLabel={t('callScreen.replyMsg')} style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' }}>
               <MessageSquareText size={22} color="#fff" />
             </PressableScale>
             <AppText variant="caption" color={colors.textSecondary}>{t('common.message')}</AppText>
-          </View>
-          <SwipeToAnswer media={media} disabled={handled} onAnswer={() => void accept()} />
+          </View>}
+          {answering ? null : <SwipeToAnswer media={media} disabled={handled} onAnswer={() => void accept()} />}
         </View>
       </View>
 

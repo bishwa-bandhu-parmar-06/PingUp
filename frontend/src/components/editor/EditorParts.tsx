@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Image, KeyboardAvoidingView, Modal, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import React, { createContext, useContext, useMemo, useState } from 'react';
+import { Image, KeyboardAvoidingView, Modal, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { AlignCenter, AlignLeft, AlignRight, RotateCw, Type } from 'lucide-react-native';
@@ -12,8 +12,22 @@ import { t as tr } from '@/i18n';
 /** Active buttons, selected swatches and the view-once badge use the PingUp accent. */
 export const EDIT_ACCENT = colors.accent;
 
+const ButtonSize = createContext(46);
+/** The editor's top bar: with many tools on a small phone the buttons get smaller, so none is off the screen. */
+export function EditorBar({ top, children }: { top: number; children: React.ReactNode }) {
+  const { width } = useWindowDimensions();
+  // one child is the spacer
+  const n = Math.max(1, React.Children.toArray(children).length - 1);
+  return (
+    <ButtonSize.Provider value={Math.min(46, Math.floor((width - 20 - 6 * n) / n))}>
+      <View style={{ position: 'absolute', top, left: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>{children}</View>
+    </ButtonSize.Provider>
+  );
+}
+
 /** Round dark button of the editor's top bar */
 export function EditorButton({ label, onPress, children, active, disabled }: { label: string; onPress: () => void; children: React.ReactNode; active?: boolean; disabled?: boolean }) {
+  const size = useContext(ButtonSize);
   return (
     <Pressable
       onPress={onPress}
@@ -23,7 +37,7 @@ export function EditorButton({ label, onPress, children, active, disabled }: { l
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!disabled, selected: !!active }}
       style={({ pressed }) => ({
-        width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1,
+        width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1,
         backgroundColor: active ? EDIT_ACCENT : pressed ? 'rgba(60,60,66,0.95)' : 'rgba(22,22,26,0.72)',
       })}
     >

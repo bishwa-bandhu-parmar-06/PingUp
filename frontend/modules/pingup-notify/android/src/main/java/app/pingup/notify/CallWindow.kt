@@ -17,9 +17,10 @@ internal object CallWindow {
   /** a cover nobody removed by now: the call is over, so the lock screen comes back */
   private const val COVER_MAX_MS = 20_000L
 
-  /** A call notification opened the app. */
-  fun open(a: Activity) = a.runOnUiThread {
-    if (locked(a)) cover(a)
+  /** A call notification opened the app. Answer: covered even when unlocked, so the chats never flash before the
+   *  call screen. */
+  fun open(a: Activity, answer: Boolean = false) = a.runOnUiThread {
+    if (answer || locked(a)) cover(a)
     overLock(a, true)
     // the native incoming-call screen handed the call over
     IncomingCallActivity.handedOff()

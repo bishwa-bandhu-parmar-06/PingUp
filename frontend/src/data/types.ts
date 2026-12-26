@@ -118,7 +118,7 @@ export interface Message {
   /** my photo still has to be resized (which also cuts out its location) before it may be sent */
   prepare?: 'standard' | 'hd' | 'original';
   /** a security notice in the thread ("Your security code with … changed") — tap to verify */
-  notice?: 'security_code_changed' | 'undecryptable' | 'timer';
+  notice?: 'security_code_changed' | 'undecryptable' | 'timer' | 'calls_deleted';
   /** the person a notice is about (opens their security code) */
   noticeFor?: UserId;
   /** voice note: its on-device transcript (this phone only, kept with the message) */
@@ -172,6 +172,8 @@ export interface Chat {
   disappearingSeconds?: number;
   /** group: member labels ("Teacher"), by member id */
   memberTags?: Record<UserId, string>;
+  /** group: when each member joined (ms); later joiners never get older messages */
+  memberJoinedAt?: Record<UserId, number>;
   /** group: people waiting for admin approval (admins only) */
   joinRequests?: { id: UserId; at: number }[];
   /** group: when it was created (ms) */

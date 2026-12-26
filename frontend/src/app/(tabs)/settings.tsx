@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, Share, View, useWindowDimensions } from 'react-native';
-import { router, useIsFocused } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import {
   ArrowDownUp, AtSign, Ban, Bell, CheckCheck, ChevronRight, CircleHelp, Clock, Database, DatabaseBackup, FileText, HardDrive, Image,
   KeyRound, Languages, ListChecks, Lock, LockKeyhole, MessageCircle, Palette, QrCode, Search, Stethoscope, SunMoon, Timer, Trash2, Type, User, Users,
@@ -74,6 +74,12 @@ function Settings({ split, selected }: { split?: boolean; selected?: string }) {
   const go = (href: PaneHref) => { if (!split || !settingsPane.select(href)) nav.push(href as never); };
   const [searching, setSearching] = useState(false);
   const [q, setQ] = useState('');
+  // hardware Back closes the search first
+  useFocusEffect(useCallback(() => {
+    if (!searching) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setSearching(false); setQ(''); return true; });
+    return () => sub.remove();
+  }, [searching]));
   const lang = useAppLanguage();
   const langLabel = lang === 'system' ? t('common.systemDefault') : LOCALE_INFO[lang].native;
   const invite = () => void withSystemUi(() => Share.share({ message: inviteText('') })).catch(() => {});

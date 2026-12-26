@@ -6,7 +6,7 @@ import { ChatListItem } from '@/components/ChatListItem';
 import { EmptyState } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { ReportSheet, type ReportTarget } from '@/components/ReportSheet';
-import { Screen } from '@/components/Screen';
+import { BottomInset, Screen } from '@/components/Screen';
 import { ChoiceDialog, ConfirmDialog } from '@/components/Sheets';
 import { firstName, savedNameOf } from '@/data/people';
 import type { Chat } from '@/data/types';
@@ -39,6 +39,7 @@ export default function MessageRequests() {
         <FlatList
           data={list}
           keyExtractor={(c) => c.id}
+          ListFooterComponent={<BottomInset extra={16} />}
           renderItem={({ item }) => (
             <ChatListItem chat={item} messages={state.messages[item.id]} onPress={() => nav.push({ pathname: '/chat/[id]', params: { id: item.id } })} onLongPress={() => setActions(item)} />
           )}

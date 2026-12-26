@@ -1,5 +1,6 @@
 import React from 'react';
 import { FlatList, Pressable, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Megaphone, Plus } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { EmptyState, Fab } from '@/components/Controls';
@@ -14,6 +15,7 @@ import { colors, fonts } from '@/theme';
 
 /** My broadcast lists (kept on this phone and in the chat backup). */
 export default function Broadcasts() {
+  const insets = useSafeAreaInsets();
   const data = useBroadcasts();
   return (
     <Screen>
@@ -24,6 +26,7 @@ export default function Broadcasts() {
         <FlatList
           data={data.lists}
           keyExtractor={(l) => l.id}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 90 }}
           renderItem={({ item }) => {
             const last = data.sends[item.id]?.at(-1);
             return (
@@ -43,7 +46,7 @@ export default function Broadcasts() {
           }}
         />
       )}
-      <Fab icon={Plus} label={t('msgExtras.newBroadcast')} onPress={() => nav.push('/new-broadcast')} />
+      <Fab icon={Plus} label={t('msgExtras.newBroadcast')} onPress={() => nav.push('/new-broadcast')} style={{ position: 'absolute', right: 16, bottom: insets.bottom + 16 }} />
     </Screen>
   );
 }

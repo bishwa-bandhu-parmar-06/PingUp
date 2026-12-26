@@ -286,7 +286,7 @@ export async function pushWaiting(ctx: AppContext, userIds: string[], since = ne
     }
     const ack = (r: Row): Record<string, string> => {
       const seqs = (seqsOf.get(`${r.recipient_id}:${r.chat_id}`) ?? []).sort((a, b) => a - b);
-      return seqs.length ? { to: r.recipient_id, dk: deliveryToken(ctx.config.jwt.accessSecret, r.recipient_id, seqs) } : {};
+      return seqs.length ? { to: r.recipient_id, dk: deliveryToken(ctx.config.jwt.accessSecret, r.recipient_id, r.chat_id, seqs) } : {};
     };
     // a failed push is tried again while the message still waits; after the last try it is owed again
     const retry = (r: Row): PushOptions => {
@@ -324,10 +324,12 @@ export async function pushWaiting(ctx: AppContext, userIds: string[], since = ne
       if (chat.type === 'direct' && !chat.accepted) {
         const last = requestPushAt.get(r.recipient_id) ?? 0;
         if (r.kind === 'reaction' || asked.has(r.recipient_id) || Date.now() - last < REQUEST_PUSH_GAP_MS) return;
+        // a blocked sender must not use up the window real requests alert in
+        if ((await blockedBetween(ctx.db, r.recipient_id, [r.sender_id])).size) return;
+        if (asked.has(r.recipient_id)) return;
         asked.add(r.recipient_id);
         if (requestPushAt.size > 10_000) requestPushAt.clear();
         requestPushAt.set(r.recipient_id, Date.now());
-        if ((await blockedBetween(ctx.db, r.recipient_id, [r.sender_id])).size) return;
         await ctx.push.sendToUser(r.recipient_id, { title: 'Message requests', body: 'You have a new message request', data: { type: 'message_request' } }, retry(r));
         return;
       }
@@ -355,11 +357,28 @@ export async function pushWaiting(ctx: AppContext, userIds: string[], since = ne
 
 /** A message went into a live connection: if the app hasn't taken it by then, it is pushed anyway. */
 export const pushTimings = { unackedMs: 10_000 };
+const unackedTimers = new Map<string, { last: number; timer: NodeJS.Timeout }>();
 export function pushIfUnacked(ctx: AppContext, userIds: string[], delayMs = pushTimings.unackedMs) {
   if (!ctx.push.enabled || !userIds.length) return;
-  const sentBefore = new Date(Date.now() + 1);
-  const since = new Date(sentBefore.getTime() - 3_600_000);
-  setTimeout(() => void pushWaiting(ctx, userIds, since, { force: true, before: sentBefore }), delayMs).unref();
+  // one timer per person, not per message: it handles everything sent at least delayMs ago, then waits for the rest
+  const fire = (id: string) => {
+    const e = unackedTimers.get(id);
+    if (!e) return;
+    const now = Date.now();
+    const before = new Date(now - delayMs + 1);
+    void pushWaiting(ctx, [id], new Date(before.getTime() - 3_600_000), { force: true, before });
+    if (e.last + delayMs > now) {
+      e.timer = setTimeout(() => fire(id), e.last + delayMs - now);
+      e.timer.unref();
+    } else unackedTimers.delete(id);
+  };
+  for (const id of new Set(userIds)) {
+    const e = unackedTimers.get(id);
+    if (e) { e.last = Date.now(); continue; }
+    const timer = setTimeout(() => fire(id), delayMs);
+    timer.unref();
+    unackedTimers.set(id, { last: Date.now(), timer });
+  }
 }
 
 /** Everything waiting for me, oldest first (in pages). */

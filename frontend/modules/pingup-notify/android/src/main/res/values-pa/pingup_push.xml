@@ -11,6 +11,7 @@
   <string name="pingup_push_reply">ਜਵਾਬ ਦਿਓ</string>
   <string name="pingup_push_mark_read">ਪੜ੍ਹਿਆ ਵਜੋਂ ਮਾਰਕ ਕਰੋ</string>
   <string name="pingup_push_you">ਤੁਸੀਂ</string>
+  <string name="pingup_push_reply_failed">ਨਹੀਂ ਭੇਜਿਆ ਗਿਆ। ਚੈਟ ਖੋਲ੍ਹਣ ਲਈ ਟੈਪ ਕਰੋ, ਤੁਹਾਡਾ ਮੈਸੇਜ ਉੱਥੇ ਹੀ ਰਹੇਗਾ।</string>
   <string name="pingup_push_event_invited">ਤੁਹਾਨੂੰ ਕਾਲ ਲਈ ਸੱਦਾ ਦਿੱਤਾ</string>
   <string name="pingup_push_event_updated">ਸ਼ਡਿਊਲ ਕੀਤੀ ਕਾਲ ਬਦਲੀ</string>
   <string name="pingup_push_event_cancelled">ਸ਼ਡਿਊਲ ਕੀਤੀ ਕਾਲ ਰੱਦ ਕੀਤੀ</string>

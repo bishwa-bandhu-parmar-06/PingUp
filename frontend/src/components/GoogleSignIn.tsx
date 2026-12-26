@@ -5,7 +5,7 @@ import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import Svg, { Path } from 'react-native-svg';
 import { AppText } from '@/components/AppText';
-import { PASSWORD_REMOVED_MESSAGE } from './screenLogic';
+import { passwordRemovedMessage } from './screenLogic';
 import { type FlightLock, useFlightLock } from '@/lib/flightLock';
 import { pendingFromError, setPendingGoogleLink } from '@/lib/googleLink';
 import { openTwoStepIfRequired } from '@/lib/twoStep';
@@ -73,7 +73,7 @@ export function useAfterGoogleSignIn() {
     const needsConsent = !!r.user.consent?.needsConsent;
     setNeedsConsent(needsConsent);
     connectSocket();
-    if (r.passwordRemoved) toast(PASSWORD_REMOVED_MESSAGE);
+    if (r.passwordRemoved) toast(passwordRemovedMessage());
     if (needsConsent) nav.replace('/consent');
     else if (r.needsMobileSetup) nav.replace('/complete-profile');
     else nav.home();

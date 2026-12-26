@@ -278,6 +278,12 @@ describe('group: allowed in Settings during the call', () => {
     assert.deepEqual(told(), [[true, true], [true, true]], 'and once more when they are surely in the room');
     await offerFrom('a');
     assert.equal(told().length, 2);
+    // after they lost and got back their network, they hear it again
+    for (const name of ['one', 'one', 'two']) {
+      fire('gcall:signal', { roomId: 'room', from: 'a', kind: 'offer', sdp: { type: 'offer', sdp: `a=ice-ufrag:${name}` } });
+      await tick(); await tick(); await tick();
+    }
+    assert.equal(told().length, 3);
     groupCall.setMuted(false);
     groupCall.setVideo(false);
     sent = [];

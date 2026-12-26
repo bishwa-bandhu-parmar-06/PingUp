@@ -9,7 +9,7 @@ import type { VideoPlayer } from 'expo-video';
 import { ArrowRight, AtSign, Download, ImagePlus, Music, Pencil, Scissors, SendHorizontal, Sticker, Trash2, Undo2, Video as VideoIcon, Volume2, VolumeX, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { EditCanvas, editId, emptyEdit, hasMarks, setEditorScreenHeight, useLatest, type Overlay, type PhotoEdit } from '@/components/editor/EditCanvas';
-import { BrushBar, ColorSlider, EDIT_ACCENT, EditorButton, TextComposer } from '@/components/editor/EditorParts';
+import { BrushBar, ColorSlider, EDIT_ACCENT, EditorBar, EditorButton, TextComposer } from '@/components/editor/EditorParts';
 import { SHAPE_COLORS, StickerPicker, type StickerPick } from '@/components/editor/Stickers';
 import { mustKeepMarks, partPostedText, waitForPictures } from '@/components/screenLogic';
 import { ConfirmDialog } from '@/components/Sheets';
@@ -551,7 +551,7 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
 
       {/* top bar */}
       {isStatus && (tool === 'draw' || drag) ? null : isStatus ? (
-        <View style={{ position: 'absolute', top: insets.top + 10, left: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <EditorBar top={insets.top + 10}>
           <EditorButton label={t('common.close')} onPress={nav.back}><X size={22} color={colors.white} /></EditorButton>
           <View style={{ flex: 1 }} />
           <EditorButton label={music ? t('msgScreens.musicChange', { title: music.title }) : t('msgScreens.addMusic')} onPress={() => setMusicOpen(true)} active={!!music}><Music size={20} color={colors.white} /></EditorButton>
@@ -560,7 +560,7 @@ function Editor({ chatId, picked, kit, isStatus }: { chatId: string; picked: Pic
           <EditorButton label={t('msgScreens.addSticker')} onPress={() => setStickers(true)}><Sticker size={20} color={colors.white} /></EditorButton>
           <EditorButton label={t('msgScreens.addText')} onPress={() => setText({})}><AppText style={{ fontFamily: fonts.semibold, fontSize: 19 }} color={colors.white}>Aa</AppText></EditorButton>
           <EditorButton label={t('msgScreens.draw')} onPress={() => setTool('draw')}><Pencil size={20} color={colors.white} /></EditorButton>
-        </View>
+        </EditorBar>
       ) : (
       <View style={{ position: 'absolute', top: insets.top + 10, left: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <EditorButton label={t('common.close')} onPress={nav.back}><X size={22} color={colors.white} /></EditorButton>

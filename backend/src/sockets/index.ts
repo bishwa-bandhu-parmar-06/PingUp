@@ -62,17 +62,24 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
   io.on('connection', (socket: Socket) => {
     const { userId, deviceId, caps } = socket.data as SocketData;
     void socket.join([`user:${userId}`, `session:${deviceId}`]);
-    if (ctx.presence.add(userId, socket.id) === 1) void broadcastPresence(ctx, userId, true).catch(() => {});
+    // the app's state at connect (newer apps send it in the handshake); unknown = background until app:state
+    const bg = (socket.handshake.auth as { background?: unknown })?.background;
+    if (ctx.presence.add(userId, socket.id, { background: typeof bg === 'boolean' ? bg : undefined, deviceId }) === 1) void broadcastPresence(ctx, userId, true).catch(() => {});
     // back after a network switch during a live call: it isn't hung up
     calls.onUserOnline(userId);
     // opened from a call notification (or just reconnected) while still ringing: ring again
     calls.redeliver(userId);
     groupCalls?.redeliver(userId);
+    // in a group call: this phone must rejoin it soon (a restarted app has no call and never will)
+    groupCalls?.onUserOnline(userId);
     // ✓✓ for messages whose push reached the other phone while I was away
     void replayDeliveries(ctx, userId).catch((err: Error) => logger.warn('delivery replay failed', { err: err.message }));
 
     const bucket = new Bucket(20 * m, 60 * m); // 20 events/s, bursts of 60
     const typingBucket = new Bucket(3 * m, 10 * m);
+    // call SDP + trickled ICE: a group joiner sends offers and many candidates at once; a lost one = no call
+    const signalBucket = new Bucket(100 * m, 300 * m);
+    const sig = { bucket: signalBucket };
 
     /** Wrap a handler: rate-limit, validate, run, ack. Errors never crash the socket. */
     const on = <S extends z.ZodType>(event: string, schema: S | null, fn: (data: z.infer<S>) => Promise<unknown> | unknown, opts: { bucket?: Bucket } = {}) => {
@@ -142,9 +149,9 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
     on('call:decline', callIdSchema, (d) => calls.decline(userId, d.callId));
     on('call:end', callIdSchema, (d) => calls.end(userId, d.callId));
     on('call:hold', holdSchema, (d) => calls.hold(userId, d.callId, d.held));
-    on('call:offer', sdpSchema, (d) => calls.relay(userId, d.callId, 'call:offer', { sdp: d.sdp }));
-    on('call:answer', sdpSchema, (d) => calls.relay(userId, d.callId, 'call:answer', { sdp: d.sdp }));
-    on('call:ice-candidate', iceSchema, (d) => calls.relay(userId, d.callId, 'call:ice-candidate', { candidate: d.candidate }));
+    on('call:offer', sdpSchema, (d) => calls.relay(userId, d.callId, 'call:offer', { sdp: d.sdp }), sig);
+    on('call:answer', sdpSchema, (d) => calls.relay(userId, d.callId, 'call:answer', { sdp: d.sdp }), sig);
+    on('call:ice-candidate', iceSchema, (d) => calls.relay(userId, d.callId, 'call:ice-candidate', { candidate: d.candidate }), sig);
     on('call:screen-share-start', screenShareSchema, (d) => calls.screenShare(userId, d.callId, true));
     on('call:screen-share-stop', screenShareSchema, (d) => calls.screenShare(userId, d.callId, false));
     on('call:recording-start', recordingStartSchema, (d) => calls.recordingStart(userId, d.callId, d.mode));
@@ -167,7 +174,7 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
       on('gcall:leave', roomSchema, (d) => g.leave(userId, d.roomId));
       on('gcall:rejoin', roomSchema, (d) => g.rejoin(userId, d.roomId));
       on('gcall:add', gcallAddSchema, (d) => g.add(userId, d.roomId, d.userIds));
-      on('gcall:signal', gcallSignalSchema, (d) => g.signal(userId, d));
+      on('gcall:signal', gcallSignalSchema, (d) => g.signal(userId, d), sig);
       on('gcall:media', gcallMediaSchema, (d) => g.media(userId, d));
       on('gcall:react', gcallReactSchema, (d) => g.react(userId, d));
       on('gcall:hand', gcallHandSchema, (d) => g.hand(userId, d));

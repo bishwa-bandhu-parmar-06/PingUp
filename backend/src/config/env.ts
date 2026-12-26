@@ -325,9 +325,11 @@ export function fcmAccount(e: Pick<Env, 'FIREBASE_SERVICE_ACCOUNT' | 'FIREBASE_S
 }
 
 /** Comma-separated TURN list. "turn.example.com:3478" (how providers often show it) means "turn:turn.example.com:3478". */
-function turnUrls(list: string): string[] {
-  return list.split(',').map((s) => s.trim()).filter(Boolean)
+/** A plain turn: URL also gets its ?transport=tcp twin, for networks that block UDP (never turns: on our own). */
+export function turnUrls(list: string): string[] {
+  const urls = list.split(',').map((s) => s.trim()).filter(Boolean)
     .map((u) => (/^[\w-]+(\.[\w-]+)+(:\d+)?(\?transport=(udp|tcp))?$/.test(u) ? `turn:${u}` : u));
+  return [...new Set(urls.flatMap((u) => (/^turn:[^?\s]+$/.test(u) ? [u, `${u}?transport=tcp`] : [u])))];
 }
 
 /** STUN (free, public) + an optional TURN relay. Bad URLs fail at boot, not mid-call. */

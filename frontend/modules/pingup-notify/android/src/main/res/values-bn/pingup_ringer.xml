@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- the ringing call notification while PingUp rings it itself (silent channel) -->
+  <string name="pingup_call_channel_ringing">বাজতে থাকা কল</string>
+  <!-- answered from a headset / watch with PingUp closed: opens the call -->
+  <string name="pingup_call_tap_to_join">কলে যোগ দিতে ট্যাপ করুন</string>
+</resources>

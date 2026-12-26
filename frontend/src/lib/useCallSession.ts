@@ -33,6 +33,9 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
   const hadCall = useRef(false);
   /** this screen is still open: a call that couldn't start closes it, never the screen under it */
   const open = useRef(true);
+  // closes this screen once: end() and the call-ended effect both close it, and a second back() pops the chat
+  const closed = useRef(false);
+  const leaveOnce = () => { if (closed.current) return; closed.current = true; leave(); };
   useEffect(() => {
     open.current = true;
     return () => { open.current = false; };
@@ -47,7 +50,7 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
     requested.current = true;
     const group = media === 'group' || isGroupId(personId);
     const m = media === 'group' ? 'video' : media;
-    void placeCall(personId, m, group ? { chatId: personId } : undefined).then((ok) => { if (!ok && open.current) leave(); });
+    void placeCall(personId, m, group ? { chatId: personId } : undefined).then((ok) => { if (!ok && open.current) leaveOnce(); });
   }, [personId, media]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // live: the call ended on the other side (declined / no answer / hung up / dropped) → close the screen;
@@ -66,7 +69,7 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
       else if (groupCall.getState().room && !state.activeCall) router.replace('/call/group');
       // call waiting: the other call (swapped in, or the one on hold) takes over the screen
       else if (state.activeCall && state.activeCall.personId !== personId) router.replace(callScreen(state.activeCall));
-      else leave();
+      else leaveOnce();
     }
   }, [live, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -76,13 +79,13 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
       const held = state.heldCall;
       endCall();
       // the call on hold stays on hold: the effect above shows its screen (Resume there)
-      if ((!held || held.personId === personId) && !groupCall.getState().room) leave();
+      if ((!held || held.personId === personId) && !groupCall.getState().room) leaveOnce();
       return;
     }
     const secs = Math.max(0, Math.floor((nowMs() - seedStart) / 1000));
     setCall(null);
     toast(t('callScreen.endedTime', { time: `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}` }));
-    leave();
+    leaveOnce();
   };
 
   const phase = live ? (existing?.phase ?? 'calling') : 'connected';

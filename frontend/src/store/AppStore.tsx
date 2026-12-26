@@ -6,7 +6,9 @@ import type { UploadQuality } from '@/lib/dataSettingsCore';
 import { offlineMessage, isOffline, requireOnline, setConnectivity } from '@/lib/connectivity';
 import { contactIds, firstName, getPerson, savedNameOf } from '@/data/people';
 import { noteRequestChats } from '@/lib/messageRequests';
-import type { ActiveCall, Banner, Chat, ChatId, LinkPreview, Message, MessageId, MessageStatus, PrivacyKey, PrivacyLevel, QuotedMessage, UserId } from '@/data/types';
+import type { ActiveCall, Banner, CallLog, Chat, ChatId, LinkPreview, Message, MessageId, MessageStatus, PrivacyKey, PrivacyLevel, QuotedMessage, UserId } from '@/data/types';
+import { noteCallsDeleted } from '@/lib/callDeletions';
+import { callPreviewKind } from '@/lib/chatCallCore';
 import { cancelChatDeliveries, cancelDeliveries, flightKey } from '@/lib/deliveries';
 import { createRateLimiter } from '@/lib/rateLimit';
 import { LIMITS, sanitizeAbout, sanitizeGroupName, sanitizeMessage, sanitizeName, sanitizeText } from '@/lib/validation';
@@ -44,6 +46,8 @@ import { cancelMessageReminders } from '@/lib/messageReminders';
 import { reminderHooks } from '@/lib/reminderHooks';
 import { onBackgroundEvent, onCallCleared, onIncoming, onIncomingCall, playOutgoingTone, registerPush, startNotifier, unregisterPush } from '@/lib/notifier';
 import { nativeNotify } from '@/lib/nativeNotify';
+import { bgRuntime } from '@/lib/bg/runtime';
+import { noticeId } from '@/lib/bg/noticeCore';
 import { groupCall } from '@/lib/groupCall';
 import { waitingChoice } from '@/lib/callWaiting';
 import { appLockSession } from '@/lib/appLock';
@@ -378,7 +382,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
           ? t('store.reactedToMessage', { emoji: e.emoji ?? '', text: messagePreview(e.message.kind, e.message.text, e.message.caption).slice(0, 40) })
           : messagePreview(e.message.kind, e.message.kind === 'poll' ? e.message.poll?.question : e.message.kind === 'contact' ? contactLabel(e.message.contact) : e.message.text, e.message.caption, e.message.viewOnce);
         // an admin's @everyone gets through a muted group, like a mention
-        const banner = onIncoming({ chatId: e.chatId, kind: e.kind, group, title, sender, text, muted: isMutedNow(chat, nowMs()) && !e.mention, messageId: e.kind === 'message' ? e.message.id : undefined });
+        const banner = onIncoming({ chatId: e.chatId, kind: e.kind, group, title, sender, text, muted: isMutedNow(chat, nowMs()) && !e.mention, messageId: noticeId(e) });
         if (banner) bannerRef.current({ personId: e.from, chatId: e.chatId, title: group ? `${sender} · ${chat.title}` : sender, body: text, href: `/chat/${e.chatId}` });
       },
       media: getMediaStore(), log,
@@ -413,6 +417,8 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         : undefined,
     });
     liveRef.current = live;
+    // a headless run (PingUp was closed) stops; background work uses this layer from now on
+    const detachRuntime = bgRuntime.attachApp({ live, dispatch, getState: () => shadow.current, flush: () => persister?.flush() ?? Promise.resolve(), app: true });
     // children's effects run before this one: tell the call hosts the connection exists now
     setLiveReady((n) => n + 1); // eslint-disable-line react-hooks/set-state-in-effect
     setMediaAck(live.ackDownloaded);
@@ -426,8 +432,8 @@ export function AppProvider({ children, transport = mockTransport }: { children:
     }).catch(() => {}).finally(() => setSessionChecked(true));
     // back in front: reconnect and send what waited at once
     const front = RNAppState.addEventListener('change', (s) => { if (s === 'active') live.wake(); });
-    return () => { front.remove(); unbind(); setMediaAck(() => {}); liveRef.current = null; };
-  }, [state.live, dispatch]);
+    return () => { front.remove(); unbind(); detachRuntime(); setMediaAck(() => {}); liveRef.current = null; };
+  }, [state.live, dispatch, persister]);
   // 1-to-1 chats show the name I saved in my phonebook (like WhatsApp), as soon as contacts load
   useEffect(() => {
     const rename = () => {
@@ -968,6 +974,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         const ids = stateRef.current.chats.filter((c) => c.unread || c.markedUnread).map((c) => c.id);
         dispatch({ type: 'MARK_ALL_READ' });
         if (ids.length) void live()?.chatAction(ids, 'read');
+        for (const id of ids) { nativeNotify.cancelChat(id); live()?.markRead(id); }
       },
       groupAction: async (run, failMsg) => {
         const l = live();
@@ -1322,6 +1329,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         else dispatch({ type: 'SET_CALL', call: null });
       },
       clearCallLogs: () => {
+        noteCallsDeleted(stateRef.current.callLogs, stateRef.current.chats);
         const l = live();
         if (l) void l.clearCallLogs();
         else dispatch({ type: 'SET_CALL_LOGS', logs: [] });
@@ -1358,6 +1366,8 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         if (!ids.length) return;
         dispatch({ type: 'MARK_CHATS', ids, read });
         void live()?.chatAction(ids, read ? 'read' : 'unread');
+        // the blue ticks, and the notifications still in the tray
+        if (read) for (const id of ids) { nativeNotify.cancelChat(id); live()?.markRead(id); }
       },
       favoriteChats: (ids, favorite) => {
         if (!ids.length) return;
@@ -1510,8 +1520,10 @@ export const formatTime = (ts: number) => clockTime(ts);
 
 export interface ChatPreview {
   text: string;
-  kind: 'text' | 'photo' | 'video' | 'voice' | 'poll' | 'contact' | 'location';
+  kind: 'text' | 'photo' | 'video' | 'voice' | 'poll' | 'contact' | 'location' | 'call' | 'callsDeleted';
   fromMe: boolean;
+  /** kind 'call': how it went */
+  call?: { missed: boolean; video: boolean; outgoing: boolean };
   status?: MessageStatus;
   sender?: string;
   time: string;
@@ -1520,8 +1532,19 @@ export interface ChatPreview {
 const voiceLength = (sec = 0) => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}`;
 
 /** Preview line for the chat list — derived from the latest message, falling back to seed text. */
-export function chatPreview(chat: Chat, messages: Message[] | undefined): ChatPreview {
+export function chatPreview(chat: Chat, messages: Message[] | undefined, lastCall?: CallLog, callsDeletedAt = 0): ChatPreview {
   const last = lastShown(messages, nowMs());
+  // its newest calls were deleted from the call log: "Call log deleted", until something newer
+  if (callsDeletedAt > (last?.createdAt ?? 0) && callsDeletedAt > (lastCall?.at ?? 0)) {
+    return { text: t('calls.logDeleted'), kind: 'callsDeleted', fromMe: false, time: formatStamp(callsDeletedAt, nowMs()) };
+  }
+  // a call newer than the last message: "Missed voice call", "Video call · 2:31"
+  const call = callPreviewKind(lastCall, last?.createdAt ?? 0);
+  if (call && lastCall?.at) {
+    const label = call.missed ? t(call.video ? 'calls.missedVideo' : 'calls.missedVoice') : t(call.video ? 'calls.videoCall' : 'calls.voiceCall');
+    const dur = !call.missed && lastCall.durationSec ? ` · ${voiceLength(lastCall.durationSec)}` : '';
+    return { text: label + dur, kind: 'call', call, fromMe: false, time: formatStamp(lastCall.at, nowMs()) };
+  }
   if (!last) return { text: chat.preview, kind: 'text', fromMe: false, time: chat.time };
   const fromMe = last.senderId === 'me';
   const kind = last.kind === 'image' ? 'photo' : last.kind === 'video' ? 'video' : last.kind === 'voice' ? 'voice' : last.kind === 'poll' ? 'poll' : last.kind === 'contact' ? 'contact' : last.kind === 'location' ? 'location' : 'text';

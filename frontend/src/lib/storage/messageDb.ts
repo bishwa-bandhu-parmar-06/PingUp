@@ -43,7 +43,7 @@ export interface QueuedControl {
   undo?: Message;
 }
 /** Who sent an opened envelope, where and when (what applying it later needs). */
-export interface InboxItem { env: { id: string; chatId: ChatId; senderId: UserId; createdAt: string; checked?: true }; payload: Payload }
+export interface InboxItem { env: { id: string; chatId: ChatId; senderId: UserId; createdAt: string; checked?: true; /** the relay message id (a push's `mid`) */ mid?: string }; payload: Payload }
 
 /** Home-screen data cached for offline cold starts (see saveSnapshot). */
 export type SnapshotKind = 'me' | 'chats' | 'calls' | 'statuses' | 'sync' | 'call';
@@ -177,6 +177,17 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
         [o, chatId, clock(), limit],
       );
     },
+    /** received messages of a chat not read yet */
+    async unreadLeft(chatId: ChatId): Promise<number> {
+      const o = await go();
+      const r = await db.getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n FROM local_messages WHERE owner = ? AND chat_id = ? AND read_sent = 0 AND sender_id NOT IN ('me', 'system') AND ${LIVE}`, [o, chatId, clock()]);
+      return r?.n ?? 0;
+    },
+    /** My newest messages of a group that some, but not yet all, have received or read. */
+    async withReceipts(chatId: ChatId, limit = 100): Promise<Message[]> {
+      const o = await go();
+      return parse(await db.getAllAsync<{ data: string }>(`SELECT data FROM local_messages WHERE owner = ? AND chat_id = ? AND sender_id = 'me' AND status IN ('sent', 'delivered') AND json_extract(data, '$.receipts') IS NOT NULL AND ${LIVE} ORDER BY created_at DESC LIMIT ?`, [o, chatId, clock(), limit]));
+    },
     async setReadReceiptSent(chatId: ChatId, ids: MessageId[]) {
       const o = await go();
       for (const part of batches(ids)) await db.runAsync(`UPDATE local_messages SET read_sent = 1 WHERE owner = ? AND chat_id = ? AND id IN (${part.map(() => '?').join(', ')})`, [o, chatId, ...part]);
@@ -223,15 +234,15 @@ export function createMessageDb(db: SqlDb, clock: () => number = Date.now) {
     },
     /** Disappearing messages: delete every expired row of this account. Returns what went, so the caller can delete
      *  the media files and refresh chat previews. Starred messages go too; kept ones have no expiry. */
-    async purgeExpired(): Promise<{ chatId: ChatId; id: MessageId; clientId?: string; hadMedia: boolean }[]> {
+    async purgeExpired(): Promise<{ chatId: ChatId; id: MessageId; clientId?: string; hadMedia: boolean; unread: boolean }[]> {
       const o = await go();
       const t = clock();
-      const rows = await db.getAllAsync<{ chat_id: string; id: string; data: string }>('SELECT chat_id, id, data FROM local_messages WHERE owner = ? AND expires_at IS NOT NULL AND expires_at <= ?', [o, t]);
+      const rows = await db.getAllAsync<{ chat_id: string; id: string; sender_id: string; read_sent: number; data: string }>('SELECT chat_id, id, sender_id, read_sent, data FROM local_messages WHERE owner = ? AND expires_at IS NOT NULL AND expires_at <= ?', [o, t]);
       if (!rows.length) return [];
       await db.runAsync('DELETE FROM local_messages WHERE owner = ? AND expires_at IS NOT NULL AND expires_at <= ?', [o, t]);
       return rows.map((r) => {
         const m = JSON.parse(r.data) as Message;
-        return { chatId: r.chat_id, id: r.id, clientId: m.clientId, hadMedia: !!m.media };
+        return { chatId: r.chat_id, id: r.id, clientId: m.clientId, hadMedia: !!m.media, unread: !r.read_sent && r.sender_id !== 'me' && r.sender_id !== 'system' };
       });
     },
     /** the soonest expiry still ahead (schedules the next purge) */

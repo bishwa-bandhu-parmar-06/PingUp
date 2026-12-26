@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Answer a video call: a camera -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="32dp"
+  android:height="32dp"
+  android:viewportWidth="24"
+  android:viewportHeight="24">
+  <path
+    android:fillColor="#FFFFFFFF"
+    android:pathData="M4.5,6L13.5,6C14.6,6 15.5,6.9 15.5,8L15.5,16C15.5,17.1 14.6,18 13.5,18L4.5,18C3.4,18 2.5,17.1 2.5,16L2.5,8C2.5,6.9 3.4,6 4.5,6Z M17,10.2L20.4,7.8C20.9,7.4 21.5,7.8 21.5,8.4L21.5,15.6C21.5,16.2 20.9,16.6 20.4,16.2L17,13.8Z" />
+</vector>

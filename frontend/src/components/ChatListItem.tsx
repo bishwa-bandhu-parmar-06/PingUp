@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, Pressable, View, useAnimatedValue } from 'react-native';
-import { BarChart3, BellOff, Camera, Check, Heart, LogOut, MapPin, Mic, Pin, UserRound, Video as VideoIcon } from 'lucide-react-native';
-import type { Chat, Message } from '@/data/types';
+import { BarChart3, BellOff, Camera, Check, Heart, LogOut, MapPin, Mic, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Pin, UserRound, Video as VideoIcon } from 'lucide-react-native';
+import type { CallLog, Chat, Message } from '@/data/types';
 import { getPerson, namesVersion } from '@/data/people';
 import { sameRow } from '@/lib/bubbleMemo';
 import { chatPreview, type ChatPreview } from '@/store/AppStore';
@@ -42,6 +42,9 @@ function SelectCheck({ on }: { on: boolean }) {
 interface ChatListItemProps {
   chat: Chat;
   messages?: Message[];
+  /** the chat's newest call, and when its calls were deleted from the call log (shown if newer than the last message) */
+  lastCall?: CallLog;
+  callsDeletedAt?: number;
   onPress: () => void;
   onLongPress?: () => void;
   /** tap on the profile photo (while selecting, the photo toggles the row like the rest of it) */
@@ -53,7 +56,7 @@ interface ChatListItemProps {
 
 /** A chat row that redraws only when what it shows changes: the preview line, the online dot, a name, the chat
  *  itself or the selection. Its handlers are lasting functions that always call the newest ones. */
-export function ChatListItem({ chat, messages, onPress, onLongPress, onPhotoPress, selected = false, selecting = false }: ChatListItemProps) {
+export function ChatListItem({ chat, messages, lastCall, callsDeletedAt, onPress, onLongPress, onPhotoPress, selected = false, selecting = false }: ChatListItemProps) {
   const latest = useRef({ onPress, onLongPress, onPhotoPress });
   useLayoutEffect(() => { latest.current = { onPress, onLongPress, onPhotoPress }; });
   const [lasting] = useState(() => ({
@@ -64,7 +67,7 @@ export function ChatListItem({ chat, messages, onPress, onLongPress, onPhotoPres
   return (
     <Row
       chat={chat}
-      preview={chatPreview(chat, messages)}
+      preview={chatPreview(chat, messages, lastCall, callsDeletedAt)}
       online={chat.type === 'direct' && !!getPerson(chat.avatarId).online}
       names={namesVersion()}
       selected={selected}
@@ -77,7 +80,7 @@ export function ChatListItem({ chat, messages, onPress, onLongPress, onPhotoPres
 }
 
 /** `names` only makes the row redraw when someone's name changes. */
-type RowProps = Omit<ChatListItemProps, 'messages' | 'selected' | 'selecting'>
+type RowProps = Omit<ChatListItemProps, 'messages' | 'lastCall' | 'callsDeletedAt' | 'selected' | 'selecting'>
   & { preview: ChatPreview; online: boolean; names: number; selected: boolean; selecting: boolean };
 const Row = memo(RowView, sameRow);
 
@@ -127,6 +130,8 @@ function RowView({ chat, preview: p, online, onPress, onLongPress, onPhotoPress,
                 {p.kind === 'poll' ? <BarChart3 size={15} color={colors.textSecondary} /> : null}
                 {p.kind === 'contact' ? <UserRound size={15} color={colors.textSecondary} /> : null}
                 {p.kind === 'location' ? <MapPin size={15} color={colors.textSecondary} /> : null}
+                {p.kind === 'call' && p.call ? <CallIcon {...p.call} /> : null}
+                {p.kind === 'callsDeleted' ? <PhoneOff size={15} color={colors.textSecondary} /> : null}
                 <AppText variant="caption" color={colors.textSecondary} numberOfLines={1} style={{ fontSize: 13.5, flexShrink: 1 }}>
                   {p.sender ? <AppText variant="caption" color={rgba(colors.text, 0.85)} style={{ fontSize: 13.5 }}>{p.sender}: </AppText> : null}
                   {p.fromMe && chat.type === 'direct' && !p.status ? t('chat.youPrefix') : ''}
@@ -150,4 +155,12 @@ function RowView({ chat, preview: p, online, onPress, onLongPress, onPhotoPress,
       </View>
     </Pressable>
   );
+}
+
+/** The call line's icon: red when missed, arrows for who rang whom, a camera for video. */
+function CallIcon({ missed, video, outgoing }: { missed: boolean; video: boolean; outgoing: boolean }) {
+  const color = missed ? colors.danger : colors.textSecondary;
+  if (video) return <VideoIcon size={15} color={color} />;
+  const Icon = missed ? PhoneMissed : outgoing ? PhoneOutgoing : PhoneIncoming;
+  return <Icon size={15} color={color} />;
 }

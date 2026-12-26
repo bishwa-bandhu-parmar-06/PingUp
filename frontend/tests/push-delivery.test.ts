@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { hasAutostartScreen, showBackgroundHelp } from '@/lib/backgroundHelpCore';
+import { hasAutostartScreen, hasSamsungSleep, showBackgroundHelp } from '@/lib/backgroundHelpCore';
 
 const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const NATIVE = 'modules/pingup-notify/android/src/main/java/app/pingup/notify/';
@@ -16,6 +16,20 @@ describe('background help card', () => {
     assert.equal(showBackgroundHelp({ maker: 'xiaomi', restricted: false, hidden: false }), true);
     assert.equal(showBackgroundHelp({ maker: 'xiaomi', restricted: false, hidden: true }), false);
     assert.equal(showBackgroundHelp({ maker: 'google', restricted: false, hidden: false }), false);
+  });
+
+  it('Samsung (Sleeping apps): the card shows with "Never sleeping apps" instead of auto-start', () => {
+    assert.ok(hasSamsungSleep('samsung') && hasSamsungSleep(' Samsung '));
+    assert.ok(!hasSamsungSleep('xiaomi'));
+    assert.equal(showBackgroundHelp({ maker: 'samsung', restricted: false, hidden: false }), true);
+    assert.equal(showBackgroundHelp({ maker: 'samsung', restricted: false, hidden: true }), false);
+    const mod = read(`${NATIVE}PingUpNotifyModule.kt`);
+    assert.match(mod, /"com\.samsung\.android\.lool" to "com\.samsung\.android\.sm\.battery\.ui\.BatteryActivity"/);
+    assert.match(mod, /"com\.samsung\.android\.lool" to "com\.samsung\.android\.sm\.ui\.battery\.BatteryActivity"/);
+    const fn = mod.slice(mod.indexOf('Function("openSamsungBattery")'), mod.indexOf('Function("openLockScreenPermissions")'));
+    assert.match(fn, /catch \(_: Exception\)/);
+    assert.match(read('src/lib/backgroundHelp.ts'), /if \(!mod\?\.openSamsungBattery\?\.\(\)\) mod\?\.openAppDetails\?\.\(\)/);
+    assert.match(read('src/app/notifications.tsx'), /oemSteps\.includes\('samsungNeverSleep'\)/);
   });
 
   it('comes back whenever Android restricts PingUp in the background, even if hidden', () => {
@@ -40,10 +54,13 @@ describe('push and the running app agree', () => {
   it('one notification per message: the push skips what the app showed, the app replaces the push line quietly', () => {
     const n = read(`${NATIVE}Notifier.kt`);
     assert.match(n, /if \(!preview && messageId != null && wasShown\(ctx, messageId\)\) return/);
-    assert.match(n, /setOnlyAlertOnce\(same >= 0\)/);
+    // the chat is re-posted quietly when only a line's text changed
+    assert.match(n, /postChat\(ctx, chatId, next, same >= 0\)/);
+    assert.match(n, /setOnlyAlertOnce\(quiet\)/);
     const svc = read(`${NATIVE}PingUpMessagingService.kt`);
-    assert.match(svc, /DeliveryAck\.send\(applicationContext, d\["to"\], d\["dk"\]\)/);
-    assert.match(read('src/store/AppStore.tsx'), /messageId: e\.kind === 'message' \? e\.message\.id : undefined/);
+    assert.match(svc, /DeliveryAck\.sendAsync\(applicationContext, d\["to"\], d\["dk"\]\)/);
+    // a reaction keeps one line too: its id comes from noticeId (message id, or the reaction's relay id)
+    assert.match(read('src/store/AppStore.tsx'), /messageId: noticeId\(e\)/);
   });
 
   it('the app tells the server when it goes to the background', () => {

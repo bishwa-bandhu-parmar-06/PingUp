@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 
 /** Where a call's sound goes: loudspeaker, earpiece or a headset, also one connected during the call.
@@ -29,6 +30,9 @@ internal object CallAudio {
   private var bluetooth = Bluetooth.OFF
   /** held because of another app's call: the phone's call audio is left to that call meanwhile */
   private var suspended = false
+  /** screen off while the phone is at the ear (earpiece only), so a cheek can't tap mute or hang up */
+  private var proximity: PowerManager.WakeLock? = null
+  private var app: Context? = null
 
   /** a PingUp call has the phone's call audio (the route isn't "off") */
   val inCall: Boolean get() = route != "off"
@@ -61,6 +65,7 @@ internal object CallAudio {
     main.post {
       val a = am ?: ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@post
       am = a
+      app = ctx
       val was = route
       route = next
       if (next == "off") {
@@ -73,6 +78,7 @@ internal object CallAudio {
         if (Build.VERSION.SDK_INT >= 31) a.clearCommunicationDevice() else closeBluetooth(a)
         a.isSpeakerphoneOn = false
         a.mode = AudioManager.MODE_NORMAL
+        nearEar(false)
         return@post
       }
       if (was == "off") CallFocus.start(ctx)
@@ -98,6 +104,7 @@ internal object CallAudio {
       suspended = true
       release(a)
       a.mode = AudioManager.MODE_NORMAL
+      nearEar(false)
     }
   }
 
@@ -144,6 +151,36 @@ internal object CallAudio {
   }
 
   private fun applyRoute(a: AudioManager) {
+    pickDevice(a)
+    nearEar(route == "earpiece" && !suspended && !headsetConnected(a))
+  }
+
+  private fun headsetConnected(a: AudioManager): Boolean = try {
+    a.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in HEADSETS }
+  } catch (_: Exception) {
+    false
+  }
+
+  /** Proximity sensor on while the sound comes from the earpiece (needs only WAKE_LOCK, already declared). */
+  private fun nearEar(on: Boolean) {
+    try {
+      val held = proximity?.isHeld == true
+      if (on == held) return
+      if (!on) {
+        proximity?.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
+        return
+      }
+      val pm = app?.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+      if (!pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return
+      val lock = proximity ?: pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "PingUp:ear").apply { setReferenceCounted(false) }
+      proximity = lock
+      lock.acquire()
+    } catch (_: Exception) {
+      // no sensor or no permission: the screen just stays on
+    }
+  }
+
+  private fun pickDevice(a: AudioManager) {
     try {
       // in Telecom: its call endpoints route the sound (speaker, earpiece, Bluetooth, wired)
       if (CallTelecom.route(route)) return

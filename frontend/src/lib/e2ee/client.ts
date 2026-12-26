@@ -1,6 +1,7 @@
 /** The phone's E2EE engine: owns my keys and every session, and turns payloads into wire envelopes (and back). The
  *  server is treated as an untrusted relay — it only ever receives public keys and ciphertext. */
 import { fromB64, fromUtf8, toB64, utf8 } from './bytes';
+import { cryptoLock } from './cryptoLock';
 import { parsePayload, type EnvelopeType, type GroupBody, type PairwiseBody, type Payload, type WireEnvelope } from './protocol';
 import { initAlice, initBob, ratchetDecrypt, ratchetEncrypt, type RatchetState } from './ratchet';
 import { safetyNumber } from './safetyNumber';
@@ -125,13 +126,8 @@ export function createE2ee(deps: E2eeDeps) {
   };
   const putJson = (k: string, v: unknown) => kv.set(k, JSON.stringify(v));
 
-  /* one operation at a time */
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T,>(fn: () => Promise<T>): Promise<T> => {
-    const run = chain.then(fn, fn);
-    chain = run.catch(() => undefined);
-    return run;
-  };
+  /* one operation at a time, shared with every other instance for this account (app + headless run) */
+  const serial = <T,>(fn: () => Promise<T>): Promise<T> => cryptoLock(deps.myId()).run(fn);
 
   /* ------------------------------ my keys ------------------------------ */
   let identityCache: IdentityKeyPair | undefined;

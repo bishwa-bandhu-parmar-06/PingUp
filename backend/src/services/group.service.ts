@@ -1,16 +1,19 @@
-import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { chatMembers, chats, groupJoinRequests, users } from '../db/schema.js';
 import { randomCode } from '../utils/crypto.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
-import { activeMemberIds, activeMembership, DISAPPEARING_OPTIONS, getChat, membership } from './chat.service.js';
+import { activeMemberIds, activeMembership, DISAPPEARING_OPTIONS, getChat, keepOneAdmin, lockChat, membership } from './chat.service.js';
 import { releasePhoto } from './media.service.js';
 import { postSystemMessage } from './message.service.js';
 import { blockedBetween, canAddToGroup, isOwnAvatarUrl, publicProfiles } from './user.service.js';
 import { checkCommunityRoom, communityOf, followIntoCommunity, refuseAnnouncement } from './community.service.js';
 
 export const MAX_GROUP_MEMBERS = 256;
+
+/** Back in a group after leaving: nothing of the old membership is kept. */
+export const REJOIN = { leftAt: null, role: 'member' as const, deletedAt: null, clearedAt: null, archived: false, pinnedAt: null, memberTag: null };
 
 export const joinNames = (n: string[]) => (n.length <= 1 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`);
 
@@ -214,7 +217,7 @@ export async function addMembers(ctx: AppContext, me: string, chatId: string, us
       // re-adding someone who left: fresh membership (they don't get the history in between)
       .onConflictDoUpdate({
         target: [chatMembers.chatId, chatMembers.userId],
-        set: { leftAt: null, role: 'member', joinedAt: now, deletedAt: null, clearedAt: null, archived: false, pinnedAt: null },
+        set: { ...REJOIN, joinedAt: now },
       });
     await ctx.db.delete(groupJoinRequests).where(and(eq(groupJoinRequests.chatId, chatId), inArray(groupJoinRequests.userId, toAdd)));
     const name = await nameOf(ctx, [me, ...toAdd]);
@@ -238,7 +241,11 @@ export async function removeMember(ctx: AppContext, me: string, chatId: string, 
   const now = new Date();
   const name = await nameOf(ctx, [userId]);
   await postSystemMessage(ctx, chatId, me, `removed ${name(userId)}`, now);
-  await ctx.db.update(chatMembers).set({ leftAt: now, role: 'member', pinnedAt: null }).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, userId)));
+  await ctx.db.transaction(async (tx) => {
+    await lockChat(tx, chatId);
+    await tx.update(chatMembers).set({ leftAt: now, role: 'member', pinnedAt: null }).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, userId)));
+    await keepOneAdmin(tx, chatId);
+  });
   ctx.realtime.toUser(userId, 'chat:removed', { chatId });
   // E2EE: everyone left rotates their group key so the removed member can't read what comes next
   ctx.realtime.toUsers(await activeMemberIds(ctx.db, chatId), 'chat:member', { chatId, change: 'removed' });
@@ -256,11 +263,12 @@ export async function setRole(ctx: AppContext, me: string, chatId: string, userI
   const [target] = await ctx.db.select().from(chatMembers).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, userId), isNull(chatMembers.leftAt)));
   if (!target) throw notFound('Member');
   if (target.role === role) return { role };
-  if (target.role === 'admin') {
-    const admins = await ctx.db.select({ id: chatMembers.userId }).from(chatMembers).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.role, 'admin'), isNull(chatMembers.leftAt)));
-    if (admins.length <= 1 && admins[0]?.id === userId) throw conflict('last_admin', 'A group needs at least one admin');
-  }
-  await ctx.db.update(chatMembers).set({ role }).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, userId)));
+  await ctx.db.transaction(async (tx) => {
+    await lockChat(tx, chatId);
+    const admins = target.role !== 'admin' ? [] : await tx.select({ id: chatMembers.userId }).from(chatMembers).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.role, 'admin'), isNull(chatMembers.leftAt)));
+    if (admins.length === 1 && admins[0].id === userId) throw conflict('last_admin', 'A group needs at least one admin');
+    await tx.update(chatMembers).set({ role }).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, userId), isNull(chatMembers.leftAt)));
+  });
   if (role === 'moderator' || target.role === 'moderator') {
     const name = await nameOf(ctx, [userId]);
     await postSystemMessage(ctx, chatId, me, role === 'moderator' ? `made ${name(userId)} a moderator` : `dismissed ${name(userId)} as moderator`);
@@ -295,7 +303,7 @@ export async function joinByInvite(ctx: AppContext, me: string, code: string) {
   await ctx.db
     .insert(chatMembers)
     .values({ chatId: chat.id, userId: me, joinedAt: now })
-    .onConflictDoUpdate({ target: [chatMembers.chatId, chatMembers.userId], set: { leftAt: null, role: 'member', joinedAt: now, deletedAt: null, clearedAt: null } });
+    .onConflictDoUpdate({ target: [chatMembers.chatId, chatMembers.userId], set: { ...REJOIN, joinedAt: now } });
   // asked before approval was turned off: nothing is left to approve
   await ctx.db.delete(groupJoinRequests).where(and(eq(groupJoinRequests.chatId, chat.id), eq(groupJoinRequests.userId, me)));
   await postSystemMessage(ctx, chat.id, me, 'joined using this group’s invite link');
@@ -306,26 +314,16 @@ export async function joinByInvite(ctx: AppContext, me: string, code: string) {
 
 /** Exit: if the last admin leaves, the longest-standing member becomes admin (WhatsApp rule). */
 export async function exitGroup(ctx: AppContext, me: string, chatId: string) {
-  const { chat, member } = await activeMembership(ctx.db, chatId, me);
+  const { chat } = await activeMembership(ctx.db, chatId, me);
   if (chat.type !== 'group') throw badRequest('not_a_group', 'This chat isn’t a group');
   // leaving the announcement group means leaving the community
   if ((await communityOf(ctx.db, chat))?.announcement) throw badRequest('use_exit_community', 'Exit the community to leave its announcements');
   const now = new Date();
   await postSystemMessage(ctx, chatId, me, 'left', now);
   await ctx.db.transaction(async (tx) => {
+    await lockChat(tx, chatId);
     await tx.update(chatMembers).set({ leftAt: now, pinnedAt: null, role: 'member' }).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, me)));
-    if (member.role === 'admin') {
-      const [stillAdmin] = await tx.select({ id: chatMembers.userId }).from(chatMembers).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.role, 'admin'), isNull(chatMembers.leftAt))).limit(1);
-      if (!stillAdmin) {
-        const [next] = await tx
-          .select({ id: chatMembers.userId })
-          .from(chatMembers)
-          .where(and(eq(chatMembers.chatId, chatId), isNull(chatMembers.leftAt), ne(chatMembers.userId, me)))
-          .orderBy(asc(chatMembers.joinedAt))
-          .limit(1);
-        if (next) await tx.update(chatMembers).set({ role: 'admin' }).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, next.id)));
-      }
-    }
+    await keepOneAdmin(tx, chatId);
   });
   ctx.realtime.toUser(me, 'chat:left', { chatId });
   ctx.realtime.toUsers(await activeMemberIds(ctx.db, chatId), 'chat:member', { chatId, change: 'left' });
@@ -349,7 +347,7 @@ export async function answerJoinRequest(ctx: AppContext, me: string, chatId: str
   await ctx.db
     .insert(chatMembers)
     .values({ chatId, userId, joinedAt: now })
-    .onConflictDoUpdate({ target: [chatMembers.chatId, chatMembers.userId], set: { leftAt: null, role: 'member', joinedAt: now, deletedAt: null, clearedAt: null, archived: false, pinnedAt: null } });
+    .onConflictDoUpdate({ target: [chatMembers.chatId, chatMembers.userId], set: { ...REJOIN, joinedAt: now } });
   const name = await nameOf(ctx, [userId]);
   await postSystemMessage(ctx, chatId, me, `approved ${name(userId)} to join`);
   ctx.realtime.toUser(userId, 'chat:added', { chatId });

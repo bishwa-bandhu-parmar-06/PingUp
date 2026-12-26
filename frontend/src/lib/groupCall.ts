@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { MediaStream as RTCMediaStream, MediaStreamTrack as RTCTrack, RTCPeerConnection as PC, RTCRtpSender } from 'react-native-webrtc';
 import { REACTION_MS, type CallReaction, type FloatingReaction } from '@/lib/callReactions';
 import { silenceIncoming } from '@/lib/callSilenceCore';
+import { noteRingUntil } from '@/lib/ringRulesCore';
 import { offlineMessage, requireOnline } from '@/lib/connectivity';
 import { roomIsVideo } from '@/lib/rtc/callKind';
 import { applyMic, captureScreen, releaseScreen } from '@/lib/rtc/screenCapture';
@@ -14,9 +15,12 @@ import { t } from '@/i18n/core';
 import { buildRtcConfig } from '@/lib/rtc/ice';
 import { protectIpNow } from '@/lib/rtc/ipProtectCore';
 import { CAPTION_CHANNEL } from '@/lib/rtc/engine';
+import { addErrorText, answerFits, audioLevels, pickSpeaker, incomingOfferStep, MAX_OFFER_RESENDS, MAX_ROOM_PEOPLE, meshDegradation, meshVideo, notRungText, offerStep, politeTo, restartDelay, sendWithRetry, STALE_OFFER_MS } from '@/lib/rtc/groupCallCore';
+import { preferOpus } from '@/lib/rtc/sdp';
+import { audioBitrate, classify, QualityTracker, readStats, type Counters, type StatEntry } from '@/lib/rtc/quality';
 
 /** Mesh group calls: every phone connects to every other, so a call holds at most this many people. */
-export const MAX_CALL_PEOPLE = 4;
+export const MAX_CALL_PEOPLE = MAX_ROOM_PEOPLE;
 
 type Media = 'voice' | 'video';
 type Ack<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string } };
@@ -26,7 +30,9 @@ export interface GroupPort {
 }
 interface IceServer { urls: string | string[]; username?: string; credential?: string }
 
-interface RoomDTO { roomId: string; media: Media; hostId: string; chatId: string | null; linkCode: string | null; joined: string[]; ringing: string[]; knocking: string[]; hands?: string[]; onHold?: string[] }
+interface RoomDTO { roomId: string; media: Media; hostId: string; chatId: string | null; linkCode: string | null; joined: string[]; ringing: string[]; knocking: string[]; hands?: string[]; onHold?: string[];
+  /** reconnecting members, and everyone's last mute / camera / screen (server-kept) */
+  away?: string[]; peerMedia?: Record<string, { muted: boolean; video: boolean; screen?: boolean }> }
 
 
 export interface GroupRoom extends RoomDTO {
@@ -36,6 +42,8 @@ export interface GroupRoom extends RoomDTO {
   startedAt: number | null;
   muted: boolean;
   video: boolean;
+  /** my camera: front (shown mirrored to me) or back */
+  frontCamera: boolean;
   speaker: boolean;
   /** the person chose the speaker themselves (otherwise a connected headset wins) */
   speakerPicked: boolean;
@@ -59,6 +67,10 @@ export interface GroupRoom extends RoomDTO {
   reactions: FloatingReaction[];
   /** people (me too) who put this call on hold to take a 1-to-1 call */
   onHold: string[];
+  /** each person's connection: 'connecting' | 'connected' | 'disconnected' | 'failed' */
+  peerState?: Record<string, string>;
+  /** who is talking now (me included), null: nobody; only while PingUp is on screen */
+  speaking: string | null;
 }
 export interface GroupIncoming {
   roomId: string; media: Media; from: string; participants: string[];
@@ -93,7 +105,7 @@ function freeCamera() {
   const cams = local?.getVideoTracks() ?? [];
   if (!cams.length) return;
   for (const t of cams) { t.stop(); local?.removeTrack(t); }
-  patchRoom({ localUrl: null });
+  patchRoom({ localUrl: null, frontCamera: true }); // it opens again as the front camera
   void syncVideo().finally(() => cams.forEach(endTrack));
 }
 
@@ -117,8 +129,6 @@ const RING_LIMIT_MS = 45_000;
 const MAX_RESTARTS = 5;
 /** someone's sound should be here by now */
 const CONNECT_WARN_MS = 20_000;
-/** still broken after this: the other side, which normally repairs it, may not have noticed */
-const LATE_RESTART_MS = 10_000;
 
 /** Settings › Privacy › Calls › Silence unknown callers */
 let silenceUnknown: () => boolean = () => false;
@@ -136,7 +146,7 @@ let local: RTCMediaStream | null = null;
 let screen: { stream: RTCMediaStream; track: RTCTrack } | null = null;
 let audioShared = false;
 interface Peer {
-  pc: PC; remoteSet: boolean; ice: unknown[];
+  pc: PC; remoteSet: boolean; ufrag?: string; ice: unknown[];
   /** kinds of network route this phone found: host, srflx, relay */
   routes: Set<string>;
   slow: ReturnType<typeof setTimeout>;
@@ -150,6 +160,23 @@ interface Peer {
   sending?: RTCTrack | null;
   /** live captions: a pre-agreed data channel to this person (DTLS, phone to phone) */
   dc?: { readyState?: string; send(d: string): void; close(): void };
+  audio?: RTCRtpSender;
+  /** goes up with each local description: a resend only of the latest one */
+  desc: number;
+  /** when my offer went out (0: none waiting), its copies sent again, and its resend timer */
+  offerAt: number;
+  resends: number;
+  answerWait?: ReturnType<typeof setTimeout>;
+  /** their last offer, to spot a resent copy, and my latest description to them */
+  lastOffer?: string;
+  local?: { type: 'offer' | 'answer'; sdp: string };
+  /** my pending offer is an ICE restart / a restart waits for its answer */
+  restartOffer?: boolean;
+  restartNext?: boolean;
+  /** link quality from stats, and what was last applied to my senders */
+  quality: QualityTracker;
+  counters?: Counters;
+  tuned?: string;
 }
 const peers = new Map<string, Peer>();
 const dataListeners = new Set<(from: string, msg: unknown) => void>();
@@ -247,7 +274,7 @@ async function turnOn(kind: 'audio' | 'video') {
     patchRoom(kind === 'audio' ? { muted: false, micOn: true } : { video: true, localUrl: local.toURL() });
     if (kind === 'video') await syncVideo();
     else for (const e of peers.values()) {
-      try { e.pc.addTrack(track, local); e.added = 'wait'; } catch { /* that connection is closed */ }
+      try { e.audio = e.pc.addTrack(track, local); e.added = 'wait'; } catch { /* that connection is closed */ }
     }
     // first the track, then the news: their app shows my video when it hears the camera is on
     await Promise.all([...peers].map(([id, e]) => offerAdded(id, e)));
@@ -262,14 +289,77 @@ async function turnOn(kind: 'audio' | 'video') {
 }
 /** What my video line carries now: the shared screen (not on hold), else the camera. */
 const outgoing = (): RTCTrack | null => (screen ? (state.room && isHeld(state.room.onHold, me) ? null : screen.track) : local?.getVideoTracks()[0] ?? null);
-async function sizeVideo(e: Peer) {
+/** Bitrates for this person: shared out over everyone I send to, lower on a weak link; voice is kept first. */
+async function tune(e: Peer) {
+  const room = state.room;
+  if (!room) return;
+  const q = e.quality.current;
+  const v = e.video && e.sending ? meshVideo(peers.size, q, !!screen) : null;
+  const a = audioBitrate(q, false, false, room.sharingAudio);
+  const key = `${a}|${screen ? 's' : 'c'}|${v ? `${v.maxBitrate}/${v.maxFramerate}/${v.scaleResolutionDownBy}` : '-'}`;
+  if (e.tuned === key) return;
+  e.tuned = key;
+  const apply = async (s: RTCRtpSender | undefined, enc: Record<string, unknown>, degradation?: string) => {
+    const p = s?.getParameters();
+    if (!s || !p?.encodings?.length) { e.tuned = undefined; return; }
+    p.encodings = p.encodings.map((x) => Object.assign(x, enc));
+    if (degradation) (p as { degradationPreference?: unknown }).degradationPreference = degradation;
+    await s.setParameters(p).catch(() => { e.tuned = undefined; });
+  };
   try {
-    const p = e.video?.getParameters();
-    if (!p?.encodings?.length) return;
-    // up to 3 copies go out at once
-    p.encodings = p.encodings.map((x) => Object.assign(x, screen ? { maxBitrate: 700_000, maxFramerate: 12 } : { maxBitrate: 800_000, maxFramerate: 20 }));
-    await e.video!.setParameters(p);
-  } catch { /* WebRTC picks its own size */ }
+    await apply(e.audio, { maxBitrate: a });
+    if (v) await apply(e.video, { ...v }, meshDegradation(!!screen));
+  } catch { e.tuned = undefined; /* WebRTC picks its own rates */ }
+}
+const tuneAll = () => { for (const e of peers.values()) void tune(e); };
+
+/** each second (on screen): who is talking; every third: each link's loss / delay sets what I send that person */
+const STATS_MS = 1_000;
+const QUALITY_EVERY = 3;
+let statsTimer: ReturnType<typeof setInterval> | undefined;
+let statsTick = 0;
+/** PingUp is on screen (or in PiP); off: remote video rests and nobody's level is read */
+let visible = true;
+function watchLinks() {
+  if (statsTimer) return;
+  statsTimer = setInterval(() => {
+    const quality = ++statsTick % QUALITY_EVERY === 0;
+    const speakers = visible && !!state.room && !state.room.waiting;
+    if ((!quality && !speakers) || !peers.size) return;
+    const levels: Record<string, number> = {};
+    let mine = 0;
+    void Promise.all([...peers].map(async ([id, e]) => {
+      const report = await (e.pc as unknown as { getStats?: () => Promise<Map<string, StatEntry & { audioLevel?: number }>> }).getStats?.().catch(() => null);
+      if (!report || peers.get(id) !== e) return;
+      if (speakers) {
+        const l = audioLevels(report.values());
+        levels[id] = l.heard;
+        mine = Math.max(mine, l.mine ?? 0);
+      }
+      if (!quality) return;
+      const { sample, counters } = readStats(report.values(), e.counters);
+      const first = !e.counters;
+      e.counters = counters;
+      if (first) return;
+      const before = e.quality.current;
+      if (e.quality.push(classify(sample)) !== before) log?.event('gcall_link_quality', { peer: who(id), quality: e.quality.current, ...sample });
+      void tune(e);
+    })).then(() => {
+      const room = state.room;
+      if (!speakers || !room || !visible) return;
+      if (!room.muted && !isHeld(room.onHold, me)) levels[me] = mine;
+      const speaking = pickSpeaker(levels, room.speaking);
+      if (speaking !== room.speaking) patchRoom({ speaking });
+    });
+  }, STATS_MS);
+}
+/** Remote video on or off (PingUp in the background without PiP: nothing to show, less to decode). */
+function showRemoteVideo() {
+  for (const e of peers.values()) {
+    for (const r of (e.pc as unknown as { getReceivers?: () => { track?: { kind?: string; enabled: boolean } | null }[] }).getReceivers?.() ?? []) {
+      if (r.track?.kind === 'video') r.track.enabled = visible;
+    }
+  }
 }
 /** Everyone gets the right track; people without a video line from me yet are offered one. */
 async function syncVideo() {
@@ -283,7 +373,7 @@ async function syncVideo() {
       try { e.video = e.pc.addTrack(track, local ?? screen!.stream); e.sending = track; e.added = 'wait'; } catch { return; /* that connection is closed */ }
       await offerAdded(id, e);
     }
-    if (screen || e.sending) await sizeVideo(e);
+    await tune(e);
   }));
 }
 async function endScreen() {
@@ -295,10 +385,21 @@ async function endScreen() {
   await syncVideo().finally(() => releaseScreen(s.stream));
 }
 /** Offer a track added during the call, once no other offer is under way with them. */
-async function offerAdded(userId: string, e: Peer) {
+const offerAdded = (userId: string, e: Peer) => serial(userId, () => offerAddedNow(userId, e));
+async function offerAddedNow(userId: string, e: Peer) {
   if (e.added !== 'wait' || peers.get(userId) !== e || signalingState(e.pc) !== 'stable') return;
   e.added = 'offered';
-  await offerTo(userId);
+  await makeOffer(userId, false);
+}
+
+/** per person: offers, answers and candidates are handled one at a time, in the order they came */
+const chains = new Map<string, Promise<unknown>>();
+function serial<T>(userId: string, job: () => Promise<T>): Promise<T | undefined> {
+  const mine = gen;
+  const run = (chains.get(userId) ?? Promise.resolve()).then(() => (gen === mine ? job() : undefined)).catch(() => undefined);
+  chains.set(userId, run);
+  void run.then(() => { if (chains.get(userId) === run) chains.delete(userId); });
+  return run;
 }
 
 /** One connection per person, also when several signals ask for it at the same moment. */
@@ -327,18 +428,20 @@ async function openPeer(userId: string, wanted: () => boolean): Promise<Peer | n
     void groupCall.leave();
     return null;
   }
-  const pc = new m.RTCPeerConnection({ ...rtcCfg.config, bundlePolicy: 'max-bundle' } as never);
+  const pc = new m.RTCPeerConnection(pcConfig(rtcCfg.config) as never);
   const since = nowMs();
   const status = () => {
     const s = pc as unknown as { connectionState?: string; iceConnectionState?: string; signalingState?: string };
     return { peer: who(userId), state: s.connectionState, ice: s.iceConnectionState, signaling: s.signalingState, answered: entry.remoteSet, routes: [...entry.routes].sort().join(' ') || 'none', ms: nowMs() - since };
   };
   const entry: Peer = {
-    pc, remoteSet: false, ice: [], routes: new Set(), restarts: 0,
+    pc, remoteSet: false, ice: [], routes: new Set(), restarts: 0, desc: 0, offerAt: 0, resends: 0, quality: new QualityTracker(),
     slow: setTimeout(() => log?.warn('gcall_not_connected', status()), CONNECT_WARN_MS),
   };
   peers.set(userId, entry);
-  for (const t of local?.getAudioTracks() ?? []) pc.addTrack(t, local!);
+  for (const t of local?.getAudioTracks() ?? []) entry.audio = pc.addTrack(t, local!);
+  // one more copy of my video: everyone's share of the uplink shrinks
+  tuneAll();
   const video = outgoing();
   if (video) { entry.video = pc.addTrack(video, local ?? screen!.stream); entry.sending = video; }
   // created on both phones before any offer (same id), so it needs no signalling of its own
@@ -358,30 +461,26 @@ async function openPeer(userId: string, wanted: () => boolean): Promise<Peer | n
     if (!e.candidate) return;
     const route = / typ (host|srflx|prflx|relay)/.exec((e.candidate as { candidate?: string }).candidate ?? '')?.[1];
     if (route) entry.routes.add(route);
-    void port?.emit('gcall:signal', { roomId, to: userId, kind: 'ice', candidate: e.candidate });
+    // a refused candidate (server busy) is sent again, while this connection lasts
+    const sent = sendWithRetry(async () => port?.emit('gcall:signal', { roomId, to: userId, kind: 'ice', candidate: e.candidate }), { still: () => peers.get(userId) === entry && state.room?.roomId === roomId });
+    void sent.then((r) => { if (r && !r.ok) log?.warn('gcall_signal_refused', { peer: who(userId), kind: 'ice', errorCode: r.error.code }); });
   });
   p.addEventListener('connectionstatechange', () => {
     if (peers.get(userId) !== entry) return; // closed by us
     const s = (pc as unknown as { connectionState?: string }).connectionState;
-    if (s === 'connected') { clearTimeout(entry.slow); clearTimeout(entry.late); entry.late = undefined; entry.restarts = 0; log?.event('gcall_connected', status()); }
-    else if (s === 'failed') {
-      clearTimeout(entry.slow);
-      log?.warn('gcall_connection_failed', status());
-      // one side only, or both would offer at once
-      if (me && me < userId && entry.restarts < MAX_RESTARTS) { entry.restarts += 1; void offerTo(userId, true); }
-      // the other side does it, but if nothing changed I try once too
-      else if (me > userId) entry.late ??= setTimeout(() => {
-        if (peers.get(userId) !== entry) return;
-        if ((pc as unknown as { connectionState?: string }).connectionState === 'failed') void offerTo(userId, true);
-        else entry.late = undefined;
-      }, LATE_RESTART_MS);
+    if (s && state.room && ['connecting', 'connected', 'disconnected', 'failed'].includes(s) && state.room.peerState?.[userId] !== s) patchRoom({ peerState: { ...state.room.peerState, [userId]: s } });
+    if (s === 'connected') { clearTimeout(entry.slow); clearTimeout(entry.late); entry.late = undefined; entry.restarts = 0; log?.event('gcall_connected', status()); void tune(entry); }
+    else if (s === 'failed' || s === 'disconnected') {
+      if (s === 'failed') { clearTimeout(entry.slow); log?.warn('gcall_connection_failed', status()); }
+      else log?.event('gcall_connection_lost', status());
+      repairLater(userId, entry, s);
     }
-    else if (s === 'disconnected') log?.event('gcall_connection_lost', status());
   });
   p.addEventListener('track', (e) => {
     const s = e.streams?.[0];
     if (!s || !state.room) return;
     if (e.track?.kind === 'audio' && isHeld(state.room.onHold, me)) (e.track as { enabled?: boolean }).enabled = false;
+    if (e.track?.kind === 'video' && !visible) (e.track as { enabled?: boolean }).enabled = false;
     const { streams, videoRev } = state.room;
     patchRoom({ streams: { ...streams, [userId]: s.toURL() }, ...(e.track?.kind === 'video' ? { videoRev: { ...videoRev, [userId]: (videoRev[userId] ?? 0) + 1 } } : {}) });
   });
@@ -414,21 +513,77 @@ function setOnHold(onHold: string[]) {
 
 const signalingState = (pc: PC) => (pc as unknown as { signalingState?: string }).signalingState;
 
-async function sendSdp(roomId: string, to: string, kind: 'offer' | 'answer', sdp: string | undefined) {
-  const r = await port?.emit('gcall:signal', { roomId, to, kind, sdp: { type: kind, sdp } });
+/** PC settings; a restart must keep the pool size and bundling it started with */
+const pcConfig = (c: object) => ({ ...c, bundlePolicy: 'max-bundle', iceCandidatePoolSize: 1 });
+
+async function sendSdp(roomId: string, to: string, kind: 'offer' | 'answer', sdp: string | undefined, desc?: number) {
+  const e = peers.get(to);
+  // resent only while it is still my latest description for them (RN rewrites localDescription per candidate)
+  const still = () => state.room?.roomId === roomId && peers.get(to) === e && (!e || desc === undefined || e.desc === desc);
+  const r = await sendWithRetry(async () => port?.emit('gcall:signal', { roomId, to, kind, sdp: { type: kind, sdp } }), { still });
   if (r && !r.ok) log?.warn('gcall_signal_refused', { peer: who(to), kind, errorCode: r.error.code });
 }
 
+/** Mine set and sent: Opus with FEC and DTX at a speech bitrate (3 uplinks share the network). */
+async function setLocal(roomId: string, userId: string, e: Peer, type: 'offer' | 'answer', raw: string | undefined) {
+  const sdp = preferOpus(raw ?? '', { maxAverageBitrate: 24_000 });
+  await e.pc.setLocalDescription({ type, sdp } as never);
+  const desc = ++e.desc;
+  e.local = { type, sdp };
+  clearTimeout(e.answerWait);
+  e.answerWait = undefined;
+  if (type === 'offer') { e.offerAt = nowMs(); e.resends = 0; awaitAnswer(roomId, userId, e, desc); }
+  else e.offerAt = 0;
+  // not awaited: their candidates and answers keep flowing while the server is asked again
+  void sendSdp(roomId, userId, type, sdp, desc);
+}
+
+/** No answer yet: the offer (or its answer) may have been lost on a weak network; send it again, then start over. */
+function awaitAnswer(roomId: string, userId: string, e: Peer, desc: number) {
+  e.answerWait = setTimeout(() => {
+    e.answerWait = undefined;
+    if (peers.get(userId) !== e || e.desc !== desc || signalingState(e.pc) !== 'have-local-offer' || state.room?.roomId !== roomId) return;
+    if (e.resends < MAX_OFFER_RESENDS) {
+      e.resends += 1;
+      void sendSdp(roomId, userId, 'offer', e.local?.sdp, desc);
+      awaitAnswer(roomId, userId, e, desc);
+    } else if (e.restarts < MAX_RESTARTS) { e.restarts += 1; void offerTo(userId, true); }
+  }, STALE_OFFER_MS);
+}
+
+/** Connection lost or broken: an ICE restart after a pause (the side that wins glare goes first). */
+function repairLater(userId: string, e: Peer, conn: 'disconnected' | 'failed') {
+  if (!me) return;
+  clearTimeout(e.late);
+  e.late = setTimeout(() => {
+    e.late = undefined;
+    const now = (e.pc as unknown as { connectionState?: string }).connectionState;
+    if (peers.get(userId) !== e || (now !== 'disconnected' && now !== 'failed') || e.restarts >= MAX_RESTARTS) return;
+    e.restarts += 1;
+    void offerTo(userId, true);
+  }, restartDelay(conn, me, userId));
+}
+
 /** `restart`: the network changed — new routes for the connection we already have */
-async function offerTo(userId: string, restart = false) {
+const offerTo = (userId: string, restart = false) => serial(userId, () => makeOffer(userId, restart));
+async function makeOffer(userId: string, restart: boolean) {
   try {
     const e = await peer(userId);
     if (!e || !state.room) return;
+    const step = offerStep(signalingState(e.pc), restart, e.offerAt ? nowMs() - e.offerAt : 0);
+    if (step === 'skip') return;
+    // the answer to my last offer is on its way: restart once it's in
+    if (step === 'after-answer') { e.restartNext = true; return; }
+    // an exchange that never finished (lost offer or answer): start again from the last agreed one
+    if (step === 'rollback') await e.pc.setLocalDescription({ type: 'rollback' } as never);
     if (restart) {
       // fresh TURN passwords before new routes (long calls outlive them)
       const cfg = buildRtcConfig(await getIce(), await protectIpNow());
-      if (cfg.ok && peers.get(userId) === e) (e.pc as unknown as { setConfiguration?: (c: object) => void }).setConfiguration?.({ ...cfg.config, bundlePolicy: 'max-bundle' });
-      if (!state.room) return;
+      try {
+        if (cfg.ok && peers.get(userId) === e) (e.pc as unknown as { setConfiguration?: (c: object) => void }).setConfiguration?.(pcConfig(cfg.config));
+      } catch (err) { log?.warn('gcall_ice_config_failed', { peer: who(userId), err }); }
+      if (!state.room || peers.get(userId) !== e) return;
+      log?.event('gcall_ice_restart', { peer: who(userId) });
     }
     const offer = await e.pc.createOffer({
       ...(restart && e.remoteSet ? { iceRestart: true } : {}),
@@ -436,15 +591,24 @@ async function offerTo(userId: string, restart = false) {
       ...(local?.getAudioTracks().length ? {} : { offerToReceiveAudio: true }),
       ...(state.room.media === 'video' && !local?.getVideoTracks().length ? { offerToReceiveVideo: true } : {}),
     } as never);
-    await e.pc.setLocalDescription(offer);
-    await sendSdp(state.room.roomId, userId, 'offer', offer.sdp);
+    if (!state.room) return;
+    e.restartOffer = restart && e.remoteSet;
+    if (restart) e.restartNext = false;
+    await setLocal(state.room.roomId, userId, e, 'offer', offer.sdp);
   } catch (err) {
     // they left meanwhile, or this person's connection failed: only their tile is affected
     if (peers.has(userId)) log?.warn('gcall_offer_failed', { peer: who(userId), restart, err });
   }
 }
 
-async function onSignal(d: { roomId: string; from: string; kind: 'offer' | 'answer' | 'ice'; sdp?: { type: string; sdp: string }; candidate?: unknown }) {
+type SignalIn = { roomId: string; from: string; kind: 'offer' | 'answer' | 'ice'; sdp?: { type: string; sdp: string }; candidate?: unknown };
+/** goes up when someone leaves: their signals still queued from before are dropped, not given a new connection */
+const departures = new Map<string, number>();
+function onSignal(d: SignalIn) {
+  const seen = departures.get(d.from) ?? 0;
+  return serial(d.from, async () => { if ((departures.get(d.from) ?? 0) === seen) await handleSignal(d); });
+}
+async function handleSignal(d: SignalIn) {
   const m = rtc();
   if (!m || state.room?.roomId !== d.roomId) return;
   const e = await peer(d.from);
@@ -453,38 +617,53 @@ async function onSignal(d: { roomId: string; from: string; kind: 'offer' | 'answ
     if (d.kind === 'offer' && d.sdp) {
       // again with their first offer: at 'gcall:joined' their app may not be in the room yet
       if (!e.remoteSet && state.room) tellNewcomer(state.room);
-      // both offered at once (both reconnected): one side's offer counts, and it sends it again
-      if (signalingState(e.pc) === 'have-local-offer') {
-        if (me < d.from) {
-          const own = e.pc.localDescription;
-          if (own) await sendSdp(d.roomId, d.from, 'offer', own.sdp);
-          return;
-        }
-        await e.pc.setLocalDescription({ type: 'rollback' } as never);
-      }
+      // a new ICE name means they reconnected: they may have missed my mute / camera changes
+      const ufrag = /a=ice-ufrag:(\S+)/.exec(d.sdp.sdp)?.[1];
+      if (e.remoteSet && e.ufrag && ufrag && ufrag !== e.ufrag) sendMedia();
+      const step = incomingOfferStep(signalingState(e.pc), politeTo(me, d.from), e.lastOffer === d.sdp.sdp);
+      // a copy of an offer I answered: my answer was probably lost
+      if (step === 'resend-answer') { if (e.local?.type === 'answer') void sendSdp(d.roomId, d.from, 'answer', e.local.sdp, e.desc); return; }
+      // both offered at once: mine counts, and goes again in case it was lost
+      if (step === 'keep-mine') { if (e.local?.type === 'offer') void sendSdp(d.roomId, d.from, 'offer', e.local.sdp, e.desc); return; }
+      if (step === 'rollback-answer') await e.pc.setLocalDescription({ type: 'rollback' } as never);
+      e.ufrag = ufrag ?? e.ufrag;
       // my own offer gave way to theirs: offer the added track again afterwards
       if (e.added) e.added = 'wait';
       await e.pc.setRemoteDescription(new m.RTCSessionDescription(d.sdp));
       e.remoteSet = true;
+      e.lastOffer = d.sdp.sdp;
+      await flushIce(m, e);
       const answer = await e.pc.createAnswer();
-      await e.pc.setLocalDescription(answer);
-      await sendSdp(d.roomId, d.from, 'answer', answer.sdp);
-      await offerAdded(d.from, e);
+      await setLocal(d.roomId, d.from, e, 'answer', answer.sdp);
+      void tune(e);
+      await offerAddedNow(d.from, e);
     } else if (d.kind === 'answer' && d.sdp) {
+      // late or repeated (my offer was resent): already answered
+      const ufrag = /a=ice-ufrag:(\S+)/.exec(d.sdp.sdp)?.[1];
+      if (!answerFits(signalingState(e.pc), { restart: e.restartOffer, ufrag, theirs: e.ufrag })) return;
+      e.ufrag = ufrag ?? e.ufrag;
       await e.pc.setRemoteDescription(new m.RTCSessionDescription(d.sdp));
       e.remoteSet = true;
+      e.offerAt = 0;
+      clearTimeout(e.answerWait);
+      e.answerWait = undefined;
       if (e.added === 'offered') e.added = undefined;
-      await offerAdded(d.from, e);
+      await flushIce(m, e);
+      void tune(e);
+      if (e.restartNext) await makeOffer(d.from, true);
+      else await offerAddedNow(d.from, e);
     } else if (d.kind === 'ice' && d.candidate) {
       if (!e.remoteSet) { e.ice.push(d.candidate); return; }
       await e.pc.addIceCandidate(new m.RTCIceCandidate(d.candidate as never));
-      return;
     }
-    for (const c of e.ice.splice(0)) await e.pc.addIceCandidate(new m.RTCIceCandidate(c as never)).catch(() => {});
   } catch (err) {
     // a failed peer only drops that person's tile
     if (peers.get(d.from) === e) log?.warn('gcall_signal_failed', { peer: who(d.from), kind: d.kind, err });
   }
+}
+/** candidates that came before their description */
+async function flushIce(m: RTCModule, e: Peer) {
+  for (const c of e.ice.splice(0)) await e.pc.addIceCandidate(new m.RTCIceCandidate(c as never)).catch(() => {});
 }
 
 function dropPeer(userId: string) {
@@ -493,6 +672,7 @@ function dropPeer(userId: string) {
   if (e) {
     clearTimeout(e.slow);
     clearTimeout(e.late);
+    clearTimeout(e.answerWait);
     try { e.dc?.close(); } catch { /* closed */ }
     try { e.pc.close(); } catch { /* closed */ }
   }
@@ -501,6 +681,13 @@ function dropPeer(userId: string) {
     const { [userId]: _gone, ...rest } = state.room.streams;
     patchRoom({ streams: rest });
   }
+  const room = state.room;
+  if (room?.peerState?.[userId] || room?.speaking === userId) {
+    const { [userId]: _was, ...peerState } = room.peerState ?? {};
+    patchRoom({ peerState, ...(room.speaking === userId ? { speaking: null } : {}) });
+  }
+  // one copy fewer: the others get a bigger share of my uplink
+  if (e) tuneAll();
 }
 
 function stopMedia() {
@@ -510,6 +697,10 @@ function stopMedia() {
   if (audioShared) applyMic(local?.getAudioTracks() ?? [], { paused: true, muted: true, shared: false, wasShared: true });
   audioShared = false;
   opening.clear();
+  chains.clear();
+  departures.clear();
+  clearInterval(statsTimer);
+  statsTimer = undefined;
   for (const id of [...peers.keys()]) dropPeer(id);
   if (local) endStream(local); // after the connections closed
   local = null;
@@ -517,6 +708,8 @@ function stopMedia() {
 }
 
 /* ---------------- room state ---------------- */
+/** the server's copy of everyone else's mute / camera (mine is my own) */
+const othersMedia = (m: RoomDTO['peerMedia']) => Object.fromEntries(Object.entries(m ?? {}).filter(([id]) => id !== me));
 function enterRoom(d: RoomDTO & { peers?: string[]; waiting?: boolean }, keep?: Partial<GroupRoom>) {
   const prev = state.room?.roomId === d.roomId ? state.room : null;
   set({
@@ -526,10 +719,11 @@ function enterRoom(d: RoomDTO & { peers?: string[]; waiting?: boolean }, keep?: 
       roomId: d.roomId, media: d.media, hostId: d.hostId, chatId: d.chatId, linkCode: d.linkCode, joined: d.joined, ringing: d.ringing, knocking: d.knocking,
       waiting: !!d.waiting,
       startedAt: prev?.startedAt ?? (d.joined.length > 1 ? nowMs() : null),
-      muted: prev?.muted ?? false, video: prev?.video ?? d.media === 'video', speaker: prev?.speaker ?? d.media === 'video', speakerPicked: prev?.speakerPicked ?? false, micOn: prev?.micOn ?? false,
+      muted: prev?.muted ?? false, video: prev?.video ?? d.media === 'video', frontCamera: prev?.frontCamera ?? true, speaker: prev?.speaker ?? d.media === 'video', speakerPicked: prev?.speakerPicked ?? false, micOn: prev?.micOn ?? false,
       sharing: prev?.sharing ?? false, sharingAudio: prev?.sharingAudio ?? false, shareAsking: prev?.shareAsking ?? false,
-      peerMedia: prev?.peerMedia ?? {}, streams: prev?.streams ?? {}, videoRev: prev?.videoRev ?? {}, localUrl: prev?.localUrl ?? null,
+      peerMedia: { ...(prev?.peerMedia ?? {}), ...othersMedia(d.peerMedia) }, away: d.away ?? [], streams: prev?.streams ?? {}, videoRev: prev?.videoRev ?? {}, localUrl: prev?.localUrl ?? null,
       hands: d.hands ?? prev?.hands ?? [], reactions: prev?.reactions ?? [], onHold: d.onHold ?? prev?.onHold ?? [],
+      peerState: prev?.peerState ?? {}, speaking: prev?.speaking ?? null,
       // carried in (Add participant) before the microphone / camera open
       ...keep,
     },
@@ -537,9 +731,18 @@ function enterRoom(d: RoomDTO & { peers?: string[]; waiting?: boolean }, keep?: 
   if (!d.waiting) {
     if (!prev || prev.waiting) log?.event('gcall_entered', { media: d.media, people: d.joined.length });
     void ensureLocal();
+    watchLinks();
     // the newcomer calls everyone already in the room; they answer
     for (const id of d.peers ?? []) void offerTo(id);
   }
+}
+
+/** someone left: their mute / camera state is theirs to tell again when they're back */
+function forgetMedia(userId: string) {
+  const pm = state.room?.peerMedia;
+  if (!pm?.[userId]) return;
+  const { [userId]: _gone, ...rest } = pm;
+  patchRoom({ peerMedia: rest });
 }
 
 let reactionKey = 0;
@@ -559,19 +762,28 @@ function finish(reason: string, durationSec = 0) {
   set({ room: null, ended: { reason, durationSec } });
 }
 
+/** events that came before my id was known (a ring right after a cold start) */
+let early: [string, Record<string, unknown>][] = [];
+function onPortEvent(event: string, d: Record<string, unknown>) {
+  if (me) onEvent(event, d);
+  else if (early.length < 100) early.push([event, d]);
+}
+
 function onEvent(event: string, d: Record<string, unknown>) {
   const room = state.room;
   const roomId = d.roomId as string | undefined;
   switch (event) {
     case 'gcall:incoming': {
-      // the server rings by push as well when nobody confirms
-      void port?.emit('gcall:ringing', { roomId });
       if (room) { void port?.emit('gcall:decline', { roomId }); return; }
       const from = (d.from as { id?: string } | undefined)?.id ?? (d.hostId as string);
       const chatId = (d.chatId as string | null | undefined) || null;
       // Silence unknown callers, like 1-to-1 calls: a call from one of my groups is never "unknown"; one
       // someone started with me and others is, when they aren't a saved contact (no ring; it's missed)
       if (!chatId && silenceIncoming(silenceUnknown(), roomId!, from)) return;
+      // confirm ringing only when we really ring; otherwise the server rings by push
+      void port?.emit('gcall:ringing', { roomId });
+      // the server's ring deadline: the ring here ends with it
+      noteRingUntil(roomId!, d.ringUntil);
       const participants = ((d.participants as { id: string }[] | undefined) ?? []).map((p) => p.id).filter((id) => id !== me);
       set({ incoming: { roomId: roomId!, media: d.media as Media, from, participants: participants.length ? participants : [from], chatId, dt: typeof d.dt === 'string' ? d.dt : undefined } });
       ringTimer = setTimeout(() => groupCall.stopRinging(roomId), RING_LIMIT_MS);
@@ -580,13 +792,19 @@ function onEvent(event: string, d: Record<string, unknown>) {
     case 'gcall:state': {
       if (!room || room.roomId !== roomId) return;
       const joined = d.joined as string[];
-      patchRoom({ joined, ringing: d.ringing as string[], knocking: d.knocking as string[], hostId: d.hostId as string, ...(Array.isArray(d.hands) ? { hands: d.hands as string[] } : {}), ...(Array.isArray(d.onHold) ? { onHold: d.onHold as string[] } : {}), startedAt: room.startedAt ?? (joined.length > 1 && !room.waiting ? nowMs() : null) });
+      patchRoom({ joined, ringing: d.ringing as string[], knocking: d.knocking as string[], hostId: d.hostId as string, ...(Array.isArray(d.hands) ? { hands: d.hands as string[] } : {}), ...(Array.isArray(d.onHold) ? { onHold: d.onHold as string[] } : {}), ...(Array.isArray(d.away) ? { away: d.away as string[] } : {}), ...(d.peerMedia && typeof d.peerMedia === 'object' ? { peerMedia: { ...room.peerMedia, ...othersMedia(d.peerMedia as RoomDTO['peerMedia']) } } : {}), startedAt: room.startedAt ?? (joined.length > 1 && !room.waiting ? nowMs() : null) });
       return;
     }
-    case 'gcall:left': if (room?.roomId === roomId) dropPeer(d.userId as string); return;
+    case 'gcall:left': if (room?.roomId === roomId) { departures.set(d.userId as string, (departures.get(d.userId as string) ?? 0) + 1); dropPeer(d.userId as string); forgetMedia(d.userId as string); } return;
     case 'gcall:joined':
-      // they send me an offer
-      if (room && room.roomId === roomId) tellNewcomer(room);
+      if (room && room.roomId === roomId) {
+        // a fresh app: a connection left from their earlier time in the call can't take their new offer
+        const id = d.userId as string;
+        if (id && id !== me && peers.has(id)) dropPeer(id);
+        if (id) forgetMedia(id);
+        // they send me an offer
+        tellNewcomer(room);
+      }
       return;
     case 'gcall:declined': return;
     case 'gcall:signal': void onSignal(d as never); return;
@@ -645,8 +863,16 @@ export const groupCall = {
     getIce = opts.iceServers;
     toast = opts.toast;
     silenceUnknown = opts.silenceUnknown ?? (() => false);
-    off = p?.on(onEvent) ?? null;
+    early = [];
+    off = p?.on(onPortEvent) ?? null;
     if (state.ready !== !!p) set({ ready: !!p });
+  },
+  /** My id is known now (it loads after the socket): events held until then are handled. */
+  identify(myId: string) {
+    me = myId;
+    const held = early;
+    early = [];
+    if (myId) for (const [ev, d] of held) onEvent(ev, d);
   },
   get available() { return !!port; },
   /** my user id (to leave myself out of names) */
@@ -657,7 +883,13 @@ export const groupCall = {
     if (!requireOnline()) return false;
     if (state.room) { toast(t('callExtras.gAlreadyOnCall')); return false; }
     const r = await port.emit<RoomDTO>('gcall:start', input);
-    if (!r.ok) { log?.warn('gcall_start_failed', { errorCode: r.error.code }); toast(r.error.message); return false; }
+    if (!r.ok) {
+      log?.warn('gcall_start_failed', { errorCode: r.error.code });
+      // a bigger group: the caller has to pick who to ring
+      if (r.error.code === 'too_many_participants' && input.chatId && !input.userIds) return 'pick' as const;
+      toast(r.error.message);
+      return false;
+    }
     enterRoom({ ...r.data, peers: [] });
     return true;
   },
@@ -678,6 +910,19 @@ export const groupCall = {
   /** The ringing is over without an answer here (ring time over, or the server says so). */
   stopRinging(roomId: string | undefined) {
     if (roomId && state.incoming?.roomId === roomId) set({ incoming: null });
+  },
+  /** The server's saved ring (from /calls/current) after a missed `gcall:incoming`: ring as if it just came. */
+  ringAgain(incoming: Record<string, unknown>) {
+    if (state.room || state.incoming || typeof incoming?.roomId !== 'string') return false;
+    onPortEvent('gcall:incoming', incoming);
+    return true;
+  },
+  /** Answered on the lock screen but the ring itself was missed (cold start): ring from the notification's details. */
+  ringFromNotice(n: { roomId: string; media: string; from: string; chatId?: string | null }) {
+    if (state.room || state.incoming || !n.roomId || !n.from) return false;
+    set({ incoming: { roomId: n.roomId, media: n.media === 'video' ? 'video' : 'voice', from: n.from, participants: [n.from], chatId: n.chatId || null } });
+    ringTimer = setTimeout(() => groupCall.stopRinging(n.roomId), RING_LIMIT_MS);
+    return true;
   },
   async leave() {
     const room = state.room;
@@ -709,11 +954,14 @@ export const groupCall = {
     for (const id of r.data.peers) void offerTo(id, true);
     sendMedia();
   },
-  async add(userIds: string[]) {
+  async add(userIds: string[], nameOf: (id: string) => string = (id) => id) {
     const room = state.room;
     if (!room || !port) return false;
     const r = await port.emit<{ rung: string[] }>('gcall:add', { roomId: room.roomId, userIds });
-    if (!r.ok) { toast(r.error.message); return false; }
+    if (!r.ok) { toast(r.error.code === 'offline' ? r.error.message : addErrorText(r.error.code, MAX_CALL_PEOPLE)); return false; }
+    // someone picked was on another call: say so (the others ring)
+    const missed = notRungText(userIds, r.data?.rung, nameOf);
+    if (missed) toast(missed);
     return true;
   },
   async preview(code: string) {
@@ -782,6 +1030,14 @@ export const groupCall = {
     return done;
   },
   setSpeaker(speaker: boolean) { patchRoom({ speaker, speakerPicked: true }); },
+  /** PingUp on screen or in PiP (true), or in the background without PiP (false): remote video and the
+   *  talking indicator rest meanwhile. Independent of my own camera pause (setVideo). */
+  setVisible(on: boolean) {
+    if (visible === on) return;
+    visible = on;
+    showRemoteVideo();
+    if (!on && state.room?.speaking) patchRoom({ speaking: null });
+  },
   /** I'm on hold in this room (taking a 1-to-1 call) */
   get held() { return !!state.room && isHeld(state.room.onHold, me); },
   /** held for a call in another app: only that call ending brings the room back */
@@ -821,7 +1077,10 @@ export const groupCall = {
     else if (r.error.code === 'rate_limited') toast(t('callExtras.gTooManyReactions'));
   },
   switchCamera() {
-    for (const t of local?.getVideoTracks() ?? []) (t as unknown as { _switchCamera?: () => void })._switchCamera?.();
+    const cams = local?.getVideoTracks() ?? [];
+    if (!cams.length || !state.room) return;
+    for (const t of cams) (t as unknown as { _switchCamera?: () => void })._switchCamera?.();
+    patchRoom({ frontCamera: !state.room.frontCamera });
   },
   clearEnded() { if (state.ended) set({ ended: null }); },
   /** "Add participant" on a 1-to-1 call: the call became this room (same call id). Enter it without ringing,

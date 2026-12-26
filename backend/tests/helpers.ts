@@ -80,7 +80,8 @@ export const auth = (u: { accessToken: string }) => ({ Authorization: `Bearer ${
 
 export function connect(s: TestServer, u: { accessToken: string }, extra: object = {}): Promise<Socket> {
   return new Promise((resolve, reject) => {
-    const socket = ioClient(s.url, { auth: { token: u.accessToken, ...extra }, transports: ['websocket'], reconnection: false, forceNew: true });
+    // like the app: it says in the handshake that it is in front (pass background: true / undefined to change)
+    const socket = ioClient(s.url, { auth: { token: u.accessToken, background: false, ...extra }, transports: ['websocket'], reconnection: false, forceNew: true });
     socket.once('connect', () => resolve(socket));
     socket.once('connect_error', (e) => reject(e));
   });

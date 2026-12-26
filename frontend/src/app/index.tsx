@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Pressable, View, useAnimatedValue } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -7,6 +7,8 @@ import { AppText } from '@/components/AppText';
 import { Logo, Wordmark } from '@/components/Logo';
 import { t } from '@/i18n';
 import { takePendingLink } from '@/lib/deepLinks';
+import { answerRoute } from '@/lib/callLaunchCore';
+import { launchCallAction } from '@/lib/notifier';
 import { api, isApiConfigured } from '@/services/api';
 import { connectSocket } from '@/services/socket';
 import { colors } from '@/theme';
@@ -14,12 +16,18 @@ import { colors } from '@/theme';
 /** Signed in on this device before? (refresh token in the secure store) → straight to chats, then the screen a
  *  cold-start link asked for (if any) on top, so Back returns to Chats. */
 let continuing = false;
-async function continueFromSplash() {
+type AnswerRoute = ReturnType<typeof answerRoute>;
+async function continueFromSplash(answer: AnswerRoute = null) {
   if (continuing) return;
   continuing = true;
   try {
     if (isApiConfigured && (await api.hasSession())) {
       connectSocket();
+      // Answer on the call notification / lock screen: straight into the call, "Connecting…" (never the chats)
+      if (answer) {
+        router.replace(answer);
+        return;
+      }
       router.replace('/chats');
       const next = takePendingLink();
       if (next) router.push(next as never);
@@ -35,6 +43,8 @@ async function continueFromSplash() {
 
 /** 01 · Splash — brand moment, then continues to Login (tap to skip). */
 export default function Splash() {
+  // read once, before anything shows: an answered call skips the brand moment
+  const [answer] = useState(() => answerRoute(launchCallAction()));
   const a = useAnimatedValue(0);
   const dots = [useAnimatedValue(0.3), useAnimatedValue(0.3), useAnimatedValue(0.3)];
 
@@ -49,11 +59,14 @@ export default function Splash() {
     let gone = false;
     void (isApiConfigured ? api.hasSession() : Promise.resolve(false)).catch(() => false).then((signedIn) => {
       if (gone) return;
-      if (signedIn) void continueFromSplash();
+      if (signedIn) void continueFromSplash(answer);
       else t = setTimeout(() => void continueFromSplash(), 2000);
     });
     return () => { gone = true; clearTimeout(t); loops.forEach((l) => l.stop()); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the native "Connecting call…" cover is on top meanwhile
+  if (answer) return <View style={{ flex: 1, backgroundColor: '#0F0F12' }} />;
 
   return (
     <Pressable style={{ flex: 1, backgroundColor: colors.bg }} onPress={() => void continueFromSplash()} accessibilityLabel={t('common.continue')}>

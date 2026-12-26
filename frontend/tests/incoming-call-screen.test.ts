@@ -28,14 +28,15 @@ describe('native incoming-call screen', () => {
 
   it('is what the call notification\'s full-screen intent opens; tapping the notification still opens the app', () => {
     const n = read(`${NATIVE}Notifier.kt`);
-    assert.match(n, /setFullScreenIntent\(callScreen\(/);
+    assert.match(n, /val screen = callScreen\(ctx, call, /);
+    assert.match(n, /setFullScreenIntent\(screen, true\)/);
     assert.match(n, /Intent\(ctx, IncomingCallActivity::class\.java\)/);
     assert.match(n, /\.setContentIntent\(open\)/);
     // still rings without the full-screen permission (heads-up + insistent)
     assert.ok(n.includes('Notification.FLAG_INSISTENT'));
     // a second copy of the same call is never posted: Android would stop the ringtone
     const show = n.slice(n.indexOf('fun showCall('), n.indexOf('fun silenceCall('));
-    assert.match(show, /if \(isRinging\(ctx, callId\)\) return/);
+    assert.match(show, /if \(isRinging\(ctx, callId\)\) \{ CallRinger\.resume\(callId\); return false \}/);
     assert.doesNotMatch(show, /setOnlyAlertOnce/);
     assert.ok(n.includes('setTimeoutAfter(ring)'));
   });
@@ -64,7 +65,8 @@ describe('native incoming-call screen', () => {
     // expo-modules-autolinking picks up *Package.kt files that import this interface
     assert.match(p, /import expo\.modules\.core\.interfaces\.Package\b/);
     assert.match(p, /createReactActivityLifecycleListeners/);
-    assert.match(p, /CallWindow\.open\(activity\)/);
+    assert.match(p, /if \(savedInstanceState == null && fromCall\(activity\.intent\)\) opened\(activity, activity\.intent\)/);
+    assert.match(p, /CallWindow\.open\(a, answer\)/);
   });
 
   it('silenced unknown callers never get the screen (no notification is posted at all)', () => {
@@ -76,7 +78,7 @@ describe('native incoming-call screen', () => {
   it('caller hangs up: the ring and screen stop first, then one missed-call notification per call', () => {
     const svc = read(`${NATIVE}PingUpMessagingService.kt`);
     const missed = svc.slice(svc.indexOf('"missed_call" -> {'), svc.indexOf('"call_event" ->'));
-    assert.ok(missed.indexOf('cancelCall') < missed.indexOf('showMissedCall'));
+    assert.ok(missed.indexOf('Notifier.callOver(') >= 0 && missed.indexOf('Notifier.callOver(') < missed.indexOf('showMissedCall'));
     assert.match(missed, /showMissedCall\(ctx, title, d\["media"\] \?: "voice", d\["group"\] == "1", d\["callId"\]\)/);
     const n = read(`${NATIVE}Notifier.kt`);
     assert.match(n, /if \(wasMissed\(ctx, callId\)\) return/);
@@ -147,11 +149,12 @@ describe('messages on the lock screen with PingUp closed', () => {
 
   it('private on the lock screen, with a public version that names nobody', () => {
     assert.match(chat, /setVisibility\(NotificationCompat\.VISIBILITY_PRIVATE\)\s*\.setPublicVersion\(/);
-    assert.match(chat, /setContentTitle\("PingUp"\)\.setContentText\(newCount\)\.build\(\)/);
+    assert.match(chat, /setContentTitle\("PingUp"\)\.setContentText\(newCount\)(\.setNumber\(unread\))?\.build\(\)/);
   });
 
   it('a locked chat never shows who or what', () => {
-    const start = chat.indexOf('if (isLocked(ctx, chatId))');
+    const start = chat.indexOf('if (locked) {');
+    assert.ok(start > 0);
     const locked = chat.slice(start, chat.indexOf('} else {', start));
     assert.match(locked, /setContentTitle\("PingUp"\)/);
     assert.match(locked, /openLink\(ctx, "chats"/);
@@ -163,7 +166,7 @@ describe('messages on the lock screen with PingUp closed', () => {
     assert.match(chat, /CATEGORY_MESSAGE/);
     assert.match(chat, /ACTION_MARK_READ/);
     const receiver = read(`${NATIVE}NotifyActionReceiver.kt`);
-    assert.match(receiver, /ACTION_MARK_READ -> intent\.getStringExtra\("chatId"\)\?\.let \{ Notifier\.markReadLater/);
+    assert.match(receiver, /ACTION_MARK_READ -> intent\.getStringExtra\("chatId"\)\?\.takeIf \{ SAFE_ID\.matches\(it\) \}\?\.let \{\s+Notifier\.markReadLater/);
     // the receiver is declared (not exported), so it runs without the app's JavaScript
     assert.match(manifest, /NotifyActionReceiver"\s+android:exported="false"/);
   });
@@ -172,6 +175,7 @@ describe('messages on the lock screen with PingUp closed', () => {
     assert.match(n, /@Synchronized\s+fun showChat\(/);
     assert.match(chat, /wasShown\(ctx, messageId\)\) return/);
     const svc = read(`${NATIVE}PingUpMessagingService.kt`);
-    assert.match(svc, /val mid = if \(type == "message"\) d\["mid"\] else null/);
+    // reactions too: one line per reaction, replaced quietly by the decrypted one
+    assert.match(svc, /val mid = d\["mid"\]\?\.takeIf \{ it\.isNotEmpty\(\) && it\.length <= 64 \}/);
   });
 });

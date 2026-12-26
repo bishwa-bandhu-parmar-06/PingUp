@@ -253,7 +253,7 @@ describe('manifest, permissions and native wiring', () => {
     assert.match(tel, /registerAppWithTelecom[\s\S]*?catch \(e: Throwable\)[\s\S]*?broken = true/);
     assert.match(tel, /m\.addCall\([\s\S]*?catch \(e: Throwable\)/);
     for (const fn of ['fun update(', 'fun ringing(', 'private suspend fun run(']) {
-      const body = tel.slice(tel.indexOf(fn), tel.indexOf(fn) + 1200);
+      const body = tel.slice(tel.indexOf(fn), tel.indexOf(fn) + 1800);
       assert.match(body, /catch \(e: Throwable\)/, fn);
     }
     // a failed add never hangs up the PingUp call

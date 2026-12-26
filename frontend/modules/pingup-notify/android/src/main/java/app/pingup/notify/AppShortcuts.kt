@@ -28,7 +28,7 @@ object AppShortcuts {
       val o = list.optJSONObject(i) ?: return@mapNotNull null
       val chatId = o.optString("id")
       val uri = o.optString("uri")
-      if (chatId.isEmpty() || !uri.startsWith("pingup://chat/")) return@mapNotNull null
+      if (chatId.isEmpty() || !uri.startsWith("vaanio://chat/")) return@mapNotNull null
       val label = o.optString("label").ifEmpty { "Chat" }
       val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(context.packageName)
       // every chat shortcut is also a Direct Share target in the share sheet

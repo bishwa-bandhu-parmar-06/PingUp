@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS recordings (
 CREATE TABLE IF NOT EXISTS prefs (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
-/** Local catalogue of every file in the PingUp folder: which message it belongs to, where it is, its size / type
+/** Local catalogue of every file in the Vaanio folder: which message it belongs to, where it is, its size / type
  *  and download state. Plain SQL over an injected database. */
 export function createCatalog(db: SqlDb) {
   let ready: Promise<void> | undefined;

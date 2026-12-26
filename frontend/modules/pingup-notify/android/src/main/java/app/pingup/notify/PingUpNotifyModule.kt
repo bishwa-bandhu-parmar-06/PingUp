@@ -6,6 +6,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.ConnectivityManager
@@ -40,6 +42,19 @@ private val AUTOSTART_SCREENS = listOf(
   "com.asus.mobilemanager" to "com.asus.mobilemanager.autostart.AutoStartActivity",
 )
 
+/** Samsung's Battery screen (Background usage limits › Never sleeping apps), newer then older One UI. */
+private val SAMSUNG_BATTERY_SCREENS = listOf(
+  "com.samsung.android.lool" to "com.samsung.android.sm.battery.ui.BatteryActivity",
+  "com.samsung.android.lool" to "com.samsung.android.sm.ui.battery.BatteryActivity",
+  "com.samsung.android.sm" to "com.samsung.android.sm.ui.battery.BatteryActivity",
+)
+
+/** MIUI / HyperOS "Other permissions" for one app (newer, then older class). */
+private val MIUI_PERMISSION_SCREENS = listOf(
+  "com.miui.permcenter.permissions.PermissionsEditorActivity",
+  "com.miui.permcenter.permissions.AppPermissionsEditorActivity",
+)
+
 /** Native side of Settings › Notifications: channels, tone picker, previews and call notifications. */
 class PingUpNotifyModule : Module() {
   private val context: Context
@@ -48,6 +63,10 @@ class PingUpNotifyModule : Module() {
   private var pickPromise: Promise? = null
   private var pickRingtone = false
   private var playing: Ringtone? = null
+  /** the looping ringtone of the older in-app ring (MediaPlayer: loops before Android 9 too) */
+  private var looping: MediaPlayer? = null
+  /** only this module's own vibration is cancelled (never CallRinger's) */
+  private var buzzing: Vibrator? = null
   private val pickRequest = 7311
   private var play: PlayUpdates? = null
   private fun playUpdates() = play ?: PlayUpdates(context) { sendEvent("onPlayUpdateState", bundleOf(*it.toList().toTypedArray())) }.also { play = it }
@@ -71,12 +90,30 @@ class PingUpNotifyModule : Module() {
     val call = intent.getStringExtra(Notifier.EXTRA_CALL) ?: return null
     intent.removeExtra(Notifier.EXTRA_ACTION)
     intent.removeExtra(Notifier.EXTRA_CALL)
-    activity?.let { CallWindow.open(it) }
-    Notifier.cancelCall(context, null)
     val j = try { JSONObject(call) } catch (_: Exception) { JSONObject() }
+    val callId = j.optString("callId")
+    // reopened from Recents, or an old tap replayed after the process died: never answers or silences a call now
+    if (!Notifier.claimCallAction(context, intent, callId)) return null
+    activity?.let { CallWindow.open(it, action == "answer") }
+    Notifier.cancelCall(context, callId)
     val out = mapOf("action" to action, "callId" to j.optString("callId"), "chatId" to j.optString("chatId"), "media" to j.optString("media"), "callerId" to j.optString("callerId"), "group" to j.optBoolean("group"))
     if (emit) sendEvent("onCallAction", bundleOf(*out.toList().toTypedArray()))
     return out
+  }
+
+  private fun stopSound() {
+    playing?.stop()
+    playing = null
+    looping?.let { p -> try { p.stop() } catch (_: Exception) {}; try { p.release() } catch (_: Exception) {} }
+    looping = null
+  }
+
+  /** The in-app ring stops: its sound, its own vibration, and the Bell it rang on (CallRinger may ring again). */
+  private fun stopAppRing() {
+    stopSound()
+    try { buzzing?.cancel() } catch (_: Exception) {}
+    buzzing = null
+    CallRinger.appRinging(false)
   }
 
   private fun applySecure(a: Activity, on: Boolean) {
@@ -88,7 +125,7 @@ class PingUpNotifyModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("PingUpNotify")
-    Events("onCallAction", "onPlayUpdateState", "onTelecom", "onCallFocus")
+    Events("onCallAction", "onPlayUpdateState", "onTelecom", "onCallFocus", OngoingCallReceiver.EVENT)
 
     OnCreate {
       appContext.reactContext?.let { CrashLog.install(it) }
@@ -96,7 +133,7 @@ class PingUpNotifyModule : Module() {
       // channel names follow the app language (it may have changed since they were made)
       appContext.reactContext?.let { try { Notifier.refreshChannelNames(it) } catch (_: Exception) {} }
     }
-    /** Why PingUp stopped since the last call: JSON for the diagnostics log. */
+    /** Why Vaanio stopped since the last call: JSON for the diagnostics log. */
     Function("takeCrashes") { CrashLog.take(context) }
 
     /** Settings › Notifications changed (or the app started): save + rebuild channels. */
@@ -110,23 +147,23 @@ class PingUpNotifyModule : Module() {
       Notifier.showSimple(context, kind, title, text, link, tag)
     }
     Function("showMissedCall") { name: String, media: String, callId: String? -> Notifier.showMissedCall(context, name, media, false, callId) }
-    Function("showCall") { json: String, timeoutMs: Double -> Notifier.showCall(context, JSONObject(json), timeoutMs.toLong()) }
+    Function("showCall") { json: String, timeoutMs: Double -> Notifier.showCall(context, JSONObject(json), timeoutMs.toLong()); Unit }
     Function("callOver") { callId: String -> Notifier.callOver(context, callId) }
     Function("cancelCall") { callId: String? -> Notifier.cancelCall(context, callId) }
-    /** Silence unknown callers for call pushes while PingUp is closed: { on, contacts: [userId] }. */
+    /** Silence unknown callers for call pushes while Vaanio is closed: { on, contacts: [userId] }. */
     Function("setCallSilence") { json: String -> Notifier.setSilence(context, json) }
     /** Call ids silenced from a push (JSON array), so Calls can label them. */
     Function("silencedCalls") { Notifier.silencedCalls(context) }
 
-    // Ongoing-call foreground service: keeps the mic (and camera) alive while PingUp is in the background
+    // Ongoing-call foreground service: keeps the mic (and camera) alive while Vaanio is in the background
     // on Android 14+, and shows the "Ongoing call" notification.
-    Function("startCallService") { title: String, video: Boolean -> PingUpCallService.start(context, title, video) }
+    Function("startCallService") { title: String, video: Boolean, muted: Boolean -> PingUpCallService.start(context, title, video, muted) }
     Function("stopCallService") { PingUpCallService.stop() }
 
     /** Call audio: "speaker", "auto" (speaker unless a headset is connected), "earpiece" (a headset wins) or
      *  "off" once no call is left. */
     Function("setCallAudio") { route: String -> CallAudio.set(context, route) }
-    /** Android Telecom (CallTelecom): the PingUp call's state as JSON; whether Telecom runs it; another call is on. */
+    /** Android Telecom (CallTelecom): the Vaanio call's state as JSON; whether Telecom runs it; another call is on. */
     Function("telecomUpdate") { json: String -> CallTelecom.update(context, json) }
     Function("telecomManaged") { CallTelecom.managed() }
     Function("telecomOtherCall") { CallTelecom.otherCallActive(context) }
@@ -137,6 +174,22 @@ class PingUpNotifyModule : Module() {
     Function("cancelAll") { Notifier.cancelAll(context) }
     /** chats marked read from a notification's "Mark as read" while the app wasn't looking (read once) */
     Function("consumePendingReads") { Notifier.consumePendingReads(context) }
+    /** Chat lock as notifications follow it (the background run never shows a locked chat's text) */
+    Function("isChatLocked") { chatId: String -> Notifier.isLocked(context, chatId) }
+    /** launcher badge: the app's unread counts per chat, and chats that never badge */
+    Function("setBadgeCounts") { json: String -> Badge.replace(context, json) }
+    /** a notification reply went out (the notification goes) or couldn't (it says so); older JavaScript */
+    Function("replyDone") { chatId: String, sent: Boolean -> Notifier.replyDone(context, chatId, null, if (sent) "sent" else "failed") }
+    /** one notification reply settled: "sent", "queued" (goes out from the message database) or "failed" */
+    Function("replyResult") { chatId: String, replyId: String, result: String ->
+      if (result == "sent" || result == "queued" || result == "failed") Notifier.replyDone(context, chatId, replyId, result)
+    }
+    /** messages edited (text) or deleted / disappeared (null): their notification lines change or go */
+    Function("updateChatLines") { chatId: String, messageIds: List<String>, text: String? -> Notifier.updateChatLines(context, chatId, messageIds, text) }
+    /** a notification reply that couldn't be sent: the chat screen puts it in its message box (read once) */
+    Function("consumeReplyDraft") { chatId: String -> ReplyDrafts.take(context, chatId) }
+    /** the background run got through (a run without this counts as failed: see Caps.headlessAllowed) */
+    Function("bgTaskDone") { MessageTask.done(context) }
 
     /** App lock: FLAG_SECURE on the window (no screenshots, blank in Recents).
      *  Saved, so it is applied before any JavaScript runs on the next start. */
@@ -174,7 +227,7 @@ class PingUpNotifyModule : Module() {
       }
     }
     AsyncFunction("startPlayUpdate") { immediate: Boolean, promise: Promise ->
-      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "PingUp isn’t open", null))
+      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "Vaanio isn’t open", null))
       try {
         playUpdates().start(activity, immediate) { ok, err -> if (ok != null) promise.resolve(ok) else promise.reject(CodedException("PLAY_UNAVAILABLE", err?.message ?: "Play updates unavailable", err)) }
       } catch (e: Exception) {
@@ -216,7 +269,7 @@ class PingUpNotifyModule : Module() {
       }
       context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
-    /** "Get calls and messages when PingUp is closed": the phone maker, and whether Android restricts PingUp. */
+    /** "Get calls and messages when Vaanio is closed": the phone maker, and whether Android restricts Vaanio. */
     Function("deviceMaker") { Build.MANUFACTURER.orEmpty().lowercase() }
     Function("isBackgroundRestricted") {
       if (Build.VERSION.SDK_INT < 28) false else (context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isBackgroundRestricted ?: false
@@ -234,6 +287,31 @@ class PingUpNotifyModule : Module() {
       false
     }
     /** App info, where Battery › Unrestricted is (no special permission needed). */
+    /** Xiaomi: Other permissions ("Show on lock screen", pop-ups from the background) for the call screen.
+     *  False when this phone has no such screen. */
+    /** Samsung: Battery, where "Never sleeping apps" keeps calls and messages coming. False when none opened. */
+    Function("openSamsungBattery") {
+      for ((pkg, cls) in SAMSUNG_BATTERY_SCREENS) {
+        try {
+          context.startActivity(Intent().setClassName(pkg, cls).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          return@Function true
+        } catch (_: Exception) {
+          // not this One UI version's screen
+        }
+      }
+      false
+    }
+    Function("openLockScreenPermissions") {
+      for (cls in MIUI_PERMISSION_SCREENS) {
+        try {
+          context.startActivity(Intent("miui.intent.action.APP_PERM_EDITOR").setClassName("com.miui.securitycenter", cls).putExtra("extra_pkgname", context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          return@Function true
+        } catch (_: Exception) {
+          // not this MIUI version's screen
+        }
+      }
+      false
+    }
     Function("openAppDetails") {
       val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
       context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -248,7 +326,7 @@ class PingUpNotifyModule : Module() {
 
     /** The phone's own sound picker. Resolves { uri, title } — uri "none" for Silent — or null if cancelled. */
     AsyncFunction("pickTone") { ringtone: Boolean, current: String, promise: Promise ->
-      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "PingUp isn’t open", null))
+      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "Vaanio isn’t open", null))
       pickPromise?.resolve(null)
       pickPromise = promise
       pickRingtone = ringtone
@@ -277,16 +355,16 @@ class PingUpNotifyModule : Module() {
       p.resolve(out)
     }
 
-    /** Your own song as a tone: copied where the system can play it when PingUp is closed. Android 10+. */
+    /** Your own song as a tone: copied where the system can play it when Vaanio is closed. Android 10+. */
     AsyncFunction("importTone") { fileUri: String, name: String, mimeType: String, ringtone: Boolean ->
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw CodedException("UNSUPPORTED", "Needs Android 10 or newer", null)
       val resolver = context.contentResolver
-      val clean = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).ifEmpty { "PingUp tone" }
+      val clean = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).ifEmpty { "Vaanio tone" }
       val values = ContentValues().apply {
         put(MediaStore.Audio.Media.DISPLAY_NAME, clean)
         put(MediaStore.Audio.Media.TITLE, clean.substringBeforeLast('.'))
         put(MediaStore.Audio.Media.MIME_TYPE, mimeType.ifEmpty { "audio/mpeg" })
-        put(MediaStore.Audio.Media.RELATIVE_PATH, if (ringtone) "Ringtones/PingUp" else "Notifications/PingUp")
+        put(MediaStore.Audio.Media.RELATIVE_PATH, if (ringtone) "Ringtones/Vaanio" else "Notifications/Vaanio")
         put(if (ringtone) MediaStore.Audio.Media.IS_RINGTONE else MediaStore.Audio.Media.IS_NOTIFICATION, 1)
         put(MediaStore.Audio.Media.IS_MUSIC, 0)
         put(MediaStore.Audio.Media.IS_PENDING, 1)
@@ -309,8 +387,14 @@ class PingUpNotifyModule : Module() {
 
     /** Preview a tone (or ring in the open app); `loop` for a ringtone. */
     Function("playTone") { uri: String, ringtone: Boolean, loop: Boolean ->
-      playing?.stop()
+      stopSound()
+      // the in-app incoming screen rings: the native ringer pauses, so only one rings (also for "none")
+      if (ringtone && loop) CallRinger.appRinging(true)
       val u = toUri(uri, ringtone) ?: return@Function
+      if (ringtone && loop) {
+        looping = Bell.loop(context, u) ?: Bell.loop(context, Settings.System.DEFAULT_RINGTONE_URI)
+        return@Function
+      }
       val r = RingtoneManager.getRingtone(context, u) ?: return@Function
       r.audioAttributes = AudioAttributes.Builder()
         .setUsage(if (ringtone) AudioAttributes.USAGE_NOTIFICATION_RINGTONE else AudioAttributes.USAGE_NOTIFICATION)
@@ -325,20 +409,44 @@ class PingUpNotifyModule : Module() {
       val p = LongArray(pattern.size) { pattern[it].toLong() }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) v.vibrate(VibrationEffect.createWaveform(p, if (repeat) 0 else -1))
       else @Suppress("DEPRECATION") v.vibrate(p, if (repeat) 0 else -1)
+      buzzing = v
     }
-    Function("stopTone") {
-      playing?.stop()
-      playing = null
-      context.getSystemService(Vibrator::class.java)?.cancel()
+    Function("stopTone") { stopAppRing() }
+
+    /** The open app rings this call: the call channel's ringtone and vibration (what the closed app rings
+     *  with), under the ringer switch and Do Not Disturb. false: no caller id to ring for. */
+    Function("ringInApp") { callId: String, callerId: String ->
+      if (callId.isEmpty()) return@Function false
+      stopSound()
+      val plan = RingPlan.of(context, Notifier.callChannel(context), Notifier.callerUri(context, callerId), inApp = true)
+      CallRinger.ringInApp(context, callId, plan)
+      true
     }
+    /** For conversation tones (ringRulesCore.ts toneAllowed): ringer switch, DND, audio mode, calls. */
+    Function("soundState") {
+      val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      val nm = context.getSystemService(NotificationManager::class.java)
+      val mode = when (am?.ringerMode) { AudioManager.RINGER_MODE_SILENT -> "silent"; AudioManager.RINGER_MODE_VIBRATE -> "vibrate"; else -> "normal" }
+      val filter = when (nm?.currentInterruptionFilter) {
+        NotificationManager.INTERRUPTION_FILTER_ALL -> "all"
+        NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "priority"
+        NotificationManager.INTERRUPTION_FILTER_ALARMS -> "alarms"
+        NotificationManager.INTERRUPTION_FILTER_NONE -> "none"
+        else -> "unknown"
+      }
+      mapOf("ringerMode" to mode, "filter" to filter, "audioMode" to (am?.mode ?: AudioManager.MODE_NORMAL), "inCall" to CallAudio.inCall, "ringing" to (Bell.playing || CallRinger.appRings))
+    }
+    /** { userId: E.164 } of saved contacts, from this phone's address book: DND "calls from contacts". */
+    Function("setCallerNumbers") { json: String -> Notifier.setCallerNumbers(context, json) }
 
     OnDestroy {
       CallEvents.sink = null
       CallTelecom.jsGone()
       play?.stop()
-      // JavaScript is gone, and the call with it
+      // JavaScript is gone, and the call with it: its ring too (later calls ring natively again)
       PingUpCallService.stop()
-      playing?.stop()
+      stopAppRing()
+      if (CallAudio.inCall) try { appContext.reactContext?.let { CallAudio.set(it, "off") } } catch (_: Exception) {}
       pickPromise?.resolve(null)
       pickPromise = null
     }

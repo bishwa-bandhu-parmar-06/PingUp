@@ -5,8 +5,8 @@ export const inviteSchema = z.object({ toUserId: uuid, media: z.enum(['voice', '
 export const callIdSchema = z.object({ callId: uuid });
 /** call waiting: put a call on hold, or resume it (which holds my other call) */
 export const holdSchema = z.object({ callId: uuid, held: z.boolean() });
-/** SDP blobs are a few KB; cap them so the relay can't be abused as a file pipe. */
-export const sdpSchema = z.object({ callId: uuid, sdp: z.object({ type: z.enum(['offer', 'answer']), sdp: z.string().max(20_000) }) });
+/** SDP blobs are a few KB (more with many codecs and gathered candidates); capped so the relay isn't a file pipe. */
+export const sdpSchema = z.object({ callId: uuid, sdp: z.object({ type: z.enum(['offer', 'answer']), sdp: z.string().max(32_000) }) });
 export const iceSchema = z.object({
   callId: uuid,
   candidate: z.object({ candidate: z.string().max(2_000), sdpMid: z.string().max(64).nullable().optional(), sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional() }),
@@ -35,7 +35,7 @@ export const gcallSignalSchema = z.object({
   roomId: uuid,
   to: uuid,
   kind: z.enum(['offer', 'answer', 'ice']),
-  sdp: z.object({ type: z.enum(['offer', 'answer']), sdp: z.string().max(20_000) }).optional(),
+  sdp: z.object({ type: z.enum(['offer', 'answer']), sdp: z.string().max(32_000) }).optional(),
   candidate: z.object({ candidate: z.string().max(2_000), sdpMid: z.string().max(64).nullable().optional(), sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional() }).optional(),
 });
 /** `screen`: the video is their shared screen */
@@ -45,7 +45,7 @@ export const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '👏', '🎉']
 const reaction = z.enum(CALL_REACTIONS);
 export const gcallReactSchema = z.object({ roomId: uuid, emoji: reaction });
 export const gcallHandSchema = z.object({ roomId: uuid, raised: z.boolean() });
-// external: held for a call in another app (SIM, WhatsApp), not a PingUp 1-to-1 call
+// external: held for a call in another app (SIM, WhatsApp), not a Vaanio 1-to-1 call
 export const gcallHoldSchema = z.object({ roomId: uuid, held: z.boolean(), external: z.boolean().optional() });
 export const callReactSchema = z.object({ callId: uuid, emoji: reaction });
 export const linkJoinSchema = z.object({ code: linkCode });

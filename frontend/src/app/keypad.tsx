@@ -27,7 +27,7 @@ const KEYS: [string, string][] = [
   ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'], ['*', ''], ['0', '+'], ['#', ''],
 ];
 
-/** Calls → Keypad / "Call a number": dial a number, see if it's on PingUp, then voice or video call. */
+/** Calls → Keypad / "Call a number": dial a number, see if it's on Vaanio, then voice or video call. */
 export default function Keypad() {
   const { state, toast } = useApp();
   const insets = useSafeAreaInsets();
@@ -37,7 +37,7 @@ export default function Keypad() {
   const inBook = e164 ? book?.onPingUp.find((r) => r.number === e164) : undefined;
   const lookup = useNumberLookup(useMemo(() => numberLookupTarget(num, book), [num, book]));
   const userId = inBook?.user.id ?? (lookup?.state === 'found' ? lookup.userId : undefined);
-  /** my own number: PingUp can't call me */
+  /** my own number: Vaanio can't call me */
   const isSelf = lookup?.state === 'self';
   const notOnPingUp = !userId && !isSelf && (lookup?.state === 'invite' || (!!e164 && !!book?.invite.some((r) => r.number === e164)));
 

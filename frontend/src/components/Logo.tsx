@@ -4,7 +4,7 @@ import Svg, { Circle, Defs, G, LinearGradient, Path, RadialGradient, Rect, Stop 
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 
-/** PingUp mark: a speech bubble with an upward "ping" chevron and a notification dot, on a maroon gradient tile.
+/** Vaanio mark: a speech bubble with an upward "ping" chevron and a notification dot, on a maroon gradient tile.
  *  Same geometry as assets/brand/logo.svg. */
 export function Logo({ size = 56 }: { size?: number }) {
   return (
@@ -38,11 +38,11 @@ export function Logo({ size = 56 }: { size?: number }) {
   );
 }
 
-/** "PingUp" wordmark — Montserrat ExtraBold, "Up" in accent text colour. */
+/** "Vaanio" wordmark — Montserrat ExtraBold, "io" in accent text colour. */
 export function Wordmark({ size = 26 }: { size?: number }) {
   return (
     <AppText style={{ fontFamily: fonts.display, fontSize: size, lineHeight: size * 1.2, letterSpacing: -size * 0.02 }}>
-      Ping<AppText style={{ fontFamily: fonts.display, fontSize: size }} color={colors.accentText}>Up</AppText>
+      Vaan<AppText style={{ fontFamily: fonts.display, fontSize: size }} color={colors.accentText}>io</AppText>
     </AppText>
   );
 }

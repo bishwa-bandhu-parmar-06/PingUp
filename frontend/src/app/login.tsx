@@ -9,7 +9,7 @@ import { GoogleSignInButton } from '@/components/GoogleSignIn';
 import { PasskeySignInButton } from '@/components/PasskeySignIn';
 import { Logo } from '@/components/Logo';
 import { BottomInset, Screen } from '@/components/Screen';
-import { PASSWORD_REMOVED_MESSAGE } from '@/components/screenLogic';
+import { passwordRemovedMessage } from '@/components/screenLogic';
 import { loginLockedMessage, loginMismatchMessage, normalizeIdentifier, sessionEndedNotice } from '@/lib/authMessages';
 import { useFlightLock } from '@/lib/flightLock';
 import { t } from '@/i18n';
@@ -88,7 +88,7 @@ export default function Login() {
   const signedIn = (r: { user: { name: string; about: string }; passwordRemoved?: boolean }) => {
     setProfile(r.user.name, r.user.about);
     connectSocket();
-    if (r.passwordRemoved) toast(PASSWORD_REMOVED_MESSAGE);
+    if (r.passwordRemoved) toast(passwordRemovedMessage());
     nav.home();
   };
 
@@ -229,7 +229,7 @@ export default function Login() {
             </>
           ) : (
             <>
-              <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 18, lineHeight: 18 }}>{sentNote}</AppText>
+              <AppText variant="caption" color={colors.textSecondary} style={{ marginTop: 18, lineHeight: 18 }}>{sentNote || otpEmail}</AppText>
               <View style={{ marginTop: 14 }}>
                 <Field
                   label={t('auth.codeLabel')} icon={KeyRound} value={code} onChangeText={(v) => { setCode(v.replace(/\D/g, '').slice(0, 6)); setError(null); }}

@@ -1,6 +1,6 @@
-# PingUp website
+# Vaanio website
 
-The public marketing and legal site for PingUp: **Next.js (App Router) · TypeScript · Tailwind CSS**, deployed on Vercel. It has no backend of its own. The account deletion form talks to the existing PingUp API in `../backend`.
+The public marketing and legal site for Vaanio: **Next.js (App Router) · TypeScript · Tailwind CSS**, deployed on Vercel. It has no backend of its own. The account deletion form talks to the existing Vaanio API in `../backend`.
 
 | Route | Page |
 | --- | --- |
@@ -60,6 +60,6 @@ The API must accept requests from the site's origin. Backend `CORS_ORIGIN` is `*
 
 ## Digital Asset Links (passkeys and app links)
 
-`public/.well-known/assetlinks.json` tells Android that the PingUp app may use passkeys for this domain (`get_login_creds`) and open its `/g/`, `/l/` and `/u/` links (`handle_all_urls`). `sha256_cert_fingerprints` must list the SHA-256 of every key that signs the app: the **Play app-signing key** (Play Console › Test and release › App integrity), the upload key and, for local builds, the debug key.
+`public/.well-known/assetlinks.json` tells Android that the Vaanio app may use passkeys for this domain (`get_login_creds`) and open its `/g/`, `/l/` and `/u/` links (`handle_all_urls`). `sha256_cert_fingerprints` must list the SHA-256 of every key that signs the app: the **Play app-signing key** (Play Console › Test and release › App integrity), the upload key and, for local builds, the debug key.
 
 Redeploy after changing them. The backend's `PASSKEY_RP_ID` must be this site's domain.

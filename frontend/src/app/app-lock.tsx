@@ -24,7 +24,7 @@ const AUTO_LOCK_SUB: Record<AutoLockDelay, TKey> = {
 type Flow = 'enable' | 'disable' | 'change';
 
 /** Settings › Privacy › App lock — a 4-digit PIN (on-screen keypad, no fingerprint / face unlock) asked for when
- *  PingUp opens or comes back after the auto-lock time. */
+ *  Vaanio opens or comes back after the auto-lock time. */
 export default function AppLockSettings() {
   const { toast } = useApp();
   const { enabled, delay } = useAppLock();

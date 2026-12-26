@@ -33,7 +33,7 @@ export const DOODLE: WallpaperPreset = {
   light: { colors: ['#F1EAE6', '#ECE3DF'], pattern: 'doodle', ink: LIGHT_INK, inkOpacity: 0.075 },
 };
 
-/** Built-in presets, tuned to PingUp's maroon / charcoal palette in both modes. */
+/** Built-in presets, tuned to Vaanio's maroon / charcoal palette in both modes. */
 export const PRESETS: readonly WallpaperPreset[] = [
   {
     id: 'midnight-grid',

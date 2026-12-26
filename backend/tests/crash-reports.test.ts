@@ -49,7 +49,7 @@ describe('opt-in crash reports', T, () => {
   test('server-side scrub masks anything that slipped through', async () => {
     assert.equal(scrubServerSide('at /Users/priya/app/x.js'), 'at /Users/[user]/app/[file].js');
     // same rules as the phone (frontend crashReportsCore.ts)
-    assert.equal(scrubServerSide('/data/user/0/app.pingup.mobile/files/IMG_priya.jpg'), '/data/user/0/[app]/files/[file].jpg');
+    assert.equal(scrubServerSide('/data/user/0/app.vaanio.mobile/files/IMG_priya.jpg'), '/data/user/0/[app]/files/[file].jpg');
     assert.equal(scrubServerSide('https://pingup.app/u/priya_k ok'), 'https://pingup.app/u/[user] ok');
     assert.equal(scrubServerSide('/users/by-username/rahul99'), '/users/by-username/[user]');
     assert.equal(scrubServerSide('connect 192.168.1.5:8081 failed'), 'connect [ip] failed');

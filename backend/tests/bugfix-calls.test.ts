@@ -103,6 +103,10 @@ describe('call fixes', T, () => {
     } finally { for (const x of [sa, sb, sd, se]) x.close(); }
   });
 
+  /** the person moved by Add participant: /calls/current also carries what call:to-group said (G3: it may be lost) */
+  function movedIn(g: { roomId: string; state: string; toGroup?: { callId: string; room: { roomId: string } } }, roomId: string) {
+    assert.deepEqual([g.roomId, g.state, g.toGroup?.callId, g.toGroup?.room.roomId], [roomId, 'joined', roomId, roomId]);
+  }
   /** a talks to b, c calls a: a holds b and answers c */
   async function heldAndActive(sa: Socket, sb: Socket, sc: Socket, a: TestUser, b: TestUser) {
     const held = await connected(sa, sb, b);
@@ -133,9 +137,9 @@ describe('call fixes', T, () => {
     assert.equal(cb.direct.heldByPeer, true);
     assert.equal(cb.group, null);
     assert.equal(cc.direct, null);
-    assert.deepEqual(cc.group, { roomId, state: 'joined' });
+    movedIn(cc.group, roomId);
     assert.equal(cd.direct, null);
-    assert.deepEqual(cd.group, { roomId, state: 'ringing' });
+    assert.deepEqual([cd.group.roomId, cd.group.state, cd.group.incoming?.roomId], [roomId, 'ringing', roomId]); // + the ring payload again
   }
 
   test('add participant with a call on hold: only the live call moves, the held one stays held; swap both ways', async () => {
@@ -241,8 +245,8 @@ describe('call fixes', T, () => {
       assert.equal(ca.direct, null);
       assert.deepEqual(ca.group, { roomId, state: 'joined' });
       assert.equal(cb.direct, null);
-      assert.deepEqual(cc.group, { roomId, state: 'joined' });
-      assert.deepEqual(cd.group, { roomId, state: 'ringing' });
+      movedIn(cc.group, roomId);
+      assert.deepEqual([cd.group.roomId, cd.group.state, cd.group.incoming?.roomId], [roomId, 'ringing', roomId]); // + the ring payload again
     } finally { for (const x of [sa, sb, sc, sd]) x.close(); }
   });
 
@@ -262,8 +266,8 @@ describe('call fixes', T, () => {
       assert.equal(ca.direct, null);
       assert.deepEqual(ca.group, { roomId, state: 'joined' });
       assert.equal(cb.direct, null);
-      assert.deepEqual(cc.group, { roomId, state: 'joined' });
-      assert.deepEqual(cd.group, { roomId, state: 'ringing' });
+      movedIn(cc.group, roomId);
+      assert.deepEqual([cd.group.roomId, cd.group.state, cd.group.incoming?.roomId], [roomId, 'ringing', roomId]); // + the ring payload again
     } finally { for (const x of [sa, sb, sc, sd]) x.close(); }
   });
 
@@ -279,7 +283,7 @@ describe('call fixes', T, () => {
       assert.deepEqual(ca.group, { roomId, state: 'joined' });
       assert.equal(ca.direct.heldByMe, true);
       assert.equal(cb.direct.heldByPeer, true);
-      assert.deepEqual(cc.group, { roomId, state: 'joined' });
+      movedIn(cc.group, roomId);
       assert.equal(cd.group, null);
       const noEnd = expectNo(sb, 'call:ended');
       const roomEnded = waitFor(sa, 'gcall:ended', (p) => p.roomId === roomId);
@@ -328,7 +332,7 @@ describe('call fixes', T, () => {
       assert.deepEqual(ca.group, { roomId, state: 'joined' });
       assert.equal(cc.direct.callId, heldC);
       assert.equal(cc.direct.heldByMe, true);
-      assert.deepEqual(cc.group, { roomId, state: 'joined' });
+      movedIn(cc.group, roomId);
       assert.equal(ce.direct.heldByPeer, true);
       // c swaps to e: only c's place in the room goes on hold
       const roomHeld = waitFor(sa, 'gcall:hold', (p) => p.userId === c.id && p.held);

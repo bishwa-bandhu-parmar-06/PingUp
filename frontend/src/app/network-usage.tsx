@@ -39,7 +39,7 @@ function UsageRow({ icon: Icon, title, cell, note }: { icon: LucideIcon; title: 
   );
 }
 
-/** Settings › Storage and data › Network usage — what PingUp sent and received since the last reset. */
+/** Settings › Storage and data › Network usage — what Vaanio sent and received since the last reset. */
 export default function NetworkUsage() {
   const { toast } = useApp();
   const u = useNetUsage();

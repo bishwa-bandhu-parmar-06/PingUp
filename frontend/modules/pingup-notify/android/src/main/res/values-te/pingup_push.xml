@@ -11,6 +11,7 @@
   <string name="pingup_push_reply">రిప్లై ఇవ్వండి</string>
   <string name="pingup_push_mark_read">చదివినట్లు గుర్తించండి</string>
   <string name="pingup_push_you">మీరు</string>
+  <string name="pingup_push_reply_failed">పంపబడలేదు. చాట్ తెరవడానికి నొక్కండి, మీ మెసేజ్ అక్కడే ఉంటుంది.</string>
   <string name="pingup_push_event_invited">మిమ్మల్ని కాల్‌కు ఆహ్వానించారు</string>
   <string name="pingup_push_event_updated">షెడ్యూల్ చేసిన కాల్‌ను మార్చారు</string>
   <string name="pingup_push_event_cancelled">షెడ్యూల్ చేసిన కాల్‌ను రద్దు చేశారు</string>

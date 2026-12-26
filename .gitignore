@@ -1,4 +1,4 @@
-# ─── PingUp root .gitignore (public repo: never commit secrets) ───
+# ─── Vaanio root .gitignore (public repo: never commit secrets) ───
 
 # Only the three code folders (plus CI) go to GitHub. Documents, store pictures and reports live in
 # D:\PingUp-Docs; anything else placed here is ignored.

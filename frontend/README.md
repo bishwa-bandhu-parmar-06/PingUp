@@ -1,4 +1,4 @@
-# PingUp — mobile app (Expo)
+# Vaanio — mobile app (Expo)
 
 Expo SDK 58 · React Native 0.88 · Expo Router · TypeScript · Android only. It has its own native code, so it runs in a **development build**, not in Expo Go.
 
@@ -36,7 +36,9 @@ cd frontend-website
 npm install
 ```
 
-Skip `Copy-Item` if the file already exists, because it would overwrite your values. For push notifications, download `google-services.json` from the Firebase console into `frontend`. It is git-ignored.
+Skip `Copy-Item` if the file already exists, because it would overwrite your values. For push notifications, download `google-services.json` from the Firebase console into `frontend`. It is git-ignored, and it must list the app `app.vaanio.mobile`.
+
+If you built the app before it was called Vaanio, run `npx expo prebuild --platform android --clean` once: the old `android` folder still has the old app ID.
 
 ### 2. Develop every day
 
@@ -56,7 +58,7 @@ cd frontend
 npx expo run:android
 ```
 
-After that, this is enough. Open PingUp on the phone and pick the server, or scan the QR code:
+After that, this is enough. Open Vaanio on the phone and pick the server, or scan the QR code:
 
 ```powershell
 cd frontend
@@ -81,7 +83,7 @@ cd frontend
 npm run apk
 ```
 
-The file is saved as `apk\PingUp.apk` in the project folder and replaces the previous one. Open it on the phone, or install it over USB with `adb install -r`. Without your signing key (below) it is signed with a test key, and Google Sign-In may not work in it.
+The file is saved as `apk\Vaanio.apk` in the project folder and replaces the previous one. Open it on the phone, or install it over USB with `adb install -r`. Without your signing key (below) it is signed with a test key, and Google Sign-In may not work in it.
 
 ### 4. Make an AAB (for Google Play)
 
@@ -153,7 +155,7 @@ Release builds (APK and AAB) use the live server set in `src/lib/apiUrl.ts` and 
 - `src/services/socket` opens the Socket.io connection with a fresh token on every reconnect.
 - **Chats are live** (`src/store/live.ts`). The app starts with no sample data. Signing in loads your profile, blocked list and chats. Opening a chat loads its history. Socket events then keep everything current: new messages, ✓/✓✓/read ticks, reactions, edits, deletes, polls, typing, online and last seen, and chat changes from your other devices.
 - **Sending is offline-safe.** A message shows 🕓 immediately and goes out over the socket with a `clientMessageId`. If you're offline it waits and is re-sent on reconnect, then `/sync` fetches anything you missed. The server deduplicates on that id, so a resend never doubles a message.
-- **List actions are saved on the server.** Pin, mute, archive, favourites, read/unread, delete, clear and exit all persist, and so does Undo. New chat and New group search PingUp users by name or @username.
+- **List actions are saved on the server.** Pin, mute, archive, favourites, read/unread, delete, clear and exit all persist, and so does Undo. New chat and New group search Vaanio users by name or @username.
 - Demo-only extras are hidden in live mode (fake typing, *Simulate offline*, the scripted status reaction).
 - `npm run test:e2e` runs the real sync layer for two users against `../backend`, which must have its dependencies installed. The backend runs on an in-memory database.
 
@@ -179,7 +181,7 @@ Left blank, no prompt appears. The app checks at launch and at most every 6 hour
 - **Calls:** Calls ⋮ → *Simulate incoming call* opens the ringing screen. Minimise an active call and a green "Tap to return" pill follows you around the app.
 - **New screens:** New chat, Starred messages, Blocked contacts, Incoming call, Muted updates, plus the notification and active-call banners.
 - **App lock:** off until you turn it on in Settings › Privacy › App lock and choose your own 4-digit PIN (there is no default PIN and no fingerprint/face unlock). The PIN is stored as a salted SHA-256 hash in `expo-secure-store`. Auto-lock: immediately, after 1 min or after 30 min in the background. After 5 wrong tries the keypad locks for 30 s, and each further miss doubles that (capped at 1 h). The lockout survives app restarts; a correct PIN resets it. *Forgot PIN* logs you out.
-- **Chat lock:** locked chats open with the phone's own screen lock (fingerprint / face / PIN), or PingUp's secret code on a phone without one. Wrong secret codes get the same persisted cooldown.
+- **Chat lock:** locked chats open with the phone's own screen lock (fingerprint / face / PIN), or Vaanio's secret code on a phone without one. Wrong secret codes get the same persisted cooldown.
 - **Read tick colour** (cyan / rose), theme and wallpaper: Settings → Chats.
 
 ## Structure

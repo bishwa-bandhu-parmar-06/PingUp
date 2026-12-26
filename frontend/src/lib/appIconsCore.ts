@@ -1,7 +1,7 @@
 import ICONS_JSON from '../../assets/app-icons/icons.json';
 import { t, type TKey } from '@/i18n/core';
 
-/** PingUp's launcher icons (same list as the native build: assets/app-icons/icons.json). Pure. */
+/** Vaanio's launcher icons (same list as the native build: assets/app-icons/icons.json). Pure. */
 export interface AppIconDef { id: string; label: string; bg: readonly [string, string]; fg: string; dot: string }
 const NAMES: Record<string, TKey> = {
   classic: 'prefs.nameClassic', midnight: 'prefs.nameMidnight', light: 'prefs.nameLight', rose: 'prefs.nameRose', sunset: 'prefs.nameSunset',

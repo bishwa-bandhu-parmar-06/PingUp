@@ -132,12 +132,13 @@ describe('message requests', () => {
     const b = await signup(s);
     const chatId = (await api().post('/api/v1/chats/direct').set(auth(a)).send({ userId: b.id })).body.id as string;
     assert.equal((await chatOf(a, chatId))?.accepted, true, 'the one who started it');
-    assert.equal((await chatOf(b, chatId))?.accepted, false);
+    assert.equal(await chatOf(b, chatId), undefined, 'only opened: b isn’t shown an empty request');
 
     // a quiet summary, never the sender's name
     s.push.sent.length = 0;
     await api().post('/api/v1/relay/send').set(auth(a)).send({ chatId, messageId: cid(), envelopes: [{ to: b.id, type: 'msg', body: opaque() }] });
     await api().post('/api/v1/relay/send').set(auth(a)).send({ chatId, messageId: cid(), envelopes: [{ to: b.id, type: 'msg', body: opaque() }] });
+    assert.equal((await chatOf(b, chatId))?.accepted, false, 'written to: a request');
     await pushWaiting(s.ctx, [b.id]);
     const toB = s.push.sent.filter((x) => x.userId === b.id);
     assert.equal(toB.length, 1);

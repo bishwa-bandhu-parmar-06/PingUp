@@ -6,7 +6,7 @@ import { logger } from './utils/logger.js';
 async function main() {
   const config = loadConfig(process.env);
   const server = await startServer({ config });
-  logger.info('PingUp API listening', {
+  logger.info('Vaanio API listening', {
     port: server.port,
     env: config.env,
     db: config.db.url ? 'postgres' : `pglite (${config.db.pgliteDir})`,

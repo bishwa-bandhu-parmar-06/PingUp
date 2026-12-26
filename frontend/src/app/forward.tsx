@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Send } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
@@ -22,6 +23,7 @@ const SELF = '__self__';
 /** "Forward to…" — search + recent chats + groups + Message yourself, up to 5 at once (like WhatsApp). Files are
  *  forwarded by reference: the stored copy is reused, nothing is uploaded again. */
 export default function ForwardTo() {
+  const insets = useSafeAreaInsets();
   const { from, ids } = useLocalSearchParams<{ from?: string; ids?: string }>();
   const { state, forwardMessages, openSelfChat, toast } = useApp();
   const allIds = useMemo(() => (ids ?? '').split(',').filter(Boolean), [ids]);
@@ -126,7 +128,7 @@ export default function ForwardTo() {
           disabled={busy}
           accessibilityRole="button"
           accessibilityLabel={t('msgScreens.forwardToCount', { count: picked.length })}
-          style={({ pressed }) => ({ position: 'absolute', right: 20, bottom: 32, width: 60, height: 60, borderRadius: 30, backgroundColor: pressed ? colors.accentHover : colors.accent, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1, elevation: 6 })}
+          style={({ pressed }) => ({ position: 'absolute', right: 20, bottom: insets.bottom + 24, width: 60, height: 60, borderRadius: 30, backgroundColor: pressed ? colors.accentHover : colors.accent, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1, elevation: 6 })}
         >
           <Send size={24} color={colors.white} />
         </Pressable>

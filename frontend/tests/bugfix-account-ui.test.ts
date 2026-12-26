@@ -12,7 +12,7 @@ import { ApiError, errorText } from '@/services/api/client';
 
 const src = (f: string) => readFileSync(f, 'utf8');
 
-describe('H14: share intake never reads PingUp’s own files', () => {
+describe('H14: share intake never reads Vaanio’s own files', () => {
   const kt = src('modules/pingup-share/android/src/main/java/app/pingup/share/ShareIntake.kt');
   const mod = src('modules/pingup-share/android/src/main/java/app/pingup/share/PingUpShareModule.kt');
   it('content:// URIs of our own providers are skipped (file:// already is)', () => {
@@ -113,7 +113,7 @@ describe('server error text', () => {
   });
   it('the client’s own fallbacks are translated', () => {
     const c = src('src/services/api/client.ts');
-    assert.doesNotMatch(c, /'Can’t reach PingUp/);
+    assert.doesNotMatch(c, /'Can’t reach Vaanio/);
     assert.doesNotMatch(c, /\?\? 'Something went wrong'/);
   });
 });

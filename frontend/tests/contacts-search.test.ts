@@ -27,7 +27,7 @@ describe('contact matching', () => {
     assert.deepEqual(r.invite, []);
   });
 
-  test('a contact with two numbers on PingUp (two accounts) lists both; the same account saved twice is listed once', async () => {
+  test('a contact with two numbers on Vaanio (two accounts) lists both; the same account saved twice is listed once', async () => {
     const work = await user('w', '+919811111111');
     const home = await user('h', '+919822222222');
     const r = await matchContacts(
@@ -39,7 +39,7 @@ describe('contact matching', () => {
     );
     assert.deepEqual(new Set(r.onPingUp.map((x) => x.user.id)), new Set(['w', 'h']));
     assert.ok(r.onPingUp.every((x) => x.contactName === 'Arjun'), 'first saved name wins');
-    assert.deepEqual(r.invite, [], 'a contact with any number on PingUp is not an invite');
+    assert.deepEqual(r.invite, [], 'a contact with any number on Vaanio is not an invite');
   });
 
   test('invites: one row per number (duplicate contacts collapse), blank names fall back to the number, my own number is skipped', async () => {
@@ -123,7 +123,7 @@ describe('local search', () => {
     assert.deepEqual(ids('  '), ['a', 'b', 'Chetan']);
     assert.deepEqual(ids('GYM'), ['a']);
     assert.deepEqual(ids('bela'), ['b'], 'accents ignored');
-    assert.deepEqual(ids('sharma'), ['a'], 'PingUp display name');
+    assert.deepEqual(ids('sharma'), ['a'], 'Vaanio display name');
   });
 
   test('@username, phone number in any format, no false number hits on letters', () => {

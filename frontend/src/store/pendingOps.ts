@@ -17,6 +17,10 @@ export type PendingOp =
   | { kind: 'profile'; name?: string; about?: string }
   | { kind: 'statusMute'; userId: UserId; muted: boolean }
   | { kind: 'deleteStatus'; id: string }
+  /** I saw someone's status */
+  | { kind: 'viewStatus'; id: string }
+  /** message request accepted */
+  | { kind: 'acceptChat'; chatId: ChatId }
   /** a status posted offline (the files are on this phone); `input` is live.ts's StatusPost */
   | { kind: 'postStatus'; input: unknown };
 
@@ -59,8 +63,9 @@ export function addOp(list: PendingOp[], op: PendingOp, busy?: PendingOp): Pendi
       out[i] = { kind: 'profile', name: op.name ?? prev.name, about: op.about ?? prev.about };
       return out;
     }
-  } else if (op.kind === 'exitGroup' || op.kind === 'deleteStatus') {
-    const dup = out.some((o) => o.kind === op.kind && (o.kind === 'exitGroup' ? o.chatId === (op as { chatId: string }).chatId : (o as { id: string }).id === (op as { id: string }).id));
+  } else if (op.kind === 'exitGroup' || op.kind === 'acceptChat' || op.kind === 'deleteStatus' || op.kind === 'viewStatus') {
+    const target = (o: PendingOp) => ('chatId' in o ? o.chatId : 'id' in o ? o.id : undefined);
+    const dup = out.some((o) => o.kind === op.kind && target(o) === target(op));
     if (dup) return out;
   }
   out.push(op);
@@ -77,7 +82,7 @@ export type ChatOverlay =
   | { type: 'MARK_CHATS'; ids: ChatId[]; read: boolean }
   | { type: 'FAVORITE_CHATS'; ids: ChatId[]; favorite: boolean }
   | { type: 'DELETE_CHATS'; ids: ChatId[] }
-  | { type: 'UPDATE_CHAT'; chatId: ChatId; patch: { left: true; pinned: false } };
+  | { type: 'UPDATE_CHAT'; chatId: ChatId; patch: { left: true; pinned: false } | { accepted: true } };
 
 export function chatOverlay(ops: PendingOp[], hasNew: (id: ChatId) => boolean = () => false): ChatOverlay[] {
   const out: ChatOverlay[] = [];
@@ -95,6 +100,7 @@ export function chatOverlay(ops: PendingOp[], hasNew: (id: ChatId) => boolean = 
     } else if (o.kind === 'deleteChat') {
       if (!hasNew(o.chatId)) out.push({ type: 'DELETE_CHATS', ids: [o.chatId] });
     } else if (o.kind === 'exitGroup') out.push({ type: 'UPDATE_CHAT', chatId: o.chatId, patch: { left: true, pinned: false } });
+    else if (o.kind === 'acceptChat') out.push({ type: 'UPDATE_CHAT', chatId: o.chatId, patch: { accepted: true } });
   }
   return out;
 }

@@ -61,7 +61,7 @@ export default function Help() {
               subtitle={t('notify.crashAutoSub')}
               right={<Toggle value={autoSend} onChange={crashAutoSend.set} label={t('notify.crashAuto')} />} />
           ) : null}
-          {isApiConfigured ? <Row icon={CircleArrowUp} title={`PingUp ${VERSION_LABEL}`} subtitle={versionNote} onPress={() => void checkForUpdate()} right={chevron} /> : null}
+          {isApiConfigured ? <Row icon={CircleArrowUp} title={`Vaanio ${VERSION_LABEL}`} subtitle={versionNote} onPress={() => void checkForUpdate()} right={chevron} /> : null}
         </Card>
         <BottomInset />
       </ScrollView>

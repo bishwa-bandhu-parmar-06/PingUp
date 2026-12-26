@@ -231,10 +231,14 @@ describe('calls: ICE, screen share, consented recording', () => {
     const r = await api().get('/api/v1/calls/ice-servers').set(auth(u));
     assert.equal(r.status, 200);
     assert.ok(r.body.iceServers[0].urls.some((x: string) => x.startsWith('stun:')));
-    assert.deepEqual(r.body.iceServers[1], { urls: ['turn:turn.example.org:3478'], username: 'u', credential: 'p' });
+    // a plain turn: URL now also comes over TCP (networks that block UDP)
+    assert.deepEqual(r.body.iceServers[1], { urls: ['turn:turn.example.org:3478', 'turn:turn.example.org:3478?transport=tcp'], username: 'u', credential: 'p' });
     assert.throws(() => loadConfig({ NODE_ENV: 'test', TURN_URL: 'http://bad' }), /TURN_URL/);
     const bare = loadConfig({ NODE_ENV: 'test', TURN_URL: 'relay.example.com:3478, turns:relay.example.com:5349', TURN_USERNAME: 'u', TURN_CREDENTIAL: 'c' });
-    assert.deepEqual(bare.ice.iceServers.at(-1)!.urls, ['turn:relay.example.com:3478', 'turns:relay.example.com:5349'], 'a missing turn: prefix is added');
+    assert.deepEqual(bare.ice.iceServers.at(-1)!.urls, ['turn:relay.example.com:3478', 'turn:relay.example.com:3478?transport=tcp', 'turns:relay.example.com:5349'], 'a missing turn: prefix is added');
+    // explicit transports stay as written, no duplicates, never a turns: added
+    const exp = loadConfig({ NODE_ENV: 'test', TURN_URL: 'turn:r.example.com:3478?transport=udp, turn:r.example.com:80, turn:r.example.com:80?transport=tcp', TURN_USERNAME: 'u', TURN_CREDENTIAL: 'c' });
+    assert.deepEqual(exp.ice.iceServers.at(-1)!.urls, ['turn:r.example.com:3478?transport=udp', 'turn:r.example.com:80', 'turn:r.example.com:80?transport=tcp']);
     assert.throws(() => loadConfig({ NODE_ENV: 'test', TURN_URL: 'turn:x:3478' }), /TURN_USERNAME/);
   });
 
@@ -244,7 +248,7 @@ describe('calls: ICE, screen share, consented recording', () => {
     const now = Date.UTC(2026, 0, 1);
     const r = iceServersFor(cfg.ice, 'user-1', now);
     const turn = r.iceServers.at(-1)!;
-    assert.deepEqual(turn.urls, ['turn:turn.example.org:3478']);
+    assert.deepEqual(turn.urls, ['turn:turn.example.org:3478', 'turn:turn.example.org:3478?transport=tcp']);
     assert.equal(turn.username, `${now / 1000 + 3600}:user-1`);
     assert.equal(turn.credential, createHmac('sha1', 'a-long-shared-turn-secret').update(turn.username!).digest('base64'));
     assert.notEqual(iceServersFor(cfg.ice, 'user-2', now).iceServers.at(-1)!.credential, turn.credential);

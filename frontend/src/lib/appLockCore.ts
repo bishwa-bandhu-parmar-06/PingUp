@@ -65,7 +65,7 @@ export function shouldLockOnResume(lastBackgroundAt: number | null, now: number,
   return away < 0 || away >= delayMs;
 }
 
-/** A trip PingUp itself started into a system screen (a permission prompt, the phone's own lock for Chat lock…)
+/** A trip Vaanio itself started into a system screen (a permission prompt, the phone's own lock for Chat lock…)
  *  pauses the app on Android like leaving it does. */
 export const SYSTEM_UI_GRACE_MS = 60_000;
 
@@ -78,7 +78,7 @@ export interface AppLockSnapshot {
   delay: AutoLockDelay;
   /** the PIN pad is required */
   locked: boolean;
-  /** PingUp is in the background: a plain cover hides the content from the app switcher */
+  /** Vaanio is in the background: a plain cover hides the content from the app switcher */
   covered: boolean;
 }
 
@@ -87,7 +87,7 @@ export interface AppLockSnapshot {
 export function createAppLockSession(now: () => number = Date.now) {
   let snap: AppLockSnapshot = { ready: false, enabled: false, delay: DEFAULT_AUTO_LOCK, locked: false, covered: false };
   let lastBackgroundAt: number | null = null;
-  /** system screens PingUp has open right now, and whether the current trip away began on one */
+  /** system screens Vaanio has open right now, and whether the current trip away began on one */
   let systemUi = 0;
   let awayViaSystemUi = false;
   const subs = new Set<() => void>();
@@ -109,7 +109,7 @@ export function createAppLockSession(now: () => number = Date.now) {
     disabled() { lastBackgroundAt = null; set({ enabled: false, locked: false, covered: false }); },
     setDelay(delay: AutoLockDelay) { set({ delay }); },
     unlock() { lastBackgroundAt = null; set({ locked: false, covered: false }); },
-    /** PingUp is about to open a system screen (permission prompt, the phone's lock screen…): the pause it causes
+    /** Vaanio is about to open a system screen (permission prompt, the phone's lock screen…): the pause it causes
      *  gets SYSTEM_UI_GRACE_MS before it counts as leaving. Call the returned function when it's done. */
     expectSystemUi(): () => void {
       systemUi += 1;

@@ -29,7 +29,7 @@ describe('Direct Share targets', () => {
     assert.deepEqual(list.map((s) => s.id), ['pin', 'fav', 'r1', 'r2', 'r3', 'r4']);
     assert.equal(list[0].launcher, undefined);
     assert.equal(list[2].launcher, false);
-    assert.equal(list[2].uri, 'pingup://chat/r1');
+    assert.equal(list[2].uri, 'vaanio://chat/r1');
     assert.equal(list[4].label.trim().length > 0, true);
   });
   it('never locked, archived or left chats; none while App lock is on or signed out', () => {
@@ -48,7 +48,7 @@ describe('Direct Share targets', () => {
   });
 });
 
-describe('widget: pushes while PingUp is closed', () => {
+describe('widget: pushes while Vaanio is closed', () => {
   const chats: WidgetChat[] = [
     { id: 'a', title: 'A', unread: 1 },
     { id: 'arch', title: 'Archived chat', unread: 3, archived: true },

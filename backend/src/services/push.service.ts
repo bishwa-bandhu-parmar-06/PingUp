@@ -63,10 +63,28 @@ export function fcmMessage(token: string, p: PushPayload) {
   };
 }
 
-/** FCM's answer for a token that will never work again (uninstalled, new token, wrong project). */
-export function isDeadToken(status: number, body: string): boolean {
-  return status === 404 || (status === 400 && /registration token|INVALID_ARGUMENT/i.test(body) && /token/i.test(body)) || /UNREGISTERED/.test(body);
+/** FCM's error code (`UNREGISTERED`, `SENDER_ID_MISMATCH`, …) or its status, from an error body. */
+export function fcmErrorCode(body: string): string {
+  try {
+    const e = (JSON.parse(body) as { error?: { status?: string; details?: { errorCode?: string }[] } }).error;
+    const code = e?.details?.find((d) => d?.errorCode)?.errorCode ?? e?.status;
+    if (typeof code === 'string') return code.slice(0, 40);
+  } catch { /* not JSON */ }
+  return /UNREGISTERED|SENDER_ID_MISMATCH|INVALID_ARGUMENT|NOT_FOUND/.exec(body)?.[0] ?? '';
 }
+
+/** dead: the token never works again (drop it). temporary: try again. permanent: our request or project is wrong. */
+export function classifyFcmError(status: number, body: string): 'dead' | 'temporary' | 'permanent' {
+  const code = fcmErrorCode(body);
+  if (code === 'UNREGISTERED' || code === 'SENDER_ID_MISMATCH') return 'dead';
+  if (status === 400 && /registration token/i.test(body)) return 'dead';
+  if (isTemporary(status)) return 'temporary';
+  return 'permanent';
+}
+
+/** FCM's answer for a token that will never work again (uninstalled, new token, another sender). A 404 for the
+ *  project itself (wrong project id) is not about the token. */
+export const isDeadToken = (status: number, body: string): boolean => classifyFcmError(status, body) === 'dead';
 
 /** Firebase Cloud Messaging (HTTP v1) to every signed-in device of the user. */
 export class FcmPush implements PushService {
@@ -88,6 +106,7 @@ export class FcmPush implements PushService {
   private async attempt(userId: string, payload: PushPayload, opts: PushOptions, tries: number, until: number, only?: Set<string>): Promise<void> {
     let failed: Set<string> | undefined = only;
     let again = false;
+    let reached = false;
     let wait = 0;
     try {
       const rows = await this.db
@@ -114,18 +133,25 @@ export class FcmPush implements PushService {
           failed!.add(token);
           return;
         }
-        if (res.ok) return;
+        if (res.ok) { reached = true; return; }
         const text = await res.text().catch(() => '');
-        if (isDeadToken(res.status, text)) {
+        const kind = classifyFcmError(res.status, text);
+        if (kind === 'dead') {
           await this.db.update(sessions).set({ pushToken: null }).where(eq(sessions.id, sessionId));
+        } else if (kind === 'permanent') {
+          // only the status and FCM's code, never the payload
+          const code = fcmErrorCode(text);
+          if (res.status === 404) logger.error('fcm project or endpoint not found: check FCM_PROJECT_ID', { status: res.status, code });
+          else logger.warn('fcm refused the push', { status: res.status, code, type: payload.data?.type });
         } else {
           logger.warn('fcm send failed', { status: res.status, type: payload.data?.type });
-          if (!isTemporary(res.status)) return;
           failed!.add(token);
           wait = Math.max(wait, Math.min((Number(res.headers.get('retry-after')) || 0) * 1000, MAX_RETRY_AFTER_MS));
         }
       }));
       again = failed.size > 0;
+      // no phone got it and none is worth another try: the caller can owe it again
+      if (!again && !reached) await Promise.resolve(opts.onFailed?.()).catch(() => {});
     } catch (err) {
       logger.warn('push failed', { err: (err as Error).message, type: payload.data?.type });
       again = true;

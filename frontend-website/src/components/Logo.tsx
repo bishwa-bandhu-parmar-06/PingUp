@@ -1,4 +1,4 @@
-/** PingUp app mark (frontend/assets/brand/logo.svg), drawn inline so it scales crisply at any size. */
+/** Vaanio app mark (frontend/assets/brand/logo.svg), drawn inline so it scales crisply at any size. */
 export function LogoMark({ className = 'size-9', title }: { className?: string; title?: string }) {
   return (
     <svg viewBox="0 0 1024 1024" className={className} role={title ? 'img' : undefined} aria-hidden={title ? undefined : true}>
@@ -28,7 +28,7 @@ export function Wordmark({ className = '' }: { className?: string }) {
   return (
     <span className={`inline-flex items-center gap-2.5 ${className}`}>
       <LogoMark className="size-8" />
-      <span className="font-display text-xl font-extrabold tracking-tight text-ink">PingUp</span>
+      <span className="font-display text-xl font-extrabold tracking-tight text-ink">Vaanio</span>
     </span>
   );
 }

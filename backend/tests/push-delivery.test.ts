@@ -1,4 +1,4 @@
-/** Delivery while PingUp is closed or paused: pushes for background apps, ✓✓ from the push, and the fallbacks. */
+/** Delivery while Vaanio is closed or paused: pushes for background apps, ✓✓ from the push, and the fallbacks. */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { io as ioClient } from 'socket.io-client';
 import { pendingMessages } from '../src/db/schema.js';
 import { callTimings } from '../src/services/call.service.js';
-import { deliveryToken, verifyDeliveryToken } from '../src/services/delivery.service.js';
+import { deliveryToken, legacyDeliveryToken, verifyDeliveryToken } from '../src/services/delivery.service.js';
 import { pushTimings } from '../src/services/relay.service.js';
 import { auth, cid, connect, emitAck, expectNo, pair, sleep, startTestServer, waitFor, type TestServer } from './helpers.js';
 
@@ -24,18 +24,28 @@ const U2 = '1c9c7a52-3c41-4a4f-9f5e-4d1b2a3c4d5f';
 const delivered = (u: string, k: unknown) => s.api.post('/api/v1/relay/delivered').send({ u, k });
 
 describe('delivery token', () => {
-  test('bound to the person and the messages, expires, refuses tampering', () => {
-    const t = deliveryToken('secret', U1, [3, 7, 9]);
-    assert.deepEqual(verifyDeliveryToken('secret', U1, t), [3, 7, 9]);
+  // the token is now a range for one chat (small however long the backlog is); the old list form is still accepted
+  const C1 = '2c9c7a52-3c41-4a4f-9f5e-4d1b2a3c4d60';
+  test('bound to the person, the chat and the range, expires, refuses tampering', () => {
+    const t = deliveryToken('secret', U1, C1, [9, 3, 7]);
+    assert.deepEqual(verifyDeliveryToken('secret', U1, t), { chatId: C1, min: 3, max: 9 });
     assert.equal(verifyDeliveryToken('secret', U2, t), null, 'another person');
     assert.equal(verifyDeliveryToken('other', U1, t), null, 'another key');
-    assert.equal(verifyDeliveryToken('secret', U1, t.replace('3-7-9', '3-7-10')), null, 'more messages');
+    assert.equal(verifyDeliveryToken('secret', U1, t.replace('.3-9.', '.1-9.')), null, 'a wider range');
+    assert.equal(verifyDeliveryToken('secret', U1, t.replace(C1, U2)), null, 'another chat');
     assert.equal(verifyDeliveryToken('secret', U1, t, Date.now() + 8 * 86_400_000), null, 'expired');
     assert.equal(verifyDeliveryToken('secret', 'not-a-uuid', t), null);
     assert.equal(verifyDeliveryToken('secret', U1, 'garbage'), null);
-    // never more than fits in a push
-    const many = deliveryToken('secret', U1, Array.from({ length: 200 }, (_, i) => i + 1));
-    assert.equal(verifyDeliveryToken('secret', U1, many)?.length, 80);
+    // a 2 000-message backlog still makes a short token
+    const many = deliveryToken('secret', U1, C1, Array.from({ length: 2000 }, (_, i) => i + 1));
+    assert.ok(many.length < 150);
+    assert.deepEqual(verifyDeliveryToken('secret', U1, many), { chatId: C1, min: 1, max: 2000 });
+  });
+  test('the old list form from pushes already sent still works', () => {
+    const t = legacyDeliveryToken('secret', U1, [3, 7, 9]);
+    assert.deepEqual(verifyDeliveryToken('secret', U1, t), { seqs: [3, 7, 9] });
+    assert.equal(verifyDeliveryToken('secret', U1, t.replace('3-7-9', '3-7-10')), null, 'more messages');
+    assert.deepEqual((verifyDeliveryToken('secret', U1, legacyDeliveryToken('secret', U1, Array.from({ length: 200 }, (_, i) => i + 1))) as { seqs: number[] }).seqs.length, 80);
   });
 });
 

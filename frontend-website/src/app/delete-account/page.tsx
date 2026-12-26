@@ -9,17 +9,17 @@ import { API_URL, CONTACT } from '@/lib/site';
 export const metadata: Metadata = pageMetadata(
   '/delete-account',
   'Delete your account',
-  'How to delete your PingUp account and data: in the app (Settings › Account › Delete my account) or on the web without the app. Deletion is immediate and permanent.',
+  'How to delete your Vaanio account and data: in the app (Settings › Account › Delete my account) or on the web without the app. Deletion is immediate and permanent.',
 );
 
 const IN_APP_STEPS = [
   <>
-    Open PingUp and go to <strong className="text-ink">Settings</strong> › <strong className="text-ink">Account</strong> ›{' '}
+    Open Vaanio and go to <strong className="text-ink">Settings</strong> › <strong className="text-ink">Account</strong> ›{' '}
     <strong className="text-ink">Delete my account</strong>.
   </>,
   <>Confirm with your password, or with a 6-digit code we email you (for accounts created with Google).</>,
   <>
-    Tap <strong className="text-ink">Delete my account</strong>. Deletion is immediate, and PingUp erases its data from your
+    Tap <strong className="text-ink">Delete my account</strong>. Deletion is immediate, and Vaanio erases its data from your
     phone.
   </>,
 ];
@@ -34,7 +34,7 @@ export default function DeleteAccountPage() {
     <div className="mx-auto max-w-6xl px-5 pb-24 pt-12 sm:px-8 md:pt-16">
       <header className="max-w-3xl">
         <p className="text-sm font-semibold uppercase tracking-wider text-accent-text">Account</p>
-        <h1 className="mt-3 font-display text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">Delete your PingUp account</h1>
+        <h1 className="mt-3 font-display text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">Delete your Vaanio account</h1>
         <p className="mt-5 text-lg leading-relaxed text-ink-2">
           You can delete your account and its data at any time, in the app or right here without installing anything.
           Deletion is immediate and permanent.

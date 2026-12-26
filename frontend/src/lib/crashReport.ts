@@ -2,7 +2,7 @@ import { codeFrames, errorName, type LogData, type LogLevel } from './logger';
 
 export interface CrashEntry { level: LogLevel; event: string; data: LogData }
 
-/** the phone stopped the app; PingUp itself didn't fail */
+/** the phone stopped the app; Vaanio itself didn't fail */
 const BY_PHONE = ['low_memory', 'killed', 'too_much_battery'];
 
 /** What the phone says about earlier stops (CrashLog.kt) → log lines. `agoSec`: before this start. */

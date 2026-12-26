@@ -8,6 +8,9 @@ import type { CallEvent } from '@/lib/callLinks';
 import { createCallReminders, onMyCallEventChange } from '@/lib/callEventReminders';
 import { cancelCallEventAlarms, scheduleCallEventAlarms } from '@/lib/callEventAlarms';
 import { nativeNotify } from '@/lib/nativeNotify';
+import { pip } from '@/lib/pip';
+import { pauseCameraNow, resumeCameraNow } from '@/lib/groupCallScreenCore';
+import { launchCallAction } from '@/lib/notifier';
 import { log } from '@/lib/storage/expo';
 import { nowMs } from '@/lib/time';
 import { isHeld, shouldResumeGroup } from '@/lib/groupHoldCore';
@@ -20,10 +23,15 @@ import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 import { CallTimer } from './Feedback';
 
-/** a call notification opened PingUp: its call shows up within this time, or it's over */
+/** how long a just-answered call gets to join before a room I'm not in is left */
+const STALE_ROOM_MS = 5000;
+
+/** a call notification opened Vaanio: its call shows up within this time, or it's over */
 const NO_CALL_AFTER_MS = 15_000;
 /** the call screen has finished sliding in over the chats */
 const SCREEN_SHOWN_MS = 600;
+/** after going to the background: PiP has opened by now, if it was going to */
+const BACKGROUND_SETTLE_MS = 1_500;
 
 /** Mounted once in the root layout: connects the group call store to the socket, opens the call screen when a group
  *  call rings or starts, and shows "Tap to return" while it's minimised. */
@@ -40,19 +48,24 @@ export function GroupCallHost() {
   const silenceRef = useRef(state.settings.silenceUnknown);
   useEffect(() => { silenceRef.current = state.settings.silenceUnknown; }, [state.settings.silenceUnknown]);
 
+  const controlsRef = useRef(callControls);
+  useEffect(() => { controlsRef.current = callControls; }, [callControls]);
+  // listen at once: a ring sent on connect waits in groupCall until my id is known
   useEffect(() => {
     if (!ready) {
       groupCall.attach(null, { myId: '', iceServers: async () => [], toast: (m) => toastRef.current(m) });
       return;
     }
+    groupCall.attach(callControls.group, { myId: groupCall.myId, iceServers: () => controlsRef.current.iceServers(), toast: (m) => toastRef.current(m), silenceUnknown: () => silenceRef.current, log });
+    return () => groupCall.attach(null, { myId: '', iceServers: async () => [], toast: (m) => toastRef.current(m) });
+  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!ready) return;
     let cancelled = false;
     // before the profile loads (offline start), the id saved on this phone
-    void (myId ? Promise.resolve(myId) : api.currentUserId()).then((id) => {
-      if (cancelled) return;
-      groupCall.attach(callControls.group, { myId: id ?? '', iceServers: () => callControls.iceServers(), toast: (m) => toastRef.current(m), silenceUnknown: () => silenceRef.current, log });
-    });
-    return () => { cancelled = true; groupCall.attach(null, { myId: '', iceServers: async () => [], toast: (m) => toastRef.current(m) }); };
-  }, [ready, myId]); // eslint-disable-line react-hooks/exhaustive-deps
+    void (myId ? Promise.resolve(myId) : api.currentUserId()).then((id) => { if (!cancelled) groupCall.identify(id ?? ''); }, () => {});
+    return () => { cancelled = true; };
+  }, [ready, myId]);
 
   // signed out: the call can't go on, and its microphone must not either; no reminders of that account's calls
   const wasMe = useRef('');
@@ -67,6 +80,41 @@ export function GroupCallHost() {
   // back online during a group call: take my place again and restart the media on the new network
   const online = state.online;
   useEffect(() => { if (online) void groupCall.rejoin(); }, [online]);
+
+  // screen locked / Home without PiP: my camera pauses (no frozen picture, less battery and upload), back in front
+  useEffect(() => {
+    /** the room whose camera this paused */
+    let paused: string | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      clearTimeout(timer);
+      // PiP also reports "background": wait until it's known whether the window opened
+      timer = setTimeout(() => {
+        const r = groupCall.getState().room;
+        if (!r || r.waiting) return;
+        // nobody can see their video: stop decoding it
+        if (AppState.currentState !== 'active' && !pip.isActive()) groupCall.setVisible(false);
+        if (!pauseCameraNow({ background: AppState.currentState !== 'active', pip: pip.isActive(), video: r.video && !!r.localUrl, sharing: r.sharing || r.shareAsking, held: groupCall.held })) return;
+        paused = r.roomId;
+        groupCall.setVideo(false);
+      }, BACKGROUND_SETTLE_MS);
+    };
+    const app = AppState.addEventListener('change', (s) => {
+      if (s === 'background') return check();
+      if (s !== 'active') return;
+      clearTimeout(timer);
+      groupCall.setVisible(true);
+      const r = groupCall.getState().room;
+      if (resumeCameraNow({ pausedByUs: !!paused && paused === r?.roomId, foreground: true, video: !!r?.video, inRoom: !!r && !r.waiting })) groupCall.setVideo(true);
+      paused = null;
+    });
+    // the PiP window was closed while Vaanio stays in the background
+    const offPip = pip.subscribe(() => {
+      if (pip.isActive()) groupCall.setVisible(true);
+      else if (AppState.currentState !== 'active') check();
+    });
+    return () => { app.remove(); offPip(); clearTimeout(timer); };
+  }, []);
 
   // a call answered from the lock screen shows over it, only while its screen is open
   const onCallScreen = pathname.startsWith('/call/') && !!(room || incoming || state.activeCall || state.incomingCall);
@@ -101,16 +149,33 @@ export function GroupCallHost() {
     const port = callControls.group;
     if (!ready || !online || !port) return;
     let cancelled = false;
+    let staleTimer: ReturnType<typeof setTimeout> | undefined;
     const ringing = groupCall.getState().incoming?.roomId;
-    void port.request<{ direct?: unknown; group?: unknown }>('/calls/current').then((r) => {
+    void port.request<{ direct?: unknown; group?: { roomId?: string; state?: string; incoming?: Record<string, unknown>; toGroup?: unknown } | null }>('/calls/current').then((r) => {
       if (cancelled) return;
+      // the app restarted mid-call: the server still has me in a room I can't return to, so leave it now
+      // (a call moved into a room, toGroup, is rejoined by the call's own check)
+      if (r?.group?.state === 'joined' && r.group.roomId && !r.group.toGroup && !groupCall.getState().room) {
+        const roomId = r.group.roomId;
+        // an Answer may still be joining it: ask again once it has had time to
+        staleTimer = setTimeout(() => {
+          if (cancelled || groupCall.getState().room || groupCall.getState().incoming) return;
+          void port.request<{ group?: { roomId?: string; state?: string } | null }>('/calls/current').then((n) => {
+            if (!cancelled && !groupCall.getState().room && n?.group?.state === 'joined' && n.group.roomId === roomId) void port.emit('gcall:leave', { roomId });
+          }, () => {});
+        }, STALE_ROOM_MS);
+      }
       if (r?.group === null) groupCall.stopRinging(ringing);
+      // still ringing for me, but the ring was missed (cold start): ring from the server's copy, else the lock-screen Answer
+      const again = r?.group?.state === 'ringing' && r.group.incoming ? groupCall.ringAgain(r.group.incoming) : false;
+      const a = r?.group?.state === 'ringing' && !again ? launchCallAction() : null;
+      if (a?.group && a.callId === r?.group?.roomId) groupCall.ringFromNotice({ roomId: a.callId, media: a.media, from: a.callerId, chatId: a.chatId });
       if (r?.group === null && r.direct === null && !callScreenRef.current) nativeNotify.setShowWhenLocked(false);
     }, () => {});
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(staleTimer); };
   }, [ready, online]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Scheduled calls: an in-app banner while PingUp is open; the phone's own notifications cover the background.
+  // Scheduled calls: an in-app banner while Vaanio is open; the phone's own notifications cover the background.
   const reminders = useRef<ReturnType<typeof createCallReminders> | null>(null);
   useEffect(() => {
     const port = callControls.group;

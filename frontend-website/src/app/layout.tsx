@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   },
   description: SITE.description,
   applicationName: SITE.name,
-  keywords: ['PingUp', 'encrypted messaging', 'end-to-end encryption', 'private chat app', 'Android messenger', 'video calls', 'DPDP'],
+  keywords: ['Vaanio', 'encrypted messaging', 'end-to-end encryption', 'private chat app', 'Android messenger', 'video calls', 'DPDP'],
   alternates: { canonical: '/' },
   openGraph: {
     type: 'website',

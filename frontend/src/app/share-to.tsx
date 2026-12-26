@@ -24,7 +24,7 @@ import { colors, fonts } from '@/theme';
 const initialCaption = (p: ReturnType<typeof planShare> | null) =>
   p && p.items.length <= 1 && p.text ? (p.items.length ? p.text.slice(0, 1024) : p.text) : '';
 
-/** Share → PingUp: pick up to 5 chats, add a caption, send. Locked, archived and read-only chats aren't listed. */
+/** Share → Vaanio: pick up to 5 chats, add a caption, send. Locked, archived and read-only chats aren't listed. */
 export default function ShareTo() {
   const insets = useSafeAreaInsets();
   const { state, sendMediaBatch, sendMessage, toast } = useApp();
@@ -143,7 +143,7 @@ export default function ShareTo() {
         ListEmptyComponent={<AppText color={colors.textSecondary} style={{ textAlign: 'center', padding: 32 }}>{q.trim() ? t('accountExtras.noChatsMatch', { query: q.trim() }) : t('accountExtras.noChatsYet')}</AppText>}
         renderItem={({ item: c }) => {
           const on = picked.includes(c.id);
-          const title = c.isSelf ? t('accountExtras.selfTitle', { name: c.title }) : c.title;
+          const title = c.isSelf ? t('accountExtras.selfTitle', { name: state.profile.name }) : c.title;
           return (
             <Pressable onPress={() => toggle(c.id)} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={title}
               style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: pressed ? colors.pressed : 'transparent' })}>

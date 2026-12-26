@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** Two-step PIN rules, home-screen widget snapshot, Share → PingUp planning, Drive backup rules, share plugin. */
+/** Two-step PIN rules, home-screen widget snapshot, Share → Vaanio planning, Drive backup rules, share plugin. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -113,7 +113,7 @@ describe('home-screen widget snapshot', () => {
   });
 });
 
-describe('Share → PingUp', () => {
+describe('Share → Vaanio', () => {
   const f = (mimeType: string, size = 1000, uri = 'file:///data/cache/share-in/x/0_a') => ({ uri, name: 'a', mimeType, size });
   it('sends every kind of file except apps and programs, within 32 MB', () => {
     assert.equal(classifyShared(f('image/jpeg'))?.kind, 'image');

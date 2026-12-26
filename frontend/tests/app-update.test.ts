@@ -85,10 +85,10 @@ describe('saving local builds', () => {
         assert.deepEqual(saved.map((f) => fs.readFileSync(f, 'utf8')), [`aab ${versionCode}`, `map ${versionCode}`]);
         saveBuild({ kind: 'apk', version, versionCode, outputs, project });
       }
-      assert.deepEqual(fs.readdirSync(path.join(project, 'release', '1.0.1')).sort(), ['PingUp-1.0.1-4.aab', 'PingUp-1.0.1-5.aab', 'mapping-1.0.1-4.txt', 'mapping-1.0.1-5.txt']);
+      assert.deepEqual(fs.readdirSync(path.join(project, 'release', '1.0.1')).sort(), ['Vaanio-1.0.1-4.aab', 'Vaanio-1.0.1-5.aab', 'mapping-1.0.1-4.txt', 'mapping-1.0.1-5.txt']);
       assert.equal(fs.readdirSync(path.join(project, 'release', '1.0.2')).length, 2);
-      assert.deepEqual(fs.readdirSync(path.join(project, 'apk')).sort(), ['PingUp-mapping.txt', 'PingUp.apk']);
-      assert.equal(fs.readFileSync(path.join(project, 'apk', 'PingUp.apk'), 'utf8'), 'apk 6');
+      assert.deepEqual(fs.readdirSync(path.join(project, 'apk')).sort(), ['Vaanio-mapping.txt', 'Vaanio.apk']);
+      assert.equal(fs.readFileSync(path.join(project, 'apk', 'Vaanio.apk'), 'utf8'), 'apk 6');
       fs.rmSync(path.join(outputs, 'mapping'), { recursive: true });
       assert.throws(() => saveBuild({ kind: 'aab', version: '1.0.3', versionCode: 7, outputs, project }), /mapping/);
     } finally {

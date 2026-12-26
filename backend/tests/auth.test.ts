@@ -271,7 +271,7 @@ describe('usernames are one per person', { timeout: 20_000 }, () => {
 
   test('reserved names (and anything with “pingup”) can’t be taken', async () => {
     const u = await signup(s);
-    for (const name of ['admin', 'Support', 'ping.up', 'pingup_official', 'real.pingup']) {
+    for (const name of ['admin', 'Support', 'ping.up', 'pingup_official', 'real.pingup', 'vaanio', 'vaanio_official', 'real.va_anio']) {
       const r = await s.api.put('/api/v1/auth/username').set(auth(u)).send({ username: name });
       assert.equal(r.status, 400, `${name}: ${JSON.stringify(r.body)}`);
       const a = await s.api.get('/api/v1/auth/availability').query({ username: name });

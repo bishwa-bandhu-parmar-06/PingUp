@@ -83,7 +83,7 @@ test('every Privacy row opens its page, and every page exists', () => {
     assert.ok(existsSync(`src/app/${file}.tsx`), `${file}.tsx exists`);
   }
   assert.doesNotMatch(src, /Two-step verification/, 'the fake row is gone');
-  assert.doesNotMatch(src, /Live location|camera effects/i, 'no rows for features PingUp doesn’t have');
+  assert.doesNotMatch(src, /Live location|camera effects/i, 'no rows for features Vaanio doesn’t have');
 });
 
 test('"My contacts except…" uses the shared contact picker and saves list + choice together', () => {

@@ -19,15 +19,26 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
     } catch (_: Exception) {
       // a bad push never crashes the app
     }
-    // after the alert, so it is never held up: ✓✓ for the sender
-    try { DeliveryAck.send(applicationContext, d["to"], d["dk"]) } catch (_: Exception) {}
+    // Vaanio closed: decrypt on the phone (a service or its own thread; never blocks this one)
+    try { wake(d) } catch (_: Exception) {}
+    // ✓✓ for the sender, sent off this thread so the next push (a call) is never held up
+    try { DeliveryAck.sendAsync(applicationContext, d["to"], d["dk"]) } catch (_: Exception) {}
     super.onMessageReceived(remoteMessage)
+  }
+
+  /** A message waits on the relay: a short headless run fetches and decrypts it (muted chats wait for the next one). */
+  private fun wake(d: Map<String, String>) {
+    val type = d["type"]
+    if (type != "message" && type != "reaction") return
+    val chatId = d["chatId"]?.takeIf { it.isNotEmpty() && it.length <= 64 } ?: return
+    if (Notifier.appInForeground(applicationContext)) return
+    MessageTask.onPush(applicationContext, chatId)
   }
 
   private fun handle(d: Map<String, String>) {
     val ctx = applicationContext
     val type = d["type"] ?: return
-    val title = d["h"] ?: "PingUp"
+    val title = d["h"] ?: "Vaanio"
     val body = d["b"] ?: ""
     val foreground = Notifier.appInForeground(ctx)
     when (type) {
@@ -42,8 +53,8 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
         val sender = if (group) body.substringBeforeLast(": ", "") else title
         val server = if (group && body.contains(": ")) body.substringAfterLast(": ") else body
         val text = if (type == "reaction") PushText.body(ctx, type, d, server) else PushText.messageBody(ctx, d["kind"], server)
-        // the running app may have shown this message already (with its real preview)
-        val mid = if (type == "message") d["mid"] else null
+        // the running app may have shown it already; a reaction's id is its relay id too (one line, one sound)
+        val mid = d["mid"]?.takeIf { it.isNotEmpty() && it.length <= 64 }
         Notifier.showChat(ctx, chatId, type, group, title, sender, text, false, mid)
       }
       // a muted chat: nothing to show, only the delivery confirmation below
@@ -54,7 +65,11 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
         val call = JSONObject()
           .put("callId", d["callId"]).put("chatId", d["chatId"]).put("media", d["media"]).put("callerId", d["callerId"])
           .put("name", title).put("token", d["dt"])
-        Notifier.showCall(ctx, call, Notifier.settings(ctx).optLong("ringMs", 45_000))
+        // the server's ring deadline (ru): a push that arrives late rings only what is left, or not at all
+        val ring = ringWindow(ctx, d)
+        if (ring <= 0) return
+        // ringing now: the caller sees "Ringing" (not "Calling…") at once
+        if (Notifier.showCall(ctx, call, ring)) RingReceipt.send(ctx, call)
       }
       "group_call" -> {
         // the open app rings over its own connection, unless the server says it never answered there
@@ -68,7 +83,9 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
           .put("callId", roomId).put("chatId", chatId).put("media", d["media"]).put("callerId", d["callerId"])
           .put("name", d["groupName"].orEmpty().ifEmpty { title }).put("caller", title)
           .put("group", true).put("token", d["dt"]).put("again", d["again"] == "1")
-        Notifier.showCall(ctx, call, Notifier.settings(ctx).optLong("ringMs", 45_000))
+        val ring = ringWindow(ctx, d)
+        if (ring <= 0) return
+        Notifier.showCall(ctx, call, ring)
       }
       "missed_call" -> {
         // the caller hung up (or nobody answered): the ring and the incoming-call screen stop at once
@@ -90,7 +107,11 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
     }
   }
 
-  /** A scheduled call was cancelled or changed while PingUp is closed: its saved reminders (callEventAlarms.ts) are
+  /** ms a call push may ring: the app's limit cut to the server's deadline (0 = already over). */
+  private fun ringWindow(ctx: Context, d: Map<String, String>): Long =
+    RingTime.window(Notifier.settings(ctx).optLong("ringMs", RingTime.DEFAULT_MS), d["ru"]?.toLongOrNull(), System.currentTimeMillis())
+
+  /** A scheduled call was cancelled or changed while Vaanio is closed: its saved reminders (callEventAlarms.ts) are
    *  removed, or moved with the new start time. Without a time to compare they stay. */
   private fun updateReminders(ctx: Context, eventId: String, kind: String?, startsAt: Long?, text: String) {
     try {

@@ -264,7 +264,7 @@ function PartPicker({ song, onBack, onDone }: { song: Song; onBack: () => void; 
             })}
           </View>
           <View {...pan.panHandlers} accessibilityLabel={t('status.dragPart')}
-            style={{ position: 'absolute', top: 0, bottom: 0, left: startFrac * width, width: Math.max(28, winFrac * width), borderRadius: 12, borderWidth: 3, borderColor: colors.white }} />
+            style={{ position: 'absolute', top: 0, bottom: 0, left: startFrac * width, width: Math.max(28, winFrac * width), borderRadius: 12, borderWidth: 3, borderColor: colors.text }} />
         </View>
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12, marginTop: 22 }}>
           {MUSIC_CLIPS.map((c) => (

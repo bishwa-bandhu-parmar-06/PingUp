@@ -1,4 +1,4 @@
-/** Share → PingUp: what can be sent from another app's share. Pure (no React Native), unit tested. */
+/** Share → Vaanio: what can be sent from another app's share. Pure (no React Native), unit tested. */
 import { t } from '@/i18n/core';
 
 export const SHARE_MAX_BYTES = 32 * 1024 * 1024;
@@ -19,7 +19,7 @@ const SAME: Record<string, string> = { 'image/jpg': 'image/jpeg', 'image/pjpeg':
 const PROGRAM_TYPES = /android\.package-archive|x-ms-?dos|x-msdownload|x-msi|x-dosexec|x-executable|x-sharedlib|x-sh$|x-shellscript|x-bat|java-archive|x-apple-diskimage/;
 const PROGRAM_NAMES = /\.(apk|apks|apkm|xapk|aab|exe|msi|com|scr|bat|cmd|ps1|vbs|js|jar|sh|dex|dmg|lnk)[.\s]*$/i;
 
-/** How one shared file is sent, or null when PingUp can't send it. Only files the native side copied (file://). */
+/** How one shared file is sent, or null when Vaanio can't send it. Only files the native side copied (file://). */
 export function classifyShared(f: SharedFile): ShareItem | null {
   const given = (f.mimeType || '').toLowerCase().split(';')[0].trim();
   const mime = SAME[given] ?? (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(given) && given.length <= 120 ? given : 'application/octet-stream');
@@ -38,7 +38,7 @@ export function sharedText(s: Pick<IncomingShare, 'text' | 'subject'>): string {
 }
 
 export interface SharePlan { items: ShareItem[]; text: string; rejected: number }
-/** Files PingUp can send, the text (sent as the caption of a single file, else on its own) and how many were left out. */
+/** Files Vaanio can send, the text (sent as the caption of a single file, else on its own) and how many were left out. */
 export function planShare(s: IncomingShare): SharePlan {
   const items: ShareItem[] = [];
   let rejected = s.skipped.length;

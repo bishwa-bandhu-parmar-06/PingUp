@@ -26,7 +26,8 @@ import { nowMs } from '@/lib/time';
 import { useContacts } from '@/lib/useContacts';
 import { usePeople } from '@/lib/usePeople';
 import { formatStamp } from '@/services/api/mappers';
-import { useApp } from '@/store/AppStore';
+import { chatPreview, useApp } from '@/store/AppStore';
+import { plainPreview } from '@/lib/textFormat';
 import { filterChats, isUnread } from '@/store/reducer';
 import { colors, fonts, radii, rgba } from '@/theme';
 import { t } from '@/i18n';
@@ -63,7 +64,7 @@ function Hl({ text, term, color = colors.textSecondary, bold }: { text: string; 
 
 /** What a media / poll message is, for its result line. */
 function kindLabel(m: Message): { icon?: LucideIcon; text: string } {
-  const body = searchableText(m).trim();
+  const body = plainPreview(searchableText(m)).trim();
   switch (m.kind) {
     case 'image': return { icon: ImageIcon, text: m.caption?.trim() || t('common.photo') };
     case 'video': return { icon: m.media?.gif ? Sparkles : Film, text: m.caption?.trim() || (m.media?.gif ? 'GIF' : t('common.video')) };
@@ -112,7 +113,7 @@ export default function Search() {
   const msgFilter: MessageFilter | null = isMessageFilter(filter) ? filter : null;
   const peopleFilter = filter && !msgFilter ? filter : null;
 
-  // people on PingUp beyond my chats (server name / @username search; never message content)
+  // people on Vaanio beyond my chats (server name / @username search; never message content)
   const numberish = !!makeQuery(term)?.digits;
   const { ids: people, searching: peopleSearching } = usePeople(numberish ? '' : serverTerm);
 
@@ -165,7 +166,7 @@ export default function Search() {
       }
     }
 
-    // Contacts: my phonebook on PingUp I don't already have a chat with (all of it under the Contacts pill)
+    // Contacts: my phonebook on Vaanio I don't already have a chat with (all of it under the Contacts pill)
     if (!msgFilter && peopleFilter !== 'unread' && peopleFilter !== 'nonContacts') {
       const rows = (book?.onPingUp ?? []).filter((r) => (!query || matchOnPingUp(r, query)) && !directWith.has(r.user.id) && (term || peopleFilter === 'contacts'));
       if (rows.length) {
@@ -174,7 +175,7 @@ export default function Search() {
       }
     }
 
-    // Non-contacts: people on PingUp who aren't in my phonebook and I have no chat with
+    // Non-contacts: people on Vaanio who aren't in my phonebook and I have no chat with
     if (!msgFilter && term && peopleFilter !== 'unread' && peopleFilter !== 'contacts') {
       const others = people.filter((id) => !inBook.has(id) && !directWith.has(id));
       if (others.length) {
@@ -293,7 +294,7 @@ export default function Search() {
                       {c.time ? <AppText variant="caption" color={isUnread(c) ? colors.accentText : colors.textSecondary}>{c.time}</AppText> : null}
                     </View>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <AppText variant="caption" numberOfLines={1} style={{ flex: 1 }}><Hl text={c.preview} term={term} /></AppText>
+                      <AppText variant="caption" numberOfLines={1} style={{ flex: 1 }}><Hl text={chatPreview(c, state.messages[c.id]).text} term={term} /></AppText>
                       {c.archived ? <AppText variant="caption" color={colors.textSecondary} style={{ borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 4, paddingHorizontal: 4 }}>{t('contacts.archived')}</AppText> : null}
                     </View>
                   </View>

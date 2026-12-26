@@ -8,7 +8,7 @@ import { EmptyState } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
 import { useProfilePeek } from '@/components/ProfilePeek';
-import { Screen } from '@/components/Screen';
+import { BottomInset, Screen } from '@/components/Screen';
 import { PopupMenu } from '@/components/Sheets';
 import { lockSession, useChatLock, useLockHold } from '@/lib/chatLock';
 import { onlyLocked } from '@/lib/chatLockCore';
@@ -18,7 +18,7 @@ import { colors } from '@/theme';
 import { t } from '@/i18n';
 
 /** Chats › Locked chats (after fingerprint / screen lock / secret code): the chats hidden from the main list on
- *  this phone. Leaving this screen — or putting PingUp in the background — locks them again. */
+ *  this phone. Leaving this screen — or putting Vaanio in the background — locks them again. */
 export default function LockedChats() {
   const { state } = useApp();
   const { locked, unlocked } = useChatLock();
@@ -52,6 +52,7 @@ export default function LockedChats() {
       <FlatList
         data={chats}
         keyExtractor={(c) => c.id}
+        ListFooterComponent={<BottomInset extra={16} />}
         renderItem={({ item }) => <ChatListItem chat={item} messages={state.messages[item.id]} onPhotoPress={() => openPeek(item.id)} onPress={() => nav.push({ pathname: '/chat/[id]', params: { id: item.id } })} />}
         ListHeaderComponent={
           <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14 }}>

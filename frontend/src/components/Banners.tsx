@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, View, useAnimatedValue } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,6 +7,8 @@ import { getPerson } from '@/data/people';
 import type { Banner } from '@/data/types';
 import { fullScreenAskDue, permissionsOnboardingDone } from '@/lib/appPermissions';
 import { waitingChoice } from '@/lib/callWaiting';
+import { answerRoute } from '@/lib/callLaunchCore';
+import { nativeNotify } from '@/lib/nativeNotify';
 import { useGroupCall } from '@/lib/groupCall';
 import { useApp } from '@/store/AppStore';
 import { t } from '@/i18n';
@@ -117,6 +119,17 @@ export function IncomingCallWatcher() {
     if (!inc || waiting || pathname.startsWith('/call/incoming')) return;
     router.push({ pathname: '/call/incoming', params: { id: inc.personId, media: inc.media, callId: inc.callId } });
   }, [callId, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Answer on the call notification while Vaanio was in the background: the call screen at once, "Connecting…"
+  const path = useRef(pathname);
+  useEffect(() => { path.current = pathname; }, [pathname]);
+  useEffect(() => {
+    const sub = nativeNotify.onCallAction((a) => {
+      const route = answerRoute(a);
+      // a call screen that is open already answers by itself
+      if (route && !path.current.startsWith('/call/')) router.push(route);
+    });
+    return () => sub.remove();
+  }, []);
   return null;
 }
 

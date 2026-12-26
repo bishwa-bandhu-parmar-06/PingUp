@@ -1,15 +1,15 @@
 {
   "expo": {
-    "name": "PingUp",
+    "name": "Vaanio",
     "slug": "pingup",
     "version": "1.0.0",
-    "scheme": "pingup",
+    "scheme": ["vaanio", "pingup"],
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#0F0F12",
     "android": {
-      "package": "app.pingup.mobile",
+      "package": "app.vaanio.mobile",
       "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#5C162B",
@@ -100,7 +100,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "PingUp uses your location only when you choose to send it in a chat.",
+          "locationWhenInUsePermission": "Vaanio uses your location only when you choose to send it in a chat.",
           "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": false
         }
@@ -114,7 +114,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow PingUp to use the microphone for calls, voice notes and call recordings you start.",
+          "microphonePermission": "Allow Vaanio to use the microphone for calls, voice notes and call recordings you start.",
           "enableBackgroundPlayback": false,
           "enableBackgroundRecording": false
         }
@@ -122,15 +122,15 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow PingUp to access your photos so you can send them.",
-          "cameraPermission": "Allow PingUp to use the camera to take photos to send."
+          "photosPermission": "Allow Vaanio to access your photos so you can send them.",
+          "cameraPermission": "Allow Vaanio to use the camera to take photos to send."
         }
       ],
       "expo-web-browser",
       [
         "expo-contacts",
         {
-          "contactsPermission": "PingUp reads your contacts only to find friends already on PingUp. Numbers are hashed on your phone, and unmatched numbers are never stored on our servers."
+          "contactsPermission": "Vaanio reads your contacts only to find friends already on Vaanio. Numbers are hashed on your phone, and unmatched numbers are never stored on our servers."
         }
       ],
       "expo-sqlite",
@@ -138,23 +138,23 @@
       [
         "@config-plugins/react-native-webrtc",
         {
-          "cameraPermission": "Allow PingUp to use the camera for video calls.",
-          "microphonePermission": "Allow PingUp to use the microphone for calls and voice notes."
+          "cameraPermission": "Allow Vaanio to use the camera for video calls.",
+          "microphonePermission": "Allow Vaanio to use the microphone for calls and voice notes."
         }
       ],
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow PingUp to use the camera to take photos and videos to send.",
-          "microphonePermission": "Allow PingUp to use the microphone to record sound with your videos.",
+          "cameraPermission": "Allow Vaanio to use the camera to take photos and videos to send.",
+          "microphonePermission": "Allow Vaanio to use the microphone to record sound with your videos.",
           "recordAudioAndroid": true
         }
       ],
       [
         "expo-media-library",
         {
-          "photosPermission": "Allow PingUp to save photos and videos to your Gallery.",
-          "savePhotosPermission": "Allow PingUp to save photos and videos to your Gallery.",
+          "photosPermission": "Allow Vaanio to save photos and videos to your Gallery.",
+          "savePhotosPermission": "Allow Vaanio to save photos and videos to your Gallery.",
           "isAccessMediaLocationEnabled": false,
           "granularPermissions": []
         }

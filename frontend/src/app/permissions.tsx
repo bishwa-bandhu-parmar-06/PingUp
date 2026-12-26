@@ -14,7 +14,7 @@ import { useApp } from '@/store/AppStore';
 import { t, type TKey } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
-/** Android's permission prompt pauses PingUp: App lock doesn't count that as leaving */
+/** Android's permission prompt pauses Vaanio: App lock doesn't count that as leaving */
 async function ask(key: PermKey, askContacts: () => Promise<string>): Promise<PermState> {
   const done = appLockSession.expectSystemUi();
   try {

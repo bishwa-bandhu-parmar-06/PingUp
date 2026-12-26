@@ -6,7 +6,7 @@ import { AppText } from '@/components/AppText';
 import { EmptyState } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
-import { Screen } from '@/components/Screen';
+import { BottomInset, Screen } from '@/components/Screen';
 import { ChoiceDialog, ConfirmDialog } from '@/components/Sheets';
 import { nav } from '@/lib/nav';
 import { failureText, whenLabel, type ScheduledItem } from '@/lib/scheduledMessages';
@@ -47,6 +47,7 @@ export default function Scheduled() {
         <FlatList
           data={items}
           keyExtractor={(i) => i.id}
+          ListFooterComponent={<BottomInset extra={16} />}
           contentContainerStyle={{ padding: 12, gap: 10 }}
           renderItem={({ item }) => {
             const m = item.message;

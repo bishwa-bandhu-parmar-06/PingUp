@@ -6,7 +6,7 @@ import { AppText } from '@/components/AppText';
 import { EmptyState } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { DocumentCard, useLocalMedia } from '@/components/MediaBits';
-import { Screen } from '@/components/Screen';
+import { BottomInset, Screen } from '@/components/Screen';
 import { useChatMediaMessages } from '@/components/useChatMediaMessages';
 import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
@@ -93,6 +93,7 @@ export default function ChatMedia() {
       {tab === 'docs' ? (
         <FlatList
           key="docs"
+          ListFooterComponent={<BottomInset extra={16} />}
           data={all.docs}
           keyExtractor={(m) => m.id}
           contentContainerStyle={{ padding: 16, gap: 10, flexGrow: 1 }}
@@ -107,6 +108,7 @@ export default function ChatMedia() {
       ) : tab === 'links' ? (
         <FlatList
           key="links"
+          ListFooterComponent={<BottomInset extra={16} />}
           data={all.links}
           keyExtractor={(l) => `${l.m.id}:${l.url}`}
           contentContainerStyle={{ paddingVertical: 8, flexGrow: 1 }}
@@ -128,6 +130,7 @@ export default function ChatMedia() {
       ) : (
         <FlatList
           key="grid"
+          ListFooterComponent={<BottomInset extra={16} />}
           data={grid}
           numColumns={COLS}
           keyExtractor={(m) => m.id}

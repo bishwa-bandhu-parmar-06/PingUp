@@ -294,7 +294,7 @@ describe('users & contacts', { timeout: 20_000 }, () => {
       assert.ok(!JSON.stringify(body).includes(u.mobile.slice(-10)), 'never leak mobile numbers');
       assert.ok(!('mobile' in (body.users?.[0] ?? body)));
     }
-    // the old bulk "which of these numbers are on PingUp" route is gone
+    // the old bulk "which of these numbers are on Vaanio" route is gone
     assert.equal((await api().post('/api/v1/users/lookup').set(auth(me)).send({ mobiles: [u.mobile] })).status, 404);
   });
 

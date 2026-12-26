@@ -26,7 +26,7 @@ const BAR: Record<Bucket, string> = { sent: '#E0577F', received: '#60A5FA', reco
 const BAR_LABEL: Record<Bucket, TKey> = { sent: 'storage.sentMedia', received: 'storage.receivedMedia', recordings: 'storage.callRecordings', logs: 'storage.diagnosticLogs' };
 const chevron = <ChevronRight size={16} color={colors.textSecondary} />;
 
-/** Settings › Storage and data › Free up storage: what PingUp uses on this phone, the chats that take the most
+/** Settings › Storage and data › Free up storage: what Vaanio uses on this phone, the chats that take the most
  *  space (tap one to review and delete its files), and "Clear all app data". */
 export default function FreeUpStorage() {
   const { state, toast, callControls } = useApp();

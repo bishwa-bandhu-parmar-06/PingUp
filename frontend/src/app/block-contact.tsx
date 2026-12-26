@@ -22,7 +22,7 @@ type Pick = { id: UserId; name: string; sub: string };
 const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? colors.pressed : 'transparent' });
 
 /** Blocked accounts › user+ : pick ONE account to block (tap → confirm → back to the list). Shows my phone contacts
- *  on PingUp first, then people I chat with; search also finds anyone on PingUp. */
+ *  on Vaanio first, then people I chat with; search also finds anyone on Vaanio. */
 export default function BlockContact() {
   const { state, toggleBlock } = useApp();
   const { book } = useContacts();

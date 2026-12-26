@@ -35,7 +35,7 @@ export default function TranslationSettings() {
     );
   }
   const offered = translatableLanguages();
-  // PingUp's own languages first, then nothing else: the list stays short
+  // Vaanio's own languages first, then nothing else: the list stays short
   const addable = LOCALES.filter((l) => l !== 'en' && offered.includes(l) && !have?.includes(l));
   const onWifi = currentNetwork() === 'wifi';
 

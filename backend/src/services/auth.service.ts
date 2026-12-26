@@ -235,7 +235,7 @@ export async function signInWithGoogle(ctx: AppContext, idToken: string, device?
         // inbox owner.
         logger.security('google_link_needs_proof', { userId: byEmail.id });
         throw new AppError(409, 'google_link_requires_verification',
-          'An unverified PingUp account already uses this email. Confirm it with its password or an emailed code to link Google.',
+          'An unverified Vaanio account already uses this email. Confirm it with its password or an emailed code to link Google.',
           { email: maskEmail(byEmail.email), hasPassword: !!byEmail.passwordHash });
       }
       // both sides verified (Google says email_verified, the owner proved the inbox before) → link, after the PIN
@@ -282,7 +282,7 @@ export async function linkGoogle(
   const email = normalizeEmail(g.email);
   const [byGoogle] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.googleId, g.sub)).limit(1);
   const [target] = await ctx.db.select().from(users).where(eq(users.email, email)).limit(1);
-  if (byGoogle && byGoogle.id !== target?.id) throw conflict('google_account_in_use', 'This Google account is already linked to another PingUp account');
+  if (byGoogle && byGoogle.id !== target?.id) throw conflict('google_account_in_use', 'This Google account is already linked to another Vaanio account');
   if (!target) throw unauthorized('invalid_credentials', INVALID_CREDENTIALS);
   if (target.googleId && target.googleId !== g.sub) throw conflict('google_account_mismatch', 'This email is linked to a different Google account');
 
@@ -315,7 +315,7 @@ export async function linkGoogle(
  *  device is signed out. */
 export async function applyGoogleLink(ctx: AppContext, target: User, googleSub: string, viaCode: boolean): Promise<{ user: User; passwordRemoved: boolean }> {
   const [other] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.googleId, googleSub)).limit(1);
-  if (other && other.id !== target.id) throw conflict('google_account_in_use', 'This Google account is already linked to another PingUp account');
+  if (other && other.id !== target.id) throw conflict('google_account_in_use', 'This Google account is already linked to another Vaanio account');
   const [fresh] = await ctx.db.select().from(users).where(eq(users.id, target.id)).limit(1);
   if (!fresh) throw unauthorized();
   if (fresh.googleId && fresh.googleId !== googleSub) throw conflict('google_account_mismatch', 'This email is linked to a different Google account');
@@ -355,11 +355,11 @@ export async function linkGoogleToMe(ctx: AppContext, me: string, idToken: strin
   if (!g.emailVerified) throw unauthorized('google_email_unverified', 'Your Google email address isn’t verified');
   const [u] = await ctx.db.select().from(users).where(eq(users.id, me)).limit(1);
   if (!u) throw unauthorized();
-  if (normalizeEmail(g.email) !== u.email) throw conflict('google_email_mismatch', 'Use the Google account with the same email as your PingUp account');
+  if (normalizeEmail(g.email) !== u.email) throw conflict('google_email_mismatch', 'Use the Google account with the same email as your Vaanio account');
   if (u.googleId === g.sub) return { user: toMe(u) };
   if (u.googleId) throw conflict('google_account_mismatch', 'A different Google account is already linked');
   const [other] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.googleId, g.sub)).limit(1);
-  if (other) throw conflict('google_account_in_use', 'This Google account is already linked to another PingUp account');
+  if (other) throw conflict('google_account_in_use', 'This Google account is already linked to another Vaanio account');
   const [updated] = await ctx.db.update(users).set({ googleId: g.sub, emailVerifiedAt: u.emailVerifiedAt ?? new Date(), updatedAt: new Date() }).where(eq(users.id, me)).returning();
   logger.security('google_linked', { userId: me, via: 'settings' });
   return { user: toMe(updated) };
@@ -800,7 +800,7 @@ export async function requestEmailChange(ctx: AppContext, me: string, newEmail: 
   refuseReviewer(ctx, u);
   if (email === normalizeEmail(u.email)) throw badRequest('same_email', 'That’s already your email');
   const [hit] = await ctx.db.select({ id: users.id }).from(users).where(and(eq(users.email, email), sql`${users.id} <> ${me}`)).limit(1);
-  if (hit) throw conflict('email_taken', 'Another PingUp account uses this email', { field: 'email' });
+  if (hit) throw conflict('email_taken', 'Another Vaanio account uses this email', { field: 'email' });
   if (proof.currentPassword !== undefined) await checkCurrentPassword(ctx, u, proof.currentPassword);
   else if (proof.currentCode !== undefined) {
     // nothing new would be sent: keep the proof code usable
@@ -828,7 +828,7 @@ export async function confirmEmailChange(ctx: AppContext, me: string, newEmail: 
       return row;
     });
   } catch (err) {
-    if (uniqueViolation(err)) throw conflict('email_taken', 'Another PingUp account uses this email', { field: 'email' });
+    if (uniqueViolation(err)) throw conflict('email_taken', 'Another Vaanio account uses this email', { field: 'email' });
     throw err;
   }
   logger.security('email_changed', { userId: me });

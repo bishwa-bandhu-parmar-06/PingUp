@@ -92,7 +92,7 @@ describe('media: local dev storage (no keys needed)', { timeout: 20_000 }, () =>
     assert.equal((await put(t.uploadUrl, JPEG, 'image/jpeg')).status, 409, 'a signed URL uploads once');
   });
 
-  test('messages and statuses can only reference PingUp-uploaded files', async () => {
+  test('messages and statuses can only reference Vaanio-uploaded files', async () => {
     const { a, chatId } = await pair(s);
     const media = { url: 'https://evil.example.com/x.jpg', mimeType: 'image/jpeg', size: 10 };
     const r = await send(s, a, chatId, '', { kind: 'image', media });
@@ -300,14 +300,14 @@ describe('config', () => {
   test('new variable names work (and win over the old ones)', () => {
     const c = loadConfig({
       CORS_ORIGIN: 'https://a.example, https://b.example', CORS_ORIGINS: '*',
-      EMAIL_PROVIDER: 'smtp', SMTP_USER: 'me@gmail.com', SMTP_PASS: 'app-password', EMAIL_FROM: 'PingUp <hi@x.dev>',
+      EMAIL_PROVIDER: 'smtp', SMTP_USER: 'me@gmail.com', SMTP_PASS: 'app-password', EMAIL_FROM: 'Vaanio <hi@x.dev>',
       JWT_ACCESS_EXPIRES: '15m', JWT_REFRESH_EXPIRES: '180d',
       CLOUDINARY_CLOUD_NAME: 'n', CLOUDINARY_API_KEY: 'k', CLOUDINARY_API_SECRET: 's',
       STORAGE_PROVIDER: '', DATABASE_URL: '',
     });
     assert.deepEqual(c.corsOrigins, ['https://a.example', 'https://b.example']);
     assert.equal(c.mail.provider, 'smtp');
-    assert.equal(c.mail.from, 'PingUp <hi@x.dev>');
+    assert.equal(c.mail.from, 'Vaanio <hi@x.dev>');
     assert.equal(c.jwt.accessTtlSeconds, 900);
     assert.equal(c.jwt.refreshTtlDays, 180);
     assert.equal(c.storage.provider, 'cloudinary', 'auto-picked from the keys');

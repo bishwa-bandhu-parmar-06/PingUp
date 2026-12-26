@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Pressable, TextInput, View, type TextInputInstance } from 'react-native';
+import { FlatList, KeyboardAvoidingView, Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -89,7 +89,7 @@ export default function BroadcastScreen() {
         setProgress({ done: k + 1, total: to.length });
         await new Promise((r) => setTimeout(r, 120)); // paced: the server allows bursts, not floods
       }
-      setText('');
+      if (!what.media) setText('');
       if (skippedCount) toast(t('msgExtras.sentSkipped', { sent: sentCount, skipped: skippedCount }));
     } finally {
       setBusy(false);
@@ -131,7 +131,7 @@ export default function BroadcastScreen() {
           data={sends}
           keyExtractor={(s) => s.id}
           contentContainerStyle={{ padding: 12, gap: 10 }}
-          ListEmptyComponent={<AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', transform: [{ scaleY: -1 }] }}>{t('msgExtras.emptyHint')}</AppText>}
+          ListEmptyComponent={<AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center' }}>{t('msgExtras.emptyHint')}</AppText>}
           renderItem={({ item }) => (
             <Pressable onPress={() => setDetail(item)} accessibilityRole="button" accessibilityHint={t('msgExtras.showsWhoGotIt')}
               style={{ alignSelf: 'flex-end', maxWidth: '85%', padding: 10, borderRadius: 14, backgroundColor: colors.accentTint, gap: 4 }}>
@@ -162,7 +162,7 @@ export default function BroadcastScreen() {
         onConfirm={() => { setDelAsk(false); void deleteList(list.id).then(() => router.back()); }} onCancel={() => setDelAsk(false)} />
       <BottomSheet visible={!!detail} onClose={() => setDetail(null)} title={t('msgExtras.delivery')}>
         {detail ? (
-          <View style={{ paddingBottom: 12 }}>
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 12 }}>
             {deliverySummary(detail, (p, c) => statusOf(p, c, detail.id)).perPerson.map((r) => (
               <Pressable key={r.id} onPress={() => { const c = detail.sent[r.id]; setDetail(null); if (c) nav.push({ pathname: '/chat/[id]', params: { id: c } }); }}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8 }}>
@@ -178,7 +178,7 @@ export default function BroadcastScreen() {
                 <AppText variant="caption" color={colors.textSecondary}>{t('msgExtras.cantReceiveYet')}</AppText>
               </View>
             ))}
-          </View>
+          </ScrollView>
         ) : null}
       </BottomSheet>
     </Screen>

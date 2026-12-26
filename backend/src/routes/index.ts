@@ -1,4 +1,4 @@
-import express, { Router } from 'express';
+import express, { Router, type Request } from 'express';
 import type { AppContext } from '../context.js';
 import { authController } from '../controllers/auth.controller.js';
 import { chatsController } from '../controllers/chats.controller.js';
@@ -10,7 +10,9 @@ import { complianceController } from '../controllers/compliance.controller.js';
 import { extrasController } from '../controllers/extras.controller.js';
 import { securityController } from '../controllers/security.controller.js';
 import { me, requireAuth } from '../middleware/auth.js';
-import { markPushDelivered } from '../services/delivery.service.js';
+import { markPushDelivered, verifyDeliveryToken } from '../services/delivery.service.js';
+import { verifyDeclineToken } from '../services/call.service.js';
+import { verifyGroupDeclineToken } from '../services/groupcall.service.js';
 import { saveCrashReports } from '../services/crashReport.service.js';
 import { parse } from '../validators/common.js';
 import { crashReportsSchema } from '../validators/crash.js';
@@ -151,8 +153,11 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.get('/relay/pending', ...authed, e.pending);
   r.post('/relay/ack', ...authed, e.ack);
   r.post('/relay/media-downloaded', ...authed, e.mediaDownloaded);
-  // the phone got a message push (PingUp closed): ✓✓ for the messages that push names; its signed token is the proof
-  r.post('/relay/delivered', limit.pushDelivered, async (req, res) => {
+  // the phone got a message push (Vaanio closed): ✓✓ for the messages that push names; its signed token is the proof
+  r.post('/relay/delivered', ...limit.pushDelivered((req) => {
+    const b = (req.body ?? {}) as { u?: unknown; k?: unknown };
+    return verifyDeliveryToken(ctx.config.jwt.accessSecret, String(b.u ?? ''), String(b.k ?? '')) ? `d:${String(b.u)}` : null;
+  }), async (req, res) => {
     const b = (req.body ?? {}) as { u?: unknown; k?: unknown };
     res.json(await markPushDelivered(ctx, String(b.u ?? ''), String(b.k ?? '')));
   });
@@ -231,12 +236,20 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   const k = callsController(ctx);
   r.get('/calls', ...authed, k.history);
   // "Decline" on a call notification: no sign-in, a token that can only decline that one call
-  r.post('/calls/:id/decline-from-push', limit.refresh, async (req, res) => {
+  const pushTok = (req: Request) => String((req.body as { token?: unknown } | undefined)?.token ?? '');
+  const callKey = (req: Request) => { const u = verifyDeclineToken(ctx.config.jwt.accessSecret, String(req.params.id), pushTok(req)); return u && `c:${req.params.id}:${u}`; };
+  const groupKey = (req: Request) => { const u = verifyGroupDeclineToken(ctx.config.jwt.accessSecret, String(req.params.id), pushTok(req)); return u && `g:${req.params.id}:${u}`; };
+  r.post('/calls/:id/decline-from-push', ...limit.callPush(callKey), async (req, res) => {
     const out = ctx.calls ? await ctx.calls.declineFromPush(String(req.params.id), String((req.body as { token?: unknown })?.token ?? '')) : { declined: false };
     res.json(out);
   });
+  // the phone rings from the push (app closed / locked): the caller sees "Ringing" (same one-call token)
+  r.post('/calls/:id/ringing-from-push', ...limit.callPush(callKey), (req, res) => {
+    const out = ctx.calls ? ctx.calls.ringingFromPush(String(req.params.id), String((req.body as { token?: unknown })?.token ?? '')) : { ringing: false };
+    res.json(out);
+  });
   // the same for a group call ringing on the notification (token for that one room and person)
-  r.post('/group-calls/:id/decline-from-push', limit.refresh, async (req, res) => {
+  r.post('/group-calls/:id/decline-from-push', ...limit.callPush(groupKey), async (req, res) => {
     const out = ctx.groupCalls ? await ctx.groupCalls.declineFromPush(String(req.params.id), String((req.body as { token?: unknown })?.token ?? '')) : { declined: false };
     res.json(out);
   });

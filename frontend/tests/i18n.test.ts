@@ -84,7 +84,7 @@ describe('language choice', () => {
     assert.equal(parsePref('xx'), 'system');
     assert.equal(parsePref(null), 'system');
   });
-  it('English clock time keeps PingUp’s short form', () => {
+  it('English clock time keeps Vaanio’s short form', () => {
     setLocale('en');
     const d = new Date(2026, 0, 5, 21, 7).getTime();
     assert.equal(clockTime(d), '9:07 pm');

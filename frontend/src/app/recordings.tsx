@@ -24,7 +24,7 @@ const dur = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '
 export default function Recordings() {
   const { toast } = useApp();
   const store = getMediaStore();
-  const [rows, setRows] = useState<RecordingRow[]>([]);
+  const [rows, setRows] = useState<RecordingRow[] | null>(null);
   const [playing, setPlaying] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<RecordingRow | null>(null);
   const [title, setTitle] = useState('');
@@ -32,7 +32,7 @@ export default function Recordings() {
   const player = useAudioPlayer(null, { updateInterval: 250 });
   const status = useAudioPlayerStatus(player);
 
-  const refresh = useCallback(async () => { if (store) setRows(await store.listRecordings().catch(() => [])); }, [store]);
+  const refresh = useCallback(async () => { setRows(store ? await store.listRecordings().catch(() => []) : []); }, [store]);
   useFocusEffect(useCallback(() => { void refresh(); return () => player.pause(); }, [refresh, player]));
   /** what's playing now (a finished clip counts as stopped) */
   const current = status.didJustFinish ? null : playing;
@@ -77,9 +77,9 @@ export default function Recordings() {
       <Header title={t('storage.callRecordings')} subtitle={t('storage.recSub')} />
       <FlatList
         contentContainerStyle={{ flexGrow: 1 }}
-        data={rows}
+        data={rows ?? []}
         keyExtractor={(r) => String(r.id)}
-        ListEmptyComponent={<EmptyState title={t('storage.noRecordings')} sub={t('storage.noRecordingsSub')} />}
+        ListEmptyComponent={rows ? <EmptyState title={t('storage.noRecordings')} sub={t('storage.noRecordingsSub')} /> : undefined}
         renderItem={({ item: r }) => (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 }}>
             <IconButton icon={current === r.id && status.playing ? Pause : Play} label={current === r.id ? t('storage.pause') : t('storage.playName', { name: r.title })} onPress={() => toggle(r)} bg={colors.accent} color={colors.white} />

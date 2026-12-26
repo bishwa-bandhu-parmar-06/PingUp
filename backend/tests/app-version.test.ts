@@ -4,7 +4,7 @@ import { after, before, describe, test } from 'node:test';
 import { loadConfig } from '../src/config/env.js';
 import { startTestServer, type TestServer } from './helpers.js';
 
-const PLAY = 'https://play.google.com/store/apps/details?id=app.pingup.mobile';
+const PLAY = 'https://play.google.com/store/apps/details?id=app.vaanio.mobile';
 const config = (env: Record<string, string>) => loadConfig({ NODE_ENV: 'test', ...env }).appVersion;
 
 describe('app version', () => {

@@ -100,13 +100,16 @@ export function useStatusShare() {
     }
     setAudience(a);
   };
+  /** the sheet would stay on top of the picker */
+  const editAudience = (kind: 'except' | 'only') => { setSheetOpen(false); nav.push({ pathname: '/status-audience', params: { kind } }); };
   const choosePrivacy = async (a: StatusAudience['audience']) => {
-    if (a !== 'contacts' && !(privacy?.[a].length)) return nav.push({ pathname: '/status-audience', params: { kind: a } });
-    if (privacy?.audience === a) return;
+    if (!privacy) return toast(t('privacy.statusNeedsConnection'));
+    if (a !== 'contacts' && !privacy[a].length) return editAudience(a);
+    if (privacy.audience === a) return;
     const r = await setStatusAudience({ audience: a });
     if (r) setPrivacy(r);
   };
-  const privacyLabel = privacy?.audience === 'except' ? t('status.privacyExcluded', { count: privacy.except.length }) : privacy?.audience === 'only' ? t('status.privacyIncluded', { count: privacy.only.length }) : t('status.privacyContacts');
+  const privacyLabel = !privacy ? t('status.statusPrivacy') : privacy?.audience === 'except' ? t('status.privacyExcluded', { count: privacy.except.length }) : privacy?.audience === 'only' ? t('status.privacyIncluded', { count: privacy.only.length }) : t('status.privacyContacts');
 
   /** Before posting: only people who'll see it can be mentioned. false = some were dropped (say so, don't post yet). */
   const checkMentions = (): boolean => {
@@ -191,7 +194,7 @@ export function useStatusShare() {
             <View style={{ flex: 1, minWidth: 0 }}>
               <AppText style={{ fontSize: 16.5 }}>{r.title}</AppText>
               {r.list ? (
-                <Pressable onPress={() => nav.push({ pathname: '/status-audience', params: { kind: r.list! } })} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('status.editA11y', { sub: r.sub ?? '' })} style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 4, alignSelf: 'flex-start' }}>
+                <Pressable onPress={() => editAudience(r.list!)} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('status.editA11y', { sub: r.sub ?? '' })} style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 4, alignSelf: 'flex-start' }}>
                   <AppText color={colors.accentText} style={{ fontFamily: fonts.semibold, fontSize: 14.5 }}>{t('status.editSuffix', { sub: r.sub ?? '' })}</AppText>
                   <ChevronRight size={16} color={colors.accentText} />
                 </Pressable>

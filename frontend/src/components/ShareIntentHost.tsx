@@ -6,7 +6,7 @@ import { nav } from '@/lib/nav';
 import { shareIntake } from '@/lib/share/shareIntake';
 import { useApp } from '@/store/AppStore';
 
-/** Share → PingUp: opens the chat picker once signed in and past App lock (never on top of the lock pad). */
+/** Share → Vaanio: opens the chat picker once signed in and past App lock (never on top of the lock pad). */
 export function ShareIntentHost() {
   const { state, callControls } = useApp();
   const app = useAppLock();

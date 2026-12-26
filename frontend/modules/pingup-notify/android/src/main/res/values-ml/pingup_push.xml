@@ -11,6 +11,7 @@
   <string name="pingup_push_reply">മറുപടി നൽകുക</string>
   <string name="pingup_push_mark_read">വായിച്ചതായി അടയാളപ്പെടുത്തുക</string>
   <string name="pingup_push_you">നിങ്ങൾ</string>
+  <string name="pingup_push_reply_failed">അയച്ചില്ല. ചാറ്റ് തുറക്കാൻ ടാപ്പ് ചെയ്യുക, നിങ്ങളുടെ മെസേജ് അവിടെ ഉണ്ടാകും.</string>
   <string name="pingup_push_event_invited">നിങ്ങളെ ഒരു കോളിലേക്ക് ക്ഷണിച്ചു</string>
   <string name="pingup_push_event_updated">ഷെഡ്യൂൾ ചെയ്ത കോൾ മാറ്റി</string>
   <string name="pingup_push_event_cancelled">ഷെഡ്യൂൾ ചെയ്ത കോൾ റദ്ദാക്കി</string>

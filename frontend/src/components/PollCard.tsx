@@ -7,16 +7,18 @@ import { BubbleInk } from '@/lib/bubbleTheme';
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 import { Avatar } from './Avatar';
+import { useBubbleWidth } from './bubbleWidth';
 import { BottomSheet } from './Sheets';
 import { t } from '@/i18n';
 
 /** Interactive poll (one answer, or several when it allows multiple answers). Tap an option to vote; tap again to retract. "View votes" lists who voted for what. */
 export function PollCard({ poll, onVote, bubbleColor, onLongPress }: { poll: Poll; onVote: (optionId: string) => void; bubbleColor: string; onLongPress?: () => void }) {
+  const width = useBubbleWidth(258);
   const [votesOpen, setVotesOpen] = useState(false);
   const total = poll.options.reduce((a, o) => a + o.votes, 0);
   const nameOf = (id: string) => (id === 'me' ? t('common.you') : getPerson(id).name);
   return (
-    <View style={{ width: 258 }}>
+    <View style={{ width }}>
       <AppText style={{ fontFamily: fonts.semibold, fontSize: 15 }}>{poll.question}</AppText>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, marginBottom: 6 }}>
         <BarChart3 size={13} color={colors.textSecondary} />
@@ -38,7 +40,7 @@ export function PollCard({ poll, onVote, bubbleColor, onLongPress }: { poll: Pol
                   </View>
                 ))}
               </View>
-              <AppText variant="caption" color={colors.textSecondary} style={{ width: 16, textAlign: 'right' }}>{o.votes}</AppText>
+              <AppText variant="caption" color={colors.textSecondary} style={{ minWidth: 16, textAlign: 'right' }}>{o.votes}</AppText>
             </View>
             {/* the track is a wash of the text colour, so it shows on dark and light bubbles alike */}
             <View style={{ marginLeft: 30, marginTop: 6, height: 5, borderRadius: 3, backgroundColor: colors.pressedStrong, overflow: 'hidden' }}>

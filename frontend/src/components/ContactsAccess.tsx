@@ -8,7 +8,7 @@ import { useContacts } from '@/lib/useContacts';
 import { t } from '@/i18n';
 import { colors } from '@/theme';
 
-/** Contacts permission flow: PingUp explains first, asks Android only after the user agrees, then falls back to
+/** Contacts permission flow: Vaanio explains first, asks Android only after the user agrees, then falls back to
  *  Settings. */
 export function useContactsAccess(opts: { onDeclined?: () => void } = {}) {
   const contacts = useContacts();

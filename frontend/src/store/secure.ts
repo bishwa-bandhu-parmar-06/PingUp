@@ -24,7 +24,10 @@ import { sendsReadReceipt, shownReceipt } from '@/lib/privacyCore';
 import { nextVote } from '@/lib/polls';
 import { applyKeep, mayUnkeep, withEdit } from '@/lib/messageExtras';
 import { slowMode } from '@/lib/slowModeStore';
+import { groupTick } from './ticks';
 import { reminderHooks } from '@/lib/reminderHooks';
+import { notifyLines } from '@/lib/notifyLineHooks';
+import { previewText } from '@/lib/bg/noticeCore';
 import { contactText, locationText } from '@/lib/shareCards';
 import { isMessageRequest } from '@/lib/messageRequests';
 
@@ -72,7 +75,7 @@ interface Ctx {
   /** a NEW received photo / video finished downloading (Settings › Chats › Media visibility copies it to the gallery) */
   onMediaReceived?: (m: Message, fileUri: string) => void;
   /** a new message for me, or someone reacted to my message (notifications, conversation tone) */
-  onIncoming?: (e: { kind: 'message' | 'reaction'; chatId: ChatId; from: UserId; message: Message; emoji?: string; mention?: boolean }) => void;
+  onIncoming?: (e: { kind: 'message' | 'reaction'; chatId: ChatId; from: UserId; message: Message; emoji?: string; mention?: boolean; /** a reaction's relay id (its push's `mid`) */ relayId?: string }) => void;
   /** group members (fresh from the server), mapped to 'me' for me */
   loadGroupInfo: (chatId: ChatId) => Promise<UserId[]>;
   /** who may write in a group, fresh from the server */
@@ -635,10 +638,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
           const list = status === 'read' ? r.read : r.delivered;
           if (list.includes(from)) return null;
           list.push(from);
-          const others = chat.memberIds.filter((x) => x !== 'me');
-          const allRead = others.length > 0 && others.every((x) => r.read.includes(x));
-          const allGot = others.length > 0 && others.every((x) => r.read.includes(x) || r.delivered.includes(x));
-          const next = allRead ? 'read' : allGot ? 'delivered' : m.status;
+          const next = groupTick({ createdAt: m.createdAt, receipts: r }, chat) ?? m.status;
           return { ...m, receipts: r, status: rank(next) > rank(m.status) ? next : m.status };
         }
         // 1-to-1 with my read receipts off: I don't see theirs either
@@ -849,7 +849,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         await mutate(chatId, p.id, (m) => withReaction(m, from, p.emoji), s);
         if (from === 'me' || !p.emoji) return;
         const target = stateMsg(chatId, p.id) ?? (await (await ready(s)).db.get(chatId, p.id));
-        if (target?.senderId === 'me') ctx.onIncoming?.({ kind: 'reaction', chatId, from, message: target, emoji: p.emoji });
+        if (target?.senderId === 'me') ctx.onIncoming?.({ kind: 'reaction', chatId, from, message: target, emoji: p.emoji, relayId: env.mid });
         return;
       }
       case 'resync': {
@@ -859,12 +859,16 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         if (chat?.type === 'group' && chat.memberIds.includes(from)) await (await ready(s)).e2ee.resendGroupKey(chatId, env.senderId);
         return;
       }
-      case 'edit':
+      case 'edit': {
         // the server can't read (or time-check) an encrypted edit: every phone enforces the 15-min window,
         // measured by when the server relayed it (envelope time), with a little slack for clock drift
         // the version before stays on this phone (Message info › Edit history)
-        await mutate(chatId, p.id, (m) => (m.senderId !== from || m.deleted || !withinWindow(env, m, EDIT_WINDOW_MS) ? null : withEdit(m, p.text, Date.parse(env.createdAt) || now())), s);
+        const out: { m?: Message | null } = {};
+        const changed = await mutate(chatId, p.id, (m) => (out.m = m.senderId !== from || m.deleted || !withinWindow(env, m, EDIT_WINDOW_MS) ? null : withEdit(m, p.text, Date.parse(env.createdAt) || now())), s);
+        // its notification line shows the new text (lock screen too)
+        if (changed && out.m) notifyLines.changed(chatId, [p.id], previewText('message', out.m));
         return;
+      }
       case 'keep': {
         // anyone in the chat may keep; un-keeping is for whoever kept it, or a group admin
         const chat = chatOf(chatId);
@@ -884,6 +888,8 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         if (await mutate(chatId, p.id, (m) => (m.deleted || (staff ? false : m.senderId !== from || !withinWindow(env, m, DELETE_FOR_EVERYONE_MS)) ? null : tombstoned(m)), s)) {
           removeFiles([{ id: p.id }]);
           reminderHooks.gone(chatId, [p.id]);
+          // the old text leaves the notification and the lock screen too
+          notifyLines.changed(chatId, [p.id], null);
         }
         return;
       }
@@ -915,7 +921,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
     const { e2ee: x, db: d } = await ready(s);
     if (await d.isSeen(env.id)) return ackLater(env.id);
     let p: Payload | null = null;
-    const item = { id: env.id, chatId: env.chatId, senderId: env.senderId, createdAt: env.createdAt, ...(env.checked ? { checked: true as const } : {}) };
+    const item = { id: env.id, chatId: env.chatId, senderId: env.senderId, createdAt: env.createdAt, ...(env.checked ? { checked: true as const } : {}), ...(typeof env.messageId === 'string' && env.messageId.length <= 64 ? { mid: env.messageId } : {}) };
     try {
       // the message and the new encryption state are saved together: a crash here loses neither
       await x.decrypt(env, async (opened, state) => {
@@ -1038,7 +1044,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
   /* ------------------------------ socket ------------------------------ */
   function attach(listen: (event: string, fn: (...args: never[]) => void) => void) {
     listen('relay:message', (env: RelayMessageDTO) => void receive(env));
-    // their phone got the push while PingUp was closed: ✓✓ now, the encrypted receipt follows when it opens
+    // their phone got the push while Vaanio was closed: ✓✓ now, the encrypted receipt follows when it opens
     listen('relay:delivered', (p: { chatId: ChatId; userId: UserId; messageIds: MessageId[] }) => {
       if (!p?.chatId || !p.userId || !Array.isArray(p.messageIds)) return;
       void inTurn(() => applyReceipt(p.chatId, asMe(p.userId, me()), p.messageIds.slice(0, 500), 'delivered'));
@@ -1171,6 +1177,17 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         for (const m of r.messages) if (m.senderId === 'me' && (m.status === 'sent' || m.status === 'delivered') && !selfTicks.has(m.id)) dispatch({ type: 'SET_STATUS', chatId, id: m.id, status: 'read' });
       }
     },
+    /** The group's members loaded or changed: messages whose receipts are now complete get their ticks. */
+    async recheckTicks(chatId: ChatId): Promise<void> {
+      const { db: d } = await ready();
+      for (const m of await d.withReceipts(chatId)) {
+        await mutate(chatId, m.id, (x) => {
+          const chat = chatOf(chatId);
+          const next = chat && x.status ? groupTick(x, chat) : null;
+          return next && rank(next) > rank(x.status) ? { ...x, status: next } : null;
+        });
+      }
+    },
     /** Disappearing messages: delete expired rows and their media files from this phone, hide them, and bring each
      *  affected chat's preview back to the newest message that's still here. Returns how many went. */
     async purgeExpired(): Promise<number> {
@@ -1178,8 +1195,17 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
       const gone = await d.purgeExpired();
       dispatch({ type: 'EXPIRE', now: now() });
       if (!gone.length) return 0;
+      // disappeared messages leave their notifications too
+      for (const chatId of new Set(gone.map((g) => g.chatId))) notifyLines.changed(chatId, gone.filter((g) => g.chatId === chatId).map((g) => g.id), null);
       const files = gone.filter((g) => g.hadMedia);
       if (files.length) await ctx.store?.removeForMessages?.(files).catch(() => 0);
+      // unread ones that went are no longer unread
+      for (const chatId of new Set(gone.filter((g) => g.unread).map((g) => g.chatId))) {
+        const left = await d.unreadLeft(chatId);
+        const unread = chatOf(chatId)?.unread ?? 0;
+        const next = Math.min(unread, Math.max(left, unread - gone.filter((g) => g.unread && g.chatId === chatId).length));
+        if (next !== unread) dispatch({ type: 'UPDATE_CHAT', chatId, patch: { unread: next } });
+      }
       const latest = new Map((await d.latestPerChat()).map((m) => [m.chatId, m]));
       for (const chatId of new Set(gone.map((g) => g.chatId))) {
         const left = latest.get(chatId);

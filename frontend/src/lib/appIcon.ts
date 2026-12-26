@@ -6,7 +6,7 @@ import { APP_ICONS, DEFAULT_ICON, isAppIcon } from './appIconsCore';
 
 export * from './appIconsCore';
 
-/** Settings › Appearance › App icon. The choice shows at once in PingUp; the home-screen icon changes when you
+/** Settings › Appearance › App icon. The choice shows at once in Vaanio; the home-screen icon changes when you
  *  leave the app (switching while it is open can make some launchers close it). */
 interface NativeAppIcon { getIcon(ids: string[]): string; setIcon(id: string, ids: string[]): boolean }
 const native = requireOptionalNativeModule<NativeAppIcon>('PingUpAppIcon');

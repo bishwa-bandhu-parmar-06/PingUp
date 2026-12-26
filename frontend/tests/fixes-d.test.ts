@@ -278,6 +278,12 @@ describe('group: allowed in Settings during the call', () => {
     assert.deepEqual(told(), [[true, true], [true, true]], 'and once more when they are surely in the room');
     await offerFrom('a');
     assert.equal(told().length, 2);
+    // after they lost and got back their network, they hear it again
+    for (const name of ['one', 'one', 'two']) {
+      fire('gcall:signal', { roomId: 'room', from: 'a', kind: 'offer', sdp: { type: 'offer', sdp: `a=ice-ufrag:${name}` } });
+      await tick(); await tick(); await tick();
+    }
+    assert.equal(told().length, 3);
     groupCall.setMuted(false);
     groupCall.setVideo(false);
     sent = [];
@@ -318,7 +324,9 @@ describe('129: a broken group connection', () => {
 
   it('is given up after 5 tries, and starts counting again once it worked', async () => {
     await offerFrom('z');
-    for (let i = 0; i < 8; i++) { pcs[0].become('failed'); await tick(); }
+    // each restart is answered (a restart now waits for its answer before the next one)
+    const answer = async () => { fire('gcall:signal', { roomId: 'room', from: 'z', kind: 'answer', sdp: { type: 'answer', sdp: 'y' } }); await tick(); await tick(); };
+    for (let i = 0; i < 8; i++) { pcs[0].become('failed'); await tick(); await answer(); }
     assert.equal(pcs[0].offers.length, 5);
     pcs[0].become('connected');
     pcs[0].become('failed');

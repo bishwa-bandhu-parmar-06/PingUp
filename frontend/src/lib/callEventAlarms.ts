@@ -4,7 +4,7 @@ import { channelSpecs } from './notifySettingsCore';
 import { notifySettings } from './notifySettings';
 import { t } from '@/i18n';
 
-/** how far ahead reminders are handed to the phone (it fires them even if PingUp is closed) */
+/** how far ahead reminders are handed to the phone (it fires them even if Vaanio is closed) */
 const HORIZON_MS = 7 * 24 * 60 * 60_000;
 const PREFIX = 'call-event:';
 
@@ -15,7 +15,7 @@ let scheduled: string[] = [];
 let queue: Promise<void> = Promise.resolve();
 const inTurn = (work: () => Promise<void>) => (queue = queue.then(work, work));
 
-/** Scheduled-call reminders use the phone's own alarm notifications, so they fire with PingUp closed and offline. */
+/** Scheduled-call reminders use the phone's own alarm notifications, so they fire with Vaanio closed and offline. */
 export const scheduleCallEventAlarms = (events: CallEvent[], now = Date.now()) => inTurn(() => schedule(events, now));
 export const cancelCallEventAlarms = () => inTurn(cancel);
 
@@ -29,7 +29,7 @@ async function schedule(events: CallEvent[], now: number) {
     const id = `${PREFIX}${p.ev.id}:${p.inMs}`;
     const ok = await N.scheduleNotificationAsync({
       identifier: id,
-      content: { title: p.ev.title || t('events.scheduledCall'), body: p.body, data: { type: 'call_event', eventId: p.ev.id, url: `pingup://event/${p.ev.id}`, startsAt: Date.parse(p.ev.startsAt) } },
+      content: { title: p.ev.title || t('events.scheduledCall'), body: p.body, data: { type: 'call_event', eventId: p.ev.id, url: `vaanio://event/${p.ev.id}`, startsAt: Date.parse(p.ev.startsAt) } },
       trigger: { type: N.SchedulableTriggerInputTypes.DATE, date: new Date(now + p.inMs), channelId },
     }).then(() => true, () => false);
     if (ok) ids.push(id);

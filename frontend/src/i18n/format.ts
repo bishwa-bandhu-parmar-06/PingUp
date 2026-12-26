@@ -1,4 +1,4 @@
-/** Dates, times and numbers in the app language (Intl). English keeps PingUp's own short forms ("9:05 am"). */
+/** Dates, times and numbers in the app language (Intl). English keeps Vaanio's own short forms ("9:05 am"). */
 import { getLocale, intlTag } from './core';
 
 export { formatNumber } from './core';

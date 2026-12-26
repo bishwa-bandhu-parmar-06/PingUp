@@ -1,4 +1,4 @@
-/** Search on the phone (pure, unit tested): contacts by saved name, PingUp name, @username or number, and messages
+/** Search on the phone (pure, unit tested): contacts by saved name, Vaanio name, @username or number, and messages
  *  by text. Nothing here talks to the server — message search never leaves the phone. */
 import type { Message } from '@/data/types';
 import type { SyncResult } from './contactSync';

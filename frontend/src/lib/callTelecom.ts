@@ -26,7 +26,7 @@ function run<T>(fn: (m: Native) => T | undefined, fallback: T): T {
 }
 
 export const callTelecom = {
-  /** the PingUp call as Telecom should know it (see telecomMessage) */
+  /** the Vaanio call as Telecom should know it (see telecomMessage) */
   update: (json: string) => run((m) => m.telecomUpdate?.(json), undefined),
   /** Telecom runs the current call: it asks for hold itself */
   managed: () => run((m) => m.telecomManaged?.(), false),

@@ -16,13 +16,13 @@ describe('Calls tab', () => {
     assert.equal(parseCallLink(callLinkUrl('abcDEF1234')), 'abcDEF1234');
     assert.equal(parseCallLink('pingup.app/l/abcDEF1234'), 'abcDEF1234');
     assert.equal(toSafeRoute(callLinkUrl('abcDEF1234')), '/l/abcDEF1234');
-    assert.equal(parseCallLink('pingup://l/abcDEF1234'), 'abcDEF1234');
-    assert.equal(parseCallLink('pingup://l/ab'), null);
+    assert.equal(parseCallLink('vaanio://l/abcDEF1234'), 'abcDEF1234');
+    assert.equal(parseCallLink('vaanio://l/ab'), null);
     assert.equal(parseCallLink('https://evil.example/l/abcDEF1234'), null);
-    assert.equal(parseCallLink('pingup://g/abcDEF1234'), null);
+    assert.equal(parseCallLink('vaanio://g/abcDEF1234'), null);
     // the deep link opens the join screen, never a call directly
-    assert.equal(toSafeRoute('pingup://l/abcDEF1234'), '/l/abcDEF1234');
-    assert.equal(toSafeRoute('pingup://l/../calls'), '/');
+    assert.equal(toSafeRoute('vaanio://l/abcDEF1234'), '/l/abcDEF1234');
+    assert.equal(toSafeRoute('vaanio://l/../calls'), '/');
   });
 
   test('scheduling defaults and labels', () => {

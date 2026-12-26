@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* PingUp design tokens, mirrored from frontend/src/theme/palettes.ts.
+/* Vaanio design tokens, mirrored from frontend/src/theme/palettes.ts.
    The inline script in layout.tsx sets <html data-theme>. */
 :root,
 [data-theme="dark"] {

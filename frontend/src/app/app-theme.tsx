@@ -52,7 +52,7 @@ export default function AppThemeScreen() {
                     {selected ? <Check size={20} color="#FFFFFF" strokeWidth={3} /> : null}
                   </View>
                 </View>
-                <AppText variant="caption" numberOfLines={1} color={selected ? colors.text : colors.textSecondary} style={{ marginTop: 6 }}>{a.label.replace('PingUp ', '')}</AppText>
+                <AppText variant="caption" numberOfLines={1} color={selected ? colors.text : colors.textSecondary} style={{ marginTop: 6 }}>{a.label.replace('Vaanio ', '')}</AppText>
               </Pressable>
             );
           })}
@@ -73,12 +73,12 @@ export default function AppThemeScreen() {
   );
 }
 
-/** A tiny PingUp screen in the current colours. */
+/** A tiny Vaanio screen in the current colours. */
 function MiniApp() {
   return (
     <View style={{ marginHorizontal: 16, borderRadius: radii.card, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 12, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        <AppText style={{ fontFamily: fonts.headingBold, fontSize: 18 }} color={colors.accentText} fixed>PingUp</AppText>
+        <AppText style={{ fontFamily: fonts.headingBold, fontSize: 18 }} color={colors.accentText} fixed>Vaanio</AppText>
         <View style={{ flexDirection: 'row', gap: 6 }}>
           {[t('prefs.miniAll'), t('prefs.miniUnread'), t('prefs.miniGroups')].map((chip, i) => (
             <View key={chip} style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: radii.pill, backgroundColor: i === 0 ? colors.accentTint : colors.raised }}>

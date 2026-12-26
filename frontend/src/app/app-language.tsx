@@ -9,7 +9,7 @@ import { LOCALES, LOCALE_INFO } from '@/i18n/locales';
 import { t } from '@/i18n';
 import { Info } from 'lucide-react-native';
 
-/** Settings › App language: System default (the phone's language when PingUp has it) or one of PingUp's languages. */
+/** Settings › App language: System default (the phone's language when Vaanio has it) or one of Vaanio's languages. */
 export default function AppLanguageScreen() {
   const pref = useAppLanguage();
   const systemNow = LOCALE_INFO[appLanguage.current()].native;

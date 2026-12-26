@@ -19,7 +19,7 @@ async function circle() {
   const other = await signup(s);
   await direct(owner, other);
   const stranger = await signup(s);
-  await api().patch('/api/v1/users/me').set(auth(owner)).send({ about: 'Busy building PingUp' });
+  await api().patch('/api/v1/users/me').set(auth(owner)).send({ about: 'Busy building Vaanio' });
   return { owner, friend, other, stranger };
 }
 
@@ -48,13 +48,13 @@ describe('privacy settings', { timeout: 60_000 }, () => {
   test('About: everyone / my contacts / except / nobody', async () => {
     const { owner, friend, other, stranger } = await circle();
     await settings(owner, { privacy: { about: 'everyone' } });
-    assert.equal((await profileOf(stranger, owner)).about, 'Busy building PingUp');
+    assert.equal((await profileOf(stranger, owner)).about, 'Busy building Vaanio');
     await settings(owner, { privacy: { about: 'contacts' } });
     assert.equal((await profileOf(stranger, owner)).about, null, 'not a contact');
-    assert.equal((await profileOf(friend, owner)).about, 'Busy building PingUp');
+    assert.equal((await profileOf(friend, owner)).about, 'Busy building Vaanio');
     await settings(owner, { privacy: { about: 'except' }, exceptions: { about: [friend.id] } });
     assert.equal((await profileOf(friend, owner)).about, null, 'excluded contact');
-    assert.equal((await profileOf(other, owner)).about, 'Busy building PingUp', 'other contacts still see it');
+    assert.equal((await profileOf(other, owner)).about, 'Busy building Vaanio', 'other contacts still see it');
     assert.equal((await profileOf(stranger, owner)).about, null);
     await settings(owner, { privacy: { about: 'nobody' } });
     assert.equal((await profileOf(other, owner)).about, null);

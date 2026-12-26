@@ -2,12 +2,12 @@ import { joinBlob } from '@/lib/e2ee/media';
 import type { Catalog, MediaRow, RecordingRow } from './catalog';
 import { FOLDERS, type FolderKey, isInsidePingUp, isLogFile, mediaFileName, relPath, safeFileName } from './paths';
 
-/** File operations inside the PingUp root (expo-file-system in the app, node:fs in tests). */
+/** File operations inside the Vaanio root (expo-file-system in the app, node:fs in tests). */
 export interface FileStore {
   rootUri: string;
   ensureFolders(): Promise<void>;
   uriOf(rel: string): string;
-  /** copy a file from anywhere (picker / camera / recorder cache) into the PingUp folder */
+  /** copy a file from anywhere (picker / camera / recorder cache) into the Vaanio folder */
   copyIn(srcUri: string, rel: string): Promise<{ size: number }>;
   moveIn(srcUri: string, rel: string): Promise<{ size: number }>;
   download(url: string, rel: string): Promise<{ size: number }>;
@@ -85,7 +85,7 @@ export function createMediaStore(deps: { files: FileStore; catalog: Catalog; ack
       for (const r of await catalog.allLinks()) link(r);
       changed();
     },
-    /** the PingUp folder and the catalogue were erased (log out and clear data): start again, empty */
+    /** the Vaanio folder and the catalogue were erased (log out and clear data): start again, empty */
     async reset() {
       for (const id of [...inflightToken.keys()]) cancelReceive(id);
       byKey.clear();

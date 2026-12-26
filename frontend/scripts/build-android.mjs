@@ -1,4 +1,4 @@
-/** `npm run apk` / `npm run aab`: builds PingUp on this PC, without Expo's servers. Saved by save-build.mjs. */
+/** `npm run apk` / `npm run aab`: builds Vaanio on this PC, without Expo's servers. Saved by save-build.mjs. */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,6 +23,12 @@ if (kind === 'aab' && !dryRun && /LEGAL_HAS_PLACEHOLDERS(?:: boolean)? = true/.t
 const appFile = path.join(root, 'app.json');
 const text = readFileSync(appFile, 'utf8');
 const app = JSON.parse(text);
+const pkg = app.expo.android.package;
+// a Firebase file for another app ID fails late in the build, so stop before anything changes
+const services = path.join(root, 'google-services.json');
+if (existsSync(services) && !readFileSync(services, 'utf8').includes(`"${pkg}"`)) {
+  stop(`google-services.json has no app called ${pkg}. Add it in the Firebase console, then download the new file into the frontend folder.`);
+}
 if (kind === 'aab' && !dryRun) {
   // Google Play refuses a build number it has already seen
   app.expo.android.versionCode += 1;
@@ -30,7 +36,7 @@ if (kind === 'aab' && !dryRun) {
   writeFileSync(appFile, (JSON.stringify(app, null, 2) + '\n').replaceAll('\n', eol));
 }
 const { version, android: { versionCode } } = app.expo;
-console.log(`Building PingUp ${version} (build ${versionCode}) as .${kind}${signed ? '' : ', signed with the test key'}`);
+console.log(`Building Vaanio ${version} (build ${versionCode}) as .${kind}${signed ? '' : ', signed with the test key'}`);
 
 // the live server address, never the local one in .env
 const { env } = JSON.parse(readFileSync(path.join(root, 'eas.json'), 'utf8')).build.production;
@@ -44,7 +50,10 @@ const gradlew = process.platform === 'win32' ? '.\\gradlew.bat' : './gradlew';
 const task = kind === 'apk'
   ? ':app:assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a -Pexpo.useLegacyPackaging=true'
   : ':app:bundleRelease';
-run('npx expo prebuild --platform android --no-clean', root);
+// a new app ID needs a fresh android folder (it is generated)
+const gradle = path.join(android, 'app/build.gradle');
+const renamed = existsSync(gradle) && !new RegExp(`applicationId ['"]${pkg}['"]`).test(readFileSync(gradle, 'utf8'));
+run(`npx expo prebuild --platform android ${renamed ? '--clean' : '--no-clean'}`, root);
 if (process.platform === 'win32' && !pickNewCmake(android, process.env)) {
   stop('Windows needs CMake 4.0.2 or newer for this build. Install it in Android Studio > SDK Manager > SDK Tools > CMake, then run this again.');
 }

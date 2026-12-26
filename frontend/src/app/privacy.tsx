@@ -50,7 +50,7 @@ export default function Privacy() {
 
   const statusValue = status && status.audience !== 'contacts'
     ? t(status.audience === 'except' ? 'privacy.nExcluded' : 'common.selected', { count: status[status.audience].length })
-    : t('privacy.levelContacts');
+    : status || !state.live ? t('privacy.levelContacts') : '';
 
   return (
     <Screen>

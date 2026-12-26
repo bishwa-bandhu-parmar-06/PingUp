@@ -9,7 +9,7 @@ export type MessageFilter = 'photos' | 'videos' | 'links' | 'gifs' | 'audio' | '
 export type PeopleFilter = 'unread' | 'contacts' | 'nonContacts';
 export type SearchFilter = MessageFilter | PeopleFilter;
 
-/** The pills, in WhatsApp's order. Stickers and Events aren't message types PingUp has yet, so they're left out
+/** The pills, in WhatsApp's order. Stickers and Events aren't message types Vaanio has yet, so they're left out
  *  rather than shown as pills that can never match anything. */
 const FILTER_LABEL: Record<SearchFilter, TKey> = {
   unread: 'contacts.presetUnread', photos: 'contacts.filterPhotos', videos: 'contacts.filterVideos', links: 'contacts.filterLinks',

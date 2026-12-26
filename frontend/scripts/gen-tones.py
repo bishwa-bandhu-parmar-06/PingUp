@@ -1,5 +1,5 @@
 """
-PingUp's own notification tones, ringtones and conversation tones — synthesised here (original, no
+Vaanio's own notification tones, ringtones and conversation tones — synthesised here (original, no
 samples, no licences to worry about). Re-run to regenerate:  python scripts/gen-tones.py
 
   assets/sounds/notify/pingup_*.wav   → bundled as Android raw resources (expo-notifications "sounds")

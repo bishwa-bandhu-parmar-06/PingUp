@@ -9,7 +9,7 @@ function releaseProblem(env) {
 
 module.exports = function withReleaseGuard(config) {
   const problem = releaseProblem(process.env);
-  if (problem) throw new Error(`[PingUp release guard] ${problem}`);
+  if (problem) throw new Error(`[Vaanio release guard] ${problem}`);
   return config;
 };
 module.exports.releaseProblem = releaseProblem;

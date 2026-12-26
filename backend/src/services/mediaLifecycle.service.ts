@@ -4,7 +4,7 @@ import { chatMembers, chats, mediaDownloads, messages } from '../db/schema.js';
 import { logger } from '../utils/logger.js';
 import { deleteStoredObject } from './media.service.js';
 
-/** Media lifecycle — PingUp keeps the cloud copy only as long as it's needed for delivery. */
+/** Media lifecycle — Vaanio keeps the cloud copy only as long as it's needed for delivery. */
 
 const running = new WeakMap<AppContext, Set<string>>();
 

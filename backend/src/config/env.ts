@@ -49,7 +49,7 @@ const schema = z.object({
   REVIEW_TEST_OTP: z.string().trim().regex(/^\d{6}$/, 'must be 6 digits').optional(),
 
   MAIL_PROVIDER: z.enum(['console', 'smtp']).default('console'),
-  MAIL_FROM: z.string().default('PingUp <bikash101205@gmail.com>'),
+  MAIL_FROM: z.string().default('Vaanio <bikash101205@gmail.com>'),
   SMTP_HOST: z.string().default('smtp.gmail.com'),
   SMTP_PORT: z.coerce.number().int().default(465),
   SMTP_USER: opt,
@@ -71,7 +71,7 @@ const schema = z.object({
 
   /** Passkeys: relying-party id = the website domain serving /.well-known/assetlinks.json. Unset = passkeys off */
   PASSKEY_RP_ID: z.string().trim().toLowerCase().regex(/^[a-z0-9.-]+$/, 'a bare domain, e.g. pingup.app').optional(),
-  PASSKEY_RP_NAME: z.string().trim().min(1).max(64).default('PingUp'),
+  PASSKEY_RP_NAME: z.string().trim().min(1).max(64).default('Vaanio'),
   /** extra accepted origins, comma-separated (https://<rp id> and the Android app's are always accepted) */
   PASSKEY_ORIGINS: opt,
   /** SHA-256 fingerprints of the app's signing certificates (AA:BB:…, comma-separated): the Android passkey origins */
@@ -116,7 +116,7 @@ const schema = z.object({
    *  = oldest version still allowed (older apps must update). Unset = no prompts. */
   APP_LATEST_VERSION: appVersion,
   APP_MIN_VERSION: appVersion,
-  APP_UPDATE_URL: z.url({ protocol: /^https$/ }).default('https://play.google.com/store/apps/details?id=app.pingup.mobile'),
+  APP_UPDATE_URL: z.url({ protocol: /^https$/ }).default('https://play.google.com/store/apps/details?id=app.vaanio.mobile'),
   /** "What's new", one short line shown in the update prompt */
   APP_UPDATE_NOTES: z.string().trim().max(300).optional(),
 
@@ -325,9 +325,11 @@ export function fcmAccount(e: Pick<Env, 'FIREBASE_SERVICE_ACCOUNT' | 'FIREBASE_S
 }
 
 /** Comma-separated TURN list. "turn.example.com:3478" (how providers often show it) means "turn:turn.example.com:3478". */
-function turnUrls(list: string): string[] {
-  return list.split(',').map((s) => s.trim()).filter(Boolean)
+/** A plain turn: URL also gets its ?transport=tcp twin, for networks that block UDP (never turns: on our own). */
+export function turnUrls(list: string): string[] {
+  const urls = list.split(',').map((s) => s.trim()).filter(Boolean)
     .map((u) => (/^[\w-]+(\.[\w-]+)+(:\d+)?(\?transport=(udp|tcp))?$/.test(u) ? `turn:${u}` : u));
+  return [...new Set(urls.flatMap((u) => (/^turn:[^?\s]+$/.test(u) ? [u, `${u}?transport=tcp`] : [u])))];
 }
 
 /** STUN (free, public) + an optional TURN relay. Bad URLs fail at boot, not mid-call. */

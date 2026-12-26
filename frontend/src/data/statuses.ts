@@ -3,7 +3,7 @@ import type { StatusUpdate, StatusViewer } from './types';
 export const myStatus = {
   segments: 2,
   time: 'Today, 8:02 AM',
-  text: 'Shipping PingUp v1 this week 🚀',
+  text: 'Shipping Vaanio v1 this week 🚀',
   sub: 'Beta testers, check your DMs 👀',
 };
 

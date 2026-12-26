@@ -121,7 +121,7 @@ const SHARED = {
 export function resolvePalette(mode: ThemeMode, accentId: string): Palette {
   const a = accentById(accentId).hex;
   if (mode === 'dark') {
-    // PingUp's original maroon tokens are kept exactly for the default accent
+    // Vaanio's original maroon tokens are kept exactly for the default accent
     const maroon = accentId === 'maroon';
     const bubbleSent = maroon ? '#5C162B' : mix(a, '#000000', 0.42);
     return {
@@ -153,7 +153,7 @@ export function resolvePalette(mode: ThemeMode, accentId: string): Palette {
   };
 }
 
-/** "System" follows the phone (unknown → dark, PingUp's home look). */
+/** "System" follows the phone (unknown → dark, Vaanio's home look). */
 export const resolveMode = (pref: ThemePref, system: string | null | undefined): ThemeMode =>
   pref === 'system' ? (system === 'light' ? 'light' : 'dark') : pref;
 

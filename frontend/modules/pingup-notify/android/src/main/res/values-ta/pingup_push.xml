@@ -11,6 +11,7 @@
   <string name="pingup_push_reply">பதிலளி</string>
   <string name="pingup_push_mark_read">படித்ததாகக் குறி</string>
   <string name="pingup_push_you">நீங்கள்</string>
+  <string name="pingup_push_reply_failed">அனுப்பப்படவில்லை. அரட்டையைத் திறக்கத் தட்டவும், உங்கள் மெசேஜ் அங்கேயே இருக்கும்.</string>
   <string name="pingup_push_event_invited">உங்களை அழைப்புக்கு அழைத்தார்</string>
   <string name="pingup_push_event_updated">திட்டமிட்ட அழைப்பை மாற்றினார்</string>
   <string name="pingup_push_event_cancelled">திட்டமிட்ட அழைப்பை ரத்து செய்தார்</string>

@@ -5,6 +5,8 @@ import { Archive, Bell, BellOff, Camera, CheckCheck, Contact, EllipsisVertical, 
 import { AppText } from '@/components/AppText';
 import { Badge } from '@/components/Badge';
 import { ChatListItem } from '@/components/ChatListItem';
+import { useCallDeletions } from '@/lib/callDeletions';
+import { callActivity, latestCallByChat, withCallActivity } from '@/lib/chatCallCore';
 import { CommunityAvatar } from '@/components/CommunityBits';
 import { communityRows, rowAnnouncementIds, type CommunityRow } from '@/lib/communityCore';
 import { useCommunities } from '@/lib/communityStore';
@@ -24,7 +26,7 @@ import { nav } from '@/lib/nav';
 import * as ImagePicker from 'expo-image-picker';
 import { photoMime, PICK_CHAT, setPendingPhotos } from '@/lib/pendingMedia';
 import { canUseVideo } from '@/lib/videoKit';
-import { useApp } from '@/store/AppStore';
+import { chatPreview, useApp } from '@/store/AppStore';
 import { archivedSummary, filterChats, isUnread, sortChats, type ChatFilter } from '@/store/reducer';
 import { chatListStore, useListPrefs } from '@/lib/chatListStore';
 import { filterOrder, listIdOf, orderFavorites, PRESETS } from '@/lib/chatLists';
@@ -117,10 +119,13 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
       void acceptRequest(id);
     }
   }, [state.chats, state.live]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the newest call of each chat, and deleted-call notes: shown as its last line, and they move it up
+  const lastCalls = useMemo(() => latestCallByChat(state.callLogs, state.chats), [state.callLogs, state.chats]);
+  const callsDeleted = useCallDeletions();
   const visibleChats = useMemo(() => {
     const req = new Set(requests.map((c) => c.id));
-    return withoutLocked(state.chats, locked).filter((c) => !req.has(c.id));
-  }, [state.chats, locked, requests]);
+    return withCallActivity(withoutLocked(state.chats, locked).filter((c) => !req.has(c.id)), callActivity(lastCalls, callsDeleted));
+  }, [state.chats, locked, requests, lastCalls, callsDeleted]);
   // communities: one row each; their announcement chats are reached through it
   const myCommunities = useCommunities();
   const commRows = useMemo(() => communityRows(visibleChats, myCommunities), [visibleChats, myCommunities]);
@@ -144,7 +149,10 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
   const lockedCount = state.chats.length - withoutLocked(state.chats, locked).length;
   // a secret code can hide this row: typing the code in search opens Locked chats instead
   const showLockedRow = lockedRowVisible(lockedCount, { hasSecretCode: hasSecret, hideRow });
-  const nothingFound = !list.length;
+  // Unread: a community shows while its announcements are unread (its chat isn't in the list itself)
+  const shownRows = useMemo(() => (filter === 'all' || filter === 'groups' ? commRows
+    : filter === 'unread' ? commRows.filter((r) => r.announcement && isUnread(r.announcement) && !r.announcement.archived) : []), [commRows, filter]);
+  const nothingFound = !list.length && !shownRows.length;
   const visibleIds = useMemo(() => list.map((c) => c.id), [list]);
   const sel = useChatSelection({ visibleIds });
 
@@ -155,7 +163,7 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
     if (filter === 'all' && showLockedRow) out.push({ kind: 'locked', key: 'locked' });
     if (filter === 'all' && requests.length) out.push({ kind: 'requests', key: 'requests' });
     if (filter === 'all' && archived.total > 0) out.push({ kind: 'archived', key: 'archived' });
-    if (filter === 'all' || filter === 'groups') commRows.forEach((r) => out.push({ kind: 'community', key: `community-${r.community.id}`, row: r }));
+    shownRows.forEach((r) => out.push({ kind: 'community', key: `community-${r.community.id}`, row: r }));
     if (pinned.length) {
       out.push({ kind: 'label', key: 'l-pinned', text: t('tabs.pinned'), pin: true });
       pinned.forEach((c) => out.push({ kind: 'chat', key: c.id, chat: c }));
@@ -165,7 +173,7 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
       rest.forEach((c) => out.push({ kind: 'chat', key: c.id, chat: c }));
     }
     return out;
-  }, [list, filter, archived.total, activeList, showLockedRow, requests.length, commRows]);
+  }, [list, filter, archived.total, activeList, showLockedRow, requests.length, shownRows]);
 
   /** chats a pill stands for (Favorites / a custom list) — what Mute acts on */
   const chatsOf = (key: string) => {
@@ -360,6 +368,7 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
             );
           if (item.kind === 'community') {
             const { community: cm, announcement: ann, unread } = item.row;
+            const said = ann ? chatPreview(ann, state.messages[ann.id]).text : '';
             return (
               <Pressable
                 onPress={() => nav.push({ pathname: '/community/[id]', params: { id: cm.id } })}
@@ -371,7 +380,7 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
                 <CommunityAvatar id={cm.id} name={cm.name} avatarUrl={cm.avatarUrl} size={52} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <AppText style={{ fontFamily: fonts.semibold, fontSize: 16 }} numberOfLines={1}>{cm.name}</AppText>
-                  <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{ann?.preview ? `${t('communities.announcements')}: ${ann.preview}` : t('communities.groupsCount', { count: cm.groupCount })}</AppText>
+                  <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{said ? `${t('communities.announcements')}: ${said}` : t('communities.groupsCount', { count: cm.groupCount })}</AppText>
                 </View>
                 {unread ? <Badge count={unread} /> : null}
               </Pressable>
@@ -383,6 +392,8 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
             <ChatListItem
               chat={c}
               messages={state.messages[c.id]}
+              lastCall={lastCalls.get(c.id)}
+              callsDeletedAt={callsDeleted[c.id]}
               selecting={sel.selecting}
               selected={sel.selected.includes(c.id)}
               onPress={() => sel.onPress(c.id, () => open(c))}

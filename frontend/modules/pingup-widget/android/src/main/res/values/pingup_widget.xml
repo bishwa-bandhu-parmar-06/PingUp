@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="pingup_widget_label" translatable="false">PingUp unread chats</string>
+  <string name="pingup_widget_label" translatable="false">Vaanio unread chats</string>
   <string name="pingup_widget_description" translatable="false">Unread counts for your recent chats. Never shows messages.</string>
   <color name="pingup_widget_bg">#F21A1A20</color>
   <color name="pingup_widget_brand">#FFE0577F</color>

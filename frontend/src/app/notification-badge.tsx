@@ -14,7 +14,7 @@ const OPTIONS: { key: BadgeMode; label: TKey; sub: TKey }[] = [
   { key: 'open', label: 'notify.badgeOpen', sub: 'notify.badgeOpenSub' },
 ];
 
-/** Settings › Notifications › App icon badge: when the number / dot on PingUp's icon goes away. */
+/** Settings › Notifications › App icon badge: when the number / dot on Vaanio's icon goes away. */
 export default function NotificationBadgeScreen() {
   const { badge } = useNotifySettings();
   const pick = (b: BadgeMode) => {

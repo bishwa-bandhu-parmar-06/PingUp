@@ -5,7 +5,7 @@ import { chatSettings, shouldSaveToGallery } from './chatSettings';
 import { log } from './storage/expo';
 
 /** The phone's gallery, for Settings › Chats. */
-const ALBUM = 'PingUp';
+const ALBUM = 'Vaanio';
 
 export async function galleryAccess(ask: boolean): Promise<boolean> {
   try {

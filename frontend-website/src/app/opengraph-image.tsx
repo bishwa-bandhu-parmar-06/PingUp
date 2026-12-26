@@ -1,6 +1,6 @@
 import { ImageResponse } from 'next/og';
 
-export const alt = 'PingUp: private, end-to-end encrypted messaging for Android';
+export const alt = 'Vaanio: private, end-to-end encrypted messaging for Android';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
@@ -37,7 +37,7 @@ export default function OpenGraphImage() {
               <circle cx="20.3" cy="3.7" r="1.65" fill="#FFD6E2" />
             </g>
           </svg>
-          <div style={{ fontSize: 88, fontWeight: 800, letterSpacing: -2 }}>PingUp</div>
+          <div style={{ fontSize: 88, fontWeight: 800, letterSpacing: -2 }}>Vaanio</div>
         </div>
         <div style={{ marginTop: 44, fontSize: 60, fontWeight: 700, lineHeight: 1.1, letterSpacing: -1, maxWidth: 960 }}>
           Private messaging that stays yours.

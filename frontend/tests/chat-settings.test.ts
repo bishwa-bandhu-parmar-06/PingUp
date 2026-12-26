@@ -106,7 +106,7 @@ describe('chat history: export chat', () => {
       { createdAt: t + 300_000, sender: '', kind: 'system', system: true, text: 'Rahul turned on disappearing messages.' },
     ], t);
     const lines = out.split('\n');
-    assert.equal(lines[0], 'PingUp chat with Rahul');
+    assert.equal(lines[0], 'Vaanio chat with Rahul');
     assert.equal(lines[3], '21/12/2026, 09:05 - Rahul: hi there');
     assert.equal(lines[4], '21/12/2026, 09:06 - You: <Photo omitted> beach');
     assert.equal(lines[5], '21/12/2026, 09:07 - Rahul: This message was deleted');
@@ -115,8 +115,8 @@ describe('chat history: export chat', () => {
     assert.equal(lines[8], '21/12/2026, 09:10 - Rahul turned on disappearing messages.');
   });
   it('safe file name', () => {
-    assert.equal(exportFileName('Team: A/B?'), 'PingUp chat with Team AB.txt');
-    assert.equal(exportFileName('***'), 'PingUp chat with chat.txt');
+    assert.equal(exportFileName('Team: A/B?'), 'Vaanio chat with Team AB.txt');
+    assert.equal(exportFileName('***'), 'Vaanio chat with chat.txt');
   });
 });
 

@@ -11,20 +11,20 @@ import { CONTACT, LEGAL_DRAFT } from '@/lib/site';
 export const metadata: Metadata = pageMetadata(
   '/support',
   'Support & Grievance Redressal',
-  'Get help with PingUp, read the FAQ, report abuse, or contact our Grievance Officer under the IT Rules 2021 and the DPDP Act 2023.',
+  'Get help with Vaanio, read the FAQ, report abuse, or contact our Grievance Officer under the IT Rules 2021 and the DPDP Act 2023.',
 );
 
 const FAQ: { q: string; a: ReactNode }[] = [
   {
-    q: 'Can PingUp read my messages?',
+    q: 'Can Vaanio read my messages?',
     a: 'No. Messages, photos, voice notes and documents are end-to-end encrypted on your phone. Our server only relays the encrypted copy, and deletes it once it has been delivered.',
   },
   {
     q: 'What happens if I send a message while I’m offline?',
-    a: 'PingUp keeps it on your phone with a clock icon and sends it automatically as soon as you’re back online. It’s never sent twice.',
+    a: 'Vaanio keeps it on your phone with a clock icon and sends it automatically as soon as you’re back online. It’s never sent twice.',
   },
   {
-    q: 'Can I use PingUp on two phones?',
+    q: 'Can I use Vaanio on two phones?',
     a: 'Your account is signed in on one phone at a time. Signing in on a new phone signs the old one out.',
   },
   {
@@ -48,8 +48,8 @@ const FAQ: { q: string; a: ReactNode }[] = [
     ),
   },
   {
-    q: 'Who can use PingUp?',
-    a: 'PingUp is for people aged 18 and over. It’s available for Android and is coming soon to Google Play.',
+    q: 'Who can use Vaanio?',
+    a: 'Vaanio is for people aged 18 and over. It’s available for Android and is coming soon to Google Play.',
   },
   {
     q: 'How do I exercise my rights under the DPDP Act?',

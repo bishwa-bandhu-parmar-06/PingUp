@@ -40,7 +40,7 @@ export async function driveLinked(owner: string) {
   return !!(await SecureStore.getItemAsync(tokenKey(owner), OPTS).catch(() => null));
 }
 
-/** Keeps what Google's sign-in returned (refresh token in the Android Keystore, never sent to PingUp). */
+/** Keeps what Google's sign-in returned (refresh token in the Android Keystore, never sent to Vaanio). */
 export async function saveDriveToken(owner: string, t: { accessToken: string; refreshToken?: string; expiresIn?: number }, email: string | null) {
   const old = await readToken(owner);
   const v: StoredToken = { accessToken: t.accessToken, refreshToken: t.refreshToken ?? old?.refreshToken, expiresAt: Date.now() + (t.expiresIn ?? 3600) * 1000 };

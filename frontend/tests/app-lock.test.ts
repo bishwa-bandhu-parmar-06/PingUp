@@ -140,7 +140,7 @@ describe('App lock · lock session', () => {
     assert.equal(s.get().locked, false);
   });
 
-  it('a system screen PingUp opened (permission prompt, phone lock) gets a grace even with Immediately', () => {
+  it('a system screen Vaanio opened (permission prompt, phone lock) gets a grace even with Immediately', () => {
     const c = clock();
     const s = createAppLockSession(c.now);
     s.coldStart({ enabled: true, delay: 'immediate' });
@@ -150,8 +150,8 @@ describe('App lock · lock session', () => {
     c.advance(8_000);
     done();
     s.onAppState('active');
-    assert.equal(s.get().locked, false, 'answering the prompt is not leaving PingUp');
-    // left PingUp from that screen and came back much later: locks
+    assert.equal(s.get().locked, false, 'answering the prompt is not leaving Vaanio');
+    // left Vaanio from that screen and came back much later: locks
     const done2 = s.expectSystemUi();
     s.onAppState('background');
     done2();

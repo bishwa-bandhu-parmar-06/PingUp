@@ -62,7 +62,7 @@ export function createApp(ctx: AppContext, extra: { health?: () => Record<string
     app.use('/media', (_req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Content-Security-Policy', "default-src 'none'"); next(); },
       express.static(path.resolve(ctx.config.storage.mediaDir), { index: false, dotfiles: 'deny', immutable: true, maxAge: '30d', fallthrough: true }));
   }
-  app.get('/', (_req, res) => res.json({ name: 'PingUp API', version: 'v1', health: '/health' }));
+  app.get('/', (_req, res) => res.json({ name: 'Vaanio API', version: 'v1', health: '/health' }));
 
   app.use(limit.global);
   app.use('/api/v1', apiRouter(ctx, limit));

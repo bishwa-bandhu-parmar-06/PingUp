@@ -12,7 +12,7 @@ import { t } from '@/i18n';
 import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
-/** Settings › Appearance › App icon: pick how PingUp looks on your home screen. The new icon appears when you leave
+/** Settings › Appearance › App icon: pick how Vaanio looks on your home screen. The new icon appears when you leave
  *  the app. ⋮ › Reset app icon brings back the classic maroon icon. */
 export default function AppIconScreen() {
   const { toast } = useApp();

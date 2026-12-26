@@ -26,7 +26,7 @@ export default function Legal() {
   if (current) {
     return (
       <Screen>
-        <Header title={current.title.replace(/^PingUp\s+/, '')} />
+        <Header title={current.title.replace(/^(?:Vaanio|PingUp)\s+/, '')} />
         <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8 }}>
           <AppText variant="h2" style={{ marginBottom: 4 }}>{current.title}</AppText>
           {getLocale() !== 'en' ? <AppText variant="caption" color={colors.textSecondary} style={{ marginBottom: 8 }}>{t('language.legalEnglishNote')}</AppText> : null}
@@ -46,7 +46,7 @@ export default function Legal() {
             <Row
               key={d.id}
               icon={ICONS[d.id]}
-              title={LEGAL_DOCS[d.id].title.replace(/^PingUp\s+/, '')}
+              title={LEGAL_DOCS[d.id].title.replace(/^(?:Vaanio|PingUp)\s+/, '')}
               subtitle={d.subtitle}
               right={chevron}
               onPress={() => nav.push({ pathname: '/legal', params: { doc: d.id } })}

@@ -4,14 +4,16 @@ import { API_URL } from '@/services/api';
 import { appLanguage } from './appLanguage';
 import { chatLock } from './chatLock';
 import { nativeNotify } from './nativeNotify';
+import { DEFAULT_RING_MS } from './ringRulesCore';
 import { DEFAULT_NOTIFY_SETTINGS, nativeConfig, parseNotifySettings, resetNotify, type NotifySettings } from './notifySettingsCore';
 
 export * from './notifySettingsCore';
 
 /** Settings › Notifications, saved on this phone. */
 const KEY = 'pingup.notify.v1';
-/** how long a call rings before the server calls it missed (the backend's CALL_RING_TIMEOUT_SECONDS default) */
-const RING_MS = 35_000;
+/** how long a call rings before the server calls it missed (the backend's CALL_RING_TIMEOUT_SECONDS default, 30 s);
+ *  a push's own deadline (ru) cuts it shorter */
+const RING_MS = DEFAULT_RING_MS;
 
 function readSaved(): NotifySettings {
   try {

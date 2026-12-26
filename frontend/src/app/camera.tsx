@@ -43,7 +43,7 @@ function RoundButton({ label, onPress, children, size = 46, disabled }: { label:
 }
 
 /** The in-app camera: Photo and Video modes, flash / torch, flip, and the gallery (Android's own photo picker, so
- *  PingUp never needs access to the whole photo library). */
+ *  Vaanio never needs access to the whole photo library). */
 export default function CameraScreen() {
   useStatusBarStyle('light'); // always dark: light status-bar icons while focused
   const { chatId, mode: start } = useLocalSearchParams<{ chatId?: string; mode?: string }>();

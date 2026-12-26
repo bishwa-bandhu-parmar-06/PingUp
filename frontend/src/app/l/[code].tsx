@@ -13,7 +13,7 @@ import { useApp } from '@/store/AppStore';
 import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 
-/** A call link (pingup://l/<code>, shared or scanned): who's calling and who's in it, then Join. */
+/** A call link (vaanio://l/<code>, shared or scanned): who's calling and who's in it, then Join. */
 export default function JoinCallLink() {
   const { code } = useLocalSearchParams<{ code?: string }>();
   const { state } = useApp();

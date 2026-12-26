@@ -12,7 +12,7 @@ import {
 } from './chatLockCore';
 import { createCooldownGuard, parseLockout, registerFailure, registerSuccess, type LockoutState } from './pinLockout';
 
-/** Chat lock: a locked chat is hidden and opens only with the phone's own lock, or PingUp's secret code if it has
+/** Chat lock: a locked chat is hidden and opens only with the phone's own lock, or Vaanio's secret code if it has
  *  none. */
 
 /* ---------------- state ---------------- */
@@ -52,7 +52,7 @@ async function matches(owner: string, code: string): Promise<boolean> {
   return secretMatches(parseSecret(raw) as StoredSecret | null, code, sha256);
 }
 export interface SecretCheck { ok: boolean; lockout: LockoutState }
-/** per account: a cooldown survives the phone's clock being moved while PingUp runs (see createCooldownGuard) */
+/** per account: a cooldown survives the phone's clock being moved while Vaanio runs (see createCooldownGuard) */
 const guards = new Map<string, ReturnType<typeof createCooldownGuard>>();
 const guardFor = (o: string) => {
   let g = guards.get(o);
@@ -224,7 +224,7 @@ export async function deviceLockAvailable(): Promise<boolean> {
 /** The system prompt: biometrics, falling back to the phone's PIN / pattern / password. */
 export async function authenticateWithDevice(promptMessage: string): Promise<'ok' | 'cancel' | 'unavailable'> {
   lockSession.setAuthenticating(true);
-  // the phone's PIN / pattern screen pauses PingUp: App lock ("Immediately") mustn't count that as leaving
+  // the phone's PIN / pattern screen pauses Vaanio: App lock ("Immediately") mustn't count that as leaving
   const systemUiDone = appLockSession.expectSystemUi();
   try {
     const r = await LocalAuthentication.authenticateAsync({ promptMessage, disableDeviceFallback: false, cancelLabel: t('common.cancel') });

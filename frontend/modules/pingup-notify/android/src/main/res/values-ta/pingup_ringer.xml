@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- the ringing call notification while Vaanio rings it itself (silent channel) -->
+  <string name="pingup_call_channel_ringing">ஒலிக்கும் அழைப்புகள்</string>
+  <!-- answered from a headset / watch with Vaanio closed: opens the call -->
+  <string name="pingup_call_tap_to_join">அழைப்பில் சேர தட்டவும்</string>
+</resources>

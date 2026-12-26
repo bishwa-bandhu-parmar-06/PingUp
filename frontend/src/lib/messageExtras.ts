@@ -6,6 +6,7 @@ import { linkInText } from './linkPreview';
 /** A notice's text in the app language now (saved notices may hold older, English text). */
 export function noticeText(m: Pick<Message, 'notice' | 'noticeFor' | 'text'>, nameOf: (id: UserId) => string): string | undefined {
   if (m.notice === 'security_code_changed' && m.noticeFor) return t('msgExtras.securityCodeChanged', { name: nameOf(m.noticeFor) });
+  if (m.notice === 'calls_deleted') return t('calls.logDeleted');
   return m.text;
 }
 

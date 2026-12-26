@@ -35,7 +35,7 @@ export async function createPasskey(proof: Reauth, name?: string) {
   return auth.registerPasskey(challengeId, JSON.parse(json), name);
 }
 
-/** Sign in with a passkey saved for PingUp (the server may still ask for the two-step PIN). */
+/** Sign in with a passkey saved for Vaanio (the server may still ask for the two-step PIN). */
 export async function signInWithPasskey() {
   if (!native) throw new Error('passkeys_unsupported');
   const { challengeId, options } = await auth.passkeyLoginOptions();

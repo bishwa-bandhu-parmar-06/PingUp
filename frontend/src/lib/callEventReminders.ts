@@ -4,7 +4,7 @@ export type DueReminder = ReturnType<typeof reminderPlan>[number];
 
 interface Deps {
   load: () => Promise<CallEvent[]>;
-  /** the phone's own alarms: they fire with PingUp closed */
+  /** the phone's own alarms: they fire with Vaanio closed */
   schedule: (events: CallEvent[]) => Promise<void>;
   cancel: () => Promise<void>;
   isActive: () => boolean;
@@ -12,7 +12,7 @@ interface Deps {
   now: () => number;
 }
 
-/** Scheduled-call reminders: a banner while PingUp is open, the phone's alarms otherwise. */
+/** Scheduled-call reminders: a banner while Vaanio is open, the phone's alarms otherwise. */
 export function createCallReminders(deps: Deps) {
   let latest: CallEvent[] | null = null;
   let timers: ReturnType<typeof setTimeout>[] = [];

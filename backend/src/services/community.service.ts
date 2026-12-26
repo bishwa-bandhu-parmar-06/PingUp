@@ -6,8 +6,8 @@ import { randomCode } from '../utils/crypto.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { MAX_COMMUNITY_GROUPS } from '../validators/communities.js';
-import { activeMemberIds, getChat } from './chat.service.js';
-import { addable, createGroup, joinNames, MAX_GROUP_MEMBERS, nameOf } from './group.service.js';
+import { activeMemberIds, getChat, keepOneAdmin, lockChat } from './chat.service.js';
+import { addable, createGroup, joinNames, MAX_GROUP_MEMBERS, nameOf, REJOIN } from './group.service.js';
 import { releasePhoto } from './media.service.js';
 import { postSystemMessage } from './message.service.js';
 import { isOwnAvatarUrl, publicProfiles } from './user.service.js';
@@ -16,7 +16,6 @@ import { isOwnAvatarUrl, publicProfiles } from './user.service.js';
  *  admin-only sending and the phones' E2EE admin checks work unchanged. */
 
 type Role = 'admin' | 'member';
-const REJOIN = { leftAt: null, role: 'member' as const, deletedAt: null, clearedAt: null, archived: false, pinnedAt: null };
 const full = () => conflict('community_full', `Communities can have up to ${MAX_GROUP_MEMBERS} members`);
 
 async function insertMembers(db: Q, chatId: string, ids: string[], now: Date) {
@@ -97,19 +96,13 @@ async function addToAnnouncement(ctx: AppContext, c: Community, actor: string, i
 
 /** Takes someone out of one group: system line, admin hand-over, events (the rest rotate their group keys). */
 async function dropFromChat(ctx: AppContext, chatId: string, userId: string, actor: string, line: string) {
-  const role = await activeRole(ctx.db, chatId, userId);
-  if (!role) return false;
+  if (!(await activeRole(ctx.db, chatId, userId))) return false;
   const now = new Date();
   await postSystemMessage(ctx, chatId, actor, line, now);
   await ctx.db.transaction(async (tx) => {
+    await lockChat(tx, chatId);
     await tx.update(chatMembers).set({ leftAt: now, pinnedAt: null, role: 'member' }).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, userId)));
-    if (role !== 'admin') return;
-    const [still] = await tx.select({ id: chatMembers.userId }).from(chatMembers).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.role, 'admin'), isNull(chatMembers.leftAt))).limit(1);
-    if (still) return;
-    // no admin left: the longest-standing member takes over, as when a group's last admin exits
-    const [next] = await tx.select({ id: chatMembers.userId }).from(chatMembers)
-      .where(and(eq(chatMembers.chatId, chatId), isNull(chatMembers.leftAt))).orderBy(asc(chatMembers.joinedAt)).limit(1);
-    if (next) await tx.update(chatMembers).set({ role: 'admin' }).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, next.id)));
+    await keepOneAdmin(tx, chatId);
   });
   const self = actor === userId;
   ctx.realtime.toUser(userId, self ? 'chat:left' : 'chat:removed', { chatId });
@@ -147,12 +140,15 @@ async function linkable(ctx: AppContext, me: string, chatIds: string[], communit
   return out;
 }
 
+const membersOfAll = async (ctx: AppContext, ids: string[]) =>
+  (await ctx.db.select({ id: chatMembers.userId }).from(chatMembers).where(and(inArray(chatMembers.chatId, ids), isNull(chatMembers.leftAt)))).map((r) => r.id);
+
 async function linkChats(ctx: AppContext, me: string, c: Community, groups: Chat[]) {
   if (!groups.length) return [];
   const linkedCount = (await linkedGroupIds(ctx.db, c)).length;
   if (linkedCount + groups.length > MAX_COMMUNITY_GROUPS) throw conflict('too_many_groups', `A community can have up to ${MAX_COMMUNITY_GROUPS} groups`);
   const ids = groups.map((g) => g.id);
-  const members = (await ctx.db.select({ id: chatMembers.userId }).from(chatMembers).where(and(inArray(chatMembers.chatId, ids), isNull(chatMembers.leftAt)))).map((r) => r.id);
+  const members = await membersOfAll(ctx, ids);
   // blocks and Settings › Privacy › Groups decide who comes along; the rest stay in their group only
   const { ok } = await addable(ctx, me, members);
   const current = new Set(await activeMemberIds(ctx.db, c.announcementChatId));
@@ -168,8 +164,13 @@ async function linkChats(ctx: AppContext, me: string, c: Community, groups: Chat
 }
 
 export async function createCommunity(ctx: AppContext, me: string, input: { name: string; description?: string; avatarUrl?: string; groupIds?: string[] }) {
-  if (input.avatarUrl && !isOwnAvatarUrl(ctx, me, input.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with PingUp first');
+  if (input.avatarUrl && !isOwnAvatarUrl(ctx, me, input.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with Vaanio first');
   const groups = await linkable(ctx, me, input.groupIds ?? [], null);
+  // checked before anything is created: a refused community must not stay behind
+  if (groups.length) {
+    const { ok } = await addable(ctx, me, await membersOfAll(ctx, groups.map((g) => g.id)));
+    if (new Set([me, ...ok]).size > MAX_GROUP_MEMBERS) throw full();
+  }
   const now = new Date();
   const c = await ctx.db.transaction(async (tx) => {
     // announcement group: admins post, members read and react
@@ -256,7 +257,7 @@ export async function communityMembers(ctx: AppContext, me: string, communityId:
 
 export async function updateCommunity(ctx: AppContext, me: string, communityId: string, patch: { name?: string; description?: string; avatarUrl?: string | null; adminOnlyAddGroups?: boolean }) {
   const { c } = await requireAdmin(ctx, communityId, me);
-  if (patch.avatarUrl && !isOwnAvatarUrl(ctx, me, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with PingUp first');
+  if (patch.avatarUrl && !isOwnAvatarUrl(ctx, me, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with Vaanio first');
   const description = patch.description !== undefined ? patch.description || null : undefined;
   await ctx.db.update(communities).set({ ...patch, ...(description !== undefined ? { description } : {}) }).where(eq(communities.id, c.id));
   // the announcement group mirrors the community's name, description and photo
@@ -370,12 +371,13 @@ export async function setCommunityAdmin(ctx: AppContext, me: string, communityId
   if (!role) throw notFound('Member');
   const next: Role = admin ? 'admin' : 'member';
   if ((role === 'admin') === admin) return { role: next };
-  if (!admin) {
-    if (userId === c.createdBy && userId !== me) throw forbidden('community_owner', 'The community’s creator can’t be dismissed');
-    const admins = await ctx.db.select({ id: chatMembers.userId }).from(chatMembers).where(and(eq(chatMembers.chatId, ann), eq(chatMembers.role, 'admin'), isNull(chatMembers.leftAt)));
-    if (admins.length <= 1) throw conflict('last_admin', 'A community needs at least one admin');
-  }
-  await ctx.db.update(chatMembers).set({ role: next }).where(and(eq(chatMembers.chatId, ann), eq(chatMembers.userId, userId)));
+  if (!admin && userId === c.createdBy && userId !== me) throw forbidden('community_owner', 'The community’s creator can’t be dismissed');
+  await ctx.db.transaction(async (tx) => {
+    await lockChat(tx, ann);
+    const admins = admin ? [] : await tx.select({ id: chatMembers.userId }).from(chatMembers).where(and(eq(chatMembers.chatId, ann), eq(chatMembers.role, 'admin'), isNull(chatMembers.leftAt)));
+    if (admins.length === 1 && admins[0].id === userId) throw conflict('last_admin', 'A community needs at least one admin');
+    await tx.update(chatMembers).set({ role: next }).where(and(eq(chatMembers.chatId, ann), eq(chatMembers.userId, userId), isNull(chatMembers.leftAt)));
+  });
   // phones re-check who may post in the announcement group from this
   ctx.realtime.toUsers(await activeMemberIds(ctx.db, ann), 'chat:member', { chatId: ann, userId, role: next });
   await tellCommunity(ctx, c);

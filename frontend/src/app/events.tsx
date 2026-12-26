@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CalendarDays, Plus } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Chip, EmptyState, Fab } from '@/components/Controls';
@@ -19,6 +20,7 @@ import { t } from '@/i18n';
 const lastLoaded: Partial<Record<'upcoming' | 'past', CallEvent[]>> = {};
 
 export default function Events() {
+  const insets = useSafeAreaInsets();
   const { kind } = useLocalSearchParams<{ kind?: string }>();
   const scheduledOnly = kind === 'scheduled';
   const { state, callControls, toast } = useApp();
@@ -69,7 +71,7 @@ export default function Events() {
           }
         />
       )}
-      <Fab icon={Plus} label={t('events.scheduleCall')} onPress={() => nav.push('/schedule-call')} style={{ position: 'absolute', right: 16, bottom: 16 }} />
+      <Fab icon={Plus} label={t('events.scheduleCall')} onPress={() => nav.push('/schedule-call')} style={{ position: 'absolute', right: 16, bottom: insets.bottom + 16 }} />
     </Screen>
   );
 }

@@ -204,7 +204,7 @@ async function release(ctx: AppContext, row: Row): Promise<Row> {
     // the phone builds the text in its language; chatName is hidden there for a locked chat
     if (code !== 'chat_deleted') {
       void chatNameFor(ctx, row.chatId, row.senderId).then((chatName) => ctx.push.sendToUser(row.senderId, {
-        title: 'PingUp', body: 'A scheduled message couldn’t be sent',
+        title: 'Vaanio', body: 'A scheduled message couldn’t be sent',
         data: { type: 'scheduled_failed', chatId: row.chatId, ...(chatName ? { chatName: chatName.slice(0, 80) } : {}) },
       }));
     }

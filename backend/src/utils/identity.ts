@@ -6,7 +6,7 @@ export const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 
 export const normalizeUsername = (u: string) => u.trim().replace(/^@/, '').toLowerCase();
 
-/** Names nobody may take (staff / system look-alikes) — anything containing "pingup" included, so no one can pose
+/** Names nobody may take (staff / system look-alikes) — anything containing "vaanio" or the old name "pingup" included, so no one can pose
  *  as the app. Compared without dots/underscores, so "ping.up" and "ad_min" are blocked too. */
 const RESERVED = new Set([
   'admin', 'administrator', 'root', 'system', 'support', 'help', 'helpdesk', 'official', 'moderator', 'mod', 'staff', 'team',
@@ -15,7 +15,7 @@ const RESERVED = new Set([
 ]);
 export function isReservedUsername(u: string) {
   const bare = normalizeUsername(u).replace(/[._]/g, '');
-  return RESERVED.has(bare) || bare.includes('pingup');
+  return RESERVED.has(bare) || bare.includes('vaanio') || bare.includes('pingup');
 }
 /** "98765" or "98.76" reads as a phone number at login, so a new username needs a letter or an underscore. */
 export const isNumericUsername = (u: string) => /^[\d.]+$/.test(normalizeUsername(u));

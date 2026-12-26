@@ -1,4 +1,4 @@
-/** Share → PingUp on the JS side: the share the native module copied in, waiting for a chat to be picked. */
+/** Share → Vaanio on the JS side: the share the native module copied in, waiting for a chat to be picked. */
 import { requireOptionalNativeModule } from 'expo';
 import type { EventSubscription } from 'expo-modules-core';
 import type { IncomingShare } from './shareCore';

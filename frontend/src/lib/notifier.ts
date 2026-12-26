@@ -6,8 +6,11 @@ import { nativeNotify, type CallAction, type RingingNotice } from './nativeNotif
 import { channelSpecs, clearsOnOpen, REMINDER_DELAY_MS, reminderText, vibrationPattern } from './notifySettingsCore';
 import { notifySettings, syncNativeNotify } from './notifySettings';
 import { startAppStateBeacon } from './appStateBeacon';
+import { contactsStore } from './contactsStore';
+import { ringLeftMs, toneAllowed } from './ringRulesCore';
+import { nativeReads } from './bg/readsCore';
 
-/** Notifications while PingUp runs (pushes while it's closed are handled natively, see modules/pingup-notify). */
+/** Notifications while Vaanio runs (pushes while it's closed are handled natively, see modules/pingup-notify). */
 
 /* ------------------------------ state ------------------------------ */
 
@@ -26,6 +29,9 @@ let toneIn: AudioPlayer | null = null;
 let toneOut: AudioPlayer | null = null;
 function play(which: 'in' | 'out') {
   if (!notifySettings.get().conversationTones || !appActive()) return;
+  // Silent / Vibrate, Do Not Disturb, or a call (Vaanio's or another app's) going on: no tone
+  const state = nativeNotify.soundState();
+  if (state && !toneAllowed(state)) return;
   try {
     if (which === 'in') toneIn ??= createAudioPlayer(require('../../assets/sounds/tone-in.wav'));
     else toneOut ??= createAudioPlayer(require('../../assets/sounds/tone-out.wav'));
@@ -83,17 +89,22 @@ export function onBackgroundEvent(kind: 'missed_call' | 'status_reaction' | 'sta
 /* ------------------------------ calls ------------------------------ */
 
 /** waiting: it rings during another call — no ringtone in the open app (the call-waiting sheet beeps softly) */
-type RingingCall = RingingNotice & { since: number; waiting?: boolean };
+/** until: the server's ring deadline (ringUntil), else 30 s from when it reached the app */
+type RingingCall = RingingNotice & { until: number; waiting?: boolean };
 let ringing: RingingCall | null = null;
-const RING_MS = 35_000;
 
 /** An incoming call over the live connection: rings in the open app; a call notification when in the background. */
-export function onIncomingCall(c: Omit<RingingCall, 'since'>) {
+export function onIncomingCall(c: Omit<RingingCall, 'until'>) {
   if (ringing?.callId === c.callId) return;
-  ringing = { ...c, since: Date.now() };
+  const left = ringLeftMs(c.callId);
+  // arrived after the server stopped ringing it: it's a missed call, never rung
+  if (left <= 0) return;
+  ringing = { ...c, until: Date.now() + left };
   const { waiting: _w, ...notice } = c;
+  // already answered from the notification / lock screen: it connects without ringing again
+  if (pendingAnswer === c.callId) return;
   if (appActive()) { if (!c.waiting) startRinging(); }
-  else nativeNotify.showCall(notice, RING_MS);
+  else nativeNotify.showCall(notice, left);
 }
 
 /** The call stopped ringing (answered, declined, cancelled, timed out). */
@@ -105,23 +116,29 @@ export function onCallCleared(callId?: string) {
   else nativeNotify.cancelCall();
 }
 
-/** Leaving the app while it rings moves the ringing to the call notification, and back again. */
+/** Leaving the app while it rings moves the ringing to the call notification (CallRinger takes it over, also
+ *  when the push already showed it), and back again. */
 function moveRinging(active: boolean) {
-  if (!ringing) return;
-  const left = RING_MS - (Date.now() - ringing.since);
+  if (!ringing || pendingAnswer === ringing.callId) return;
+  const left = ringing.until - Date.now();
   if (left <= 0) return;
   if (active) {
+    // cancel, not callOver: going to the background again must be able to ring it natively; a late push
+    // meanwhile only posts the quiet notification (the open app rings)
     nativeNotify.cancelCall(ringing.callId);
     if (!ringing.waiting) startRinging();
   } else {
     stopRinging();
-    const { since: _since, waiting: _w, ...c } = ringing;
+    const { until: _until, waiting: _w, ...c } = ringing;
     nativeNotify.showCall(c, left);
   }
 }
 
-/** in the open app: the chosen ringtone + vibration, looping */
+/** in the open app: the call channel's ringtone + vibration (as the closed app rings), under the ringer switch
+ *  and Do Not Disturb, looping */
 export function startRinging() {
+  if (ringing && nativeNotify.ringInApp(ringing.callId, ringing.callerId)) return;
+  // older native builds: the app's own ringtone setting
   const s = notifySettings.get().calls;
   nativeNotify.playTone(s.ringtone.uri, true, true);
   const v = vibrationPattern(s.vibrate, true);
@@ -133,14 +150,21 @@ export function stopRinging() {
 
 /** What a call notification's button asked for (handled once the call reaches the app). */
 let pendingAnswer: string | null = null;
+let pendingAction: CallAction | null = null;
 export const consumePendingAnswer = (callId: string) => {
   if (pendingAnswer !== callId) return false;
   pendingAnswer = null;
+  pendingAction = null;
   return true;
 };
+/** Opened by Answer: that call, read before the first screen decides where to go (null: no answer waiting). */
+export function launchCallAction(): CallAction | null {
+  handleCallAction(nativeNotify.consumeCallAction());
+  return pendingAnswer && pendingAction?.callId === pendingAnswer ? pendingAction : null;
+}
 function handleCallAction(a: CallAction | null) {
   if (!a?.callId) return;
-  if (a.action === 'answer') pendingAnswer = a.callId;
+  if (a.action === 'answer') { pendingAnswer = a.callId; pendingAction = a; }
   // the server rings this phone again when it connects → the incoming-call screen opens (and answers)
 }
 
@@ -171,6 +195,8 @@ async function scheduleReminder() {
 }
 
 function onAppState(s: AppStateStatus) {
+  // Answer pressed on the notification: known before the ring moves back into the app (it mustn't ring again)
+  if (s === 'active') handleCallAction(nativeNotify.consumeCallAction());
   if (s === 'active' || s === 'background') moveRinging(s === 'active');
   if (s === 'active') {
     void cancelReminder();
@@ -181,9 +207,13 @@ function onAppState(s: AppStateStatus) {
       nativeNotify.cancelChat(viewingChat);
     }
     handleCallAction(nativeNotify.consumeCallAction());
-    // "Mark as read" tapped on a notification while PingUp was in the background / closed
+    // "Mark as read" tapped on a notification while Vaanio was in the background / closed
     const reads = nativeNotify.consumePendingReads();
-    if (reads.length) onMarkRead(reads);
+    if (reads.length) {
+      // the badge keeps them at 0 until the app's state shows them read
+      nativeReads.add(reads, Date.now());
+      onMarkRead(reads);
+    }
     // notifications allowed later in the phone's settings, or the token didn't reach the server (offline)
     void retryPush();
   } else if (s === 'background') {
@@ -250,6 +280,19 @@ export function unregisterPush() {
   lastToken = null;
   nativeNotify.cancelAll();
   void cancelReminder();
+  lastCallers = '';
+  nativeNotify.setCallerNumbers({});
+}
+
+/** Saved contacts' numbers (this phone's address book) → native, for DND "calls from contacts". Never sent. */
+let lastCallers = '';
+function syncCallerNumbers() {
+  const map: Record<string, string> = {};
+  for (const r of contactsStore.get().book?.onPingUp ?? []) if (r.number) map[r.user.id] = r.number;
+  const json = JSON.stringify(map);
+  if (json === lastCallers) return;
+  lastCallers = json;
+  nativeNotify.setCallerNumbers(map);
 }
 
 /* ------------------------------ start ------------------------------ */
@@ -265,6 +308,8 @@ export function startNotifier(probe: typeof unreadProbe, onAction: (a: CallActio
   started = true;
   startAppStateBeacon();
   syncNativeNotify();
+  contactsStore.subscribe(syncCallerNumbers);
+  syncCallerNumbers();
   AppState.addEventListener('change', onAppState);
   onAppState((AppState.currentState ?? 'active') as AppStateStatus);
   nativeNotify.onCallAction((a) => {

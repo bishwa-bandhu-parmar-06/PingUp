@@ -24,7 +24,7 @@ export function Toggle({ value, onChange, label }: { value: boolean; onChange: (
       >
         <Animated.View
           style={{
-            width: 20, height: 20, borderRadius: 10, backgroundColor: colors.text,
+            width: 20, height: 20, borderRadius: 10, backgroundColor: x.interpolate({ inputRange: [0, 1], outputRange: [colors.text, colors.white] }),
             transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [0, 18] }) }],
           }}
         />

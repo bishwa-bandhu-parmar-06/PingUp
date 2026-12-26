@@ -9,7 +9,7 @@ export const ABOUT_PRESETS = [
   'At the gym',
   'At the movies',
   'Battery about to die',
-  'Can’t talk, PingUp only',
+  'Can’t talk, Vaanio only',
   'Urgent calls only',
   'Sleeping',
 ] as const;

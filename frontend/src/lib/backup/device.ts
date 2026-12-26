@@ -64,7 +64,7 @@ export function getBackupManager(): BackupManager | undefined {
 export async function exportBackup(owner: string): Promise<boolean> {
   const f = new File(dir(), backupFileName(owner));
   if (!f.exists || !(await Sharing.isAvailableAsync())) return false;
-  await withSystemUi(() => Sharing.shareAsync(f.uri, { mimeType: 'application/octet-stream', dialogTitle: 'Save your encrypted PingUp backup' }));
+  await withSystemUi(() => Sharing.shareAsync(f.uri, { mimeType: 'application/octet-stream', dialogTitle: 'Save your encrypted Vaanio backup' }));
   return true;
 }
 

@@ -18,7 +18,7 @@ const MODES = ['dark', 'light'] as const;
 const HEX = /^#[0-9A-F]{6}$/i;
 
 describe('app theme', () => {
-  it('default is dark + maroon, and dark maroon keeps PingUp’s exact original colours', () => {
+  it('default is dark + maroon, and dark maroon keeps Vaanio’s exact original colours', () => {
     assert.deepEqual(DEFAULT_APP_THEME, { mode: 'dark', accent: 'maroon' });
     const p = resolvePalette('dark', 'maroon');
     assert.equal(p.bg, '#0F0F12');

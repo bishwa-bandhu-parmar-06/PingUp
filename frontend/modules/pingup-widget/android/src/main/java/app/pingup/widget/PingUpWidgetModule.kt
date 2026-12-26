@@ -13,7 +13,7 @@ class PingUpWidgetModule : Module() {
       appContext.reactContext?.applicationContext?.let { WidgetStore.save(it, json) }
       true
     }
-    /** logout / clear local data: back to "Open PingUp" */
+    /** logout / clear local data: back to "Open Vaanio" */
     AsyncFunction("clear") {
       appContext.reactContext?.applicationContext?.let { WidgetStore.save(it, null) }
     }

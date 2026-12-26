@@ -12,7 +12,7 @@ export interface Song { uri: string; mimeType: string; title: string; artist?: s
 const BY_EXT: Record<string, string> = { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', webm: 'audio/webm' };
 const OK_MIME = new Set(['audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/ogg', 'audio/webm']);
 
-/** The upload type for a song, or null when PingUp can't post that kind of file (wav, flac, …). */
+/** The upload type for a song, or null when Vaanio can't post that kind of file (wav, flac, …). */
 export function songMime(fileName: string, reported?: string | null): string | null {
   const m = (reported ?? '').toLowerCase().split(';')[0].trim();
   if (m === 'audio/mp3') return 'audio/mpeg';

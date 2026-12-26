@@ -279,33 +279,33 @@ describe('anti-abuse: rate limiter', () => {
 /* ------------------------------------------------------------------ */
 describe('deep-link allow-list', () => {
   const cases: [string, string][] = [
-    ['pingup://chat/priya', '/chat/priya'],
-    ['pingup:///chat/priya', '/chat/priya'],
+    ['vaanio://chat/priya', '/chat/priya'],
+    ['vaanio:///chat/priya', '/chat/priya'],
     ['https://pingup.app/status/s1?utm=x', '/status/s1'],
     ['exp://192.168.1.5:8081/--/chats', '/chats'],
     ['exp://192.168.1.5:8081', '/'],
     ['/starred', '/starred'],
     // blocked
-    ['pingup://call/voice?id=rohan', '/'],
-    ['pingup://app-lock', '/'],
-    ['pingup://chat/..%2F..%2Fapp-lock', '/'],
-    ['pingup://chat/%3Cscript%3E', '/'],
+    ['vaanio://call/voice?id=rohan', '/'],
+    ['vaanio://app-lock', '/'],
+    ['vaanio://chat/..%2F..%2Fapp-lock', '/'],
+    ['vaanio://chat/%3Cscript%3E', '/'],
     ['https://evil.example/chat/priya', '/'],
     ['javascript:alert(1)', '/'],
-    ['pingup://chat/%E0%A4%A', '/'],
-    [`pingup://chat/${'a'.repeat(600)}`, '/'],
+    ['vaanio://chat/%E0%A4%A', '/'],
+    [`vaanio://chat/${'a'.repeat(600)}`, '/'],
   ];
   for (const [input, expected] of cases) {
     it(`${input.slice(0, 50)} → ${expected}`, () => assert.equal(toSafeRoute(input), expected));
   }
   it('recognises the Google Sign-In redirect, and only that', () => {
-    assert.ok(isOAuthRedirect('app.pingup.mobile:/oauthredirect?code=4%2F0Ab&state=x'));
-    assert.ok(isOAuthRedirect('app.pingup.mobile:/oauthredirect'));
-    assert.ok(isOAuthRedirect('app.pingup.mobile:///oauthredirect#x'));
-    assert.ok(!isOAuthRedirect('app.pingup.mobile:/oauthredirectx'));
-    assert.ok(!isOAuthRedirect('pingup://oauthredirect'));
-    assert.ok(!isOAuthRedirect('https://evil.example/app.pingup.mobile:/oauthredirect'));
-    assert.equal(toSafeRoute('app.pingup.mobile:/oauthredirect?code=x'), '/', 'never routed as a screen');
+    assert.ok(isOAuthRedirect('app.vaanio.mobile:/oauthredirect?code=4%2F0Ab&state=x'));
+    assert.ok(isOAuthRedirect('app.vaanio.mobile:/oauthredirect'));
+    assert.ok(isOAuthRedirect('app.vaanio.mobile:///oauthredirect#x'));
+    assert.ok(!isOAuthRedirect('app.vaanio.mobile:/oauthredirectx'));
+    assert.ok(!isOAuthRedirect('vaanio://oauthredirect'));
+    assert.ok(!isOAuthRedirect('https://evil.example/app.vaanio.mobile:/oauthredirect'));
+    assert.equal(toSafeRoute('app.vaanio.mobile:/oauthredirect?code=x'), '/', 'never routed as a screen');
   });
 });
 

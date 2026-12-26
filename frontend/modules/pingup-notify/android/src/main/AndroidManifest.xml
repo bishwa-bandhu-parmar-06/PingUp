@@ -5,8 +5,11 @@
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <!-- incoming calls ring over the lock screen like a phone call -->
   <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-  <!-- self-managed calls in Android Telecom (normal permission): other calls hold PingUp's, not end it -->
+  <!-- self-managed calls in Android Telecom (normal permission): other calls hold Vaanio's, not end it -->
   <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+  <!-- CallRinger: rings an incoming call from a short phoneCall foreground service (normal permissions) -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
 
   <application>
     <!-- default priority (0) wins over expo-notifications' own service (-1): every push comes here first -->
@@ -17,8 +20,25 @@
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
       </intent-filter>
     </service>
+    <!-- the ringtone + vibration of an incoming call, started by the call push (FCM high priority) -->
+    <service
+      android:name="app.pingup.notify.CallRinger"
+      android:exported="false"
+      android:foregroundServiceType="phoneCall" />
     <receiver
       android:name="app.pingup.notify.NotifyActionReceiver"
+      android:exported="false" />
+    <!-- Reply typed into a chat notification (RemoteInput); only Vaanio's own notifications reach it -->
+    <receiver
+      android:name="app.pingup.notify.ReplyReceiver"
+      android:exported="false" />
+    <!-- Mute / Hang up on the ongoing-call notification -->
+    <receiver
+      android:name="app.pingup.notify.OngoingCallReceiver"
+      android:exported="false" />
+    <!-- short headless JavaScript run after a message push or a notification reply (not a foreground service) -->
+    <service
+      android:name="app.pingup.notify.MessageTaskService"
       android:exported="false" />
     <!-- incoming-call screen (the call notification's full-screen intent): over the lock screen, own task -->
     <activity

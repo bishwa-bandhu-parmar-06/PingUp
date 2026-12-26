@@ -67,15 +67,15 @@ function tempFiles(remote: Map<string, Buffer>): FileStore & { dir: string } {
 
 /* ------------------------------------------------------------------ */
 describe('PingUp/ folder paths', () => {
-  const root = 'file:///data/user/0/app.pingup.mobile/files/PingUp/';
-  it('accepts only files inside the private PingUp folder', () => {
+  const root = 'file:///data/user/0/app.vaanio.mobile/files/PingUp/';
+  it('accepts only files inside the private Vaanio folder', () => {
     assert.equal(isInsidePingUp(root + 'Media/Sent/a.jpg', root), true);
     assert.equal(isInsidePingUp(root + 'Recordings/call.m4a', root), true);
     for (const bad of [
       root + '../secrets.db',
       root + 'Media/%2e%2e/%2e%2e/x',
       root + 'Media\\..\\x',
-      'file:///data/user/0/app.pingup.mobile/files/PingUpEvil/a.jpg',
+      'file:///data/user/0/app.vaanio.mobile/files/PingUpEvil/a.jpg',
       'file:///sdcard/DCIM/Camera/a.jpg',
       'https://evil.example/PingUp/a.jpg',
       root + 'Media//a.jpg',

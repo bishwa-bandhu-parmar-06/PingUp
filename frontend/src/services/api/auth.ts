@@ -84,7 +84,7 @@ export function authApi(api: ApiClient, device?: { name?: string; platform?: 'io
     /** One-time after Google sign-in: mobile number (no SMS) and optionally a different username */
     completeProfile: (mobile: string, username?: string) =>
       api.request<{ user: ApiUser; needsMobileSetup: boolean }>('/auth/complete-profile', { body: { mobile, ...(username ? { username } : {}) } }),
-    /** Hashed contact discovery: up to 500 sha256(E.164) hashes → the PingUp users among them */
+    /** Hashed contact discovery: up to 500 sha256(E.164) hashes → the Vaanio users among them */
     syncContacts: async (hashes: string[]) => (await api.request<{ matches: MatchedUser[] }>('/contacts/sync', { body: { hashes } })).matches,
 
     /* Settings › Account › Sign-in methods */

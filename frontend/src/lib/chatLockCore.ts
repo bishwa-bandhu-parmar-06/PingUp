@@ -22,7 +22,7 @@ export function lockedRowVisible(lockedCount: number, opts: { hasSecretCode: boo
 
 export interface NotificationContent { title: string; body: string; personId?: string; href?: string }
 /** What a notification for a locked chat says instead: no name, no preview, no photo, no deep link into the chat. */
-export const LOCKED_TITLE = 'PingUp';
+export const LOCKED_TITLE = 'Vaanio';
 export const lockedBody = (count = 1) => t('msgScreens.lockedBody', { count });
 
 /** A message notification as it may be shown. For a locked chat the sender, chat name, preview and photo are
@@ -42,7 +42,7 @@ export function notificationFor(
 export const BACKGROUND_GRACE_MS = 5_000;
 
 /** Locked chats stay open only while you're inside them: the Locked chats screen and any locked chat "hold" the
- *  session. Leaving the last of them, or putting PingUp in the background, locks again. */
+ *  session. Leaving the last of them, or putting Vaanio in the background, locks again. */
 export function createLockSession(now: () => number = Date.now) {
   let unlocked = false;
   let holds = 0;

@@ -19,7 +19,7 @@ export function LegalPage({ doc, eyebrow, intro, children }: { doc: LegalDoc; ey
         {LEGAL_DRAFT && (
           <p role="note" className="mt-6 rounded-xl border border-line bg-raised px-4 py-3 text-sm text-ink-2">
             <strong className="text-ink">Draft.</strong> Company and contact details in square brackets will be filled in
-            before PingUp launches on Google Play.
+            before Vaanio launches on Google Play.
           </p>
         )}
       </header>

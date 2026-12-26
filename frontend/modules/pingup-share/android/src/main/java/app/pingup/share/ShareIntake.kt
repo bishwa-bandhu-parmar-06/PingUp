@@ -10,7 +10,7 @@ import android.webkit.MimeTypeMap
 import java.io.File
 import java.util.UUID
 
-/** Copies what another app shared into PingUp's cache at once (the read grant ends with the activity). */
+/** Copies what another app shared into Vaanio's cache at once (the read grant ends with the activity). */
 object ShareIntake {
   const val MAX_BYTES = 32L * 1024 * 1024
   const val MAX_FILES = 30
@@ -123,7 +123,7 @@ object ShareIntake {
     return Share(id, text, subject, files, skipped, shortcut)
   }
 
-  /** Old shares only: their messages copied the files into PingUp's media store long ago. */
+  /** Old shares only: their messages copied the files into Vaanio's media store long ago. */
   fun prune(ctx: Context, keep: String?, olderThanMs: Long) {
     val cutoff = System.currentTimeMillis() - olderThanMs
     File(ctx.cacheDir, DIR).listFiles()?.forEach { d -> if (d.name != keep && d.lastModified() < cutoff) d.deleteRecursively() }

@@ -26,7 +26,7 @@ export function pickChatShortcuts(
   return ordered.slice(0, opts.max ?? MAX_CHAT_SHORTCUTS).map((c) => ({
     id: c.id,
     label: (c.title.trim() || t('contacts.chat')).slice(0, LABEL_MAX),
-    uri: `pingup://chat/${c.id}`,
+    uri: `vaanio://chat/${c.id}`,
   }));
 }
 
@@ -35,7 +35,7 @@ export function keepableChatIds(chats: readonly ShortcutChat[], opts: { locked: 
   return opts.signedIn ? chats.filter((c) => shortcutAllowed(c, opts.locked)).map((c) => c.id) : [];
 }
 
-/** Direct Share: every long-press chat, plus the most recent chats PingUp can send to. Same rules (none while
+/** Direct Share: every long-press chat, plus the most recent chats Vaanio can send to. Same rules (none while
  *  App lock is on), since `launcher` comes from pickChatShortcuts. */
 export function withShareTargets(
   launcher: readonly ChatShortcut[],
@@ -51,7 +51,7 @@ export function withShareTargets(
   return [...launcher, ...recent.map((c) => ({
     id: c.id,
     label: (c.title.trim() || t('contacts.chat')).slice(0, LABEL_MAX),
-    uri: `pingup://chat/${c.id}`,
+    uri: `vaanio://chat/${c.id}`,
     launcher: false as const,
   }))];
 }

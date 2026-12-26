@@ -55,7 +55,7 @@ function check(input: EventInput) {
 /** A built-in cover (`preset:party`) or a photo I uploaded: any other address would show guests' internet addresses. */
 function checkCover(ctx: AppContext, me: string, cover: string | null | undefined, current?: string | null) {
   if (!cover || cover === current || /^preset:[a-z]{1,24}$/.test(cover) || isOwnAvatarUrl(ctx, me, cover)) return;
-  throw badRequest('invalid_cover', 'Upload the photo with PingUp first');
+  throw badRequest('invalid_cover', 'Upload the photo with Vaanio first');
 }
 
 /** The uploaded photo an event no longer shows goes from storage (kept while anything else uses it). */
@@ -121,7 +121,7 @@ async function notifyGuests(ctx: AppContext, hostId: string, eventId: string, st
   const [host] = [...(await publicProfiles(ctx, ids[0], [hostId])).values()];
   for (const id of ids) {
     // an app in the background may be paused: it needs the push too
-    if (!ctx.presence.isForeground(id)) void ctx.push.sendToUser(id, { title: host?.name ?? 'PingUp', body: PUSH_TEXT[kind], data: { type: 'call_event', eventId, kind, startsAt: String(startsAt.getTime()) } });
+    if (!ctx.presence.isForeground(id)) void ctx.push.sendToUser(id, { title: host?.name ?? 'Vaanio', body: PUSH_TEXT[kind], data: { type: 'call_event', eventId, kind, startsAt: String(startsAt.getTime()) } });
   }
 }
 

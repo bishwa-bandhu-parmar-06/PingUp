@@ -1,9 +1,9 @@
-/** Android Telecom ↔ PingUp call state (CallTelecom.kt). Pure: what Telecom should know about the PingUp call,
- *  and which existing PingUp action a Telecom request maps to. */
+/** Android Telecom ↔ Vaanio call state (CallTelecom.kt). Pure: what Telecom should know about the Vaanio call,
+ *  and which existing Vaanio action a Telecom request maps to. */
 
 export type TelecomState = 'ringing' | 'dialing' | 'active' | 'held';
 
-/** sent to native as JSON (telecomUpdate); key: the PingUp call session (kept across call waiting swaps) */
+/** sent to native as JSON (telecomUpdate); key: the Vaanio call session (kept across call waiting swaps) */
 export interface TelecomTarget {
   key: string;
   name: string;
@@ -30,7 +30,7 @@ export function telecomTarget(i: TelecomInput, prev: TelecomTarget | null): Tele
   const same = !!prev && ids.includes(prev.key);
   const key = same ? prev!.key : ids[0];
   const incoming = same ? prev!.incoming : !inCall && key === i.incoming?.callId;
-  const name = same ? prev!.name : i.active?.name ?? i.room?.name ?? i.incoming?.name ?? 'PingUp';
+  const name = same ? prev!.name : i.active?.name ?? i.room?.name ?? i.incoming?.name ?? 'Vaanio';
   const video = i.active ? i.active.video : i.room ? i.room.video : i.incoming?.video ?? prev?.video ?? false;
   // once active, a session stays active / held (a new call placed during call waiting isn't "dialing" again)
   const wasUp = same && (prev!.state === 'active' || prev!.state === 'held');
@@ -59,7 +59,7 @@ export interface AppSnapshot {
   room: { roomId: string; heldByMe: boolean } | null;
 }
 
-/** The existing PingUp action for a Telecom request, or null (already so: requests are idempotent). */
+/** The existing Vaanio action for a Telecom request, or null (already so: requests are idempotent). */
 export function telecomAction(e: TelecomEvent, s: AppSnapshot, key: string): AppAction | null {
   const mine = s.active?.callId === key || s.room?.roomId === key || s.incoming?.callId === key || !!(s.active || s.room);
   if (!mine) return null;

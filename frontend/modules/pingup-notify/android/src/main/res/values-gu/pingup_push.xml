@@ -11,6 +11,7 @@
   <string name="pingup_push_reply">જવાબ આપો</string>
   <string name="pingup_push_mark_read">વાંચેલું માર્ક કરો</string>
   <string name="pingup_push_you">તમે</string>
+  <string name="pingup_push_reply_failed">મોકલાયો નથી. ચેટ ખોલવા ટૅપ કરો, તમારો મેસેજ ત્યાં જ રહેશે.</string>
   <string name="pingup_push_event_invited">તમને કૉલ માટે આમંત્રિત કર્યા</string>
   <string name="pingup_push_event_updated">શેડ્યૂલ કરેલો કૉલ બદલ્યો</string>
   <string name="pingup_push_event_cancelled">શેડ્યૂલ કરેલો કૉલ રદ કર્યો</string>

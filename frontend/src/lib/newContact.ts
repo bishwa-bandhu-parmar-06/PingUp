@@ -11,7 +11,7 @@ export function contactNameProblem(first: string, last: string): string {
   return '';
 }
 
-/** PingUp usernames (same rule as the server): 3–24 of a-z 0-9 . _, no leading/trailing/double dots. */
+/** Vaanio usernames (same rule as the server): 3–24 of a-z 0-9 . _, no leading/trailing/double dots. */
 export const USERNAME_RE = /^(?!.*\.\.)(?!\.)(?!.*\.$)[a-z0-9._]{3,24}$/;
 
 /** Optional username field: "@Rahul.K " → "rahul.k"; empty is fine; otherwise a problem to show. */

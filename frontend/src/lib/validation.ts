@@ -50,7 +50,7 @@ export function validateUsername(raw: string): Check {
   return ok;
 }
 
-/** Same list as the server: staff / system names, and anything containing "pingup". */
+/** Same list as the server: staff / system names, and anything containing "vaanio" or the old name "pingup". */
 const RESERVED_USERNAMES = new Set([
   'admin', 'administrator', 'root', 'system', 'support', 'help', 'helpdesk', 'official', 'moderator', 'mod', 'staff', 'team',
   'security', 'safety', 'abuse', 'legal', 'privacy', 'billing', 'payments', 'verify', 'verified', 'account', 'accounts',
@@ -58,7 +58,7 @@ const RESERVED_USERNAMES = new Set([
 ]);
 export function isReservedUsername(u: string) {
   const bare = u.trim().replace(/^@/, '').toLowerCase().replace(/[._]/g, '');
-  return RESERVED_USERNAMES.has(bare) || bare.includes('pingup');
+  return RESERVED_USERNAMES.has(bare) || bare.includes('vaanio') || bare.includes('pingup');
 }
 
 // Pragmatic email check (the server sends a verification link anyway).
@@ -94,7 +94,7 @@ export function safeId(param: string | string[] | undefined): string | undefined
 }
 
 /** Mobile number as typed: optional +country code, 8–15 digits, spaces/dashes/brackets allowed. Used to find & chat
- *  with contacts — PingUp never sends SMS codes. */
+ *  with contacts — Vaanio never sends SMS codes. */
 /** Account mobile numbers are Indian only for now (the +91 is fixed): the 10 digits, or any way of writing them. */
 export function validateMobile(raw: string): Check {
   const d = stripIndianPrefix(raw);

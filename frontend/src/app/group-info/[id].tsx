@@ -457,7 +457,7 @@ export default function GroupInfo() {
               </Pressable>
             );
           })}
-          <Pressable accessibilityRole="button" onPress={() => { setSheet(null); nav.push('/new-list'); }} style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
+          <Pressable accessibilityRole="button" onPress={() => { setSheet(null); nav.push({ pathname: '/new-list', params: { add: chat.id } }); }} style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
             <AppText color={colors.accentText}>{t('groups.newListPlus')}</AppText>
           </Pressable>
         </ScrollView>

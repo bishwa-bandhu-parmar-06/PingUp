@@ -4,7 +4,7 @@ import { NUMBER_LOOKUP_LIMIT } from '../src/middleware/rateLimit.js';
 import { normalizeMobile } from '../src/utils/identity.js';
 import { auth, signup, startTestServer, type TestServer } from './helpers.js';
 
-/** New chat search: "is this one typed number on PingUp?" — POST /users/lookup-number. */
+/** New chat search: "is this one typed number on Vaanio?" — POST /users/lookup-number. */
 let s: TestServer;
 let strict: TestServer;
 before(async () => {
@@ -58,7 +58,7 @@ describe('POST /users/lookup-number', { timeout: 30_000 }, () => {
     assert.deepEqual(mine.body, { number: me.mobile, self: true, user: null });
   });
 
-  test('blocked either way looks like "not on PingUp"', async () => {
+  test('blocked either way looks like "not on Vaanio"', async () => {
     const me = await signup(s);
     const other = await signup(s);
     assert.equal((await s.api.put(`/api/v1/users/${me.id}/block`).set(auth(other))).status, 204);

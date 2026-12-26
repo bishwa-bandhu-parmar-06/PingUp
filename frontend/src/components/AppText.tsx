@@ -12,7 +12,7 @@ export interface AppTextProps extends TextProps {
   fixed?: boolean;
 }
 
-/** Text with PingUp type styles baked in. Never set fontWeight — the family carries the weight. Follows Settings ›
+/** Text with Vaanio type styles baked in. Never set fontWeight — the family carries the weight. Follows Settings ›
  *  Chat settings › Font size everywhere in the app. */
 /** Cap on the phone's own font-size setting. It multiplies with the in-app Font size (up to 1.2), and bars, chips
  *  and pills have fixed-ish heights: 1.3 × 1.2 still reads large without clipping them. */

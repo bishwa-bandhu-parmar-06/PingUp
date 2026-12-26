@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { InvitePage } from '@/components/InvitePage';
 
-const TITLE = 'Chat with me on PingUp';
+const TITLE = 'Chat with me on Vaanio';
 
 export const metadata: Metadata = { title: TITLE, robots: { index: false, follow: false }, alternates: { canonical: null } };
 

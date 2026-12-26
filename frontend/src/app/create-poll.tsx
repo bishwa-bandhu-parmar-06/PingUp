@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SendHorizontal, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Toggle } from '@/components/Controls';
@@ -18,6 +19,7 @@ import { t } from '@/i18n';
 /** Attach › Poll (WhatsApp's "Create poll"): a question, 2–12 options and "Allow multiple answers". A new empty
  *  option row appears once the last one has text. Sent end-to-end encrypted like any message. */
 export default function CreatePoll() {
+  const insets = useSafeAreaInsets();
   const p = useLocalSearchParams<{ chatId?: string }>();
   const chatId = safeId(p.chatId ?? '') ?? '';
   const { state, sendPoll } = useApp();
@@ -92,7 +94,7 @@ export default function CreatePoll() {
             <Toggle value={multi} onChange={setMulti} label={t('msgScreens.allowMultiple')} />
           </Pressable>
         </ScrollView>
-        <View style={{ position: 'absolute', right: 20, bottom: 20 }}>
+        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + 20 }}>
           <Pressable onPress={send} disabled={!canSend} accessibilityRole="button" accessibilityLabel={t('msgScreens.sendPoll')} accessibilityState={{ disabled: !canSend }}
             style={({ pressed }) => ({ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: canSend ? colors.accent : colors.control, opacity: pressed ? 0.85 : 1 })}>
             <SendHorizontal size={22} color={colors.white} />

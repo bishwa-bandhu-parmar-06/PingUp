@@ -13,7 +13,9 @@ import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 import { IconButton } from './IconButton';
-import { useLocalMedia } from './MediaBits';
+import { useBubbleWidth } from './bubbleWidth';
+import { useLocalMedia, useMediaLoader } from './MediaBits';
+import { MediaLoader } from './MediaLoader';
 import { useApp } from '@/store/AppStore';
 
 /* ------------------------------ link previews ------------------------------ */
@@ -46,14 +48,17 @@ export const STICKER_BOX = 150;
 /** a received / sent sticker: no bubble, just the picture */
 export function StickerBody({ m, onLongPress, meta }: { m: Message; onLongPress?: () => void; meta?: React.ReactNode }) {
   const local = useLocalMedia(m);
-  const { uri, expired, needsDownload, download } = local;
+  const { uri, expired, needsDownload, downloadFailed, download } = local;
+  // failed: tap to try again (sending or loading)
+  const retry = useMediaLoader(m, local);
   return (
-    <Pressable onPress={needsDownload ? download : undefined} onLongPress={onLongPress} delayLongPress={350} accessibilityRole="image" accessibilityLabel={t('msgExtras.sticker')}
+    <Pressable onPress={needsDownload || downloadFailed ? download : retry?.kind === 'retry' ? retry.onPress : undefined} onLongPress={onLongPress} delayLongPress={350} accessibilityRole="image" accessibilityLabel={t('msgExtras.sticker')}
       style={{ width: STICKER_BOX, height: STICKER_BOX, alignItems: 'center', justifyContent: 'center' }}>
       {uri && !expired ? <Image source={{ uri }} style={{ width: STICKER_BOX, height: STICKER_BOX }} resizeMode="contain" />
         : <View style={{ width: STICKER_BOX, height: STICKER_BOX, borderRadius: 20, backgroundColor: 'rgba(127,127,127,0.18)', alignItems: 'center', justifyContent: 'center' }}>
-          {needsDownload ? <AppText variant="caption" color={colors.textSecondary}>{t('msgExtras.tapToLoad')}</AppText> : expired ? <AppText variant="caption" color={colors.textSecondary}>{t('msgExtras.noLongerAvailable')}</AppText> : <ActivityIndicator color={colors.accentText} />}
+          {downloadFailed ? <AppText variant="caption" color={colors.danger}>{t('bubble.downloadFailed')}</AppText> : needsDownload ? <AppText variant="caption" color={colors.textSecondary}>{t('msgExtras.tapToLoad')}</AppText> : expired ? <AppText variant="caption" color={colors.textSecondary}>{t('msgExtras.noLongerAvailable')}</AppText> : <ActivityIndicator color={colors.accentText} />}
         </View>}
+      {uri && !expired && retry?.kind === 'retry' ? <View style={{ position: 'absolute' }}><MediaLoader state={retry} /></View> : null}
       {meta ? <View style={{ position: 'absolute', right: 2, bottom: 2, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.45)' }}>{meta}</View> : null}
     </Pressable>
   );
@@ -62,6 +67,9 @@ export function StickerBody({ m, onLongPress, meta }: { m: Message; onLongPress?
 /** a shared pack: a few of its stickers and "Add pack" */
 export function StickerPackCard({ m, onLongPress }: { m: Message; onLongPress?: () => void }) {
   const local = useLocalMedia(m, { auto: true });
+  const boxWidth = useBubbleWidth(250);
+  const retry = useMediaLoader(m, local);
+  const toLoad = local.needsDownload || local.downloadFailed;
   const [pack, setPack] = useState<PackFile | null | undefined>(undefined);
   const [state, setState] = useState<'idle' | 'busy' | 'added' | 'have' | 'full' | 'invalid' | 'failed'>('idle');
   const packs = useStickerPacks();
@@ -73,23 +81,24 @@ export function StickerPackCard({ m, onLongPress }: { m: Message; onLongPress?: 
   }, [local.uri]);
   const have = !!pack && packs.some((p) => p.id === pack.id);
   const add = async () => {
-    if (!pack) return local.needsDownload ? local.download() : undefined;
+    if (!pack) return toLoad ? local.download() : undefined;
     setState('busy');
     setState(await addReceivedPack(pack).catch(() => 'failed' as const));
   };
   return (
-    <Pressable onLongPress={onLongPress} delayLongPress={350} style={{ width: 250, gap: 8, paddingVertical: 2 }}>
+    <Pressable onLongPress={onLongPress} delayLongPress={350} style={{ width: boxWidth, gap: 8, paddingVertical: 2 }}>
       <AppText style={{ fontFamily: fonts.semibold, fontSize: 14.5 }} numberOfLines={1}>{pack ? pack.name : t('msgExtras.stickerPack')}</AppText>
       <View style={{ flexDirection: 'row', gap: 6 }}>
         {(pack?.stickers ?? []).slice(0, 4).map((s) => <Image key={s.id} source={{ uri: `data:${s.mime};base64,${s.data}` }} style={{ width: 56, height: 56 }} resizeMode="contain" />)}
-        {pack === undefined ? <ActivityIndicator color={colors.accentText} /> : pack === null ? <AppText variant="caption" color={colors.danger}>{t('msgExtras.invalidPack')}</AppText> : null}
+        {pack === undefined ? (local.downloadFailed ? <AppText variant="caption" color={colors.danger}>{t('bubble.downloadFailed')}</AppText> : toLoad ? null : <ActivityIndicator color={colors.accentText} />) : pack === null ? <AppText variant="caption" color={colors.danger}>{t('msgExtras.invalidPack')}</AppText> : null}
       </View>
       {pack ? <AppText variant="caption" color={colors.textSecondary}>{t('msgExtras.stickerCount', { count: pack.stickers.length })}</AppText> : null}
+      {m.senderId === 'me' && retry?.kind === 'retry' ? <MediaLoader state={retry} /> : null}
       {m.senderId !== 'me' && pack !== null ? (
         <Pressable onPress={() => void add()} disabled={have || state === 'busy'} accessibilityRole="button"
           style={({ pressed }) => ({ alignItems: 'center', paddingVertical: 8, borderRadius: 10, backgroundColor: have ? 'rgba(127,127,127,0.18)' : pressed ? colors.pressed : colors.accent })}>
           <AppText style={{ fontFamily: fonts.semibold, fontSize: 14 }} color={have ? colors.textSecondary : colors.white}>
-            {have || state === 'added' ? t('msgExtras.added') : state === 'busy' ? t('msgExtras.adding') : state === 'full' ? t('msgExtras.addFailedFull') : state === 'invalid' ? t('msgExtras.invalidPack') : state === 'failed' ? t('msgExtras.couldntDoThat') : local.needsDownload ? t('msgExtras.downloadPack') : t('msgExtras.addPack')}
+            {have || state === 'added' ? t('msgExtras.added') : state === 'busy' ? t('msgExtras.adding') : state === 'full' ? t('msgExtras.addFailedFull') : state === 'invalid' ? t('msgExtras.invalidPack') : state === 'failed' ? t('msgExtras.couldntDoThat') : toLoad ? t('msgExtras.downloadPack') : t('msgExtras.addPack')}
           </AppText>
         </Pressable>
       ) : null}
@@ -142,7 +151,7 @@ export function StickerPanel({ onSend, chatId }: { onSend: (packId: string, s: S
   );
 }
 
-/** GIF / sticker search tab (through PingUp's server). */
+/** GIF / sticker search tab (through Vaanio's server). */
 export function GifPanel({ kind, onPick, provider }: { kind: GifKind; onPick: (item: GifItem, file: { uri: string; mimeType: string; width: number; height: number }) => void; provider: string | null }) {
   const [q, setQ] = useState('');
   const [items, setItems] = useState<GifItem[]>([]);

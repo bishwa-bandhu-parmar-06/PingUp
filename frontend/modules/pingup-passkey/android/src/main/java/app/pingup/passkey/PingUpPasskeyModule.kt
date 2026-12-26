@@ -40,7 +40,7 @@ class PingUpPasskeyModule : Module() {
     Function("isSupported") { Build.VERSION.SDK_INT >= Build.VERSION_CODES.P }
 
     AsyncFunction("create") { requestJson: String, promise: Promise ->
-      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "PingUp isn’t open", null))
+      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "Vaanio isn’t open", null))
       scope.launch {
         try {
           val r = CredentialManager.create(activity).createCredential(activity, CreatePublicKeyCredentialRequest(requestJson))
@@ -52,7 +52,7 @@ class PingUpPasskeyModule : Module() {
     }
 
     AsyncFunction("get") { requestJson: String, promise: Promise ->
-      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "PingUp isn’t open", null))
+      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "Vaanio isn’t open", null))
       scope.launch {
         try {
           val r = CredentialManager.create(activity).getCredential(activity, GetCredentialRequest(listOf(GetPublicKeyCredentialOption(requestJson))))

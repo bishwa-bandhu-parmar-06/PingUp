@@ -12,6 +12,7 @@
   <string name="pingup_push_reply">Reply</string>
   <string name="pingup_push_mark_read">Mark as read</string>
   <string name="pingup_push_you">You</string>
+  <string name="pingup_push_reply_failed">Not sent. Tap to open the chat; your message is kept there.</string>
   <string name="pingup_push_event_invited">Invited you to a call</string>
   <string name="pingup_push_event_updated">Changed a scheduled call</string>
   <string name="pingup_push_event_cancelled">Cancelled a scheduled call</string>

@@ -30,7 +30,7 @@ function main() {
   lock.version = to;
   lock.packages[''].version = to;
   for (const f of files) writeFileSync(f.file, (JSON.stringify(f.json, null, 2) + '\n').replaceAll('\n', f.eol));
-  console.log(`PingUp ${from} → ${to}\nNext: build and publish it, then set APP_LATEST_VERSION=${to} on Render once it is live on Google Play.`);
+  console.log(`Vaanio ${from} → ${to}\nNext: build and publish it, then set APP_LATEST_VERSION=${to} on Render once it is live on Google Play.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

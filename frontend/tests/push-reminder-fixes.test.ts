@@ -38,7 +38,8 @@ describe('push texts (string resources)', () => {
     const kt = fs.readdirSync(path.join(NOTIFY, 'java/app/pingup/notify')).map((f) => fs.readFileSync(path.join(NOTIFY, 'java/app/pingup/notify', f), 'utf8')).join('\n');
     const calls = strings(path.join(NOTIFY, 'res/values/pingup_calls.xml'));
     const telecom = strings(path.join(NOTIFY, 'res/values/pingup_telecom.xml'));
-    for (const m of kt.matchAll(/R\.(?:string|plurals)\.([a-z_]+)/g)) assert.ok(en.has(m[1]) || calls.has(m[1]) || telecom.has(m[1]), m[1]);
+    const ringer = strings(path.join(NOTIFY, 'res/values/pingup_ringer.xml'));
+    for (const m of kt.matchAll(/R\.(?:string|plurals)\.([a-z_]+)/g)) assert.ok(en.has(m[1]) || calls.has(m[1]) || telecom.has(m[1]) || ringer.has(m[1]), m[1]);
   });
 
   it('the phone handles every push type the server sends', () => {
@@ -60,19 +61,19 @@ describe('push texts (string resources)', () => {
 
 describe('scheduled-failure links', () => {
   it('a failed scheduled message opens that chat\'s scheduled list', () => {
-    assert.equal(toSafeRoute('pingup://scheduled/abc_123'), '/scheduled?chatId=abc_123');
+    assert.equal(toSafeRoute('vaanio://scheduled/abc_123'), '/scheduled?chatId=abc_123');
     // the mapped route survives the cold-start re-check
     assert.equal(toSafeRoute('/scheduled?chatId=abc_123'), '/scheduled?chatId=abc_123');
-    assert.equal(gateRoute(toSafeRoute('pingup://scheduled/abc_123'), { initial: true, signedIn: true }), '/');
+    assert.equal(gateRoute(toSafeRoute('vaanio://scheduled/abc_123'), { initial: true, signedIn: true }), '/');
     assert.equal(takePendingLink(), '/scheduled?chatId=abc_123');
   });
   it('nothing else rides along', () => {
-    assert.equal(toSafeRoute('pingup://scheduled/a%2Fb'), '/');
+    assert.equal(toSafeRoute('vaanio://scheduled/a%2Fb'), '/');
     assert.equal(toSafeRoute('/scheduled?chatId=x&then=/settings'), '/');
-    assert.equal(toSafeRoute('pingup://scheduled'), '/');
+    assert.equal(toSafeRoute('vaanio://scheduled'), '/');
   });
   it('a failed scheduled status opens the scheduled statuses', () => {
-    assert.equal(toSafeRoute('pingup://status-scheduled'), '/status-scheduled');
+    assert.equal(toSafeRoute('vaanio://status-scheduled'), '/status-scheduled');
   });
 });
 

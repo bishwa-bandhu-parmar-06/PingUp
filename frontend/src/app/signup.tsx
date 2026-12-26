@@ -22,7 +22,7 @@ import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 
 /** Demo-mode "already taken" list (with a backend, the live availability check is used instead). */
-const TAKEN = ['priya', 'rohan', 'admin', 'pingup', 'support', 'root'];
+const TAKEN = ['priya', 'rohan', 'admin', 'vaanio', 'pingup', 'support', 'root'];
 const LABELS: TKey[] = ['auth.strengthTooShort', 'auth.strengthWeak', 'auth.strengthOkay', 'auth.strengthGood', 'auth.strengthStrong'];
 type Field4 = 'name' | 'username' | 'email' | 'mobile' | 'password';
 
@@ -35,7 +35,7 @@ export default function Signup() {
   const [mobile, setMobile] = useState('');
   const [pw, setPw] = useState('');
   const [agree, setAgree] = useState(false);
-  /** DPDP: PingUp is 18+ only (no verifiable parental consent flow) */
+  /** DPDP: Vaanio is 18+ only (no verifiable parental consent flow) */
   const [adult, setAdult] = useState(false);
   const [busy, setBusy] = useState(false);
   /** blocks a second tap before React re-renders (see lib/flightLock) */

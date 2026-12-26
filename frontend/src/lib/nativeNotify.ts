@@ -1,4 +1,6 @@
 import { requireOptionalNativeModule } from 'expo';
+import type { SoundState } from './ringRulesCore';
+import { notifyLines } from './notifyLineHooks';
 
 /** modules/pingup-notify (Android). Absent in Expo Go / web / tests → every call is a harmless no-op. */
 export interface PickedTone { uri: string; title: string }
@@ -6,7 +8,7 @@ export interface PlayUpdateInfo { available: boolean; inProgress: boolean; flexi
 export interface PlayInstallState { status: string; downloaded: number; total: number }
 export interface CallAction { action: 'open' | 'answer'; callId: string; chatId: string; media: string; callerId: string; /** a group call (callId is the room) */ group?: boolean }
 /** The ringing call notification. A group call: callId is the room, name the group (or the caller), caller who's
- *  calling. token: the server's one-call decline token, so Decline works without opening PingUp. */
+ *  calling. token: the server's one-call decline token, so Decline works without opening Vaanio. */
 export interface RingingNotice { callId: string; chatId: string; media: string; callerId: string; name: string; token?: string; group?: boolean; caller?: string }
 
 interface NativeNotify {
@@ -22,6 +24,13 @@ interface NativeNotify {
   cancelMissedCalls(): void;
   cancelAll(): void;
   consumePendingReads?(): string[];
+  isChatLocked?(chatId: string): boolean;
+  setBadgeCounts?(json: string): void;
+  replyDone?(chatId: string, sent: boolean): void;
+  replyResult?(chatId: string, replyId: string, result: string): void;
+  updateChatLines?(chatId: string, messageIds: string[], text: string | null): void;
+  consumeReplyDraft?(chatId: string): string;
+  bgTaskDone?(): void;
   takeCrashes?(): string;
   setSecureScreen?(on: boolean): void;
   consumeCallAction(): CallAction | null;
@@ -36,6 +45,9 @@ interface NativeNotify {
   playTone(uri: string, ringtone: boolean, loop: boolean): void;
   vibrate(pattern: number[], repeat: boolean): void;
   stopTone(): void;
+  ringInApp?(callId: string, callerId: string): boolean;
+  soundState?(): SoundState;
+  setCallerNumbers?(json: string): void;
   syncChatShortcuts?(json: string, keep: string[] | null): void;
   checkPlayUpdate?(): Promise<PlayUpdateInfo>;
   startPlayUpdate?(immediate: boolean): Promise<boolean>;
@@ -74,6 +86,21 @@ export const nativeNotify = {
   cancelAll: () => call((m) => m.cancelAll(), undefined),
   /** chats the user marked read from a notification's "Mark as read" (read once; [] on older builds) */
   consumePendingReads: (): string[] => call((m) => (typeof m.consumePendingReads === 'function' ? m.consumePendingReads() ?? [] : []), []),
+  /** Chat lock as native knows it (what notifications follow); true when unsure, so nothing leaks */
+  isChatLocked: (chatId: string): boolean => call((m) => (typeof m.isChatLocked === 'function' ? !!m.isChatLocked(chatId) : true), true),
+  /** launcher badge: unread per chat as the app counts it, and chats that never badge */
+  setBadgeCounts: (sync: { counts: Record<string, number>; skip: string[] }) => call((m) => m.setBadgeCounts?.(JSON.stringify(sync)), undefined),
+  /** a reply typed into a notification: sent (the notification goes) or not (it says so) */
+  replyDone: (chatId: string, sent: boolean) => call((m) => m.replyDone?.(chatId, sent), undefined),
+  /** one notification reply settled: sent, queued (goes out from the message database: no "not sent") or failed */
+  replyResult: (chatId: string, replyId: string, result: 'sent' | 'queued' | 'failed') =>
+    call((m) => (typeof m.replyResult === 'function' ? m.replyResult(chatId, replyId, result) : result !== 'queued' ? m.replyDone?.(chatId, result === 'sent') : undefined), undefined),
+  /** messages edited (their new preview) or deleted / disappeared (null): their notification lines follow, quietly */
+  updateChatLines: (chatId: string, messageIds: string[], text: string | null) => call((m) => m.updateChatLines?.(chatId, messageIds, text), undefined),
+  /** a notification reply that couldn't go out, for the message box ('' when none; read once) */
+  consumeReplyDraft: (chatId: string): string => call((m) => (typeof m.consumeReplyDraft === 'function' ? m.consumeReplyDraft(chatId) ?? '' : ''), ''),
+  /** the background run got through (native pauses runs after repeated failures) */
+  bgTaskDone: () => call((m) => m.bgTaskDone?.(), undefined),
   /** why the app stopped since the last call, as JSON (read once; see crashReport.ts) */
   takeCrashes: (): string => call((m) => (typeof m.takeCrashes === 'function' ? m.takeCrashes() : '[]'), '[]'),
   /** App lock: block screenshots / screen recording and blank the Recent-apps preview (FLAG_SECURE) */
@@ -100,6 +127,12 @@ export const nativeNotify = {
   playTone: (uri: string, ringtone: boolean, loop = false) => call((m) => m.playTone(uri, ringtone, loop), undefined),
   vibrate: (pattern: number[], repeat = false) => call((m) => m.vibrate(pattern, repeat), undefined),
   stopTone: () => call((m) => m.stopTone(), undefined),
+  /** the open app rings with the call channel's sound under the ringer switch / DND (false: older build) */
+  ringInApp: (callId: string, callerId: string): boolean => call((m) => (typeof m.ringInApp === 'function' ? !!m.ringInApp(callId, callerId) : false), false),
+  /** ringer mode, DND, audio mode and calls, for conversation tones (null: not known here) */
+  soundState: (): SoundState | null => call((m) => (typeof m.soundState === 'function' ? m.soundState() ?? null : null), null),
+  /** { userId: E.164 } of saved contacts, kept on this phone: DND "calls from contacts" for their calls */
+  setCallerNumbers: (map: Record<string, string>) => call((m) => m.setCallerNumbers?.(JSON.stringify(map)), undefined),
   /** long-press shortcuts for these chats; chat shortcuts outside `keep` (also pinned ones) are disabled */
   syncChatShortcuts: (list: { id: string; label: string; uri: string; launcher?: false }[], keep: string[] | null) => call((m) => m.syncChatShortcuts?.(JSON.stringify(list), keep), undefined),
   /** Google Play in-app updates: null when this build or install can't use them (dev / sideloaded) */
@@ -117,3 +150,6 @@ export const nativeNotify = {
   /** logout: every chat shortcut stops working */
   clearChatShortcuts: () => call((m) => m.clearChatShortcuts?.(), undefined),
 };
+
+// secure.ts reports edits and deletes here (it has no native imports)
+notifyLines.bind((chatId, ids, text) => nativeNotify.updateChatLines(chatId, ids, text));

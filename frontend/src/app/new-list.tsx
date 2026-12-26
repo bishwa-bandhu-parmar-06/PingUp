@@ -178,7 +178,7 @@ export default function NewList() {
                           transform: [{ translateY: dragging ? drag.offset : 0 }],
                         }}>
                         <Avatar id={c.avatarId} size={48} />
-                        <AppText style={{ flex: 1, fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>{c.isSelf ? t('contacts.nameYou', { name: c.title }) : c.title}</AppText>
+                        <AppText style={{ flex: 1, fontFamily: fonts.medium, fontSize: 16 }} numberOfLines={1}>{c.isSelf ? t('contacts.nameYou', { name: state.profile.name }) : c.title}</AppText>
                         <Pressable onPress={() => toggle(c.id)} hitSlop={6} accessibilityRole="button" accessibilityLabel={t('contacts.removeFromList', { name: c.title })}
                           style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                           <Trash2 size={22} color={colors.textSecondary} />
@@ -220,7 +220,7 @@ export default function NewList() {
                     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingVertical: 9, backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' })}>
                     <Avatar id={c.avatarId} size={46} />
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <AppText style={{ fontFamily: fonts.semibold, fontSize: 15 }} numberOfLines={1}>{c.isSelf ? t('contacts.nameYou', { name: c.title }) : c.title}</AppText>
+                      <AppText style={{ fontFamily: fonts.semibold, fontSize: 15 }} numberOfLines={1}>{c.isSelf ? t('contacts.nameYou', { name: state.profile.name }) : c.title}</AppText>
                       <AppText variant="caption" color={colors.textSecondary} numberOfLines={1}>{c.type === 'group' ? t('common.group') : c.archived ? t('contacts.archived') : t('contacts.chat')}</AppText>
                     </View>
                     <Checkbox label={c.title} round value={on} onChange={() => toggle(c.id)} />

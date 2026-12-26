@@ -114,7 +114,7 @@ function notifyGrievanceOfficer(ctx: AppContext, r: typeof reports.$inferSelect)
   const to = ctx.config.grievanceEmail;
   if (!to) return;
   const urgent = URGENT.includes(r.reason);
-  const subject = `${urgent ? '[URGENT] ' : ''}PingUp report ${r.reference}: ${r.reason} (${r.targetType})`;
+  const subject = `${urgent ? '[URGENT] ' : ''}Vaanio report ${r.reference}: ${r.reason} (${r.targetType})`;
   const text = [
     `New report ${r.reference}`,
     `Category: ${r.reason}${urgent ? ` — act within ${URGENT_ACTION_HOURS} hours` : ''}`,

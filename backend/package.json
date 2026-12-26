@@ -2,7 +2,7 @@
   "name": "pingup-backend",
   "version": "0.1.0",
   "private": true,
-  "description": "PingUp realtime chat API — Express + Socket.io + PostgreSQL (Drizzle) + TypeScript",
+  "description": "Vaanio realtime chat API — Express + Socket.io + PostgreSQL (Drizzle) + TypeScript",
   "type": "module",
   "main": "dist/index.js",
   "engines": {

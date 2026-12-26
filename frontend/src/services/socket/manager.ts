@@ -2,7 +2,7 @@ import { io, type Socket } from 'socket.io-client';
 import type { ApiClient } from '../api/client';
 import { payloadBytes, recordUsage, socketCategory } from '@/lib/dataSettingsCore';
 
-/** Real-time connection to the PingUp API (Socket.io over WebSocket) — framework-free, so the live sync can be
+/** Real-time connection to the Vaanio API (Socket.io over WebSocket) — framework-free, so the live sync can be
  *  tested end to end in Node (tests/e2e). The app uses the instance in ./index.ts. */
 export type Ack<T = unknown> = { ok: true; data: T } | { ok: false; error: { code: string; message: string } };
 
@@ -17,6 +17,8 @@ export function heartbeatLost(s: Socket, at = Date.now()): boolean {
 
 export function createSocketManager(url: string, api: Pick<ApiClient, 'getAccessToken' | 'refresh' | 'endSession'>) {
   let socket: Socket | null = null;
+  /** whether the app is in the background, sent in the handshake (undefined = unknown) */
+  let backgroundProbe: (() => boolean) | undefined;
   /** The store's live sync listens here: a new socket = a signed-in session; closed = logged out. */
   const created = new Set<(s: Socket) => void>();
   const closed = new Set<() => void>();
@@ -48,7 +50,7 @@ export function createSocketManager(url: string, api: Pick<ApiClient, 'getAccess
       // called before every connection attempt → always a fresh token
       auth: (cb) => {
         api.getAccessToken().then(
-          (token) => cb({ token, caps: CAPS }),
+          (token) => cb({ token, caps: CAPS, ...(backgroundProbe ? { background: backgroundProbe() } : {}) }),
           () => cb({}),
         );
       },
@@ -90,6 +92,8 @@ export function createSocketManager(url: string, api: Pick<ApiClient, 'getAccess
   return {
     connect,
     get: (): Socket | null => socket,
+    /** the server decides push vs. socket from the handshake until app:state arrives */
+    setBackgroundProbe(fn: () => boolean) { backgroundProbe = fn; },
     /** Logout: drop the socket for good (live sync resets the store). */
     close() {
       const had = !!socket;

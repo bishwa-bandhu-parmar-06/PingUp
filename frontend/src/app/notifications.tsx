@@ -1,8 +1,8 @@
 import React, { useCallback, useState } from 'react';
-import { AppState, ScrollView } from 'react-native';
+import { AppState, Platform, ScrollView } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { notificationsLib } from '@/lib/notificationsLib';
-import { BatteryCharging, BellOff, BellRing, EyeOff, Power, ChevronRight, EllipsisVertical, Lightbulb, MessageCircleHeart, Music, PhoneIncoming, RotateCcw, Smartphone, Sparkles, Vibrate, Volume2, Zap } from 'lucide-react-native';
+import { BatteryCharging, BellOff, BellRing, EyeOff, Lock, Moon, Power, ChevronRight, EllipsisVertical, Lightbulb, MessageCircleHeart, Music, PhoneIncoming, RotateCcw, Smartphone, Sparkles, Vibrate, Volume2, Zap } from 'lucide-react-native';
 import { Card, Row, SectionLabel, Toggle } from '@/components/Controls';
 import { Header } from '@/components/Header';
 import { IconButton } from '@/components/IconButton';
@@ -10,6 +10,7 @@ import { BottomInset, Screen } from '@/components/Screen';
 import { ConfirmDialog, PopupMenu, RadioDialog } from '@/components/Sheets';
 import { withSystemUi } from '@/lib/appLock';
 import { backgroundHelp } from '@/lib/backgroundHelp';
+import { callCapabilities } from '@/lib/callCapsCore';
 import { nativeNotify } from '@/lib/nativeNotify';
 import { nav } from '@/lib/nav';
 import {
@@ -34,8 +35,10 @@ export default function NotificationsScreen() {
   const [allowed, setAllowed] = useState(true);
   const [fullScreen, setFullScreen] = useState(true);
   const [bgHelp, setBgHelp] = useState(false);
+  // which phone settings this maker needs (Samsung: never sleeping; Xiaomi: auto-start + lock screen)
+  const [oemSteps] = useState(() => callCapabilities(Number(Platform.Version) || 0, backgroundHelp.maker()).oemSteps);
 
-  // the phone's own switches win over these settings: say so when PingUp's notifications are off there
+  // the phone's own switches win over these settings: say so when Vaanio's notifications are off there
   useFocusEffect(useCallback(() => {
     let alive = true;
     const read = () => {
@@ -75,7 +78,14 @@ export default function NotificationsScreen() {
             <SectionLabel>{t('notify.bgTitle')}</SectionLabel>
             <Card style={{ marginBottom: 12 }}>
               <Row icon={Smartphone} title={backgroundHelp.restricted() ? t('notify.bgRestrictedSub') : t('notify.bgSub')} wrap />
-              <Row icon={Power} title={t('notify.bgAutostart')} subtitle={t('notify.bgAutostartSub')} onPress={() => backgroundHelp.openAutostart()} wrap />
+              {oemSteps.includes('samsungNeverSleep') ? (
+                <Row icon={Moon} title={t('notify.bgSamsungSleep')} subtitle={t('notify.bgSamsungSleepSub')} onPress={() => backgroundHelp.openSamsungBattery()} wrap />
+              ) : (
+                <Row icon={Power} title={t('notify.bgAutostart')} subtitle={t('notify.bgAutostartSub')} onPress={() => backgroundHelp.openAutostart()} wrap />
+              )}
+              {oemSteps.includes('miuiLockScreen') ? (
+                <Row icon={Lock} title={t('notify.bgLockScreen')} subtitle={t('notify.bgLockScreenSub')} onPress={() => backgroundHelp.openLockScreen()} wrap />
+              ) : null}
               <Row icon={BatteryCharging} title={t('notify.bgBattery')} subtitle={t('notify.bgBatterySub')} onPress={() => backgroundHelp.openBattery()} wrap />
               {backgroundHelp.restricted() ? null : (
                 <Row icon={EyeOff} title={t('notify.bgHide')} onPress={() => { backgroundHelp.hide(); setBgHelp(false); }} />

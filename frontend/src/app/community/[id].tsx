@@ -16,7 +16,7 @@ import { joinState, splitGroups, type CommunityGroup } from '@/lib/communityCore
 import { communities, retryCommunity, useCommunity, useCommunityFailed } from '@/lib/communityStore';
 import { nav } from '@/lib/nav';
 import { safeId } from '@/lib/validation';
-import { useApp } from '@/store/AppStore';
+import { chatPreview, useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 import { t } from '@/i18n';
 
@@ -91,7 +91,7 @@ export default function CommunityScreen() {
         <CommunityRowView
           leading={<View style={{ width: 48, height: 48, borderRadius: 14, backgroundColor: colors.accentTint, alignItems: 'center', justifyContent: 'center' }}><Megaphone size={22} color={colors.accentText} /></View>}
           title={t('communities.announcements')}
-          subtitle={ann?.preview || (admin ? t('communities.announcementsAdminHint') : t('communities.announcementsHint'))}
+          subtitle={(ann && chatPreview(ann, state.messages[ann.id]).text) || (admin ? t('communities.announcementsAdminHint') : t('communities.announcementsHint'))}
           onPress={() => openChat(info.announcementChatId)}
           right={ann?.unread ? (
             <View style={{ minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>

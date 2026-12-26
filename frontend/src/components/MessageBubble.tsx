@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Linking, PanResponder, Pressable, View, useAnimatedValue } from 'react-native';
-import { AlertCircle, Ban, Bookmark, FileText, Image as ImageIcon, Lock, Mic, Reply, ShieldAlert, Star, Timer, Video } from 'lucide-react-native';
+import { AlertCircle, Ban, Bookmark, FileText, Image as ImageIcon, Lock, Mic, PhoneOff, Reply, ShieldAlert, Star, Timer, Video } from 'lucide-react-native';
 import { nav } from '@/lib/nav';
 import type { ChatId, Message, MessageStatus } from '@/data/types';
 import { firstName, getPerson, namesVersion } from '@/data/people';
@@ -9,7 +9,7 @@ import { formatTime, useBubbleApp } from '@/store/AppStore';
 import { jumboEmojiCount } from '@/lib/chatSettings';
 import { BubbleInkProvider, useBubbleInk, useBubbles } from '@/lib/bubbleTheme';
 import { splitMessageText } from '@/lib/chatLinks';
-import { parseFormatted, type FmtRun } from '@/lib/textFormat';
+import { parseFormatted, plainPreview, type FmtRun } from '@/lib/textFormat';
 import { colors, fonts, memberNameColor, radii } from '@/theme';
 import { AppText } from './AppText';
 import { Avatar } from './Avatar';
@@ -244,7 +244,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
   }
   if (m.kind === 'system' && m.notice) {
     const target = m.noticeFor;
-    const Icon = m.notice === 'undecryptable' ? ShieldAlert : Lock;
+    const Icon = m.notice === 'undecryptable' ? ShieldAlert : m.notice === 'calls_deleted' ? PhoneOff : Lock;
     return (
       <View style={{ alignItems: 'center', marginVertical: 4 }}>
         <Pressable
@@ -460,7 +460,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
             </AppText>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               {QuoteIcon ? <QuoteIcon size={13} color={ink.secondary} /> : null}
-              <AppText numberOfLines={1} style={{ fontSize: 13, flexShrink: 1 }} color={ink.secondary}>{m.replyTo.text}</AppText>
+              <AppText numberOfLines={1} style={{ fontSize: 13, flexShrink: 1 }} color={ink.secondary}>{plainPreview(m.replyTo.text)}</AppText>
             </View>
           </View>
           {quoted ? <QuoteThumb m={quoted} /> : null}

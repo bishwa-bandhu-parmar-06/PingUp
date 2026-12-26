@@ -3,12 +3,15 @@ import { Animated, View, useAnimatedValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CircleDashed, MessageCircle, Phone, Settings, type LucideIcon } from 'lucide-react-native';
 import { useChatLock } from '@/lib/chatLock';
+import { liveStatusItems } from '@/lib/statusQueue';
+import { nowMs } from '@/lib/time';
 import { useApp } from '@/store/AppStore';
 import { isUnread } from '@/store/reducer';
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
 import { Badge } from './Badge';
 import { PressableScale } from './Motion';
+import { statusSeen } from './screenLogic';
 import { t, type TKey } from '@/i18n';
 
 const TABS: Record<string, { label: TKey; icon: LucideIcon }> = {
@@ -71,7 +74,12 @@ export function BottomNav({ state, navigateToTab }: TabBarLikeProps) {
   const { locked } = useChatLock();
   // locked chats stay out of the count (like the Unread pill): a badge must not hint at them
   const unreadChats = s.chats.filter((c) => isUnread(c) && !c.archived && !locked.has(c.id)).length;
-  const freshStatus = s.statuses.some((st) => !st.viewed && !s.viewedStatus[st.id] && !s.mutedStatus.includes(st.personId));
+  const freshStatus = s.statuses.some((st) => {
+    if (s.mutedStatus.includes(st.personId)) return false;
+    // same rule as the Updates tab: update by update, and only those still within 24 hours
+    const items = liveStatusItems(st.items, nowMs());
+    return !(items && !items.length) && !statusSeen({ ...st, items }, s.viewedStatus);
+  });
   const updatesDot = freshStatus || s.unseenReactions > 0;
 
   return (

@@ -5,7 +5,7 @@ import { LEGAL_PAGES } from './legalDocs.generated.js';
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 const shell = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · PingUp</title>
+<title>${esc(title)} · Vaanio</title>
 <style>
 body{margin:0;background:#0F0F12;color:#E9E9EE;font:15px/1.6 Inter,Segoe UI,Arial,sans-serif}
 main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
@@ -16,12 +16,12 @@ blockquote{margin:16px 0;padding:10px 14px;border-left:3px solid #E0577F;backgro
 .t{overflow-x:auto} table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px}
 th,td{border:1px solid #2A2A33;padding:8px 10px;text-align:left;vertical-align:top} th{background:#18181D}
 nav{margin-bottom:20px;font-size:13px;color:#9A9AA5} nav a{margin-right:12px}
-</style></head><body><main><nav>${Object.entries(LEGAL_PAGES).map(([slug, p]) => `<a href="/legal/${slug}">${esc(p.title.replace(/^PingUp\s+/, ''))}</a>`).join('')}<a href="/account/delete">Delete account</a></nav><h1>${esc(title)}</h1>${body}</main></body></html>`;
+</style></head><body><main><nav>${Object.entries(LEGAL_PAGES).map(([slug, p]) => `<a href="/legal/${slug}">${esc(p.title.replace(/^(?:Vaanio|PingUp)\s+/, ''))}</a>`).join('')}<a href="/account/delete">Delete account</a></nav><h1>${esc(title)}</h1>${body}</main></body></html>`;
 
 export function legalPagesRouter() {
   const r = Router();
   r.get('/', (_req, res) => {
-    res.type('html').send(shell('PingUp legal', `<ul>${Object.entries(LEGAL_PAGES).map(([slug, p]) => `<li><a href="/legal/${slug}">${esc(p.title)}</a></li>`).join('')}<li><a href="/account/delete">Delete your account</a></li></ul>`));
+    res.type('html').send(shell('Vaanio legal', `<ul>${Object.entries(LEGAL_PAGES).map(([slug, p]) => `<li><a href="/legal/${slug}">${esc(p.title)}</a></li>`).join('')}<li><a href="/account/delete">Delete your account</a></li></ul>`));
   });
   r.get('/:slug', (req, res, next) => {
     const page = Object.hasOwn(LEGAL_PAGES, req.params.slug) ? LEGAL_PAGES[req.params.slug] : undefined;

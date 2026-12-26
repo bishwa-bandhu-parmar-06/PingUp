@@ -1,4 +1,4 @@
-/** "Continue with Google" found an existing PingUp account whose email was never verified, so the server refused to
+/** "Continue with Google" found an existing Vaanio account whose email was never verified, so the server refused to
  *  auto-link it (anti-takeover). */
 export interface PendingGoogleLink {
   idToken: string;

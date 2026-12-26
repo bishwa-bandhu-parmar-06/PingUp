@@ -6,7 +6,7 @@ import { LEGAL_DOCS } from '@/content/legalDocs.generated';
 export const metadata: Metadata = pageMetadata(
   '/community-guidelines',
   'Community Guidelines',
-  'What isn’t allowed on PingUp, and how to report abuse, spam or harmful content.',
+  'What isn’t allowed on Vaanio, and how to report abuse, spam or harmful content.',
 );
 
 export default function CommunityGuidelinesPage() {

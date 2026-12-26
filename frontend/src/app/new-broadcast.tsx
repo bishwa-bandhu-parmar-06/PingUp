@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, Pressable, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Check } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
@@ -22,6 +23,7 @@ import { useFlightLock } from '@/lib/flightLock';
 export default function NewBroadcast() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { state, toast } = useApp();
+  const insets = useSafeAreaInsets();
   const data = useBroadcasts();
   const existing = data.lists.find((l) => l.id === id);
   const [name, setName] = useState(existing?.name ?? '');
@@ -73,10 +75,14 @@ export default function NewBroadcast() {
           {t('msgExtras.broadcastExplain')}
         </AppText>
       </View>
-      <SearchBar value={q} onChangeText={setQ} placeholder={t('msgExtras.searchPeople')} />
+      <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+        <SearchBar value={q} onChangeText={setQ} placeholder={t('msgExtras.searchPeople')} />
+      </View>
       <FlatList
         data={people}
         keyExtractor={(x) => x}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: insets.bottom + 90 }}
         renderItem={({ item }) => (
           <Pressable onPress={() => toggle(item)} accessibilityRole="checkbox" accessibilityState={{ checked: picked.includes(item) }}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: pressed ? colors.pressed : 'transparent' })}>
@@ -86,7 +92,7 @@ export default function NewBroadcast() {
           </Pressable>
         )}
       />
-      {picked.length && !saved ? <Fab icon={Check} label={existing ? t('common.save') : t('msgExtras.createList')} onPress={() => void save()} /> : null}
+      {picked.length && !saved ? <Fab icon={Check} label={existing ? t('common.save') : t('msgExtras.createList')} onPress={() => void save()} style={{ position: 'absolute', right: 16, bottom: insets.bottom + 16 }} /> : null}
     </Screen>
   );
 }

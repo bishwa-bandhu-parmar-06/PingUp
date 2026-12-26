@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { FlatList, LayoutAnimation, Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft, CalendarDays, Check, Grid3x3, Keyboard as KeyboardIcon, Link as LinkIcon, Phone, QrCode, UserPlus, Video, X,
@@ -16,6 +16,7 @@ import { isGroupId, startGroupCall } from '@/lib/calls';
 import { requireOnline } from '@/lib/connectivity';
 import { makeQuery, numberLookupTarget, searchBook } from '@/lib/contactSearch';
 import { groupCall, MAX_CALL_PEOPLE, useGroupCall } from '@/lib/groupCall';
+import { roomLeft, roomPeople } from '@/lib/rtc/groupCallCore';
 import { nav } from '@/lib/nav';
 import { prettyE164 } from '@/lib/phone';
 import { useContacts } from '@/lib/useContacts';
@@ -40,10 +41,10 @@ const AVATAR = 46;
 const animate = () => LayoutAnimation.configureNext(LayoutAnimation.create(180, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity));
 
 /** Round outlined call button in the selection bar. */
-function RoundCall({ icon: Icon, label, onPress }: { icon: LucideIcon; label: string; onPress: () => void }) {
+function RoundCall({ icon: Icon, label, onPress, disabled }: { icon: LucideIcon; label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4}
-      style={({ pressed }) => ({ width: 52, height: 52, borderRadius: 26, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: pressed ? colors.accentTint : colors.surface, alignItems: 'center', justifyContent: 'center' })}>
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled, busy: !!disabled }} hitSlop={4}
+      style={({ pressed }) => ({ width: 52, height: 52, borderRadius: 26, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: pressed ? colors.accentTint : colors.surface, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.5 : 1 })}>
       <Icon size={22} color={colors.accentText} />
     </Pressable>
   );
@@ -51,9 +52,11 @@ function RoundCall({ icon: Icon, label, onPress }: { icon: LucideIcon; label: st
 
 /** Calls → New call: search or keypad, call links, scheduling, and contacts to pick from. */
 export default function NewCall() {
-  const { add } = useLocalSearchParams<{ add?: string }>();
+  const { add, group } = useLocalSearchParams<{ add?: string; group?: string }>();
   const adding = add === '1';
   const { state, toast } = useApp();
+  /** calling a group too big to ring everyone: pick from its members */
+  const groupChat = group ? state.chats.find((c) => c.id === group && c.type === 'group') : undefined;
   const { room } = useGroupCall();
   const insets = useSafeAreaInsets();
   const { book } = useContacts();
@@ -66,11 +69,14 @@ export default function NewCall() {
   const { ids: people } = usePeople(numberish ? '' : q);
   const lookup = useNumberLookup(useMemo(() => numberLookupTarget(term, book), [term, book]));
 
-  const inCall = new Set(adding && room ? [...room.joined, ...room.ringing] : []);
-  const roomLeft = adding && room ? MAX_CALL_PEOPLE - room.joined.length - room.ringing.length : MAX_CALL_PEOPLE - 1;
-  const max = Math.max(0, roomLeft);
+  // people knocking take a place too (the server counts them)
+  const inCall = new Set(adding && room ? roomPeople(room) : []);
+  const max = adding && room ? roomLeft(room, MAX_CALL_PEOPLE) : MAX_CALL_PEOPLE - 1;
+  /** Add is under way: a second tap neither rings twice nor goes back twice */
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
-  /** the name I saved them under, else their PingUp name */
+  /** the name I saved them under, else their Vaanio name */
   const savedName = useMemo(() => new Map((book?.onPingUp ?? []).map((r) => [r.user.id, r.contactName.trim() || r.user.name])), [book]);
   const nameOf = (id: UserId) => savedName.get(id) ?? getPerson(id).name;
   const firstOf = (id: UserId) => nameOf(id).split(' ')[0];
@@ -94,7 +100,7 @@ export default function NewCall() {
 
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
-    if (!term && !adding && !picked.length) {
+    if (!term && !adding && !groupChat && !picked.length) {
       out.push({ kind: 'action', key: 'a-link', label: t('calls.newCallLink'), icon: LinkIcon, onPress: () => nav.push('/call-link') });
       out.push({ kind: 'action', key: 'a-number', label: t('calls.callNumber'), icon: Grid3x3, onPress: () => nav.push('/keypad') });
       out.push({ kind: 'action', key: 'a-contact', label: t('calls.newContact'), icon: UserPlus, onPress: () => nav.push('/new-contact'),
@@ -108,6 +114,14 @@ export default function NewCall() {
       out.push({ kind: 'person', key: `p-${id}`, id, name: nameOf(id), sub });
       return true;
     };
+    if (groupChat) {
+      const low = term.toLowerCase();
+      const ids = groupChat.memberIds.filter((id) => id !== 'me' && nameOf(id).toLowerCase().includes(low));
+      out.push({ kind: 'label', key: 'l-group', text: groupChat.title });
+      ids.sort((a, b) => nameOf(a).localeCompare(nameOf(b))).forEach((id) => push(id));
+      if (!ids.length) out.push({ kind: 'note', key: 'n-none', text: t('calls.noResults', { q: term }) });
+      return out;
+    }
     if (!term) {
       // the people I call most, topped up with my most recent 1:1 chats
       const counts = new Map<string, number>();
@@ -141,14 +155,25 @@ export default function NewCall() {
     return out;
     // nameOf only reads current values
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [term, adding, picked.length, state.callLogs, state.chats, state.blocked, book, people, lookup, savedName]);
+  }, [term, adding, groupChat, picked.length, state.callLogs, state.chats, state.blocked, book, people, lookup, savedName]);
 
   const go = (media: 'voice' | 'video') => {
     if (!picked.length) return;
     // offline-first: the screen opened fine; only the call itself needs the internet — stay here if not
     if (!requireOnline()) return;
     if (adding) {
-      void groupCall.add(picked).then((ok) => { if (ok) nav.back(); });
+      if (busyRef.current) return;
+      busyRef.current = true;
+      setBusy(true);
+      void groupCall.add(picked, firstOf).then((ok) => {
+        if (ok) { nav.back(); return; } // stays busy: this screen is closing
+        busyRef.current = false;
+        setBusy(false);
+      });
+      return;
+    }
+    if (groupChat) {
+      void groupCall.start({ chatId: groupChat.id, userIds: picked, media }).then((ok) => { if (ok) router.replace('/call/group'); });
       return;
     }
     nav.back();
@@ -164,7 +189,7 @@ export default function NewCall() {
           ref={input}
           value={q}
           onChangeText={setQ}
-          autoFocus={!adding}
+          autoFocus={!adding && !groupChat}
           keyboardType={dialpad ? 'phone-pad' : 'default'}
           autoCorrect={false}
           autoCapitalize="none"
@@ -199,7 +224,7 @@ export default function NewCall() {
             </ScrollView>
             <View style={{ flexDirection: 'row', gap: 12, paddingLeft: 8 }}>
               {adding ? (
-                <RoundCall icon={UserPlus} label={t('calls.addToCall')} onPress={() => go('voice')} />
+                <RoundCall icon={UserPlus} label={t('calls.addToCall')} onPress={() => go('voice')} disabled={busy} />
               ) : (
                 <>
                   <RoundCall icon={Video} label={t('calls.videoCall')} onPress={() => go('video')} />

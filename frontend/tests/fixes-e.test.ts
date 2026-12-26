@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   canMarkRead, groupSizeText, kindLabel, membersHidden, mergeHits, mergeMessages, MIC_CANCEL_PX, MIC_LOCK_PX, micHoldAction, mustKeepMarks,
-  PASSWORD_REMOVED_MESSAGE, partPostedText, plural, queuedCount, quoteOf, quoteText, statusSeen, statusTextStyle, waitForPictures,
+  passwordRemovedMessage, partPostedText, plural, queuedCount, quoteOf, quoteText, statusSeen, statusTextStyle, waitForPictures,
 } from '../src/components/screenLogic';
 import { createSessionEnd } from '../src/components/sessionEnd';
 import type { Message } from '../src/data/types';
@@ -114,9 +114,9 @@ describe('groups and signing in', () => {
     assert.equal(groupSizeText({ memberIds: ['me', 'a'] }), 'Group · 2 members');
   });
   test('a removed password is explained after Google and after an emailed code', () => {
-    assert.match(PASSWORD_REMOVED_MESSAGE, /Sign-in methods/);
-    assert.doesNotMatch(PASSWORD_REMOVED_MESSAGE, /Google/);
-    for (const p of ['app/login.tsx', 'components/GoogleSignIn.tsx']) assert.match(src(p), /if \(r\.passwordRemoved\) toast\(PASSWORD_REMOVED_MESSAGE\)/, p);
+    assert.match(passwordRemovedMessage(), /Sign-in methods/);
+    assert.doesNotMatch(passwordRemovedMessage(), /Google/);
+    for (const p of ['app/login.tsx', 'components/GoogleSignIn.tsx']) assert.match(src(p), /if \(r\.passwordRemoved\) toast\(passwordRemovedMessage\(\)\)/, p);
   });
 });
 

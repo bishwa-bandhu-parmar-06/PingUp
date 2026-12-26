@@ -55,7 +55,7 @@ export async function requestPermission(key: PermKey, askContacts: () => Promise
       }
       case 'camera': return toState(await withSystemUi(() => ImagePicker.requestCameraPermissionsAsync()));
       case 'microphone': return toState(await withSystemUi(() => requestRecordingPermissionsAsync()));
-      // its own Settings screen; the answer is read again when PingUp comes back
+      // its own Settings screen; the answer is read again when Vaanio comes back
       case 'fullScreen':
         if (fullScreenState() !== 'granted') nativeNotify.openFullScreenIntentSettings();
         return fullScreenState();

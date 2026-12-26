@@ -185,7 +185,7 @@ describe('live captions', () => {
   test('captions show for a while, and missing ones are explained', () => {
     let s = { ...emptyCaptions(), want: true, wantSince: 0 };
     assert.equal(captionProblem(s, 'priya', 'Priya', 1000), null);
-    assert.match(captionProblem(s, 'priya', 'Priya', 20_000) ?? '', /update PingUp/);
+    assert.match(captionProblem(s, 'priya', 'Priya', 20_000) ?? '', /update Vaanio/);
     s = applyCaption(s, 'priya', { t: 'cc', text: 'hi there', final: true }, 21_000);
     assert.equal(visibleCaption(s, 'priya', 22_000), 'hi there');
     assert.equal(visibleCaption(s, 'priya', 30_000), null);

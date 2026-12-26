@@ -44,7 +44,7 @@ describe('search matching (both sections, case-insensitive)', () => {
     assert.deepEqual(names('mUmMy'), ['❤️ Mummy ❤️']);
     assert.deepEqual(names('agency'), ['Swati Gas Agency']);
   });
-  test('PingUp name and @username', () => {
+  test('Vaanio name and @username', () => {
     assert.deepEqual(names('sunita'), ['❤️ Mummy ❤️']);
     assert.deepEqual(names('@rv_'), ['Rahul Verma']);
   });
@@ -76,7 +76,7 @@ describe('numberLookupTarget: which typed numbers go to the server', () => {
   });
 });
 
-describe('Contact settings › PingUp contacts switch', () => {
+describe('Contact settings › Vaanio contacts switch', () => {
   test('off: synced list and cache are dropped, refresh refuses; on again: syncs normally', async () => {
     const { createContactsStore } = await import('../src/lib/contactsStore');
     const s = createContactsStore();

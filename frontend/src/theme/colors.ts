@@ -1,4 +1,4 @@
-/** PingUp colour tokens — mirrors the design system in pingup-design.html. Token names match the Figma variable
+/** Vaanio colour tokens — mirrors the design system in pingup-design.html. Token names match the Figma variable
  *  names (color/bg, color/surface, ...). */
 import { readableOn, resolvePalette, type Palette } from './palettes';
 

@@ -2,7 +2,7 @@ import { AppState } from 'react-native';
 import { sockets } from '@/services/socket';
 import type { Socket } from 'socket.io-client';
 
-/** Tells the server when PingUp goes to the background. Android may pause the app there, so messages and calls
+/** Tells the server when Vaanio goes to the background. Android may pause the app there, so messages and calls
  *  then also come by push, which rings and alerts natively (the app's own notification merges with it). */
 let started = false;
 export function startAppStateBeacon() {

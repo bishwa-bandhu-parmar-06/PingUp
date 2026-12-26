@@ -18,6 +18,7 @@ import { buildRtcConfig } from '@/lib/rtc/ice';
 import { protectIpNow } from '@/lib/rtc/ipProtectCore';
 import '@/lib/ipProtect';
 import { nativeCall, type CallRoute } from '@/lib/rtc/nativeCall';
+import { ongoingStep } from '@/lib/rtc/ongoingCore';
 import { recordingTransition, shouldAutoRecord } from '@/lib/rtc/recording';
 import { getMediaStore, log } from '@/lib/storage/expo';
 import { useApp } from '@/store/AppStore';
@@ -87,8 +88,8 @@ export function CallMediaHost() {
   // Started while dialling, because Android refuses the mic to a service started later; a repeat only updates it.
   const roomVideo = !!room && groupIsVideo(room);
   const serviceKey = call && call.media !== 'group'
-    ? `${callKey}:${call.media}:${call.phase === 'connected'}:${engine.micOn}:${!!engine.localUrl}`
-    : room && !room.waiting ? `room:${room.roomId}:${roomVideo}:${room.micOn}:${!!room.localUrl}` : null;
+    ? `${callKey}:${call.media}:${call.phase === 'connected'}:${engine.micOn}:${!!engine.localUrl}:${engine.muted}`
+    : room && !room.waiting ? `room:${room.roomId}:${roomVideo}:${room.micOn}:${!!room.localUrl}:${room.muted}` : null;
   const serviceOn = useRef(false);
   useEffect(() => {
     if (!serviceKey) {
@@ -97,9 +98,26 @@ export function CallMediaHost() {
       return;
     }
     serviceOn.current = true;
-    if (call && call.media !== 'group') nativeCall.startService(getPerson(call.personId).name, call.media === 'video');
-    else if (room) nativeCall.startService(roomVideo ? t('callScreen.groupVideo') : t('callScreen.groupVoice'), roomVideo);
+    if (call && call.media !== 'group') nativeCall.startService(getPerson(call.personId).name, call.media === 'video', engine.muted);
+    else if (room) nativeCall.startService(roomVideo ? t('callScreen.groupVideo') : t('callScreen.groupVoice'), roomVideo, room.muted);
   }, [serviceKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Mute / Unmute / Hang up on the ongoing-call notification: the call in front (1-to-1 first, else the group room)
+  const ongoing = useRef({ call, room, endCall });
+  useEffect(() => { ongoing.current = { call, room, endCall }; });
+  useEffect(() => {
+    const sub = nativeCall.onOngoing((action) => {
+      const { call: c, room: r, endCall: end } = ongoing.current;
+      const step = ongoingStep(action, { direct: !!c && c.media !== 'group', room: !!r && !r.waiting });
+      if (step === 'endDirect') end();
+      else if (step === 'leaveRoom') void groupCall.leave().catch(() => {});
+      else if (step === 'muteDirect' || step === 'unmuteDirect') callEngine.setMuted(step === 'muteDirect');
+      else if (step === 'muteRoom' || step === 'unmuteRoom') groupCall.setMuted(step === 'muteRoom');
+      // nothing to act on: a leftover notification
+      else nativeCall.stopService();
+    });
+    return () => sub.remove();
+  }, []);
 
   // the camera was refused (call start or voice → video): the call goes on audio-only — say why, and how to fix it
   useEffect(() => {
@@ -131,7 +149,7 @@ export function CallMediaHost() {
     nativeCall.setAudio(route);
   }, [route]);
 
-  // Silence unknown callers also covers call pushes while PingUp is closed: tell the phone who's a
+  // Silence unknown callers also covers call pushes while Vaanio is closed: tell the phone who's a
   // contact (wait for the address book to load, or every caller would be silenced meanwhile)
   const silence = state.settings.silenceUnknown;
   useEffect(() => {

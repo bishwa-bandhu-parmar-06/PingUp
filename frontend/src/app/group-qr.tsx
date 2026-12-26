@@ -18,7 +18,7 @@ import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 import { t } from '@/i18n';
 
-/** Group QR code: people scan it in PingUp (Chats › QR › Scan code) to join — or ask to join when the group
+/** Group QR code: people scan it in Vaanio (Chats › QR › Scan code) to join — or ask to join when the group
  *  requires admin approval. Admins can reset it, which stops the old code from working. */
 export default function GroupQr() {
   const id = safeId(useLocalSearchParams<{ id?: string }>().id ?? '') ?? '';

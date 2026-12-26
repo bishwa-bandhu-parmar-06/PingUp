@@ -206,7 +206,7 @@ export async function listChats(ctx: AppContext, me: string, only?: string[]): P
       id: chat.id,
       type: chat.type,
       isSelf: chat.isSelf,
-      title: chat.isSelf ? 'You' : chat.type === 'group' ? (chat.title ?? 'Group') : (peer?.name ?? 'PingUp user'),
+      title: chat.isSelf ? 'You' : chat.type === 'group' ? (chat.title ?? 'Group') : (peer?.name ?? 'Vaanio user'),
       avatarUrl: chat.type === 'group' ? chat.avatarUrl : (peer?.avatarUrl ?? null),
       description: chat.description,
       peer,

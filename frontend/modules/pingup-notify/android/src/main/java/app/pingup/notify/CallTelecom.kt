@@ -26,9 +26,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** PingUp calls as self-managed calls in Android Telecom (Jetpack core-telecom), Android 9+: a phone or WhatsApp
- *  call then holds a PingUp call instead of ending it. Optional: any failure leaves the call as it was.
- *  At most one Telecom call (the PingUp call session). State lives on the main thread. */
+/** Vaanio calls as self-managed calls in Android Telecom (Jetpack core-telecom), Android 9+: a phone or WhatsApp
+ *  call then holds a Vaanio call instead of ending it. Optional: any failure leaves the call as it was.
+ *  At most one Telecom call (the Vaanio call session). State lives on the main thread. */
 internal object CallTelecom {
   private const val TAG = "PingUpTelecom"
   /** cross-app hold of self-managed calls came with Android 9; on 8 a phone call would end ours */
@@ -67,7 +67,7 @@ internal object CallTelecom {
   /** the call Telecom refused: not added again (it goes on without Telecom) */
   private var failedKey: String? = null
 
-  /** Telecom can be used here (registers PingUp on first use). */
+  /** Telecom can be used here (registers Vaanio on first use). */
   fun enabled(ctx: Context): Boolean {
     if (Build.VERSION.SDK_INT < MIN_SDK || broken) return false
     if (manager != null) return true
@@ -84,10 +84,10 @@ internal object CallTelecom {
     }
   }
 
-  /** The current PingUp call is live in Telecom (Telecom then asks for hold / resume itself). */
+  /** The current Vaanio call is live in Telecom (Telecom then asks for hold / resume itself). */
   fun managed(): Boolean = session?.let { it.control != null && it.state != "ended" } ?: false
 
-  /** Answering a PingUp call now would hold another app's call (no phone-state permission: the audio mode). */
+  /** Answering a Vaanio call now would hold another app's call (no phone-state permission: the audio mode). */
   fun otherCallActive(ctx: Context): Boolean = try {
     val a = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     val m = a?.mode ?: AudioManager.MODE_NORMAL
@@ -124,7 +124,7 @@ internal object CallTelecom {
     }
     if (s == null) {
       if (key == failedKey || !enabled(ctx)) return
-      s = start(j.optString("name").ifEmpty { "PingUp" }, key, j.optBoolean("incoming"), j.optBoolean("video"), null) ?: return
+      s = start(j.optString("name").ifEmpty { "Vaanio" }, key, j.optBoolean("incoming"), j.optBoolean("video"), null) ?: return
     }
     s.claimed = true
     val video = j.optBoolean("video")
@@ -138,14 +138,14 @@ internal object CallTelecom {
     }
   }
 
-  /** The call notification rings (also with PingUp closed): Telecom learns of the incoming call. */
+  /** The call notification rings (also with Vaanio closed): Telecom learns of the incoming call. */
   fun ringing(ctx: Context, call: JSONObject, timeoutMs: Long) {
     val c = ctx.applicationContext
     main.post {
       try {
         val key = call.optString("callId")
         if (key.isEmpty() || session != null || !enabled(c)) return@post
-        val s = start(call.optString("name").ifEmpty { "PingUp" }, key, true, call.optString("media") == "video", call) ?: return@post
+        val s = start(call.optString("name").ifEmpty { "Vaanio" }, key, true, call.optString("media") == "video", call) ?: return@post
         main.postDelayed({ if (session === s && s.state == "ringing" && !s.claimed) end(s, DisconnectCause.MISSED) }, timeoutMs + RING_GRACE_MS)
       } catch (e: Throwable) {
         Log.w(TAG, "Telecom ring failed", e)
@@ -262,7 +262,7 @@ internal object CallTelecom {
   private fun finished(s: Session) {
     s.control = null
     s.ops.close()
-    // a failed add or a lost session never ends the PingUp call (only Telecom's own disconnect request does)
+    // a failed add or a lost session never ends the Vaanio call (only Telecom's own disconnect request does)
     if (session === s) session = null
     s.state = "ended"
     CallAudio.telecomChanged()
@@ -283,7 +283,7 @@ internal object CallTelecom {
       CallEvents.emit("onTelecom", bundleOf("action" to action, "key" to s.key))
       return
     }
-    // a ring JavaScript doesn't know about (PingUp closed): answer / decline like the notification's buttons
+    // a ring JavaScript doesn't know about (Vaanio closed): answer / decline like the notification's buttons
     val call = s.call ?: return
     val ctx = app ?: return
     when (action) {
@@ -297,10 +297,10 @@ internal object CallTelecom {
     try {
       val id = call.optString("callId")
       Notifier.callOver(ctx, id, closeScreen = false)
-      // the incoming-call screen is in front: it opens PingUp (Android 10+ blocks starts from the background)
+      // the incoming-call screen is in front: it opens Vaanio (Android 10+ blocks starts from the background)
       if (!IncomingCallActivity.answerFromSystem(id)) Notifier.openToAnswer(ctx, call)
     } catch (e: Exception) {
-      Log.w(TAG, "couldn't open PingUp to answer", e)
+      Log.w(TAG, "couldn't open Vaanio to answer", e)
     }
     // a running app answers from the event even if Android kept it in the background
     if (CallEvents.jsAlive) CallEvents.emit("onCallAction", out)

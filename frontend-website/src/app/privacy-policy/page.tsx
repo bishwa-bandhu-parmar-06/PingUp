@@ -6,7 +6,7 @@ import { LEGAL_DOCS } from '@/content/legalDocs.generated';
 export const metadata: Metadata = pageMetadata(
   '/privacy-policy',
   'Privacy Policy',
-  'What personal data PingUp collects, why, how it is protected with end-to-end encryption, how long we keep it, and your rights under India’s DPDP Act 2023.',
+  'What personal data Vaanio collects, why, how it is protected with end-to-end encryption, how long we keep it, and your rights under India’s DPDP Act 2023.',
 );
 
 export default function PrivacyPolicyPage() {

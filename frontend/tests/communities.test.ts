@@ -70,15 +70,15 @@ describe('communities', () => {
     assert.deepEqual(sorted.map((m) => m.user.id), ['me', 'a', 'c', 'b']);
   });
 
-  test('invite links: /c/<code> on our site and pingup://, allowed as deep links', () => {
+  test('invite links: /c/<code> on our site and vaanio://, allowed as deep links', () => {
     assert.equal(communityInviteUrl('Abc123XYZ'), `${WEB_URL}/c/Abc123XYZ`);
     assert.equal(isInviteCode('Abc123XYZ'), true);
     assert.equal(isInviteCode('bad code'), false);
     assert.equal(linkCode(`${WEB_URL}/c/Abc123XYZ`, 'c'), 'Abc123XYZ');
     assert.equal(linkCode(`${WEB_URL}/c/Abc123XYZ`, 'g'), null);
-    assert.equal(toSafeRoute('pingup://c/Abc123XYZ'), '/c/Abc123XYZ');
+    assert.equal(toSafeRoute('vaanio://c/Abc123XYZ'), '/c/Abc123XYZ');
     assert.equal(toSafeRoute(`${WEB_URL}/c/Abc123XYZ`), '/c/Abc123XYZ');
-    assert.equal(toSafeRoute('pingup://c/../../settings'), '/');
-    assert.equal(toSafeRoute('pingup://community/3f2a6c1e-1111-4222-8333-444455556666'), '/community/3f2a6c1e-1111-4222-8333-444455556666');
+    assert.equal(toSafeRoute('vaanio://c/../../settings'), '/');
+    assert.equal(toSafeRoute('vaanio://community/3f2a6c1e-1111-4222-8333-444455556666'), '/community/3f2a6c1e-1111-4222-8333-444455556666');
   });
 });

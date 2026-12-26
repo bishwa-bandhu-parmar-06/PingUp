@@ -55,7 +55,7 @@ export default function NewStatus() {
   const insets = useSafeAreaInsets();
   const { postStatus, toast } = useApp();
   const share = useStatusShare();
-  /** uri: a photo from a chat (viewer › Add to status) — only PingUp's own decrypted file:// copies */
+  /** uri: a photo from a chat (viewer › Add to status) — only Vaanio's own decrypted file:// copies */
   const params = useLocalSearchParams<{ source?: string; uri?: string; mime?: string }>();
   const [text, setText] = useState('');
   const [caption, setCaption] = useState('');

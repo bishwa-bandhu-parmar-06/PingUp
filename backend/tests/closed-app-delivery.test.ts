@@ -1,4 +1,4 @@
-/** WhatsApp-style delivery to a phone whose PingUp is closed, locked in the background, or frozen. */
+/** WhatsApp-style delivery to a phone whose Vaanio is closed, locked in the background, or frozen. */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';

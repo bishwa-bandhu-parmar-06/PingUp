@@ -1,4 +1,4 @@
-/** Erases everything PingUp keeps on this phone after the server has deleted the account (Play policy, DPDP). */
+/** Erases everything Vaanio keeps on this phone after the server has deleted the account (Play policy, DPDP). */
 import { Directory, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { E2EE_SECURE_ENTRIES, e2eeSecureKey } from '@/lib/e2ee/store';

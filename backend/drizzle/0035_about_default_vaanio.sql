@@ -1,0 +1,1 @@
+ALTER TABLE "users" ALTER COLUMN "about" SET DEFAULT 'Hey there! I am using Vaanio';

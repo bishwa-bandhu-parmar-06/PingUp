@@ -68,7 +68,7 @@ export async function createUploadUrl(ctx: AppContext, me: string, input: { purp
   if (input.mimeType === ENC_MIME && input.purpose !== 'message') throw badRequest('unsupported_type', 'This file type isn’t supported');
   // chat files must be encrypted on the phone first (unless the legacy plaintext mode is on)
   if (input.purpose === 'message' && input.mimeType !== ENC_MIME && !ctx.config.e2ee.allowPlaintext) {
-    throw badRequest('e2ee_required', 'Chat files must be end-to-end encrypted — update PingUp');
+    throw badRequest('e2ee_required', 'Chat files must be end-to-end encrypted — update Vaanio');
   }
   if (input.purpose === 'avatar' && rule.kind !== 'image') throw badRequest('unsupported_type', 'Profile photos must be images');
   if (input.purpose === 'status' && rule.kind === 'document') throw badRequest('unsupported_type', 'Status updates can be photos, videos or voice notes');
@@ -139,7 +139,7 @@ export async function storeLocalUpload(ctx: AppContext, key: string, q: Record<s
   return { key, size };
 }
 
-/** Is this URL a file uploaded through PingUp's storage? (messages/statuses can't point anywhere else) */
+/** Is this URL a file uploaded through Vaanio's storage? (messages/statuses can't point anywhere else) */
 export function isOwnMediaUrl(ctx: AppContext, url: string): boolean {
   let u: URL;
   try {

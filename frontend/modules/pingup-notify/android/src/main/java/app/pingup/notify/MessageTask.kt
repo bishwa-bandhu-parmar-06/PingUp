@@ -17,7 +17,7 @@ import com.facebook.react.jstasks.HeadlessJsTaskEventListener
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Runs the 'PingUpMessages' JavaScript task (src/lib/bg/messageTask.ts) while PingUp is closed: decrypts a pushed
+/** Runs the 'PingUpMessages' JavaScript task (src/lib/bg/messageTask.ts) while Vaanio is closed: decrypts a pushed
  *  message into its notification, or sends a notification reply. Short-lived, never a foreground service. */
 class MessageTaskService : HeadlessJsTaskService() {
   private val main = Handler(Looper.getMainLooper())
@@ -75,7 +75,7 @@ object MessageTask {
 
   private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-  /** A message push with PingUp not in front: its text replaces "New message" once decrypted. */
+  /** A message push with Vaanio not in front: its text replaces "New message" once decrypted. */
   fun onPush(ctx: Context, chatId: String) {
     val p = prefs(ctx)
     // JavaScript failed to run twice in a row (a 2 GB phone): plain notifications for a while, then try again

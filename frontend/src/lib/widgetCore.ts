@@ -1,7 +1,7 @@
 /** Home-screen widget: what it may show. Pure (no React Native), unit tested. Never message text. */
 export interface WidgetChat { id: string; title: string; unread: number; markedUnread?: boolean; archived?: boolean; left?: boolean; isSelf?: boolean; pinned?: boolean; lastActivity?: number }
 export interface WidgetRow { id: string; initial: string; name: string; unread: number }
-/** skip: archived chats, whose pushes must not raise the count while PingUp is closed (PingUpMessagingService) */
+/** skip: archived chats, whose pushes must not raise the count while Vaanio is closed (PingUpMessagingService) */
 export type WidgetSnapshot =
   | { v: 1; mode: 'list'; total: number; chats: WidgetRow[]; skip?: string[] }
   /** App lock is on: only how many unread messages, no names */

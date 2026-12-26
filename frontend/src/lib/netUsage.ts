@@ -3,7 +3,7 @@ import { getCatalog } from '@/lib/storage/expo';
 import { currentNetwork } from './dataSettings';
 import { addUsage, emptyUsage, mergeUsage, parseUsage, setUsageSink, type NetUsage } from './dataSettingsCore';
 
-/** Settings › Storage and data › Network usage: bytes PingUp sent and received on this phone, by category and
+/** Settings › Storage and data › Network usage: bytes Vaanio sent and received on this phone, by category and
  *  network, since the last reset. Saved a few seconds after each change. */
 const KEY = 'netUsage.v1';
 let current: NetUsage = emptyUsage(Date.now());

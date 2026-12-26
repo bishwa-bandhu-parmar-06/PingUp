@@ -105,7 +105,7 @@ export function createLimiters(config: Config) {
     profileSetup: make(15 * 60_000, 10, 'user'),
     /** hashed contact sync: 20 batches of ≤500 per 15 min per user (≈10k numbers) — limits enumeration */
     contactSync: make(15 * 60_000, 20, 'user'),
-    /** "is this one typed number on PingUp?" (New chat search, debounced): 30 per 15 min per user, so it can't walk number ranges */
+    /** "is this one typed number on Vaanio?" (New chat search, debounced): 30 per 15 min per user, so it can't walk number ranges */
     numberLookup: make(15 * 60_000, NUMBER_LOOKUP_LIMIT, 'user'),
     /** abuse reports: 20 per hour per user — enough for real use, too few to flood the queue */
     report: make(60 * 60_000, 20, 'user'),

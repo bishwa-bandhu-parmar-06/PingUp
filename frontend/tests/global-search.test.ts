@@ -36,7 +36,7 @@ const sys = msg({ kind: 'system', text: 'cafe group created' });
 const ALL = [text, link, bareLink, photo, video, gif, voice, song, pdf, poll, gone, sys];
 
 describe('global search filters', () => {
-  it('lists the pills, without the types PingUp has no messages for', () => {
+  it('lists the pills, without the types Vaanio has no messages for', () => {
     const keys = SEARCH_FILTERS.map((f) => f.key);
     assert.deepEqual(keys, ['unread', 'photos', 'videos', 'links', 'gifs', 'audio', 'documents', 'polls', 'contacts', 'nonContacts']);
     assert.equal(isMessageFilter('photos'), true);

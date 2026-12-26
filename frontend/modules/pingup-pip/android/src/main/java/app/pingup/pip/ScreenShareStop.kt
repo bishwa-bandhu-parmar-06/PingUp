@@ -4,7 +4,7 @@ import android.content.Context
 import android.media.projection.MediaProjection
 import com.oney.WebRTCModule.MediaProjectionService
 
-/** Ends a running screen share without JavaScript (PingUp was swiped away from Recents). */
+/** Ends a running screen share without JavaScript (Vaanio was swiped away from Recents). */
 object ScreenShareStop {
   @Volatile internal var projection: MediaProjection? = null
 

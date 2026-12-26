@@ -23,7 +23,7 @@ export type LocateResult =
   | { ok: false; reason: 'unavailable' | 'denied' | 'blocked' | 'off' | 'failed' };
 
 /**
- * One fix of where the phone is now, only when the user asks to send it. Foreground permission only: PingUp never
+ * One fix of where the phone is now, only when the user asks to send it. Foreground permission only: Vaanio never
  * reads location in the background.
  */
 export async function locateOnce(): Promise<LocateResult> {
@@ -55,9 +55,9 @@ export async function locateOnce(): Promise<LocateResult> {
 }
 
 export const LOCATE_ERRORS: Record<Exclude<LocateResult, { ok: true }>['reason'], string> = {
-  unavailable: 'Update PingUp to share your location',
-  denied: 'PingUp needs location access to share where you are',
-  blocked: 'Location access is off for PingUp. Turn it on in Settings',
+  unavailable: 'Update Vaanio to share your location',
+  denied: 'Vaanio needs location access to share where you are',
+  blocked: 'Location access is off for Vaanio. Turn it on in Settings',
   off: 'Turn on your phone’s location to share it',
   failed: 'Couldn’t find your location. Try again near a window',
 };

@@ -21,7 +21,7 @@ import { compareText, t } from '@/i18n';
 type Row = { kind: 'label'; key: string; text: string } | { kind: 'person'; key: string; id: string };
 
 /** WhatsApp "New group" step 1 — pick members: search field, chips of who's picked (tap ✕ to drop), "Frequently
- *  contacted", then "Contacts on PingUp", round checkboxes, → to continue. */
+ *  contacted", then "Contacts on Vaanio", round checkboxes, → to continue. */
 export default function PickGroupMembers() {
   const params = useLocalSearchParams<{ add?: string; similar?: string }>();
   const addTo = (params.add ? safeId(params.add) : '') ?? '';

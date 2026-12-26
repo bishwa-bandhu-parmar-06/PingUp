@@ -4,7 +4,7 @@ import type { UserId } from '@/data/types';
 import { useApp } from '@/store/AppStore';
 import { NUMBER_LOOKUP_DEBOUNCE_MS } from './useNumberLookup';
 
-/** New contact › username: is this exact PingUp username a real user? Debounced, using the same user search as New
+/** New contact › username: is this exact Vaanio username a real user? Debounced, using the same user search as New
  *  chat; only an exact (case-insensitive) username match counts. */
 export function useUsernameLookup(username: string): UserId | null | undefined {
   const { state, searchUsers } = useApp();

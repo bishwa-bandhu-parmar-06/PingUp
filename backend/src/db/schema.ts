@@ -1,4 +1,4 @@
-/** PingUp database schema (Drizzle ORM, PostgreSQL). Run `npm run db:generate` after editing to produce a new SQL
+/** Vaanio database schema (Drizzle ORM, PostgreSQL). Run `npm run db:generate` after editing to produce a new SQL
  *  migration in ./drizzle. */
 import { sql } from 'drizzle-orm';
 import {
@@ -48,7 +48,7 @@ export const users = pgTable(
     /** When the owner proved this email address (an emailed OTP, or Google with email_verified). Null = only
      *  claimed at signup. */
     emailVerifiedAt: ts('email_verified_at'),
-    about: varchar('about', { length: 139 }).notNull().default('Hey there! I am using PingUp'),
+    about: varchar('about', { length: 139 }).notNull().default('Hey there! I am using Vaanio'),
     avatarUrl: text('avatar_url'),
     lastSeenAt: ts('last_seen_at'),
     /** Settings › Privacy. 'except' = my contacts except the people in privacy_exceptions for that setting. */
@@ -656,7 +656,7 @@ export const groupJoinRequests = pgTable(
   (t) => [primaryKey({ columns: [t.chatId, t.userId] }), index('group_join_requests_user_idx').on(t.userId)],
 );
 
-/** "New call link": a reusable link anyone with PingUp can open to join (or ask to join) a call. */
+/** "New call link": a reusable link anyone with Vaanio can open to join (or ask to join) a call. */
 export const callLinks = pgTable(
   'call_links',
   {
@@ -679,7 +679,7 @@ export const callEvents = pgTable(
     hostId: uuid('host_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     title: varchar('title', { length: 100 }).notNull(),
     description: varchar('description', { length: 1024 }),
-    /** a PingUp-uploaded photo, or a built-in cover "preset:<name>" */
+    /** a Vaanio-uploaded photo, or a built-in cover "preset:<name>" */
     cover: text('cover'),
     startsAt: ts('starts_at').notNull(),
     endsAt: ts('ends_at').notNull(),

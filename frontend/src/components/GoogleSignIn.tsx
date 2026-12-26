@@ -24,10 +24,10 @@ const inExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreCl
 
 /** Why Google sign-in can't run here (null = it can). */
 function unavailableReason(): string | null {
-  if (!isApiConfigured) return 'Google sign-in needs the PingUp server (set EXPO_PUBLIC_API_URL).';
+  if (!isApiConfigured) return 'Google sign-in needs the Vaanio server (set EXPO_PUBLIC_API_URL).';
   if (!GOOGLE_CLIENT_IDS.web) return 'Google sign-in isn’t set up yet (EXPO_PUBLIC_GOOGLE_CLIENT_ID).';
   // Google only redirects to https / the app's own scheme — Expo Go's exp:// links can't receive it
-  if (inExpoGo) return 'Google sign-in needs a development build of PingUp — in Expo Go, use your password or an email code.';
+  if (inExpoGo) return 'Google sign-in needs a development build of Vaanio — in Expo Go, use your password or an email code.';
   if (Platform.OS === 'android' && !GOOGLE_CLIENT_IDS.android) return 'Google sign-in isn’t set up for Android yet (EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID).';
   return null;
 }
@@ -80,7 +80,7 @@ export function useAfterGoogleSignIn() {
   };
 }
 
-/** Exchanges the Google ID token for a PingUp session and goes on (one-time mobile setup if needed). */
+/** Exchanges the Google ID token for a Vaanio session and goes on (one-time mobile setup if needed). */
 function useFinishGoogle(lock: FlightLock) {
   const { toast } = useApp();
   const after = useAfterGoogleSignIn();
@@ -103,7 +103,7 @@ function useFinishGoogle(lock: FlightLock) {
   return { busy, finish };
 }
 
-/** Google's ID-token prompt (no PingUp call): hands the token to `onIdToken`. */
+/** Google's ID-token prompt (no Vaanio call): hands the token to `onIdToken`. */
 function useGooglePrompt(onIdToken: (idToken: string) => void) {
   const { toast } = useApp();
   const promptLock = useFlightLock();
@@ -113,7 +113,7 @@ function useGooglePrompt(onIdToken: (idToken: string) => void) {
     androidClientId: GOOGLE_CLIENT_IDS.android || undefined,
     selectAccount: true,
   });
-  // dev only: the redirect Google must send back to (native builds: app.pingup.mobile:/oauthredirect)
+  // dev only: the redirect Google must send back to (native builds: app.vaanio.mobile:/oauthredirect)
   useEffect(() => {
     if (__DEV__ && request) console.log(`[google] redirectUri=${request.redirectUri} env=${Constants.executionEnvironment}`);
   }, [request]);

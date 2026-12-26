@@ -15,9 +15,9 @@ const GLYPHS = {
   shortcut_chat: 'M12,12c2.21,0 4,-1.79 4,-4s-1.79,-4 -4,-4 -4,1.79 -4,4 1.79,4 4,4zM12,14c-2.67,0 -8,1.34 -8,4v2h16v-2c0,-2.66 -5.33,-4 -8,-4z',
 };
 const SHORTCUTS = [
-  { id: 'new_chat', icon: 'shortcut_new_chat', short: 'New chat', long: 'New chat', uri: 'pingup://new-chat' },
-  { id: 'camera', icon: 'shortcut_camera', short: 'Camera', long: 'Camera', uri: 'pingup://camera' },
-  { id: 'new_call', icon: 'shortcut_new_call', short: 'New call', long: 'New call', uri: 'pingup://new-call' },
+  { id: 'new_chat', icon: 'shortcut_new_chat', short: 'New chat', long: 'New chat', uri: 'vaanio://new-chat' },
+  { id: 'camera', icon: 'shortcut_camera', short: 'Camera', long: 'Camera', uri: 'vaanio://camera' },
+  { id: 'new_call', icon: 'shortcut_new_call', short: 'New call', long: 'New call', uri: 'vaanio://new-call' },
 ];
 const str = (id, kind) => `shortcut_${id}_${kind}`;
 

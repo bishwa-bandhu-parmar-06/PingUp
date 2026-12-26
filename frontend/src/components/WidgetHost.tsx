@@ -20,7 +20,7 @@ export function WidgetHost() {
   const lock = useChatLock();
   const app = useAppLock();
   const signedIn = state.live && !!callControls.myId;
-  // back in the app: overwrite counts a push raised while PingUp was closed
+  // back in the app: overwrite counts a push raised while Vaanio was closed
   const [opened, setOpened] = useState(0);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') { widgetPusher.resync(); setOpened((n) => n + 1); } });
@@ -41,7 +41,7 @@ export function WidgetHost() {
       },
     }));
   }, [state.chats, lock, app.ready, app.enabled, signedIn, opened, callControls.sessionChecked, callControls.myId]);
-  // launcher badge: native counts pushes while PingUp is closed; the app's real unread counts replace them
+  // launcher badge: native counts pushes while Vaanio is closed; the app's real unread counts replace them
   useEffect(() => {
     if (!callControls.sessionChecked || (signedIn && !chatLock.readyFor(callControls.myId))) return;
     // chats marked read on a notification stay at 0 until this state shows them read (no old count back)

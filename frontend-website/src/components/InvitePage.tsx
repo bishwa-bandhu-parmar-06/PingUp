@@ -10,7 +10,7 @@ interface Props {
   kind: 'g' | 'c' | 'l' | 'u';
 }
 
-/** Where a shared PingUp link lands: opens it in the app, or says how to get the app. */
+/** Where a shared Vaanio link lands: opens it in the app, or says how to get the app. */
 export function InvitePage({ title, body, code, kind }: Props) {
   return (
     <div className="mx-auto flex max-w-lg flex-col items-center px-5 pb-24 pt-16 text-center sm:px-8 md:pt-24">
@@ -21,15 +21,15 @@ export function InvitePage({ title, body, code, kind }: Props) {
       </p>
       {code && (
         <a
-          href={`pingup://${kind}/${code}`}
+          href={`vaanio://${kind}/${code}`}
           className="mt-8 inline-flex w-full items-center justify-center rounded-xl bg-accent px-5 py-3.5 font-semibold text-on-accent transition-colors hover:bg-accent-hover"
         >
-          Open in PingUp
+          Open in Vaanio
         </a>
       )}
-      <p className="mt-8 text-ink-2">Don’t have PingUp? It’s coming soon to Google Play, for Android phones.</p>
+      <p className="mt-8 text-ink-2">Don’t have Vaanio? It’s coming soon to Google Play, for Android phones.</p>
       <Link href="/" className="mt-3 font-semibold text-accent-text underline underline-offset-4">
-        See what PingUp is
+        See what Vaanio is
       </Link>
     </div>
   );

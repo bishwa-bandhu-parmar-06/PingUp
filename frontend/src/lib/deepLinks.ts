@@ -1,7 +1,7 @@
 import { USERNAME } from './profileLink';
-import { WEB_HOST } from './webUrl';
+import { OLD_SCHEME, SCHEME, WEB_HOST } from './webUrl';
 
-/** Filters every deep link (pingup://…, our website, https://pingup.app/…, Expo Go exp://…/--/…) before Expo Router sees it
+/** Filters every deep link (vaanio://…, the old pingup://…, our website, https://pingup.app/…, Expo Go exp://…/--/…) before Expo Router sees it
  *  (used by app/+native-intent.tsx). */
 const MAX_LEN = 512;
 const ID = '[A-Za-z0-9_-]{1,64}';
@@ -18,19 +18,19 @@ const ALLOWED: RegExp[] = [
   /^\/status-scheduled$/,
   // home-screen app shortcuts (long-press the icon)
   /^\/(camera|new-call)$/,
-  // group invite (QR / pingup://g/<code>): shows the group first, joining needs a tap
+  // group invite (QR / vaanio://g/<code>): shows the group first, joining needs a tap
   /^\/g\/[A-Za-z0-9]{6,24}$/,
-  // community invite (pingup://c/<code>): shows the community first, joining needs a tap
+  // community invite (vaanio://c/<code>): shows the community first, joining needs a tap
   /^\/c\/[A-Za-z0-9]{6,24}$/,
   new RegExp(`^/community/${ID}$`),
-  // call link (pingup://l/<code>): shows who's calling first, joining needs a tap
+  // call link (vaanio://l/<code>): shows who's calling first, joining needs a tap
   /^\/l\/[A-Za-z0-9]{6,24}$/,
 ];
 
 /** Google Sign-In's redirect back into the app. expo-web-browser reads it itself; the router must not navigate on
  *  it. */
 export function isOAuthRedirect(input: string): boolean {
-  return /^app\.pingup\.mobile:\/{1,3}oauthredirect(?:[/?#]|$)/i.test((input ?? '').trim());
+  return /^app\.vaanio\.mobile:\/{1,3}oauthredirect(?:[/?#]|$)/i.test((input ?? '').trim());
 }
 
 export function toSafeRoute(input: string): string {
@@ -42,7 +42,7 @@ export function toSafeRoute(input: string): string {
     const scheme = m[1].toLowerCase();
     const host = m[2].toLowerCase();
     const rest = m[3] ?? '';
-    if (scheme === 'pingup') raw = host ? `/${host}${rest}` : rest; // pingup://chat/priya or pingup:///chat/priya
+    if (scheme === SCHEME || scheme === OLD_SCHEME) raw = host ? `/${host}${rest}` : rest; // vaanio://chat/priya or vaanio:///chat/priya
     else if (scheme === 'https' && (host === WEB_HOST || host === 'pingup.app')) raw = rest;
     else if (scheme === 'exp' || scheme === 'exps') raw = rest.includes('/--/') ? rest.slice(rest.indexOf('/--/') + 3) : '/'; // Expo Go dev links
     else return '/';
@@ -65,7 +65,7 @@ export function toSafeRoute(input: string): string {
     const username = clean.slice(3).toLowerCase();
     return USERNAME.test(username) ? `/u/${username}` : '/';
   }
-  // a scheduled message that failed (pingup://scheduled/<chatId>): that chat's scheduled list
+  // a scheduled message that failed (vaanio://scheduled/<chatId>): that chat's scheduled list
   const sched = SCHEDULED_LINK.exec(clean);
   if (sched) return `/scheduled?chatId=${sched[1]}`;
   return ALLOWED.some((re) => re.test(clean)) ? clean : '/';

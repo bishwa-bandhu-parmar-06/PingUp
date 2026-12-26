@@ -6,7 +6,7 @@ import android.content.Intent
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Unread counts for the launcher badge, per chat, kept while PingUp is closed. The open app replaces them with its
+/** Unread counts for the launcher badge, per chat, kept while Vaanio is closed. The open app replaces them with its
  *  real counts; chats it lists in "skip" (muted, archived, locked) never count. */
 object Badge {
   private const val PREFS = "pingup_badge"

@@ -68,12 +68,12 @@ object WidgetStore {
           v.setTextViewText(NAMES[shown], c.optString("name", "Chat").take(40))
           v.setViewVisibility(COUNTS[shown], if (unread > 0) View.VISIBLE else View.GONE)
           v.setTextViewText(COUNTS[shown], count(unread))
-          v.setOnClickPendingIntent(ROWS[shown], open(ctx, "pingup://chat/$id", 10 + shown))
+          v.setOnClickPendingIntent(ROWS[shown], open(ctx, "vaanio://chat/$id", 10 + shown))
           shown++
         }
         if (shown == 0) "No chats yet" else null
       }
-      else -> "Open PingUp"
+      else -> "Open Vaanio"
     }
     v.setViewVisibility(R.id.message, if (message != null) View.VISIBLE else View.GONE)
     v.setViewVisibility(R.id.rows, if (message != null) View.GONE else View.VISIBLE)

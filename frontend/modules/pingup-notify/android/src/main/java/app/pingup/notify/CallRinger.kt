@@ -129,7 +129,7 @@ internal object Bell {
     }
     plan.vibration?.let { if (vibrate(app, it)) ok = true }
     playing = ok
-    // a volume key quiets the ring (screen off or PingUp in the background too)
+    // a volume key quiets the ring (screen off or Vaanio in the background too)
     if (ok) VolumeWatch.watch(app) { CallRinger.silence() }
     return ok
   }
@@ -264,7 +264,7 @@ internal object VolumeWatch {
 }
 
 /** Rings an incoming call from a short foreground service (type phoneCall), like WhatsApp: works on a locked phone
- *  and with PingUp swiped away, where MIUI and others mute or block the channel's own sound. */
+ *  and with Vaanio swiped away, where MIUI and others mute or block the channel's own sound. */
 class CallRinger : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -449,7 +449,7 @@ class CallRinger : Service() {
       Bell.stop()
     }
 
-    /** The same call shown again (e.g. PingUp went to the background while ringing): ring if paused. */
+    /** The same call shown again (e.g. Vaanio went to the background while ringing): ring if paused. */
     fun resume(callId: String) {
       val c = app ?: return
       val p = plan ?: return

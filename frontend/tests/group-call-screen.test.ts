@@ -140,7 +140,7 @@ describe('tiles show the mesh state', () => {
   });
   it('the tile gets the link state and the speaker; the host hides remote video in the background', () => {
     const g = readFileSync('src/app/call/group.tsx', 'utf8');
-    assert.match(g, /link: room\.peerState\?\.\[id\]/);
+    assert.match(g, /link: room\.away\?\.includes\(id\) \? 'disconnected' : room\.peerState\?\.\[id\]/);
     assert.match(g, /speaking=\{room\.speaking === who\}/);
     const h = readFileSync('src/components/GroupCallHost.tsx', 'utf8');
     assert.match(h, /AppState\.currentState !== 'active' && !pip\.isActive\(\)\) groupCall\.setVisible\(false\)/);

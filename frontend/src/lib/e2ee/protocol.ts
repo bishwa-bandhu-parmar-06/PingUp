@@ -58,7 +58,7 @@ export type Payload =
 const MAX_TEXT = 65_536;
 const KINDS: readonly string[] = ['text', 'image', 'video', 'voice', 'document', 'poll', 'contact', 'location'] satisfies ContentKind[];
 /** shown in place of a message of a kind this version doesn't know */
-export const UNKNOWN_KIND_TEXT = 'Update PingUp to see this message';
+export const UNKNOWN_KIND_TEXT = 'Update Vaanio to see this message';
 const str = (v: unknown, max = MAX_TEXT): v is string => typeof v === 'string' && v.length <= max;
 const optStr = (v: unknown, max = MAX_TEXT) => v === undefined || str(v, max);
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

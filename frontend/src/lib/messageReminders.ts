@@ -1,4 +1,4 @@
-/** "Remind me about this message": the phone's own scheduled notification, so it fires with PingUp closed. */
+/** "Remind me about this message": the phone's own scheduled notification, so it fires with Vaanio closed. */
 import { notificationsLib } from './notificationsLib';
 import { channelSpecs, messagePreview } from './notifySettingsCore';
 import { notifySettings } from './notifySettings';

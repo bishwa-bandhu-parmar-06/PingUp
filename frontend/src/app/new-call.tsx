@@ -76,7 +76,7 @@ export default function NewCall() {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
-  /** the name I saved them under, else their PingUp name */
+  /** the name I saved them under, else their Vaanio name */
   const savedName = useMemo(() => new Map((book?.onPingUp ?? []).map((r) => [r.user.id, r.contactName.trim() || r.user.name])), [book]);
   const nameOf = (id: UserId) => savedName.get(id) ?? getPerson(id).name;
   const firstOf = (id: UserId) => nameOf(id).split(' ')[0];

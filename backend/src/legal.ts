@@ -7,7 +7,7 @@ import { LEGAL_VERSION } from './web/legalDocs.generated.js';
  *  via `node legal/build.mjs`. Bumping it asks every user to accept again. */
 export const TERMS_VERSION = LEGAL_VERSION;
 
-/** PingUp is for adults only: no verifiable-parental-consent flow exists (DPDP Act s.9). */
+/** Vaanio is for adults only: no verifiable-parental-consent flow exists (DPDP Act s.9). */
 export const MIN_AGE = 18;
 
 /** IT Rules 2021, Rule 3(2), as amended from 20 February 2026 (reported: resolution 15 → 7 days, and the

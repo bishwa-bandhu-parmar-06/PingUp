@@ -324,7 +324,9 @@ describe('129: a broken group connection', () => {
 
   it('is given up after 5 tries, and starts counting again once it worked', async () => {
     await offerFrom('z');
-    for (let i = 0; i < 8; i++) { pcs[0].become('failed'); await tick(); }
+    // each restart is answered (a restart now waits for its answer before the next one)
+    const answer = async () => { fire('gcall:signal', { roomId: 'room', from: 'z', kind: 'answer', sdp: { type: 'answer', sdp: 'y' } }); await tick(); await tick(); };
+    for (let i = 0; i < 8; i++) { pcs[0].become('failed'); await tick(); await answer(); }
     assert.equal(pcs[0].offers.length, 5);
     pcs[0].become('connected');
     pcs[0].become('failed');

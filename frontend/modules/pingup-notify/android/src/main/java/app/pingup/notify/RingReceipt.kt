@@ -6,7 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONObject
 
-/** "This phone is ringing": the caller sees Ringing instead of Calling while PingUp is closed or the phone locked.
+/** "This phone is ringing": the caller sees Ringing instead of Calling while Vaanio is closed or the phone locked.
  *  The push's one-call token (the same as Decline) is the only credential. Off the main thread; never throws. */
 internal object RingReceipt {
   private val UUID = Regex("^[0-9a-fA-F-]{36}$")

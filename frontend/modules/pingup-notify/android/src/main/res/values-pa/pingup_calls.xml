@@ -16,8 +16,11 @@
   <string name="pingup_call_channel_incoming">ਆ ਰਹੀਆਂ ਕਾਲਾਂ</string>
   <string name="pingup_call_channel_ongoing">ਚੱਲ ਰਹੀਆਂ ਕਾਲਾਂ</string>
   <string name="pingup_call_connecting">ਕਾਲ ਕਨੈਕਟ ਹੋ ਰਹੀ ਹੈ…</string>
-  <string name="pingup_call_screen_voice">PingUp ਵੌਇਸ ਕਾਲ</string>
-  <string name="pingup_call_screen_video">PingUp ਵੀਡੀਓ ਕਾਲ</string>
-  <string name="pingup_call_screen_group_voice">PingUp ਗਰੁੱਪ ਵੌਇਸ ਕਾਲ</string>
-  <string name="pingup_call_screen_group_video">PingUp ਗਰੁੱਪ ਵੀਡੀਓ ਕਾਲ</string>
+  <string name="pingup_call_screen_voice">Vaanio ਵੌਇਸ ਕਾਲ</string>
+  <string name="pingup_call_screen_video">Vaanio ਵੀਡੀਓ ਕਾਲ</string>
+  <string name="pingup_call_screen_group_voice">Vaanio ਗਰੁੱਪ ਵੌਇਸ ਕਾਲ</string>
+  <string name="pingup_call_screen_group_video">Vaanio ਗਰੁੱਪ ਵੀਡੀਓ ਕਾਲ</string>
+  <string name="pingup_call_mute">ਮਿਊਟ ਕਰੋ</string>
+  <string name="pingup_call_unmute">ਅਨਮਿਊਟ ਕਰੋ</string>
+  <string name="pingup_call_hang_up">ਕਾਲ ਖਤਮ ਕਰੋ</string>
 </resources>

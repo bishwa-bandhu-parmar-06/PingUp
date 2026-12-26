@@ -6,7 +6,7 @@ import java.net.URL
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
-/** "This phone got the push": the sender sees ✓✓ even while PingUp is closed. Nothing is decrypted; the push's own
+/** "This phone got the push": the sender sees ✓✓ even while Vaanio is closed. Nothing is decrypted; the push's own
  *  signed token is the only credential, and it names only the messages that push is about. */
 internal object DeliveryAck {
   private val TOKEN = Regex("^\\d{1,12}\\.[\\d-]{1,1300}\\.[A-Za-z0-9_-]{20,100}$")

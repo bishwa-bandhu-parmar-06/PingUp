@@ -16,7 +16,7 @@ import { AppText } from './AppText';
 
 const nowMs = () => Date.now();
 
-/** Calls from other apps (phone, WhatsApp) hold the PingUp call instead of cutting it, and its end resumes it.
+/** Calls from other apps (phone, WhatsApp) hold the Vaanio call instead of cutting it, and its end resumes it.
  *  Keeps Android Telecom in step with the call, and runs the audio-focus fallback. Mounted once in the root layout. */
 export function CallTelecomHost() {
   const { state, callControls, acceptCall, declineCall, endCall } = useApp();
@@ -57,7 +57,7 @@ export function CallTelecomHost() {
     if (msg) callTelecom.update(msg);
   }, [inputKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 2) hold / resume through the existing PingUp actions (1-to-1: the server tells the other person "On hold")
+  // 2) hold / resume through the existing Vaanio actions (1-to-1: the server tells the other person "On hold")
   const inflight = useRef(createInflight());
   const fm = useRef(initialFocus);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -145,7 +145,7 @@ export function CallTelecomHost() {
     return () => { a.remove(); b.remove(); clearTimeout(timer.current); };
   }, []);
 
-  // the call changed (connected, held by hand, ended, a PingUp ring started / stopped): decide again
+  // the call changed (connected, held by hand, ended, a Vaanio ring started / stopped): decide again
   const connected = direct ? direct.phase === 'connected' : !!room && !room.waiting;
   const heldNow = direct ? !!direct.heldByMe : groupHeld;
   const ringing = !!inc;

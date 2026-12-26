@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** WhatsApp-style message notifications while PingUp is closed: launcher badge, decrypted text, inline reply. */
+/** WhatsApp-style message notifications while Vaanio is closed: launcher badge, decrypted text, inline reply. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -58,7 +58,7 @@ describe('what a decrypted notification says', () => {
   });
   it('a locked chat never shows who or what', () => {
     const n = backgroundNotice(input({ locked: true }))!;
-    assert.equal(n.title, 'PingUp');
+    assert.equal(n.title, 'Vaanio');
     assert.equal(n.sender, '');
     assert.ok(!n.text.includes('see you'));
   });

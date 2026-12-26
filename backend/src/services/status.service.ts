@@ -106,7 +106,7 @@ async function checkForeignFiles(ctx: AppContext, me: string, input: StatusInput
     const key = keyFromMediaUrl(f?.url);
     const owner = key?.split('/')[1];
     if (!key || owner === me) continue;
-    if (!key.startsWith('status/')) throw badRequest('invalid_media_url', 'Media must be uploaded through PingUp');
+    if (!key.startsWith('status/')) throw badRequest('invalid_media_url', 'Media must be uploaded through Vaanio');
     const shared = await ctx.db.select().from(statuses).where(and(eq(statuses.userId, owner!), eq(statuses.allowShare, true), live(), usesKey(key))).limit(5);
     let ok = false;
     for (const st of shared) if ((ok = await canSee(ctx, me, st))) break;
@@ -123,14 +123,14 @@ async function checkStatusInput(ctx: AppContext, me: string, input: StatusInput)
 function checkStatusShape(ctx: AppContext, input: StatusInput) {
   if (input.kind === 'text' && !input.text) throw badRequest('empty_status', 'Type something for your status');
   if (input.kind !== 'text' && !input.media) throw badRequest('media_required', 'Upload the photo, video or voice note first');
-  if (input.media && !isOwnMediaUrl(ctx, input.media.url)) throw badRequest('invalid_media_url', 'Media must be uploaded through PingUp');
+  if (input.media && !isOwnMediaUrl(ctx, input.media.url)) throw badRequest('invalid_media_url', 'Media must be uploaded through Vaanio');
   const prefix = { image: 'image/', video: 'video/', voice: 'audio/', text: '' }[input.kind];
   if (input.media && (input.kind === 'text' || !input.media.mimeType.startsWith(prefix))) throw badRequest('media_mismatch', 'File type doesn’t match the status type');
   if (input.kind === 'voice' && (input.media?.durationSec ?? 0) > MAX_VOICE_STATUS_SEC + 1) throw badRequest('voice_too_long', `Voice status can be up to ${MAX_VOICE_STATUS_SEC} seconds`);
   if (input.music && input.kind === 'voice') throw badRequest('music_not_allowed', 'Music can be added to photo, video and text statuses');
   if (input.overlay && input.kind !== 'video') throw badRequest('overlay_not_allowed', 'Only video statuses carry a sticker layer');
-  if (input.overlay && !isOwnMediaUrl(ctx, input.overlay.url)) throw badRequest('invalid_media_url', 'Media must be uploaded through PingUp');
-  if (input.music && !isOwnMediaUrl(ctx, input.music.url)) throw badRequest('invalid_media_url', 'Media must be uploaded through PingUp');
+  if (input.overlay && !isOwnMediaUrl(ctx, input.overlay.url)) throw badRequest('invalid_media_url', 'Media must be uploaded through Vaanio');
+  if (input.music && !isOwnMediaUrl(ctx, input.music.url)) throw badRequest('invalid_media_url', 'Media must be uploaded through Vaanio');
 }
 
 /** `lenientMentions`: a scheduled status drops mentions of people who can no longer see it instead of failing. */
@@ -160,7 +160,7 @@ export async function postStatus(ctx: AppContext, me: string, input: StatusInput
     ctx.realtime.toUsers(mentions, 'status:mention', { userId: me, statusId: row.id });
     const [owner] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, me));
     for (const id of mentions) {
-      if (!ctx.presence.isForeground(id)) void ctx.push.sendToUser(id, { title: owner?.name ?? 'PingUp', body: 'Mentioned you in their status', data: { type: 'status_mention', statusId: row.id } });
+      if (!ctx.presence.isForeground(id)) void ctx.push.sendToUser(id, { title: owner?.name ?? 'Vaanio', body: 'Mentioned you in their status', data: { type: 'status_mention', statusId: row.id } });
     }
   }
   return toDto(row, me);
@@ -311,7 +311,7 @@ export async function reactToStatus(ctx: AppContext, me: string, statusId: strin
     const [viewer] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, me));
     ctx.realtime.toUser(s.userId, 'status:reaction', { statusId, userId: me, name: viewer?.name, emoji, at: now.toISOString() });
     if (!ctx.presence.isForeground(s.userId)) {
-      void ctx.push.sendToUser(s.userId, { title: viewer?.name ?? 'PingUp', body: `Reacted ${emoji} to your status`, data: { type: 'status_reaction', statusId, emoji } });
+      void ctx.push.sendToUser(s.userId, { title: viewer?.name ?? 'Vaanio', body: `Reacted ${emoji} to your status`, data: { type: 'status_reaction', statusId, emoji } });
     }
   } else if (!emoji && prev?.reaction) {
     ctx.realtime.toUser(s.userId, 'status:reaction', { statusId, userId: me, emoji: null, at: now.toISOString() });
@@ -493,7 +493,7 @@ export async function publishDueStatuses(ctx: AppContext, now = new Date()): Pro
       await ctx.db.delete(scheduledStatuses).where(eq(scheduledStatuses.id, row.id));
       await releaseScheduledFiles(ctx, row).catch(() => undefined);
       ctx.realtime.toUser(row.userId, 'status:schedule_failed', { scheduledId: row.id });
-      void ctx.push.sendToUser(row.userId, { title: 'PingUp', body: 'Your scheduled status couldn’t be posted', data: { type: 'status_schedule_failed' } });
+      void ctx.push.sendToUser(row.userId, { title: 'Vaanio', body: 'Your scheduled status couldn’t be posted', data: { type: 'status_schedule_failed' } });
     }
   }
   return posted;

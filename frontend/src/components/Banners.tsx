@@ -119,7 +119,7 @@ export function IncomingCallWatcher() {
     if (!inc || waiting || pathname.startsWith('/call/incoming')) return;
     router.push({ pathname: '/call/incoming', params: { id: inc.personId, media: inc.media, callId: inc.callId } });
   }, [callId, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Answer on the call notification while PingUp was in the background: the call screen at once, "Connecting…"
+  // Answer on the call notification while Vaanio was in the background: the call screen at once, "Connecting…"
   const path = useRef(pathname);
   useEffect(() => { path.current = pathname; }, [pathname]);
   useEffect(() => {

@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** WhatsApp-style calls on a locked phone with PingUp closed: the native incoming-call screen, the hang-up push,
+/** WhatsApp-style calls on a locked phone with Vaanio closed: the native incoming-call screen, the hang-up push,
  *  Android 14's full-screen permission, and lock-screen message notifications. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -102,7 +102,7 @@ describe('native incoming-call screen', () => {
     for (const l of LOCALES) {
       const xml = read(`${resDir(l)}pingup_calls.xml`);
       assert.deepEqual(stringKeys(xml), en, l);
-      if (l !== 'en') assert.ok(!xml.includes('>PingUp voice call<'), `${l} is translated`);
+      if (l !== 'en') assert.ok(!xml.includes('>Vaanio voice call<'), `${l} is translated`);
     }
   });
 });
@@ -143,25 +143,25 @@ describe('Android 14+ full-screen permission', () => {
   });
 });
 
-describe('messages on the lock screen with PingUp closed', () => {
+describe('messages on the lock screen with Vaanio closed', () => {
   const n = read(`${NATIVE}Notifier.kt`);
   const chat = n.slice(n.indexOf('fun showChat('), n.indexOf('private const val K_SHOWN'));
 
   it('private on the lock screen, with a public version that names nobody', () => {
     assert.match(chat, /setVisibility\(NotificationCompat\.VISIBILITY_PRIVATE\)\s*\.setPublicVersion\(/);
-    assert.match(chat, /setContentTitle\("PingUp"\)\.setContentText\(newCount\)(\.setNumber\(unread\))?\.build\(\)/);
+    assert.match(chat, /setContentTitle\("Vaanio"\)\.setContentText\(newCount\)(\.setNumber\(unread\))?\.build\(\)/);
   });
 
   it('a locked chat never shows who or what', () => {
     const start = chat.indexOf('if (locked) {');
     assert.ok(start > 0);
     const locked = chat.slice(start, chat.indexOf('} else {', start));
-    assert.match(locked, /setContentTitle\("PingUp"\)/);
+    assert.match(locked, /setContentTitle\("Vaanio"\)/);
     assert.match(locked, /openLink\(ctx, "chats"/);
     assert.ok(!/setContentTitle\(title\)|setContentText\(text\)/.test(locked));
   });
 
-  it('alerts (high priority, message category); Reply and Mark as read work with PingUp closed', () => {
+  it('alerts (high priority, message category); Reply and Mark as read work with Vaanio closed', () => {
     assert.match(chat, /PRIORITY_HIGH/);
     assert.match(chat, /CATEGORY_MESSAGE/);
     assert.match(chat, /ACTION_MARK_READ/);

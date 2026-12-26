@@ -72,7 +72,7 @@ export async function createGroup(
   // alone: a community group may start with just its creator
   opts: { alone?: boolean } = {},
 ) {
-  if (input.avatarUrl && !isOwnAvatarUrl(ctx, me, input.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with PingUp first');
+  if (input.avatarUrl && !isOwnAvatarUrl(ctx, me, input.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with Vaanio first');
   if (input.disappearingSeconds !== undefined && !(DISAPPEARING_OPTIONS as readonly number[]).includes(input.disappearingSeconds)) throw badRequest('invalid_timer', 'Choose off, 24 hours, 7 days or 90 days');
   const { ok, skipped, needsInvite } = await addable(ctx, me, input.memberIds);
   // everyone picked only allows invites: the group still starts (with just me) so I can invite them
@@ -169,8 +169,8 @@ export async function updateGroup(
   const touchesInfo = patch.title !== undefined || patch.description !== undefined || patch.avatarUrl !== undefined;
   if (touchesSettings && !isAdmin) throw forbidden('admins_only', 'Only group admins can change group settings');
   if (touchesInfo && chat.adminOnlyEdit && !isAdmin) throw forbidden('admins_only', 'Only admins can edit the group info');
-  // a group icon must be a photo I uploaded with PingUp (no outside / tracking URLs, nobody else's files)
-  if (patch.avatarUrl && !isOwnAvatarUrl(ctx, me, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with PingUp first');
+  // a group icon must be a photo I uploaded with Vaanio (no outside / tracking URLs, nobody else's files)
+  if (patch.avatarUrl && !isOwnAvatarUrl(ctx, me, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with Vaanio first');
   const set = { ...patch, ...(patch.title ? { named: true } : {}), ...(patch.description !== undefined ? { description: patch.description || null } : {}) };
   await ctx.db.update(chats).set(set).where(eq(chats.id, chatId));
   if (patch.title && (patch.title !== chat.title || !chat.named)) await postSystemMessage(ctx, chatId, me, `changed the group name to “${patch.title}”`);

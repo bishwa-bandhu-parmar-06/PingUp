@@ -19,7 +19,7 @@ import { withSystemUi } from '@/lib/appLock';
 import { colors, fonts } from '@/theme';
 import { t } from '@/i18n';
 
-/** Profile sharing: "Share profile" shows your PingUp QR code; "Scan code" reads someone's PingUp QR (camera or a
+/** Profile sharing: "Share profile" shows your Vaanio QR code; "Scan code" reads someone's Vaanio QR (camera or a
  *  photo) and opens your chat with them. The code holds only your @username — never your phone number or email. */
 export default function ProfileSharing() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();

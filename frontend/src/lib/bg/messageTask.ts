@@ -2,7 +2,7 @@
  *  what waits on the relay, saves and ACKs it, and turns the "New message" notification into the real text; or sends
  *  a reply typed into a notification. Text never leaves the phone except end-to-end encrypted. */
 import type { ChatId, Message } from '@/data/types';
-import { getPerson, savedNameOf } from '@/data/people';
+import { getPerson, isPlaceholderName, savedNameOf } from '@/data/people';
 import { deviceSecureDeps, getMessageDb } from '@/lib/e2ee/device';
 import { isMessageRequest } from '@/lib/messageRequests';
 import { nativeNotify } from '@/lib/nativeNotify';
@@ -43,7 +43,7 @@ function runtime(): MessageRuntime {
       // a group member this run hasn't loaded: native keeps the push's name
       const group = chat.type === 'group';
       const shown = bgNames(names, e.chatId, e.from, group, {
-        title: chat.title, sender: group ? (savedNameOf(e.from) ?? (known.name === 'PingUp user' ? '' : known.name)) : chat.title,
+        title: chat.title, sender: group ? (savedNameOf(e.from) ?? (isPlaceholderName(known.name) ? '' : known.name)) : chat.title,
       });
       const ns = notifySettings.get();
       const n = backgroundNotice({
@@ -114,7 +114,7 @@ async function reply(d: MessageTaskData) {
     await sleep(250);
     st = statusOf(rt, chatId, id);
   }
-  // saved first: a queued reply goes out from the database (next push or when PingUp opens), never from a draft
+  // saved first: a queued reply goes out from the database (next push or when Vaanio opens), never from a draft
   await rt.flush();
   done(replyResultOf(st));
   await sync().catch(() => {});

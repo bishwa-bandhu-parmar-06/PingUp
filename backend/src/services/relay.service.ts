@@ -339,7 +339,7 @@ export async function pushWaiting(ctx: AppContext, userIds: string[], since = ne
       // muted: only an admin's @everyone alerts; the phone still confirms delivery, silently
       if (chat.mutedUntil && chat.mutedUntil > new Date() && r.kind !== 'everyone') {
         const a = ack(r);
-        if (a.dk) await ctx.push.sendToUser(r.recipient_id, { title: 'PingUp', body: '', data: { type: 'delivered', chatId: r.chat_id, ...a }, priority: 'normal' }, retry(r));
+        if (a.dk) await ctx.push.sendToUser(r.recipient_id, { title: 'Vaanio', body: '', data: { type: 'delivered', chatId: r.chat_id, ...a }, priority: 'normal' }, retry(r));
         return;
       }
       const name = names.get(r.sender_id) ?? 'Someone';

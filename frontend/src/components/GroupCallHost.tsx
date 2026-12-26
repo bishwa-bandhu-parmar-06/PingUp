@@ -26,7 +26,7 @@ import { CallTimer } from './Feedback';
 /** how long a just-answered call gets to join before a room I'm not in is left */
 const STALE_ROOM_MS = 5000;
 
-/** a call notification opened PingUp: its call shows up within this time, or it's over */
+/** a call notification opened Vaanio: its call shows up within this time, or it's over */
 const NO_CALL_AFTER_MS = 15_000;
 /** the call screen has finished sliding in over the chats */
 const SCREEN_SHOWN_MS = 600;
@@ -108,7 +108,7 @@ export function GroupCallHost() {
       if (resumeCameraNow({ pausedByUs: !!paused && paused === r?.roomId, foreground: true, video: !!r?.video, inRoom: !!r && !r.waiting })) groupCall.setVideo(true);
       paused = null;
     });
-    // the PiP window was closed while PingUp stays in the background
+    // the PiP window was closed while Vaanio stays in the background
     const offPip = pip.subscribe(() => {
       if (pip.isActive()) groupCall.setVisible(true);
       else if (AppState.currentState !== 'active') check();
@@ -175,7 +175,7 @@ export function GroupCallHost() {
     return () => { cancelled = true; clearTimeout(staleTimer); };
   }, [ready, online]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Scheduled calls: an in-app banner while PingUp is open; the phone's own notifications cover the background.
+  // Scheduled calls: an in-app banner while Vaanio is open; the phone's own notifications cover the background.
   const reminders = useRef<ReturnType<typeof createCallReminders> | null>(null);
   useEffect(() => {
     const port = callControls.group;

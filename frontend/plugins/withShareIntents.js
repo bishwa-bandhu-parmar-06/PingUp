@@ -1,7 +1,7 @@
-/** Share → PingUp: ACTION_SEND / ACTION_SEND_MULTIPLE on the main activity (read by modules/pingup-share). */
+/** Share → Vaanio: ACTION_SEND / ACTION_SEND_MULTIPLE on the main activity (read by modules/pingup-share). */
 const { AndroidConfig, withAndroidManifest } = require('expo/config-plugins');
 
-// PingUp is offered for every kind of file (*/*); the common types stay named for share sheets that match exactly
+// Vaanio is offered for every kind of file (*/*); the common types stay named for share sheets that match exactly
 const SEND_TYPES = [
   'text/plain', 'image/*', 'video/*', 'audio/*', 'application/pdf', 'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

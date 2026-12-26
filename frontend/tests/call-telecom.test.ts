@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** Another app's call (phone, WhatsApp) holds a PingUp call instead of cutting it: Android Telecom (core-telecom)
+/** Another app's call (phone, WhatsApp) holds a Vaanio call instead of cutting it: Android Telecom (core-telecom)
  *  and the audio-focus fallback, their pure cores, strings and the native wiring. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -77,7 +77,7 @@ describe('audio-focus fallback (callFocusCore)', () => {
     assert.deepEqual(back.actions, ['resume']);
   });
 
-  it('no hold while the call still rings or connects, or while PingUp itself rings', () => {
+  it('no hold while the call still rings or connects, or while Vaanio itself rings', () => {
     assert.deepEqual(play([[0, loss, { connected: false }], [10_000, { type: 'tick' }, { connected: false }]]).actions, []);
     assert.deepEqual(play([[0, loss, { ringing: true }], [10_000, { type: 'tick' }, { ringing: true }]]).actions, []);
     // a phone ringing (ringtone mode) isn't a call yet
@@ -87,7 +87,7 @@ describe('audio-focus fallback (callFocusCore)', () => {
     assert.deepEqual(answered.actions, ['hold']);
   });
 
-  it('PingUp’s own ring ending starts the wait again', () => {
+  it('Vaanio’s own ring ending starts the wait again', () => {
     const r = play([[0, loss, { ringing: true }]]);
     const m = ringEnded(r.m, 8_000);
     assert.deepEqual(play([[8_500, { type: 'tick' }]], m).actions, []);
@@ -130,7 +130,7 @@ describe('Telecom target (callTelecomCore)', () => {
     assert.equal(telecomTarget(one({ video: true }), up)!.video, true);
   });
 
-  it('call waiting keeps the session (PingUp-to-PingUp swaps stay one Telecom call)', () => {
+  it('call waiting keeps the session (Vaanio-to-Vaanio swaps stay one Telecom call)', () => {
     const up = telecomTarget(one(), null)!;
     const swapped = telecomTarget({ incoming: null, room: null, held: { callId: 'c1' }, active: { callId: 'c2', name: 'Ravi', video: false, connected: true, heldByMe: false } }, up)!;
     assert.deepEqual([swapped.key, swapped.state], ['c1', 'active']);
@@ -148,7 +148,7 @@ describe('Telecom target (callTelecomCore)', () => {
     assert.equal(telecomTarget({ incoming: null, active: null, held: null, room: { ...room, heldByMe: true } }, up)!.state, 'held');
   });
 
-  it('ringing during a PingUp call is no second Telecom call', () => {
+  it('ringing during a Vaanio call is no second Telecom call', () => {
     const up = telecomTarget(one(), null)!;
     const t = telecomTarget({ ...one(), incoming: { callId: 'c9', name: 'Z', video: false } }, up)!;
     assert.equal(t.key, 'c1');
@@ -163,7 +163,7 @@ describe('Telecom target (callTelecomCore)', () => {
   });
 });
 
-describe('Telecom requests → existing PingUp actions', () => {
+describe('Telecom requests → existing Vaanio actions', () => {
   const snap = (s: Partial<AppSnapshot>): AppSnapshot => ({ incoming: null, active: null, room: null, ...s });
   const active = { callId: 'c1', connected: true, heldByMe: false };
 
@@ -256,7 +256,7 @@ describe('manifest, permissions and native wiring', () => {
       const body = tel.slice(tel.indexOf(fn), tel.indexOf(fn) + 1800);
       assert.match(body, /catch \(e: Throwable\)/, fn);
     }
-    // a failed add never hangs up the PingUp call
+    // a failed add never hangs up the Vaanio call
     const fin = tel.slice(tel.indexOf('private fun finished('), tel.indexOf('private fun finished(') + 500);
     assert.ok(!fin.includes('onTelecom'), 'finished() emits nothing');
     // the service still starts if the phoneCall type is refused

@@ -68,7 +68,7 @@ function wallpaperDir() {
   return dir;
 }
 
-/** A picked photo (cache / gallery uri) → a copy in PingUp's Wallpapers folder; already-saved ones pass through. */
+/** A picked photo (cache / gallery uri) → a copy in Vaanio's Wallpapers folder; already-saved ones pass through. */
 async function persistPhoto(s: WallpaperSetting, scope: string): Promise<WallpaperSetting> {
   if (s.choice.kind !== 'photo') return s;
   const dir = wallpaperDir();

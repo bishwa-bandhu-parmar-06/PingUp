@@ -9,7 +9,7 @@ export const widgetPusher = createWidgetPusher((json) => { void native?.update(j
 
 export const homeWidget = {
   available: !!native,
-  /** logout / clear local data: the widget goes back to "Open PingUp" at once */
+  /** logout / clear local data: the widget goes back to "Open Vaanio" at once */
   async clear() {
     widgetPusher.reset();
     await native?.clear().catch(() => {});

@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** Incoming calls on a locked phone / with PingUp swiped away, like WhatsApp: a short foreground service rings,
+/** Incoming calls on a locked phone / with Vaanio swiped away, like WhatsApp: a short foreground service rings,
  *  the caller sees "Ringing", the lock-screen call screen has real buttons, and Answer goes straight into the call. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -55,7 +55,7 @@ describe('CallRinger: the ring comes from a phoneCall foreground service', () =>
     assert.match(decide, /RINGER_MODE_SILENT -> false to false/);
     assert.match(decide, /RINGER_MODE_VIBRATE -> false to true/);
     assert.match(decide, /else -> hasSound to vibrates/);
-    // the sound is the call channel's (the user's PingUp ringtone, or what they picked in the phone's settings)
+    // the sound is the call channel's (the user's Vaanio ringtone, or what they picked in the phone's settings)
     assert.match(ringer, /sound = ch\.sound/);
     assert.match(ringer, /INTERRUPTION_FILTER_ALL/);
   });
@@ -78,7 +78,7 @@ describe('CallRinger: the ring comes from a phoneCall foreground service', () =>
     const mod = read(`${NATIVE}PingUpNotifyModule.kt`);
     assert.match(mod, /if \(ringtone && loop\) CallRinger\.appRinging\(true\)/);
     assert.match(mod, /CallRinger\.appRinging\(false\)/);
-    // during a PingUp call: call waiting (no ring, no full screen); another app's call: no ringtone over it
+    // during a Vaanio call: call waiting (no ring, no full screen); another app's call: no ringtone over it
     assert.match(showCall, /waitingAlert\(CallAudio\.inCall && CallEvents\.jsAlive, appInForeground\(ctx\)\)/);
     assert.match(showCall, /else if \(!CallTelecom\.otherCallActive\(ctx\)\)/);
     // the open app doesn't ring for a call already answered from the notification
@@ -111,7 +111,7 @@ describe('CallRinger: the ring comes from a phoneCall foreground service', () =>
   });
 });
 
-describe('caller sees "Ringing" while PingUp is closed or the phone locked', () => {
+describe('caller sees "Ringing" while Vaanio is closed or the phone locked', () => {
   it('the ring push answers the server natively, off the main thread, with one retry', () => {
     const svc = read(`${NATIVE}PingUpMessagingService.kt`);
     const call = svc.slice(svc.indexOf('"call" -> {'), svc.indexOf('"group_call" -> {'));
@@ -233,7 +233,7 @@ describe('Xiaomi: Show on lock screen', () => {
     for (const m of ['samsung', 'google', '']) assert.equal(hasLockScreenPermission(m), false, m);
   });
 
-  it('opens MIUI Other permissions for PingUp, falling back to App info; never crashes', () => {
+  it('opens MIUI Other permissions for Vaanio, falling back to App info; never crashes', () => {
     const mod = read(`${NATIVE}PingUpNotifyModule.kt`);
     assert.match(mod, /com\.miui\.permcenter\.permissions\.PermissionsEditorActivity/);
     assert.match(mod, /putExtra\("extra_pkgname", context\.packageName\)/);

@@ -51,9 +51,9 @@ describe('app shortcuts', () => {
   });
 
   it('static shortcut links pass the deep-link allow-list', () => {
-    assert.equal(toSafeRoute('pingup://new-chat'), '/new-chat');
-    assert.equal(toSafeRoute('pingup://camera'), '/camera');
-    assert.equal(toSafeRoute('pingup://new-call'), '/new-call');
-    assert.equal(toSafeRoute('pingup://camera/extra'), '/');
+    assert.equal(toSafeRoute('vaanio://new-chat'), '/new-chat');
+    assert.equal(toSafeRoute('vaanio://camera'), '/camera');
+    assert.equal(toSafeRoute('vaanio://new-call'), '/new-call');
+    assert.equal(toSafeRoute('vaanio://camera/extra'), '/');
   });
 });

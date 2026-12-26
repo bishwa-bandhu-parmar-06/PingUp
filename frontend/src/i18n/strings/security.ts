@@ -4,7 +4,7 @@ import { defineStrings } from '../define';
 export default defineStrings({
   en: {
     confirmItsYou: 'Confirm it’s you',
-    passwordHint: 'Enter your PingUp password to make this change.',
+    passwordHint: 'Enter your Vaanio password to make this change.',
     codeHint: 'We’ll email a 6-digit code to your account’s email address.',
     password: 'Password',
     code: 'Code from the email',
@@ -20,7 +20,7 @@ export default defineStrings({
   },
   hi: {
     confirmItsYou: 'पुष्टि करें कि यह आप हैं',
-    passwordHint: 'यह बदलाव करने के लिए अपना PingUp पासवर्ड डालें।',
+    passwordHint: 'यह बदलाव करने के लिए अपना Vaanio पासवर्ड डालें।',
     codeHint: 'हम आपके अकाउंट के ईमेल पते पर 6 अंकों का कोड भेजेंगे।',
     password: 'पासवर्ड',
     code: 'ईमेल वाला कोड',
@@ -36,7 +36,7 @@ export default defineStrings({
   },
   bn: {
     confirmItsYou: 'নিশ্চিত করুন যে এটি আপনি',
-    passwordHint: 'এই পরিবর্তন করতে আপনার PingUp পাসওয়ার্ড দিন।',
+    passwordHint: 'এই পরিবর্তন করতে আপনার Vaanio পাসওয়ার্ড দিন।',
     codeHint: 'আমরা আপনার অ্যাকাউন্টের ইমেল ঠিকানায় একটি ৬ সংখ্যার কোড পাঠাব।',
     password: 'পাসওয়ার্ড',
     code: 'ইমেলের কোড',
@@ -52,7 +52,7 @@ export default defineStrings({
   },
   mr: {
     confirmItsYou: 'हे तुम्हीच आहात याची खात्री करा',
-    passwordHint: 'हा बदल करण्यासाठी तुमचा PingUp पासवर्ड टाका.',
+    passwordHint: 'हा बदल करण्यासाठी तुमचा Vaanio पासवर्ड टाका.',
     codeHint: 'आम्ही तुमच्या खात्याच्या ईमेल पत्त्यावर 6 अंकी कोड पाठवू.',
     password: 'पासवर्ड',
     code: 'ईमेलमधील कोड',
@@ -68,7 +68,7 @@ export default defineStrings({
   },
   te: {
     confirmItsYou: 'ఇది మీరేనని నిర్ధారించండి',
-    passwordHint: 'ఈ మార్పు చేయడానికి మీ PingUp పాస్‌వర్డ్ ఇవ్వండి.',
+    passwordHint: 'ఈ మార్పు చేయడానికి మీ Vaanio పాస్‌వర్డ్ ఇవ్వండి.',
     codeHint: 'మీ ఖాతా ఈమెయిల్ చిరునామాకు 6 అంకెల కోడ్ పంపుతాము.',
     password: 'పాస్‌వర్డ్',
     code: 'ఈమెయిల్‌లోని కోడ్',
@@ -84,7 +84,7 @@ export default defineStrings({
   },
   ta: {
     confirmItsYou: 'இது நீங்கள்தான் என உறுதிப்படுத்தவும்',
-    passwordHint: 'இந்த மாற்றத்தைச் செய்ய உங்கள் PingUp கடவுச்சொல்லை உள்ளிடவும்.',
+    passwordHint: 'இந்த மாற்றத்தைச் செய்ய உங்கள் Vaanio கடவுச்சொல்லை உள்ளிடவும்.',
     codeHint: 'உங்கள் கணக்கின் மின்னஞ்சல் முகவரிக்கு 6 இலக்கக் குறியீட்டை அனுப்புவோம்.',
     password: 'கடவுச்சொல்',
     code: 'மின்னஞ்சலில் வந்த குறியீடு',
@@ -100,7 +100,7 @@ export default defineStrings({
   },
   gu: {
     confirmItsYou: 'આ તમે જ છો તેની પુષ્ટિ કરો',
-    passwordHint: 'આ ફેરફાર કરવા માટે તમારો PingUp પાસવર્ડ દાખલ કરો.',
+    passwordHint: 'આ ફેરફાર કરવા માટે તમારો Vaanio પાસવર્ડ દાખલ કરો.',
     codeHint: 'અમે તમારા એકાઉન્ટના ઇમેઇલ સરનામે 6 અંકનો કોડ મોકલીશું.',
     password: 'પાસવર્ડ',
     code: 'ઇમેઇલમાંનો કોડ',
@@ -116,7 +116,7 @@ export default defineStrings({
   },
   kn: {
     confirmItsYou: 'ಇದು ನೀವೇ ಎಂದು ಖಚಿತಪಡಿಸಿ',
-    passwordHint: 'ಈ ಬದಲಾವಣೆ ಮಾಡಲು ನಿಮ್ಮ PingUp ಪಾಸ್‌ವರ್ಡ್ ನಮೂದಿಸಿ.',
+    passwordHint: 'ಈ ಬದಲಾವಣೆ ಮಾಡಲು ನಿಮ್ಮ Vaanio ಪಾಸ್‌ವರ್ಡ್ ನಮೂದಿಸಿ.',
     codeHint: 'ನಿಮ್ಮ ಖಾತೆಯ ಇಮೇಲ್ ವಿಳಾಸಕ್ಕೆ 6 ಅಂಕಿಯ ಕೋಡ್ ಕಳುಹಿಸುತ್ತೇವೆ.',
     password: 'ಪಾಸ್‌ವರ್ಡ್',
     code: 'ಇಮೇಲ್‌ನಲ್ಲಿರುವ ಕೋಡ್',
@@ -132,7 +132,7 @@ export default defineStrings({
   },
   ml: {
     confirmItsYou: 'ഇത് നിങ്ങളാണെന്ന് ഉറപ്പാക്കുക',
-    passwordHint: 'ഈ മാറ്റം വരുത്താൻ നിങ്ങളുടെ PingUp പാസ്‌വേഡ് നൽകുക.',
+    passwordHint: 'ഈ മാറ്റം വരുത്താൻ നിങ്ങളുടെ Vaanio പാസ്‌വേഡ് നൽകുക.',
     codeHint: 'നിങ്ങളുടെ അക്കൗണ്ടിന്റെ ഇമെയിൽ വിലാസത്തിലേക്ക് 6 അക്ക കോഡ് അയയ്ക്കും.',
     password: 'പാസ്‌വേഡ്',
     code: 'ഇമെയിലിലെ കോഡ്',
@@ -148,7 +148,7 @@ export default defineStrings({
   },
   pa: {
     confirmItsYou: 'ਪੁਸ਼ਟੀ ਕਰੋ ਕਿ ਇਹ ਤੁਸੀਂ ਹੋ',
-    passwordHint: 'ਇਹ ਬਦਲਾਅ ਕਰਨ ਲਈ ਆਪਣਾ PingUp ਪਾਸਵਰਡ ਦਾਖਲ ਕਰੋ।',
+    passwordHint: 'ਇਹ ਬਦਲਾਅ ਕਰਨ ਲਈ ਆਪਣਾ Vaanio ਪਾਸਵਰਡ ਦਾਖਲ ਕਰੋ।',
     codeHint: 'ਅਸੀਂ ਤੁਹਾਡੇ ਖਾਤੇ ਦੇ ਈਮੇਲ ਪਤੇ ’ਤੇ 6 ਅੰਕਾਂ ਦਾ ਕੋਡ ਭੇਜਾਂਗੇ।',
     password: 'ਪਾਸਵਰਡ',
     code: 'ਈਮੇਲ ਵਾਲਾ ਕੋਡ',

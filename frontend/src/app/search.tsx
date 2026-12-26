@@ -113,7 +113,7 @@ export default function Search() {
   const msgFilter: MessageFilter | null = isMessageFilter(filter) ? filter : null;
   const peopleFilter = filter && !msgFilter ? filter : null;
 
-  // people on PingUp beyond my chats (server name / @username search; never message content)
+  // people on Vaanio beyond my chats (server name / @username search; never message content)
   const numberish = !!makeQuery(term)?.digits;
   const { ids: people, searching: peopleSearching } = usePeople(numberish ? '' : serverTerm);
 
@@ -166,7 +166,7 @@ export default function Search() {
       }
     }
 
-    // Contacts: my phonebook on PingUp I don't already have a chat with (all of it under the Contacts pill)
+    // Contacts: my phonebook on Vaanio I don't already have a chat with (all of it under the Contacts pill)
     if (!msgFilter && peopleFilter !== 'unread' && peopleFilter !== 'nonContacts') {
       const rows = (book?.onPingUp ?? []).filter((r) => (!query || matchOnPingUp(r, query)) && !directWith.has(r.user.id) && (term || peopleFilter === 'contacts'));
       if (rows.length) {
@@ -175,7 +175,7 @@ export default function Search() {
       }
     }
 
-    // Non-contacts: people on PingUp who aren't in my phonebook and I have no chat with
+    // Non-contacts: people on Vaanio who aren't in my phonebook and I have no chat with
     if (!msgFilter && term && peopleFilter !== 'unread' && peopleFilter !== 'contacts') {
       const others = people.filter((id) => !inBook.has(id) && !directWith.has(id));
       if (others.length) {

@@ -1,4 +1,4 @@
-/** Delivery while PingUp is closed or paused: pushes for background apps, ✓✓ from the push, and the fallbacks. */
+/** Delivery while Vaanio is closed or paused: pushes for background apps, ✓✓ from the push, and the fallbacks. */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';

@@ -24,11 +24,11 @@ describe('crash report scrubber', () => {
     assert.equal(scrubCrashText('/Users/priya/dev/app.js'), '/Users/[user]/dev/[file].js');
     assert.equal(scrubCrashText('/home/rahul/x'), '/home/[user]/x');
     assert.equal(scrubCrashText('C:\\Users\\Asha\\x'), 'C:_Users_[user]_x');
-    assert.equal(scrubCrashText('/data/user/0/app.pingup.mobile/files'), '/data/user/0/[app]/files');
+    assert.equal(scrubCrashText('/data/user/0/app.vaanio.mobile/files'), '/data/user/0/[app]/files');
   });
 
   it('masks file names, usernames in links, IPs and email:port; API paths stay', () => {
-    assert.equal(scrubCrashText('/data/user/0/app.pingup.mobile/files/IMG_priya.jpg'), '/data/user/0/[app]/files/[file].jpg');
+    assert.equal(scrubCrashText('/data/user/0/app.vaanio.mobile/files/IMG_priya.jpg'), '/data/user/0/[app]/files/[file].jpg');
     assert.equal(scrubCrashText('https://pingup.app/u/priya_k ok'), 'https://pingup.app/u/[user] ok');
     assert.equal(scrubCrashText('/users/by-username/rahul99'), '/users/by-username/[user]');
     assert.equal(scrubCrashText('connect 192.168.1.5:8081 failed'), 'connect [ip] failed');

@@ -14,7 +14,7 @@ export const seedChats: Chat[] = [
   { id: 'rohan', type: 'direct', avatarId: 'rohan', title: 'Rohan Mehta', memberIds: ['me', 'rohan'], unread: 0, preview: 'Bhai PPT bhej de, deadline 6 baje', previewFromMe: true, previewStatus: 'read', time: '9:30' },
   { id: 'ananya', type: 'direct', avatarId: 'ananya', title: 'Ananya Reddy', memberIds: ['me', 'ananya'], unread: 0, preview: 'Running 5 mins late, sorry!', previewFromMe: true, previewStatus: 'pending', time: '9:12' },
   {
-    id: 'core', type: 'group', avatarId: 'core', title: 'PingUp Core Team',
+    id: 'core', type: 'group', avatarId: 'core', title: 'Vaanio Core Team',
     memberIds: ['me', 'dev', 'ananya', 'vikram'], adminIds: ['me'], description: 'Build, ship, repeat 🚀',
     createdBy: 'me', createdOn: '2 Nov 2026', inviteLink: `${WEB_URL}/g/Core9Ab`,
     muted: true, unread: 3, preview: 'Pushed build 0.9.3 to internal testing 🚀', previewSender: 'Dev', time: '8:55',

@@ -1,4 +1,4 @@
-/** PingUp's private storage layout — everything lives under the app's own document directory
+/** Vaanio's private storage layout — everything lives under the app's own document directory
  *  (`documentDirectory/PingUp/…`), which Android/iOS never show in the Gallery or other apps. */
 export const ROOT_NAME = 'PingUp';
 
@@ -47,12 +47,12 @@ export function mediaFileName(id: string, mimeType: string): string {
   return `${safeId}.${extFor(mimeType)}`;
 }
 
-/** "Media/Sent/abc.jpg" — always relative to the PingUp root. */
+/** "Media/Sent/abc.jpg" — always relative to the Vaanio root. */
 export function relPath(folder: FolderKey, name: string): string {
   return `${FOLDERS[folder]}/${safeFileName(name)}`;
 }
 
-/** Is `uri` a file inside the PingUp root (and nowhere else)? Rejects traversal, encoded traversal and look-alike
+/** Is `uri` a file inside the Vaanio root (and nowhere else)? Rejects traversal, encoded traversal and look-alike
  *  siblings ("…/PingUpEvil/…"). Every delete/share goes through this check. */
 export function isInsidePingUp(uri: string, rootUri: string): boolean {
   if (!uri || !rootUri) return false;

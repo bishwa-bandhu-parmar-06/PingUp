@@ -32,7 +32,7 @@ export const PHOTO_PAD = 3;
 
 type Fetch = 'idle' | 'busy' | 'failed' | 'cancelled';
 
-/** Where to show a message's file from: the phone's PingUp folder first, then the network. */
+/** Where to show a message's file from: the phone's Vaanio folder first, then the network. */
 export function useLocalMedia(m: Message, { auto: wanted = true }: { auto?: boolean } = {}) {
   // Settings › Storage and data › Media auto-download decides, per network and type
   // never in a message request (until it's accepted)

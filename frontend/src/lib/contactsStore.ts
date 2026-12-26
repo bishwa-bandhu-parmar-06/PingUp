@@ -9,7 +9,7 @@ export interface ContactsState {
   syncedAt: number | null;
   syncing: boolean;
   permission: ContactsPermission;
-  /** Contact settings › PingUp contacts: off = never read the phonebook, nothing synced is kept */
+  /** Contact settings › Vaanio contacts: off = never read the phonebook, nothing synced is kept */
   enabled: boolean;
 }
 
@@ -104,7 +104,7 @@ export function createContactsStore() {
       })();
       return inFlight;
     },
-    /** Turn PingUp contacts on/off. Off: drop the synced list (here and in the phone's cache) and stop syncing. */
+    /** Turn Vaanio contacts on/off. Off: drop the synced list (here and in the phone's cache) and stop syncing. */
     async setEnabled(enabled: boolean, cache?: ContactsCache) {
       if (enabled) {
         if (!state.enabled) set({ enabled: true });

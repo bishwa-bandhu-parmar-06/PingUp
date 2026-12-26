@@ -1044,7 +1044,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
   /* ------------------------------ socket ------------------------------ */
   function attach(listen: (event: string, fn: (...args: never[]) => void) => void) {
     listen('relay:message', (env: RelayMessageDTO) => void receive(env));
-    // their phone got the push while PingUp was closed: ✓✓ now, the encrypted receipt follows when it opens
+    // their phone got the push while Vaanio was closed: ✓✓ now, the encrypted receipt follows when it opens
     listen('relay:delivered', (p: { chatId: ChatId; userId: UserId; messageIds: MessageId[] }) => {
       if (!p?.chatId || !p.userId || !Array.isArray(p.messageIds)) return;
       void inTurn(() => applyReceipt(p.chatId, asMe(p.userId, me()), p.messageIds.slice(0, 500), 'delivered'));

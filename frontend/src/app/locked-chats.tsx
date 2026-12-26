@@ -18,7 +18,7 @@ import { colors } from '@/theme';
 import { t } from '@/i18n';
 
 /** Chats › Locked chats (after fingerprint / screen lock / secret code): the chats hidden from the main list on
- *  this phone. Leaving this screen — or putting PingUp in the background — locks them again. */
+ *  this phone. Leaving this screen — or putting Vaanio in the background — locks them again. */
 export default function LockedChats() {
   const { state } = useApp();
   const { locked, unlocked } = useChatLock();

@@ -4,7 +4,7 @@ import { Image as RNImage, AppState as RNAppState } from 'react-native';
 import { envIce } from '@/lib/rtc/ice';
 import type { UploadQuality } from '@/lib/dataSettingsCore';
 import { offlineMessage, isOffline, requireOnline, setConnectivity } from '@/lib/connectivity';
-import { contactIds, firstName, getPerson, savedNameOf } from '@/data/people';
+import { contactIds, firstName, getPerson, PLACEHOLDER_NAME, savedNameOf } from '@/data/people';
 import { noteRequestChats } from '@/lib/messageRequests';
 import type { ActiveCall, Banner, CallLog, Chat, ChatId, LinkPreview, Message, MessageId, MessageStatus, PrivacyKey, PrivacyLevel, QuotedMessage, UserId } from '@/data/types';
 import { noteCallsDeleted } from '@/lib/callDeletions';
@@ -138,9 +138,9 @@ export interface Api {
   loadUntil: (chatId: ChatId, messageId: MessageId) => Promise<boolean>;
   /** I'm typing in this chat (throttled; live mode only). */
   typing: (chatId: ChatId) => void;
-  /** Find people on PingUp by name / @username (live mode; demo searches the mock contacts). */
+  /** Find people on Vaanio by name / @username (live mode; demo searches the mock contacts). */
   searchUsers: (q: string) => Promise<UserId[]>;
-  /** Live mode: is this one typed phone number on PingUp? (null in demo mode) */
+  /** Live mode: is this one typed phone number on Vaanio? (null in demo mode) */
   lookupNumber: (raw: string) => Promise<NumberLookup | null>;
   /** Mute one chat until `until` (epoch ms), or null = Always (8 hours / 1 week / Always picker). */
   muteChat: (chatId: ChatId, until: number | null) => void;
@@ -352,7 +352,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
   }, [persister, render]);
   useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => noteRequestChats(state.chats, (id) => !!savedNameOf(id)), [state.chats]);
-  /** Live mode (EXPO_PUBLIC_API_URL set): sync with the PingUp API; null = offline demo */
+  /** Live mode (EXPO_PUBLIC_API_URL set): sync with the Vaanio API; null = offline demo */
   const liveRef = useRef<LiveSync | null>(null);
   const [liveReady, setLiveReady] = useState(0);
   const [myId, setMyId] = useState('');
@@ -401,7 +401,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         void checkBackups(myId, () => live.reloadChats(), (t) => toastRef.current(t));
       },
       onSignedOut: () => { setMyId(''); void chatListStore.setOwner(undefined); contactsStore.reset(); backupPrompts.clear(); unregisterPush(); void cancelMessageReminders(); },
-      // Settings › Chats › Media visibility: new photos / videos into the gallery's PingUp album
+      // Settings › Chats › Media visibility: new photos / videos into the gallery's Vaanio album
       onMediaReceived: (m, uri) => { void saveReceivedToGallery(m, uri); },
       // a phone that can't resize in time sends the original — with its location / camera details cut out
       prepareMedia: async (m) => {
@@ -417,7 +417,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         : undefined,
     });
     liveRef.current = live;
-    // a headless run (PingUp was closed) stops; background work uses this layer from now on
+    // a headless run (Vaanio was closed) stops; background work uses this layer from now on
     const detachRuntime = bgRuntime.attachApp({ live, dispatch, getState: () => shadow.current, flush: () => persister?.flush() ?? Promise.resolve(), app: true });
     // children's effects run before this one: tell the call hosts the connection exists now
     setLiveReady((n) => n + 1); // eslint-disable-line react-hooks/set-state-in-effect
@@ -639,7 +639,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       toast(text, { label: t('store.undo'), onPress: () => { dispatch({ type: 'RESTORE_CHAT_FLAGS', snapshot }); restoreRemote(snapshot, keys); } });
     };
     const showBanner = (raw: Omit<Banner, 'id'>) => {
-      // Chat lock: a locked chat's notification never shows who wrote or what ("PingUp · 1 new message")
+      // Chat lock: a locked chat's notification never shows who wrote or what ("Vaanio · 1 new message")
       const masked = notificationFor(raw, chatLock.isLocked);
       const b = { ...raw, ...masked, personId: masked.personId ?? raw.personId };
       dispatch({ type: 'BANNER', banner: { ...b, id: `b${Date.now()}` } });
@@ -1227,7 +1227,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       },
       setPrivacy: (key, value) => dispatch({ type: 'SET_PRIVACY', key, value }),
       setProfile: (rawName, rawAbout) => {
-        const name = sanitizeName(rawName) || 'PingUp user';
+        const name = sanitizeName(rawName) || PLACEHOLDER_NAME;
         const about = sanitizeAbout(rawAbout);
         dispatch({ type: 'SET_PROFILE', name, about });
         // offline: queued (survives a restart) and sent on reconnect; refused → the server's copy is shown again

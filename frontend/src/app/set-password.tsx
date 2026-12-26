@@ -87,7 +87,7 @@ export default function SetPassword() {
       <Screen>
         <Header title={t('auth.password')} />
         <View style={{ padding: 24, gap: 12 }}>
-          <AppText color={colors.textSecondary}>{!isApiConfigured ? 'Passwords need the PingUp server (demo mode).' : loadError ?? t('common.loading')}</AppText>
+          <AppText color={colors.textSecondary}>{!isApiConfigured ? 'Passwords need the Vaanio server (demo mode).' : loadError ?? t('common.loading')}</AppText>
           {loadError ? <Button title={t('common.tryAgain')} variant="secondary" onPress={() => { setLoadError(null); setAttempt((n) => n + 1); }} /> : null}
         </View>
       </Screen>

@@ -71,7 +71,7 @@ export function useMediaComposer(chatId: ChatId | undefined) {
         toast(t('msgScreens.allowCameraPhoto'));
         return;
       }
-      // full quality from the picker: PingUp resizes + compresses once, after the preview (or keeps HD)
+      // full quality from the picker: Vaanio resizes + compresses once, after the preview (or keeps HD)
       const r = source === 'camera'
         ? await withSystemUi(() => ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1, exif: false }))
         : await withSystemUi(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: videos ? ['images', 'videos'] : ['images'], quality: 1, exif: false, allowsMultipleSelection: true, selectionLimit: MAX_BATCH_PHOTOS, orderedSelection: true }));

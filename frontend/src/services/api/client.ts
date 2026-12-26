@@ -1,4 +1,4 @@
-/** PingUp API client — framework-free so it can be unit-tested in Node. */
+/** Vaanio API client — framework-free so it can be unit-tested in Node. */
 import { getLocale, translate } from '@/i18n/core';
 
 export interface TokenStorage {

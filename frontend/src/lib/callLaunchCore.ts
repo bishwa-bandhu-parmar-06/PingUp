@@ -1,4 +1,4 @@
-/** Answer pressed on the call notification or the lock-screen call screen: where PingUp opens (pure, unit-tested). */
+/** Answer pressed on the call notification or the lock-screen call screen: where Vaanio opens (pure, unit-tested). */
 
 export interface AnswerAction { action: string; callId: string; callerId: string; media: string; group?: boolean }
 

@@ -1,4 +1,4 @@
-/** Audio focus during a PingUp call (no permissions): another app's call taking the sound holds the call, and
+/** Audio focus during a Vaanio call (no permissions): another app's call taking the sound holds the call, and
  *  its end resumes it, like WhatsApp. Pure; callFocus host runs it (src/components/CallTelecomHost.tsx). */
 
 /** what Android said about our audio focus (CallFocus.kt) */
@@ -6,7 +6,7 @@ export type FocusKind = 'gain' | 'loss' | 'transient' | 'duck';
 /** the phone's audio mode then (whoever owns it) */
 export type AudioMode = 'normal' | 'ringtone' | 'in_call' | 'in_communication' | 'call_screening' | 'other';
 
-/** a loss shorter than this (a notification chime, PingUp's own short sounds) never holds the call */
+/** a loss shorter than this (a notification chime, Vaanio's own short sounds) never holds the call */
 export const HOLD_AFTER_MS = 1_500;
 
 export interface FocusMachine {
@@ -28,7 +28,7 @@ export interface FocusCtx {
   held: boolean;
   /** Telecom runs the call: it asks for hold itself (onSetCallInactive), so focus never holds it */
   telecom: boolean;
-  /** PingUp's own ring / call-waiting beep is playing */
+  /** Vaanio's own ring / call-waiting beep is playing */
   ringing: boolean;
 }
 
@@ -105,7 +105,7 @@ function applyFocus(s: FocusMachine, input: { focus: FocusKind; mode: AudioMode 
   if (!s.lost) { s.lost = true; s.lostSince = now; }
 }
 
-/** PingUp's own ring ended while the focus was lost: the wait starts again (its sound may have been the cause). */
+/** Vaanio's own ring ended while the focus was lost: the wait starts again (its sound may have been the cause). */
 export function ringEnded(m: FocusMachine, now: number): FocusMachine {
   return m.lost ? { ...m, lostSince: now } : m;
 }

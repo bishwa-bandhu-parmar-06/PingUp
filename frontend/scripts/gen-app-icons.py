@@ -1,5 +1,5 @@
 """
-Generates PingUp's alternative Android launcher icons from assets/app-icons/icons.json:
+Generates Vaanio's alternative Android launcher icons from assets/app-icons/icons.json:
   assets/app-icons/<id>-foreground.png  (adaptive foreground, 432 px: the glyph recoloured)
   assets/app-icons/<id>-background.png  (adaptive background, 432 px: diagonal gradient)
   assets/app-icons/<id>-legacy.png      (192 px square icon for Android 7 and older)

@@ -108,7 +108,7 @@ export async function recordConsent(ctx: AppContext, userId: string, termsVersio
   // Consent is proof of *which* text was accepted: only the version the server currently serves counts
   // (an outdated app accepting old terms would otherwise be recorded as accepting text it never showed).
   if (termsVersion !== TERMS_VERSION) {
-    throw new AppError(409, 'terms_outdated', 'Our Terms and Privacy Policy were updated — update PingUp to review and accept the latest version.', { currentVersion: TERMS_VERSION });
+    throw new AppError(409, 'terms_outdated', 'Our Terms and Privacy Policy were updated — update Vaanio to review and accept the latest version.', { currentVersion: TERMS_VERSION });
   }
   const now = new Date();
   const [u] = await ctx.db.update(users).set({ termsVersion, termsAcceptedAt: now, ageConfirmedAt: now }).where(eq(users.id, userId)).returning();
@@ -254,7 +254,7 @@ export function isOwnAvatarUrl(ctx: AppContext, userId: string, url: string): bo
 }
 
 export async function updateProfile(ctx: AppContext, userId: string, patch: { name?: string; about?: string; avatarUrl?: string | null }) {
-  if (patch.avatarUrl && !isOwnAvatarUrl(ctx, userId, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with PingUp first');
+  if (patch.avatarUrl && !isOwnAvatarUrl(ctx, userId, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with Vaanio first');
   const now = new Date();
   const [u, oldAvatar] = await ctx.db.transaction(async (tx) => {
     const [before] = await tx.select({ avatarUrl: users.avatarUrl }).from(users).where(eq(users.id, userId)).for('no key update');
@@ -403,7 +403,7 @@ export async function searchUsers(ctx: AppContext, viewerId: string, q: string, 
   return rows.map((r) => profiles.get(r.id)!).filter(Boolean);
 }
 
-/** New chat search: is this one typed number on PingUp? Normalised with the same helper as sign-up
+/** New chat search: is this one typed number on Vaanio? Normalised with the same helper as sign-up
  *  (`normalizeMobile`), so "98765 43210", "098765 43210" and "+91 98765 43210" are one number. */
 export async function lookupNumber(ctx: AppContext, viewerId: string, input: string) {
   const number = normalizeMobile(input, ctx.config.defaultCountry);
@@ -424,7 +424,7 @@ export async function lookupNumber(ctx: AppContext, viewerId: string, input: str
   return { number, self: false, user };
 }
 
-/** Hashed contact sync: which of these sha256(E.164) hashes belong to PingUp users? Only matches come back; the
+/** Hashed contact sync: which of these sha256(E.164) hashes belong to Vaanio users? Only matches come back; the
  *  hashes themselves are neither stored nor logged. Me, and anyone blocked either way, never match. */
 export async function syncContacts(ctx: AppContext, viewerId: string, hashes: string[]) {
   const uniq = [...new Set(hashes.map((h) => h.toLowerCase()))];

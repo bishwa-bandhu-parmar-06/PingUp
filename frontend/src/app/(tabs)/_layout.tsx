@@ -7,7 +7,7 @@ import { colors } from '@/theme';
 
 let demoEventFired = false;
 
-/** Bottom tabs: Chats · Updates · Calls · Settings, with the custom PingUp nav bar. */
+/** Bottom tabs: Chats · Updates · Calls · Settings, with the custom Vaanio nav bar. */
 export default function TabsLayout() {
   const { state, simulateStatusReaction } = useApp();
   const live = state.live;

@@ -98,8 +98,8 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   const app = useApp();
   const { state } = app;
   const realInsets = useSafeAreaInsets();
-  // the pane sits under the tab's own header and above the bottom bar
-  const insets = embedded ? { ...realInsets, top: 0, bottom: 0 } : realInsets;
+  // the pane reaches the top of the screen but sits above the bottom bar
+  const insets = embedded ? { ...realInsets, bottom: 0 } : realInsets;
   const leave = embedded ? embedded.onClose : nav.back;
   const kbVisible = useKeyboardVisible();
   const chat = state.chats.find((c) => c.id === id);

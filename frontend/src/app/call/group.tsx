@@ -120,7 +120,7 @@ const TileView = React.memo(function TileView({ id, self, url, videoKey, videoOn
   );
 }, sameTile);
 
-/** Ringing: "PingUp group video call" with everyone who's in it, Decline / Accept. */
+/** Ringing: "Vaanio group video call" with everyone who's in it, Decline / Accept. */
 function Incoming({ close }: { close: () => void }) {
   const colors = callColors();
   const { incoming } = useGroupCall();
@@ -138,7 +138,7 @@ function Incoming({ close }: { close: () => void }) {
   const acceptRef = useRef(accept);
   useEffect(() => { acceptRef.current = accept; });
   // ring like a 1-to-1 call: the ringtone in the open app, the full-screen call notification in the
-  // background ("Answer" there opens PingUp and answers here); stops when this screen goes
+  // background ("Answer" there opens Vaanio and answers here); stops when this screen goes
   useEffect(() => {
     if (!incoming) return;
     // Decline on that notification declines on the server too (the room's decline token), like in here
@@ -149,9 +149,9 @@ function Incoming({ close }: { close: () => void }) {
     const buzz = nativeNotify.available ? undefined : setInterval(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {}), 1600);
     const answerIfAsked = () => { if (consumePendingAnswer(incoming.roomId)) acceptRef.current(); };
     answerIfAsked();
-    // PingUp was in the background: the notification's Answer brings it back
+    // Vaanio was in the background: the notification's Answer brings it back
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') setTimeout(answerIfAsked, 0); });
-    // Answer tapped while PingUp was already in front (lock screen over it)
+    // Answer tapped while Vaanio was already in front (lock screen over it)
     const action = nativeNotify.onCallAction(() => setTimeout(answerIfAsked, 0));
     return () => { clearInterval(buzz); sub.remove(); action.remove(); onCallCleared(incoming.roomId); };
   }, [roomId]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -17,7 +17,7 @@ import { t } from '@/i18n';
 const rowStyle = { paddingHorizontal: 24, paddingVertical: 16 } as const;
 const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? colors.pressed : 'transparent' });
 
-/** Select contact › ⋮ › Contact settings (WhatsApp's "Contacts" page): Blocked accounts, and the PingUp contacts
+/** Select contact › ⋮ › Contact settings (WhatsApp's "Contacts" page): Blocked accounts, and the Vaanio contacts
  *  switch. */
 export default function ContactSettings() {
   const { state, toast } = useApp();

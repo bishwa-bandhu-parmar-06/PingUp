@@ -143,7 +143,7 @@ describe('two-step PIN', { timeout: 120_000 }, () => {
     const u = await withPin('482913');
     assert.equal((await api('put', '/auth/two-step/pin', { currentPin: '000005', newPin: '739204' }, u)).status, 401);
     assert.equal((await api('put', '/auth/two-step/pin', { currentPin: '482913', newPin: '739204' }, u)).status, 200);
-    assert.ok(mails(u.email).some((m) => m.subject === 'Your PingUp two-step PIN was changed'));
+    assert.ok(mails(u.email).some((m) => m.subject === 'Your Vaanio two-step PIN was changed'));
     assert.equal((await api('post', '/auth/two-step/confirm', { pin: '739204' }, u)).status, 200);
     assert.equal((await api('post', '/auth/two-step/disable', { pin: '482913' }, u)).status, 401);
     assert.equal((await api('post', '/auth/two-step/disable', { pin: '739204' }, u)).status, 200);
@@ -174,7 +174,7 @@ describe('two-step PIN', { timeout: 120_000 }, () => {
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.ok(r.body.accessToken);
     assert.equal((await db().select().from(twoStepPins).where(eq(twoStepPins.userId, u.id))).length, 0);
-    assert.ok(mails(rec).some((m) => m.subject === 'Your PingUp two-step PIN was removed'));
+    assert.ok(mails(rec).some((m) => m.subject === 'Your Vaanio two-step PIN was removed'));
   });
 
   test('no recovery email: Forgot PIN waits 7 days; the right PIN or the owner cancels it', async () => {

@@ -1,4 +1,4 @@
-/** Android Auto Backup / device-to-device transfer rules for PingUp. */
+/** Android Auto Backup / device-to-device transfer rules for Vaanio. */
 const fs = require('fs');
 const path = require('path');
 const { AndroidConfig, withAndroidManifest, withDangerousMod } = require('expo/config-plugins');

@@ -16,7 +16,7 @@ import { t } from '@/i18n';
 
 
 /** Chat lock check. Asks the phone's own lock (fingerprint / face, or its PIN / pattern / password); a phone
- *  without a screen lock uses PingUp's secret code instead (created here the first time). */
+ *  without a screen lock uses Vaanio's secret code instead (created here the first time). */
 export default function ChatUnlock() {
   const p = useLocalSearchParams<{ then?: string; lock?: string; unlock?: string }>();
   const lock = safeId(p.lock);

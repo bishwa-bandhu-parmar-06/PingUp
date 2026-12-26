@@ -10,7 +10,7 @@ import { contactsStore } from './contactsStore';
 import { ringLeftMs, toneAllowed } from './ringRulesCore';
 import { nativeReads } from './bg/readsCore';
 
-/** Notifications while PingUp runs (pushes while it's closed are handled natively, see modules/pingup-notify). */
+/** Notifications while Vaanio runs (pushes while it's closed are handled natively, see modules/pingup-notify). */
 
 /* ------------------------------ state ------------------------------ */
 
@@ -29,7 +29,7 @@ let toneIn: AudioPlayer | null = null;
 let toneOut: AudioPlayer | null = null;
 function play(which: 'in' | 'out') {
   if (!notifySettings.get().conversationTones || !appActive()) return;
-  // Silent / Vibrate, Do Not Disturb, or a call (PingUp's or another app's) going on: no tone
+  // Silent / Vibrate, Do Not Disturb, or a call (Vaanio's or another app's) going on: no tone
   const state = nativeNotify.soundState();
   if (state && !toneAllowed(state)) return;
   try {
@@ -207,7 +207,7 @@ function onAppState(s: AppStateStatus) {
       nativeNotify.cancelChat(viewingChat);
     }
     handleCallAction(nativeNotify.consumeCallAction());
-    // "Mark as read" tapped on a notification while PingUp was in the background / closed
+    // "Mark as read" tapped on a notification while Vaanio was in the background / closed
     const reads = nativeNotify.consumePendingReads();
     if (reads.length) {
       // the badge keeps them at 0 until the app's state shows them read

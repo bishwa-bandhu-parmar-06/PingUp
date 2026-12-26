@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** Calls with PingUp closed, the phone locked, or in Silent / Vibrate / Do Not Disturb: the ring follows the phone's
+/** Calls with Vaanio closed, the phone locked, or in Silent / Vibrate / Do Not Disturb: the ring follows the phone's
  *  rules in the open app and natively, lasts only until the server's deadline, and old notification taps never replay. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -108,7 +108,7 @@ describe('app swiped away / JS gone mid-ring: later calls ring again', () => {
     assert.match(destroy, /stopAppRing\(\)/);
     assert.match(read(`${NATIVE}PingUpNotifyModule.kt`).slice(mod.indexOf('private fun stopAppRing()')), /CallRinger\.appRinging\(false\)/);
     assert.match(ringer, /val appRings: Boolean get\(\) = appRingsOn && CallEvents\.jsAlive/);
-    // a call that ended with JS no longer counts as "in a PingUp call"
+    // a call that ended with JS no longer counts as "in a Vaanio call"
     assert.match(destroy, /if \(CallAudio\.inCall\) try \{ appContext\.reactContext\?\.let \{ CallAudio\.set\(it, "off"\) \} \}/);
   });
 });
@@ -234,7 +234,7 @@ describe('Answer from the notification or a headset', () => {
     assert.match(pkg, /if \(answer\) callId\(i\)\?\.let \{ Notifier\.callOver\(a, it, closeScreen = false\) \}/);
   });
 
-  it('Telecom answer with PingUp closed: the incoming screen opens it, else a "Tap to join" alert and a BAL send', () => {
+  it('Telecom answer with Vaanio closed: the incoming screen opens it, else a "Tap to join" alert and a BAL send', () => {
     const tel = read(`${NATIVE}CallTelecom.kt`);
     const fn = slice(tel, 'private fun answerFromNotification(', 'private fun declineFromNotification(');
     assert.match(fn, /if \(!IncomingCallActivity\.answerFromSystem\(id\)\) Notifier\.openToAnswer\(ctx, call\)/);
@@ -263,7 +263,7 @@ describe('Answer from the notification or a headset', () => {
 });
 
 describe('call waiting rings once', () => {
-  it('during my PingUp call: nothing native when the app is in front, a quiet heads-up otherwise', () => {
+  it('during my Vaanio call: nothing native when the app is in front, a quiet heads-up otherwise', () => {
     assert.equal(waitingAlert({ pingUpInCall: false, appForeground: true }), 'ring');
     assert.equal(waitingAlert({ pingUpInCall: true, appForeground: true }), 'none');
     assert.equal(waitingAlert({ pingUpInCall: true, appForeground: false }), 'quiet');

@@ -1,4 +1,4 @@
-/** The sync layer for a headless run (PingUp closed): the app's own live/secure code with its own small store, and
+/** The sync layer for a headless run (Vaanio closed): the app's own live/secure code with its own small store, and
  *  no socket. Relay calls go over the REST fallbacks, so the phone never shows as online. No Expo imports here. */
 import type { Socket } from 'socket.io-client';
 import type { Message } from '@/data/types';

@@ -102,7 +102,7 @@ function IncomingCallScreen({ pid }: { pid: string }) {
     }
     router.replace({ pathname: media === 'video' ? '/call/video' : '/call/voice', params: { id } });
   };
-  // "Answer" on the call notification opened PingUp: answer as soon as the call is here
+  // "Answer" on the call notification opened Vaanio: answer as soon as the call is here
   useEffect(() => {
     if (!callId || !ringing || handled) return;
     let t: ReturnType<typeof setTimeout> | undefined;

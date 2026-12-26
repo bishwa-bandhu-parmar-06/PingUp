@@ -50,7 +50,7 @@ describe('reading stored settings', () => {
       x.reminders = true;
       x.groups.vibrate = 'long';
       x.groups.light = 'cyan';
-      x.messages.tone = { uri: 'android.resource://app.pingup.mobile/raw/pingup_pop', title: 'Pop' };
+      x.messages.tone = { uri: 'android.resource://app.vaanio.mobile/raw/pingup_pop', title: 'Pop' };
       x.calls.ringtone = { uri: 'content://media/external/audio/media/42', title: 'My song' };
       x.badge = 'viewed';
     });
@@ -184,8 +184,8 @@ describe('what a notification says', () => {
 
   it('reminders', () => {
     assert.equal(reminderText(0, 0), null);
-    assert.deepEqual(reminderText(2, 0), { title: 'You have unread messages', body: '2 chats waiting for you on PingUp' });
-    assert.equal(reminderText(1, 1)!.body, '1 chat and 1 missed call waiting for you on PingUp');
+    assert.deepEqual(reminderText(2, 0), { title: 'You have unread messages', body: '2 chats waiting for you on Vaanio' });
+    assert.equal(reminderText(1, 1)!.body, '1 chat and 1 missed call waiting for you on Vaanio');
     assert.equal(reminderText(0, 1)!.title, 'You missed a call');
     assert.equal(reminderText(0, 3)!.title, 'You missed some calls');
   });
@@ -208,7 +208,7 @@ describe('bundled tones + native wiring', () => {
       assert.ok(buf.length > 4000 && buf.length < 400_000);
     }
     assert.equal(new Set(BUNDLED_TONES.map((t) => t.title)).size, BUNDLED_TONES.length);
-    assert.equal(rawToneUri('app.pingup.mobile', 'pingup_pop'), 'android.resource://app.pingup.mobile/raw/pingup_pop');
+    assert.equal(rawToneUri('app.vaanio.mobile', 'pingup_pop'), 'android.resource://app.vaanio.mobile/raw/pingup_pop');
     for (const f of ['tone-in.wav', 'tone-out.wav']) assert.ok(fs.existsSync(path.join(ROOT, 'assets/sounds', f)));
     assert.ok(fs.existsSync(path.join(ROOT, notif[1].icon)));
   });

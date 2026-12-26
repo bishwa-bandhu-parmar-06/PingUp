@@ -6,7 +6,7 @@ export interface BookEntry {
   numbers: string[];
 }
 
-/** A PingUp user found among my contacts (server response). */
+/** A Vaanio user found among my contacts (server response). */
 export interface MatchedUser {
   id: string;
   name: string;
@@ -17,7 +17,7 @@ export interface MatchedUser {
 }
 
 export interface SyncResult {
-  /** contacts who are on PingUp (name = how *I* saved them) */
+  /** contacts who are on Vaanio (name = how *I* saved them) */
   onPingUp: { user: MatchedUser; contactName: string; number: string }[];
   /** everyone else, one row per contact (first usable number) */
   invite: { contactName: string; number: string }[];
@@ -28,7 +28,7 @@ export interface SyncResult {
 export const SYNC_BATCH = 500;
 
 /** Hashed contact discovery: normalise every number to E.164, sha256 it on the phone, send only the hashes (in
- *  batches of ≤500) and split the address book into "On PingUp" and "Invite". */
+ *  batches of ≤500) and split the address book into "On Vaanio" and "Invite". */
 export async function matchContacts(
   entries: BookEntry[],
   deps: {
@@ -65,7 +65,7 @@ export async function matchContacts(
     }
   }
 
-  // a contact with several numbers can be several PingUp users (work + personal phone): list each;
+  // a contact with several numbers can be several Vaanio users (work + personal phone): list each;
   // the same user saved twice (two contacts, one number) is listed once, under the first name
   const onPingUp: SyncResult['onPingUp'] = [];
   const seenUsers = new Set<string>();
@@ -89,12 +89,12 @@ export async function matchContacts(
 }
 
 export const INVITE_MESSAGE =
-  'Let’s chat on PingUp — fast, private messaging and calls. Download it and say hi! 👋';
+  'Let’s chat on Vaanio — fast, private messaging and calls. Download it and say hi! 👋';
 
 /** Where an invite points: EXPO_PUBLIC_INVITE_URL, else the Play Store listing. */
-export const INVITE_URL = process.env.EXPO_PUBLIC_INVITE_URL?.trim() || 'https://play.google.com/store/apps/details?id=app.pingup.mobile';
+export const INVITE_URL = process.env.EXPO_PUBLIC_INVITE_URL?.trim() || 'https://play.google.com/store/apps/details?id=app.vaanio.mobile';
 
-/** "Hi Rahul! Let’s chat on PingUp … https://…" */
+/** "Hi Rahul! Let’s chat on Vaanio … https://…" */
 export function inviteText(contactName: string, url = INVITE_URL): string {
   const first = contactName.trim().split(/\s+/)[0];
   const greet = first && !/^\+?\d/.test(first) ? `Hi ${first}! ` : '';

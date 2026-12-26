@@ -10,7 +10,7 @@ export async function contactsPermission(): Promise<'granted' | 'denied' | 'unde
   return p.canAskAgain === false ? 'denied' : 'undetermined';
 }
 
-/** Ask the OS for contacts (READ_CONTACTS only) — only after PingUp's disclosure. */
+/** Ask the OS for contacts (READ_CONTACTS only) — only after Vaanio's disclosure. */
 export async function askContactsPermission(): Promise<boolean> {
   return (await withSystemUi(() => requestPermissionsAsync())).granted;
 }

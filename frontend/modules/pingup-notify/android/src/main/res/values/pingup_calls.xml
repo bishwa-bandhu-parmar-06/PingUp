@@ -17,8 +17,11 @@
   <string name="pingup_call_channel_incoming">Incoming calls</string>
   <string name="pingup_call_channel_ongoing">Ongoing calls</string>
   <string name="pingup_call_connecting">Connecting call…</string>
-  <string name="pingup_call_screen_voice">PingUp voice call</string>
-  <string name="pingup_call_screen_video">PingUp video call</string>
-  <string name="pingup_call_screen_group_voice">PingUp group voice call</string>
-  <string name="pingup_call_screen_group_video">PingUp group video call</string>
+  <string name="pingup_call_screen_voice">Vaanio voice call</string>
+  <string name="pingup_call_screen_video">Vaanio video call</string>
+  <string name="pingup_call_screen_group_voice">Vaanio group voice call</string>
+  <string name="pingup_call_screen_group_video">Vaanio group video call</string>
+  <string name="pingup_call_mute">Mute</string>
+  <string name="pingup_call_unmute">Unmute</string>
+  <string name="pingup_call_hang_up">Hang up</string>
 </resources>

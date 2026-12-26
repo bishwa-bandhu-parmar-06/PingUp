@@ -32,7 +32,7 @@ function Row({ icon: Icon, label, sub, onPress, danger, right }: { icon: LucideI
   );
 }
 
-/** Calls → "New call link": a link anyone on PingUp can open to join your call (up to 4 people). */
+/** Calls → "New call link": a link anyone on Vaanio can open to join your call (up to 4 people). */
 export default function CallLinkScreen() {
   const { state, callControls, toast } = useApp();
   const [link, setLink] = useState<Link | null>(null);

@@ -236,7 +236,7 @@ export async function sendMessage(ctx: AppContext, me: string, input: SendInput)
   if (MEDIA_KIND[input.kind]) {
     if (!input.media) throw badRequest('media_required', 'Upload the file first');
     if (!MEDIA_KIND[input.kind].test(input.media.mimeType)) throw badRequest('media_mismatch', 'File type doesn’t match the message type');
-    if (!isOwnMediaUrl(ctx, input.media.url)) throw badRequest('invalid_media_url', 'Media must be uploaded through PingUp');
+    if (!isOwnMediaUrl(ctx, input.media.url)) throw badRequest('invalid_media_url', 'Media must be uploaded through Vaanio');
   }
   if (input.kind === 'poll' && !input.poll) throw badRequest('poll_required', 'Add a question and options');
   let replyRow: MessageRow | undefined;
@@ -356,7 +356,7 @@ async function notifyOffline(ctx: AppContext, me: string, chatId: string, groupT
     await Promise.all(
       unmuted.map((u) => (!groupTitle && !u.accepted
         ? ctx.push.sendToUser(u.id, { title: 'Message requests', body: 'You have a new message request', data: { type: 'message_request' } })
-        : ctx.push.sendToUser(u.id, { title: groupTitle ?? sender?.name ?? 'PingUp', body: groupTitle ? `${sender?.name}: ${body}` : body, data: { type: 'message', chatId, senderId: me, group: groupTitle ? '1' : '0', messageId: dto.id, kind: dto.kind } }))),
+        : ctx.push.sendToUser(u.id, { title: groupTitle ?? sender?.name ?? 'Vaanio', body: groupTitle ? `${sender?.name}: ${body}` : body, data: { type: 'message', chatId, senderId: me, group: groupTitle ? '1' : '0', messageId: dto.id, kind: dto.kind } }))),
     );
   } catch (err) {
     logger.warn('notifyOffline failed', { err: (err as Error).message });
@@ -643,7 +643,7 @@ export async function vote(ctx: AppContext, me: string, messageId: string, optio
 }
 
 /** The server is a relay for end-to-end encrypted messages: it never accepts readable message text. */
-const E2EE_REQUIRED = () => badRequest('e2ee_required', 'Messages are end-to-end encrypted — update PingUp to send');
+const E2EE_REQUIRED = () => badRequest('e2ee_required', 'Messages are end-to-end encrypted — update Vaanio to send');
 const SEND_CANCELLED = () => conflict('send_cancelled', 'This message was deleted before it was sent');
 async function isCancelled(ctx: AppContext, me: string, clientMessageId: string) {
   const [row] = await ctx.db.select({ one: sql`1` }).from(cancelledSends).where(and(eq(cancelledSends.userId, me), eq(cancelledSends.clientMessageId, clientMessageId))).limit(1);

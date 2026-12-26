@@ -22,7 +22,7 @@ const FEATURES: { icon: IconName; title: string; body: string }[] = [
   {
     icon: 'zap',
     title: 'Offline-first speed',
-    body: 'Your chats live on your phone, so PingUp opens instantly and works without a signal. Messages you send offline go out the moment you reconnect.',
+    body: 'Your chats live on your phone, so Vaanio opens instantly and works without a signal. Messages you send offline go out the moment you reconnect.',
   },
   {
     icon: 'timer',
@@ -32,7 +32,7 @@ const FEATURES: { icon: IconName; title: string; body: string }[] = [
   {
     icon: 'keypad',
     title: '4-digit PIN App Lock',
-    body: 'Lock PingUp behind your own PIN on an on-screen keypad. Repeated wrong guesses lock the keypad for longer each time.',
+    body: 'Lock Vaanio behind your own PIN on an on-screen keypad. Repeated wrong guesses lock the keypad for longer each time.',
   },
   {
     icon: 'chatLock',
@@ -69,7 +69,7 @@ export default function HomePage() {
               {SITE.tagline}
             </h1>
             <p className="mt-6 max-w-xl text-lg leading-relaxed text-ink-2 text-pretty">
-              PingUp is a fast, private chat and video calling app for Android. Chat, call and share with end-to-end encryption,
+              Vaanio is a fast, private chat and video calling app for Android. Chat, call and share with end-to-end encryption,
               and decide exactly who sees what. We can’t read your messages or the files you send.
             </p>
             <div id="download" className="mt-9 flex scroll-mt-24 flex-col gap-3 sm:flex-row sm:items-center">
@@ -128,7 +128,7 @@ export default function HomePage() {
           <div>
             <h2 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">Your conversations aren’t our business model</h2>
             <p className="mt-4 text-lg leading-relaxed text-ink-2">
-              PingUp is built for India’s Digital Personal Data Protection Act, 2023 and the IT Rules, 2021. We collect only
+              Vaanio is built for India’s Digital Personal Data Protection Act, 2023 and the IT Rules, 2021. We collect only
               what it takes to run the service, and we say exactly what that is.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
@@ -158,7 +158,7 @@ export default function HomePage() {
         <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8">
           <div className="brand-gradient relative overflow-hidden rounded-3xl px-6 py-14 text-center sm:px-12">
             <LogoMark className="mx-auto size-16 drop-shadow-lg" />
-            <h2 className="mt-6 font-display text-3xl font-extrabold tracking-tight text-white sm:text-4xl">PingUp is coming to Google Play</h2>
+            <h2 className="mt-6 font-display text-3xl font-extrabold tracking-tight text-white sm:text-4xl">Vaanio is coming to Google Play</h2>
             <p className="mx-auto mt-4 max-w-xl text-lg text-white/80">Private messaging, voice and video calls, ready for Android.</p>
             <Link
               href="/support"
@@ -173,7 +173,7 @@ export default function HomePage() {
   );
 }
 
-/** A small, static illustration of a PingUp chat (decorative). */
+/** A small, static illustration of a Vaanio chat (decorative). */
 function ChatPreview() {
   return (
     <div aria-hidden className="relative mx-auto w-full max-w-sm">

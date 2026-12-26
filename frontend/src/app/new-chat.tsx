@@ -48,7 +48,7 @@ type Row =
 const pressBg = ({ pressed }: { pressed: boolean }) => ({ backgroundColor: pressed ? rgba(colors.text, 0.03) : 'transparent' });
 const rowStyle = { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 9 } as const;
 
-/** Round silhouette: soft accent tint for PingUp people without a photo, neutral grey for invite rows. */
+/** Round silhouette: soft accent tint for Vaanio people without a photo, neutral grey for invite rows. */
 function Silhouette({ neutral }: { neutral?: boolean }) {
   return (
     <View style={{ width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, backgroundColor: neutral ? colors.raised : colors.accentTint, alignItems: 'center', justifyContent: 'center' }}>
@@ -77,7 +77,7 @@ function NameLines({ name, sub, blocked }: { name: string; sub?: string | null; 
   );
 }
 
-/** "Select contact" (Chats FAB): quick actions, contacts on PingUp, invites and instant search. */
+/** "Select contact" (Chats FAB): quick actions, contacts on Vaanio, invites and instant search. */
 export default function NewChat() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const callMode = mode === 'call';
@@ -151,7 +151,7 @@ export default function NewChat() {
     const url = `sms:${r.number}?body=${encodeURIComponent(inviteText(r.contactName))}`;
     void Linking.openURL(url).catch(() => withSystemUi(() => Share.share({ message: inviteText(r.contactName) })).catch(() => {}));
   };
-  /** PingUp's own New contact form (Save to: Google / Samsung / SIM / this phone), not the Contacts app */
+  /** Vaanio's own New contact form (Save to: Google / Samsung / SIM / this phone), not the Contacts app */
   const newContact = (phone?: string) => nav.push({ pathname: '/new-contact', params: phone ? { phone } : {} });
 
   const menu: MenuItem[] = [
@@ -173,7 +173,7 @@ export default function NewChat() {
     if (!term) {
       out.push({ kind: 'action', key: 'a-group', label: t('groups.newGroup'), icon: Users, onPress: () => nav.replace('/create-group') });
       out.push({ kind: 'action', key: 'a-contact', label: t('contacts.newContact'), icon: UserPlus, onPress: () => void newContact(),
-        // WhatsApp: the QR icon on New contact opens the scanner; a scanned PingUp code opens that chat
+        // WhatsApp: the QR icon on New contact opens the scanner; a scanned Vaanio code opens that chat
         trailing: { icon: QrCode, label: t('contacts.scanQr'), onPress: () => nav.replace({ pathname: '/profile-qr', params: { tab: 'scan' } }) } });
       if (live && !enabled) out.push({ kind: 'banner', key: 'b-off', mode: 'off' });
       else if (live && syncing && !book) out.push({ kind: 'banner', key: 'b-sync', mode: 'syncing' });

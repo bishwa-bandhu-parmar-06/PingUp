@@ -1,6 +1,6 @@
-# PingUp API
+# Vaanio API
 
-Real-time chat backend for the PingUp app: **Node 22 · Express 5 · Socket.io 4 · TypeScript · PostgreSQL (Drizzle ORM)**.
+Real-time chat backend for the Vaanio app: **Node 22 · Express 5 · Socket.io 4 · TypeScript · PostgreSQL (Drizzle ORM)**.
 Built for the Android app, on free tiers: Neon Postgres, Render/Railway hosting, Brevo SMTP for email codes, Cloudinary for media and Google Sign-In. 1-to-1 calls are WebRTC with Socket.io signalling.
 
 ```
@@ -62,7 +62,7 @@ Render's **free** instances block SMTP ports 25, 465 and 587, so production send
 2. Settings → *SMTP & API* → **SMTP** tab: copy the **Login** and generate an **SMTP key** (not an API key).
 3. Set these on Render:
    - `EMAIL_PROVIDER=smtp`
-   - `EMAIL_FROM=PingUp <your-verified-sender>`
+   - `EMAIL_FROM=Vaanio <your-verified-sender>`
    - `SMTP_HOST=smtp-relay.brevo.com`
    - `SMTP_PORT=2525`
    - `SMTP_USER=<Login>`
@@ -96,12 +96,12 @@ The app's GIF tab is hidden until a key is set. Requests go through `/api/v1/gif
 - `GIF_API_KEY`: the provider's API key (GIPHY: developers.giphy.com; Klipy: klipy.com/api). Tenor's public API closed on 30 June 2026.
 
 ### 6. Google Sign-In (Android)
-Google Cloud Console → APIs & Services → Credentials. Create a **Web application** client and an **Android** client (package `app.pingup.mobile` plus your signing SHA-1). Set `GOOGLE_CLIENT_ID` to both ids, comma-separated.
+Google Cloud Console → APIs & Services → Credentials. Create a **Web application** client and an **Android** client (package `app.vaanio.mobile` plus your signing SHA-1). Set `GOOGLE_CLIENT_ID` to both ids, comma-separated.
 
 ### 7. Passkeys (optional)
 Passkey sign-in (Settings › Account › Sign-in methods) is hidden until `PASSKEY_RP_ID` is set.
 - `PASSKEY_RP_ID`: the website domain that serves `/.well-known/assetlinks.json`, e.g. `ping-up-five-psi.vercel.app` (no scheme, no path).
-- `PASSKEY_RP_NAME`: the name shown in the passkey prompt (default `PingUp`).
+- `PASSKEY_RP_NAME`: the name shown in the passkey prompt (default `Vaanio`).
 - `ANDROID_CERT_SHA256`: the SHA-256 fingerprints of every key that signs the app, comma-separated (`AA:BB:…`): the Play app-signing key, the upload key and the debug key. Each becomes an accepted `android:apk-key-hash:` origin.
 - `PASSKEY_ORIGINS`: optional extra origins, comma-separated (`https://<PASSKEY_RP_ID>` is always accepted).
 

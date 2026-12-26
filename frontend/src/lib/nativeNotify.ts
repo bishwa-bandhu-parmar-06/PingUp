@@ -8,7 +8,7 @@ export interface PlayUpdateInfo { available: boolean; inProgress: boolean; flexi
 export interface PlayInstallState { status: string; downloaded: number; total: number }
 export interface CallAction { action: 'open' | 'answer'; callId: string; chatId: string; media: string; callerId: string; /** a group call (callId is the room) */ group?: boolean }
 /** The ringing call notification. A group call: callId is the room, name the group (or the caller), caller who's
- *  calling. token: the server's one-call decline token, so Decline works without opening PingUp. */
+ *  calling. token: the server's one-call decline token, so Decline works without opening Vaanio. */
 export interface RingingNotice { callId: string; chatId: string; media: string; callerId: string; name: string; token?: string; group?: boolean; caller?: string }
 
 interface NativeNotify {

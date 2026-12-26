@@ -106,7 +106,7 @@ describe('mappers', () => {
     registerPeople([{ id: BOB, about: 'busy' }]);
     assert.equal(getPerson(BOB).name, 'Bob Rao'); // merged, not replaced
     clearLivePeople();
-    assert.equal(getPerson(BOB).name, 'PingUp user');
+    assert.equal(getPerson(BOB).name, 'Vaanio user');
   });
 });
 

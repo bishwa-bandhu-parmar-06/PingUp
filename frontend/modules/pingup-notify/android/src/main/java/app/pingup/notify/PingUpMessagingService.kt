@@ -19,7 +19,7 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
     } catch (_: Exception) {
       // a bad push never crashes the app
     }
-    // PingUp closed: decrypt on the phone (a service or its own thread; never blocks this one)
+    // Vaanio closed: decrypt on the phone (a service or its own thread; never blocks this one)
     try { wake(d) } catch (_: Exception) {}
     // ✓✓ for the sender, sent off this thread so the next push (a call) is never held up
     try { DeliveryAck.sendAsync(applicationContext, d["to"], d["dk"]) } catch (_: Exception) {}
@@ -38,7 +38,7 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
   private fun handle(d: Map<String, String>) {
     val ctx = applicationContext
     val type = d["type"] ?: return
-    val title = d["h"] ?: "PingUp"
+    val title = d["h"] ?: "Vaanio"
     val body = d["b"] ?: ""
     val foreground = Notifier.appInForeground(ctx)
     when (type) {
@@ -111,7 +111,7 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
   private fun ringWindow(ctx: Context, d: Map<String, String>): Long =
     RingTime.window(Notifier.settings(ctx).optLong("ringMs", RingTime.DEFAULT_MS), d["ru"]?.toLongOrNull(), System.currentTimeMillis())
 
-  /** A scheduled call was cancelled or changed while PingUp is closed: its saved reminders (callEventAlarms.ts) are
+  /** A scheduled call was cancelled or changed while Vaanio is closed: its saved reminders (callEventAlarms.ts) are
    *  removed, or moved with the new start time. Without a time to compare they stay. */
   private fun updateReminders(ctx: Context, eventId: String, kind: String?, startsAt: Long?, text: String) {
     try {

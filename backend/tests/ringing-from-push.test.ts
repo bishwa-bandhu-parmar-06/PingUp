@@ -1,4 +1,4 @@
-/** "Ringing" from a phone that rang from the push (PingUp closed or locked): the caller stops seeing "Calling…". */
+/** "Ringing" from a phone that rang from the push (Vaanio closed or locked): the caller stops seeing "Calling…". */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { connect, emitAck, pair, sleep, startTestServer, waitFor, type TestServer } from './helpers.js';

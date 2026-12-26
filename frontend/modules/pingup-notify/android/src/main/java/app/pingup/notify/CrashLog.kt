@@ -8,7 +8,7 @@ import androidx.annotation.RequiresApi
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Why PingUp last stopped (crash, freeze, killed), for the diagnostics log. Stays on this phone;
+/** Why Vaanio last stopped (crash, freeze, killed), for the diagnostics log. Stays on this phone;
  *  JavaScript reads it once on the next start and redacts it before writing. */
 object CrashLog {
   private const val PREFS = "pingup_crashes"

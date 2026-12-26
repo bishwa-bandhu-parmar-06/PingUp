@@ -111,7 +111,7 @@ describe('Google Play permissions and honest UI', () => {
   const app = (JSON.parse(readFileSync('app.json', 'utf8')) as { expo: { android: { permissions: string[]; blockedPermissions: string[] } } }).expo.android;
   const P = (n: string) => `android.permission.${n}`;
 
-  it('high-risk permissions PingUp doesn’t need are blocked, never requested', () => {
+  it('high-risk permissions Vaanio doesn’t need are blocked, never requested', () => {
     for (const n of ['SYSTEM_ALERT_WINDOW', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_MEDIA_VISUAL_USER_SELECTED', 'WRITE_CONTACTS', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK']) {
       assert.ok(app.blockedPermissions.includes(P(n)), `${n} is blocked`);
       assert.ok(!app.permissions.includes(P(n)), `${n} isn't requested`);

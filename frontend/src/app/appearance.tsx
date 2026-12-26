@@ -36,7 +36,7 @@ export default function Appearance() {
             lead={<View style={{ width: 52, height: 72 }}><ChatThemePreview mini height={72} wallpaper={wall.setting} scheme={wall.scheme} bubbles={bubbles} /></View>} />
           <Item title={t('prefs.apAppIcon')} sub={iconById(icon).label} onPress={() => nav.push('/app-icon')}
             lead={<View style={{ width: 52, alignItems: 'center' }}><AppIconPreview icon={iconById(icon)} size={46} /></View>} />
-          <Item title={t('prefs.apAppTheme')} sub={`${modeLabel(setting.mode)} · ${accent.label.replace('PingUp ', '')}`} onPress={() => nav.push('/app-theme')}
+          <Item title={t('prefs.apAppTheme')} sub={`${modeLabel(setting.mode)} · ${accent.label.replace('Vaanio ', '')}`} onPress={() => nav.push('/app-theme')}
             lead={(
               <View style={{ width: 52, alignItems: 'center' }}>
                 <View style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, flexDirection: 'row' }}>

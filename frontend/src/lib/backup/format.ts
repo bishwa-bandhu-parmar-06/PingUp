@@ -7,7 +7,7 @@ import { hash256, open, seal } from '@/lib/e2ee/primitives';
 
 const MAGIC = utf8('PUBACKUP');
 export const BACKUP_FORMAT = 1;
-/** File extension of a PingUp backup. */
+/** File extension of a Vaanio backup. */
 export const BACKUP_EXT = '.pubak';
 
 export interface KdfParams { alg: 'scrypt'; N: number; r: number; p: number; salt: string }

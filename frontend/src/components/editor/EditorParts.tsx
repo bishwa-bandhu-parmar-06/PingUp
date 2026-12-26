@@ -9,7 +9,7 @@ import { colors, fonts } from '@/theme';
 import { OverlayBody, TEXT_FONTS, textFontStyle, useLatest, type Overlay, type TextFont } from './EditCanvas';
 import { t as tr } from '@/i18n';
 
-/** Active buttons, selected swatches and the view-once badge use the PingUp accent. */
+/** Active buttons, selected swatches and the view-once badge use the Vaanio accent. */
 export const EDIT_ACCENT = colors.accent;
 
 const ButtonSize = createContext(46);

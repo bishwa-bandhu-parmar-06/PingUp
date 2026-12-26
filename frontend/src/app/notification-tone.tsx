@@ -19,10 +19,10 @@ import { t, type TKey } from '@/i18n';
 
 type Cat = 'messages' | 'groups' | 'calls' | 'status';
 const TITLES: Record<Cat, TKey> = { messages: 'notify.toneMessages', groups: 'notify.toneGroups', calls: 'notify.ringtone', status: 'notify.toneStatus' };
-const PKG = Constants.expoConfig?.android?.package ?? 'app.pingup.mobile';
+const PKG = Constants.expoConfig?.android?.package ?? 'app.vaanio.mobile';
 const MAX_SONG_BYTES = 15 * 1024 * 1024;
 
-/** Settings › Notifications › Notification tone / Ringtone: PingUp's own tones, the phone's sounds (system picker),
+/** Settings › Notifications › Notification tone / Ringtone: Vaanio's own tones, the phone's sounds (system picker),
  *  or your own music / song. Tapping a tone plays it and selects it. */
 export default function NotificationToneScreen() {
   const params = useScreenParams<{ cat?: string }>();

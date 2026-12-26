@@ -9,7 +9,7 @@ import { disconnectSocket } from '@/services/socket';
 import { useApp } from '@/store/AppStore';
 import { t } from '@/i18n';
 
-/** Log out of this phone; with `clear`, also delete everything PingUp keeps here (chat history, media, this
+/** Log out of this phone; with `clear`, also delete everything Vaanio keeps here (chat history, media, this
  *  account's chat backup). Revokes this device's refresh token on the server. */
 export async function logOutThisPhone(clear: boolean, toast: (m: string) => void) {
   const myId = clear && isApiConfigured ? await api.currentUserId().catch(() => undefined) : undefined;

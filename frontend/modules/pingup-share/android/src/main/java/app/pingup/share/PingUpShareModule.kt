@@ -6,7 +6,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.concurrent.Executors
 
-/** Share → PingUp: reads ACTION_SEND / ACTION_SEND_MULTIPLE on cold start and while running, copies the content
+/** Share → Vaanio: reads ACTION_SEND / ACTION_SEND_MULTIPLE on cold start and while running, copies the content
  *  into the cache, then hands it to JS (getPending on start, onShare while running). */
 class PingUpShareModule : Module() {
   private val io = Executors.newSingleThreadExecutor()

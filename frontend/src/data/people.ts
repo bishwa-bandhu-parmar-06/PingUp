@@ -3,8 +3,12 @@ import type { Person } from './types';
 /** Mock contacts. Avatars are gradient + initials, so there are no image URLs to break. */
 export const ME_ID = 'me';
 
+/** Shown until a person's real name is known. The old app name still arrives from saved chats and older servers. */
+export const PLACEHOLDER_NAME = 'Vaanio user';
+export const isPlaceholderName = (name: string) => name === PLACEHOLDER_NAME || name === 'PingUp user';
+
 export const people: Record<string, Person> = {
-  me: { id: 'me', name: 'Aditya Verma', username: 'aditya.v', about: 'Building PingUp ✨ | Chai > Coffee', gradient: ['#A6264C', '#3B0A1A'] },
+  me: { id: 'me', name: 'Aditya Verma', username: 'aditya.v', about: 'Building Vaanio ✨ | Chai > Coffee', gradient: ['#A6264C', '#3B0A1A'] },
   priya: { id: 'priya', name: 'Priya Iyer', username: 'priya.iyer', about: 'Filter coffee enthusiast ☕', gradient: ['#DB2777', '#4C0519'], online: true },
   rohan: { id: 'rohan', name: 'Rohan Mehta', username: 'rohanm', about: 'Bhai, kal milte hai', gradient: ['#0891B2', '#083344'], online: true },
   ananya: { id: 'ananya', name: 'Ananya Reddy', username: 'ananya.r', about: 'Design · Hyderabad', gradient: ['#7C3AED', '#2E1065'] },
@@ -15,20 +19,20 @@ export const people: Record<string, Person> = {
   arjun: { id: 'arjun', name: 'Arjun Kapoor', username: 'arjunk', about: 'Busy', gradient: ['#64748B', '#0F172A'] },
   meera: { id: 'meera', name: 'Meera Joshi', username: 'meera.j', about: 'Busy', gradient: ['#E11D48', '#500724'] },
   dev: { id: 'dev', name: 'Dev Malhotra', username: 'devm', about: 'Shipping things 🚀', gradient: ['#0D9488', '#042F2E'] },
-  tanvi: { id: 'tanvi', name: 'Tanvi Desai', username: 'tanvi', about: 'Hey there! I am using PingUp', gradient: ['#EA580C', '#431407'] },
+  tanvi: { id: 'tanvi', name: 'Tanvi Desai', username: 'tanvi', about: 'Hey there! I am using Vaanio', gradient: ['#EA580C', '#431407'] },
   mom: { id: 'mom', name: 'Mom', username: 'mom', about: 'Family first ❤️', gradient: ['#BE123C', '#4C0519'], initials: 'M' },
   // unknown numbers (seeded in Blocked contacts)
   spam1: { id: 'spam1', name: '+91 98XXX 41207', username: 'unknown', about: 'Blocked 3 weeks ago', gradient: ['#3A3A44', '#18181D'], initials: '#' },
   spam2: { id: 'spam2', name: '+91 70XXX 88310', username: 'unknown', about: 'Blocked 2 months ago', gradient: ['#3A3A44', '#18181D'], initials: '#' },
   // group avatars
   goa: { id: 'goa', name: 'Goa Trip 2027 🌴', username: 'goa-trip', about: '', gradient: ['#F59E0B', '#7C2D12'], emoji: '🏝️' },
-  core: { id: 'core', name: 'PingUp Core Team', username: 'core', about: '', gradient: ['#8B1E3F', '#1F1F25'], emoji: '🚀' },
+  core: { id: 'core', name: 'Vaanio Core Team', username: 'core', about: '', gradient: ['#8B1E3F', '#1F1F25'], emoji: '🚀' },
 };
 
 export const contactIds = ['rohan', 'ananya', 'kabir', 'sneha', 'vikram', 'ishita', 'dev', 'meera', 'tanvi', 'arjun', 'priya'];
 
 /* ------------------------------------------------------------------ */
-/* Live registry: people (and group avatars) learned from the PingUp API */
+/* Live registry: people (and group avatars) learned from the Vaanio API */
 /* ------------------------------------------------------------------ */
 const live = new Map<string, Person>();
 const GRADIENTS: readonly (readonly [string, string])[] = [
@@ -59,7 +63,7 @@ export function registerPeople(list: (Partial<Person> & { id: string })[]) {
   for (const p of list) {
     const prev = live.get(p.id);
     if (p.avatarUrl !== undefined && (prev?.avatarUrl ?? null) !== (p.avatarUrl ?? null)) photoChanged = true;
-    const next = { username: '', about: '', gradient: gradientFor(p.id), name: 'PingUp user', ...prev, ...p } as Person;
+    const next = { username: '', about: '', gradient: gradientFor(p.id), name: PLACEHOLDER_NAME, ...prev, ...p } as Person;
     if (next.name !== prev?.name) names++;
     live.set(p.id, next);
   }
@@ -86,7 +90,7 @@ export function setSavedNames(saved: Record<string, string>) {
 export const savedNameOf = (id: string): string | undefined => savedNames.get(id);
 
 export function getPerson(id: string): Person {
-  const p = live.get(id) ?? people[id] ?? { id, name: /^[0-9a-f-]{36}$/i.test(id) ? 'PingUp user' : id, username: id, about: '', gradient: gradientFor(id) };
+  const p = live.get(id) ?? people[id] ?? { id, name: /^[0-9a-f-]{36}$/i.test(id) ? PLACEHOLDER_NAME : id, username: id, about: '', gradient: gradientFor(id) };
   const saved = savedNames.get(id);
   return saved && saved !== p.name ? { ...p, name: saved, profileName: p.name } : p;
 }

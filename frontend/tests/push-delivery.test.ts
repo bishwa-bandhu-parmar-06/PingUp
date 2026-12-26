@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** Calls and messages while PingUp is in the background or closed: background help, push ✓✓, no duplicate alerts. */
+/** Calls and messages while Vaanio is in the background or closed: background help, push ✓✓, no duplicate alerts. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,7 +32,7 @@ describe('background help card', () => {
     assert.match(read('src/app/notifications.tsx'), /oemSteps\.includes\('samsungNeverSleep'\)/);
   });
 
-  it('comes back whenever Android restricts PingUp in the background, even if hidden', () => {
+  it('comes back whenever Android restricts Vaanio in the background, even if hidden', () => {
     assert.equal(showBackgroundHelp({ maker: 'google', restricted: true, hidden: true }), true);
   });
 

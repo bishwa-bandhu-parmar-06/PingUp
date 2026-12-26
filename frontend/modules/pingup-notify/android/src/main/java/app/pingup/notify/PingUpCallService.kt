@@ -23,7 +23,7 @@ import com.facebook.react.bridge.Arguments
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
 
-/** Foreground service that keeps the mic / camera alive while PingUp is in the background (Android 14+), and
+/** Foreground service that keeps the mic / camera alive while Vaanio is in the background (Android 14+), and
  *  JavaScript timers running with the screen off, so a call can reconnect. Its state is only used on the main thread. */
 class PingUpCallService : Service() {
   private var task: Pair<HeadlessJsTaskContext, Int>? = null
@@ -42,7 +42,7 @@ class PingUpCallService : Service() {
 
   /** Shows or updates the notification. */
   private fun show(): Boolean {
-    val n = build(title, video)
+    val n = build(title, video, muted)
     val t = types(video)
     return try {
       ServiceCompat.startForeground(this, NOTIFICATION_ID, n, t or phoneCall())
@@ -135,7 +135,7 @@ class PingUpCallService : Service() {
     return t
   }
 
-  private fun build(title: String, video: Boolean): Notification {
+  private fun build(title: String, video: Boolean, muted: Boolean): Notification {
     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
       // low importance: no sound or pop-up, just the ongoing row (the call itself is already audible)
@@ -156,9 +156,16 @@ class PingUpCallService : Service() {
       .setOngoing(true)
       .setUsesChronometer(true)
       .setContentIntent(pi)
+      .addAction(R.drawable.pingup_ic_mic, getString(if (muted) R.string.pingup_call_unmute else R.string.pingup_call_mute),
+        action(if (muted) OngoingCallReceiver.ACTION_UNMUTE else OngoingCallReceiver.ACTION_MUTE, 7302))
+      .addAction(R.drawable.pingup_ic_call_end, getString(R.string.pingup_call_hang_up), action(OngoingCallReceiver.ACTION_HANGUP, 7303))
       .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
       .build()
   }
+
+  /** a tap on a notification button, for OngoingCallReceiver only */
+  private fun action(name: String, code: Int): PendingIntent =
+    PendingIntent.getBroadcast(this, code, Intent(this, OngoingCallReceiver::class.java).setAction(name), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
   companion object {
     private const val CHANNEL = Notifier.ONGOING_CHANNEL
@@ -173,15 +180,17 @@ class PingUpCallService : Service() {
     /** Android was asked to start the service and hasn't yet: stopping it now would close the app */
     private var pending = false
     private var wanted = false
-    private var title = "PingUp call"
+    private var title = "Vaanio call"
     private var video = false
+    private var muted = false
 
     /** Starts the service, or updates the one that runs. */
-    fun start(context: Context, callTitle: String, isVideo: Boolean) {
+    fun start(context: Context, callTitle: String, isVideo: Boolean, isMuted: Boolean = false) {
       val ctx = context.applicationContext
       main.post {
         title = callTitle
         video = isVideo
+        muted = isMuted
         val live = running
         if (live != null) {
           wanted = true
@@ -199,6 +208,15 @@ class PingUpCallService : Service() {
           // background start not allowed: nothing to do, the call keeps running while the app is open
           pending = false
         }
+      }
+    }
+
+    /** The Mute button's state, shown at once on the running notification. */
+    fun setMuted(on: Boolean) {
+      main.post {
+        if (muted == on) return@post
+        muted = on
+        running?.show()
       }
     }
 

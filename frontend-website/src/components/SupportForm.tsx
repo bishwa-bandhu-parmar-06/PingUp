@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 
 const TOPICS = [
-  { id: 'help', label: 'Help using PingUp' },
+  { id: 'help', label: 'Help using Vaanio' },
   { id: 'bug', label: 'Report a bug' },
   { id: 'account', label: 'Account or sign-in' },
   { id: 'privacy', label: 'Privacy or my data (DPDP request)' },
@@ -34,7 +34,7 @@ export function SupportForm({ supportEmail, grievanceEmail }: Props) {
     const message = String(f.get('message') ?? '').trim();
     const label = TOPICS.find((t) => t.id === topic)?.label ?? 'Support';
     const body = `${message}\n\n—\nName: ${name}\nReply to: ${email}\nTopic: ${label}`;
-    window.location.href = `mailto:${to}?subject=${encodeURIComponent(`PingUp: ${label}`)}&body=${encodeURIComponent(body)}`;
+    window.location.href = `mailto:${to}?subject=${encodeURIComponent(`Vaanio: ${label}`)}&body=${encodeURIComponent(body)}`;
     setOpened(true);
   }
 

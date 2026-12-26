@@ -21,13 +21,13 @@ import { colors, fonts } from '@/theme';
 import { EmojiField } from '@/components/EmojiInput';
 import { t } from '@/i18n';
 
-/** "New contact": first / last name, country code + number (with "is on PingUp" as you type), optional username /
+/** "New contact": first / last name, country code + number (with "is on Vaanio" as you type), optional username /
  *  note. */
 export default function NewContact() {
   const { phone: prefill, name: prefillName } = useLocalSearchParams<{ phone?: string; name?: string }>();
   const { state, toast, openChatWith } = useApp();
   const contacts = useContacts();
-  // "Add to contacts" from a group: their PingUp name, split into first / last
+  // "Add to contacts" from a group: their Vaanio name, split into first / last
   const [first, setFirst] = useState(() => (prefillName ?? '').trim().split(/\s+/)[0]?.slice(0, 60) ?? '');
   const [last, setLast] = useState(() => (prefillName ?? '').trim().split(/\s+/).slice(1).join(' ').slice(0, 60));
   const [code, setCode] = useState('91');
@@ -38,7 +38,7 @@ export default function NewContact() {
   const [usernameRaw, setUsernameRaw] = useState('');
   const [showUsername, setShowUsername] = useState(false);
   const [showNote, setShowNote] = useState(false);
-  /** saved, and they're on PingUp: offer the chat */
+  /** saved, and they're on Vaanio: offer the chat */
   const [offer, setOffer] = useState<{ userId: UserId; name: string } | null>(null);
 
   const digits = number.replace(/\D/g, '');
@@ -54,7 +54,7 @@ export default function NewContact() {
     if (nameProblem || numberProblem || uname.problem || !e164 || saving) return;
     setSaving(true);
     const name = `${first.trim()} ${last.trim()}`.trim();
-    const notes = [note.trim(), uname.value ? `PingUp: @${uname.value}` : ''].filter(Boolean).join('\n');
+    const notes = [note.trim(), uname.value ? `Vaanio: @${uname.value}` : ''].filter(Boolean).join('\n');
     const result = await openNewContact({ phone: e164, name, notes });
     if (result !== 'saved') {
       setSaving(false);
@@ -65,7 +65,7 @@ export default function NewContact() {
     if (state.live && contacts.enabled) await contacts.refresh().catch(() => {});
     setSaving(false);
     toast(t('contacts.contactSaved'));
-    // on PingUp (by number, else by username): offer the 1-to-1 chat
+    // on Vaanio (by number, else by username): offer the 1-to-1 chat
     const userId = hit?.state === 'found' ? hit.userId : userHit ?? undefined;
     if (userId) return setOffer({ userId, name: name || getPerson(userId).name });
     nav.back();

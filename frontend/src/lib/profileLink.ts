@@ -1,24 +1,24 @@
-import { linkCode, WEB_URL } from './webUrl';
+import { linkCode, SCHEME, WEB_URL } from './webUrl';
 
-/** Profile QR codes: the code holds only `pingup://u/<username>` (never a phone number or email, and no website).
- *  Scanning one inside PingUp opens a chat with that person. */
+/** Profile QR codes: the code holds only `vaanio://u/<username>` (never a phone number or email, and no website).
+ *  Scanning one inside Vaanio opens a chat with that person. */
 /** same rule as the server: 3–24 of a-z 0-9 . _, no leading / trailing / double dots */
 export const USERNAME = /^(?!.*\.\.)(?!\.)(?!.*\.$)[a-z0-9._]{3,24}$/;
 
 const clean = (u: string) => u.trim().replace(/^@/, '').toLowerCase();
 
-/** What your QR code contains: pingup://u/<username> */
+/** What your QR code contains: vaanio://u/<username> */
 export function profileCode(username: string): string {
-  return `pingup://u/${clean(username)}`;
+  return `${SCHEME}://u/${clean(username)}`;
 }
 
-/** The username inside a scanned PingUp QR code, or null for any other code. */
+/** The username inside a scanned Vaanio QR code, or null for any other code. */
 export function parseProfileCode(raw: string): string | null {
   const u = clean(linkCode(raw, 'u') ?? '');
   return USERNAME.test(u) ? u : null;
 }
 
-/* ---------- group invites: pingup://g/<code> (QR) and <website>/g/<code> (shared link) → Join group screen ---------- */
+/* ---------- group invites: vaanio://g/<code> (QR) and <website>/g/<code> (shared link) → Join group screen ---------- */
 const INVITE = /^[A-Za-z0-9]{6,24}$/;
 
 /** the invite link people share or copy */
@@ -30,7 +30,7 @@ export function inviteCodeOf(inviteLink: string | undefined): string | null {
   return INVITE.test(c) ? c : null;
 }
 
-export const groupCode = (code: string) => `pingup://g/${code}`;
+export const groupCode = (code: string) => `${SCHEME}://g/${code}`;
 
 /** The invite code inside a scanned group QR, or null. */
 export function parseGroupCode(raw: string): string | null {

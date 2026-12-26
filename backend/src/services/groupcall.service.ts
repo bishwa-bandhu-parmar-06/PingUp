@@ -44,7 +44,7 @@ interface Room {
   answeredAt?: Date;
 }
 
-/** "Decline" on a group call's notification, with PingUp closed: a token that can only decline that one room, for
+/** "Decline" on a group call's notification, with Vaanio closed: a token that can only decline that one room, for
  *  that one person. Same scheme as 1-to-1 calls, on a "gcall:" id so neither works for the other. */
 export const groupDeclineToken = (secret: string, roomId: string, userId: string) => declineToken(secret, `gcall:${roomId}`, userId);
 export const verifyGroupDeclineToken = (secret: string, roomId: string, token: string) => verifyDeclineToken(secret, `gcall:${roomId}`, token);
@@ -269,8 +269,8 @@ export class GroupCallManager {
     return { ok: true };
   }
 
-  /** PingUp is closed: the phone rings full-screen (Answer / Decline) from this push alone.
-   *  `late`: the app looked open but never answered, so the phone rings even with PingUp in front. */
+  /** Vaanio is closed: the phone rings full-screen (Answer / Decline) from this push alone.
+   *  `late`: the app looked open but never answered, so the phone rings even with Vaanio in front. */
   /** when this person's ringing stops (epoch ms) */
   private ringUntil(r: Room, id: string) { return (r.rangAt.get(id) ?? Date.now()) + this.ctx.config.callRingTimeoutMs; }
 
@@ -280,7 +280,7 @@ export class GroupCallManager {
     r.pushed.add(id);
     const ring = r.ringing.get(id);
     void this.ctx.push.sendToUser(id, {
-      title: fromName ?? 'PingUp',
+      title: fromName ?? 'Vaanio',
       // the phone writes this text in its own language (Notifier.kt); English is only a fallback
       body: `Incoming group ${r.media} call`,
       data: { type: 'group_call', roomId: r.id, chatId: r.chatId ?? '', media: r.media, callerId: from, groupName, dt: groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, id), ru: String(this.ringUntil(r, id)), ...(late ? { late: '1' } : {}), ...(r.askedAgain.has(id) ? { again: '1' } : {}) },
@@ -430,7 +430,7 @@ export class GroupCallManager {
     if (r.reached.has(userId) && (!pushed || this.ctx.presence.isForeground(userId))) return;
     const send = () => void this.ctx.db.select({ name: users.name }).from(users).where(eq(users.id, r.hostId))
       .then(([host]) => this.ctx.push.sendToUser(userId, {
-        title: host?.name ?? 'PingUp',
+        title: host?.name ?? 'Vaanio',
         body: `Missed group ${r.media} call`,
         data: { type: 'missed_call', callId: r.id, media: r.media, callerId: r.hostId, group: '1' },
       }))

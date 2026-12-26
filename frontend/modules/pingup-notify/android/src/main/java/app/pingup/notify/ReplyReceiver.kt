@@ -9,7 +9,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import org.json.JSONObject
 
-/** Reply typed into a chat notification, with PingUp closed. The text goes only to the background run on this
+/** Reply typed into a chat notification, with Vaanio closed. The text goes only to the background run on this
  *  phone, which encrypts and sends it (MessageTask); nothing is logged. */
 class ReplyReceiver : BroadcastReceiver() {
   companion object {

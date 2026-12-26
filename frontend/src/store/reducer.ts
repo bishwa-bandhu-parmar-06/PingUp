@@ -1,4 +1,4 @@
-/** Pure state + reducer for PingUp (no React, no React Native imports). Kept separate from AppStore.tsx so it can
+/** Pure state + reducer for Vaanio (no React, no React Native imports). Kept separate from AppStore.tsx so it can
  *  be unit-tested with node:test (see tests/). */
 import { callLogs as seedCallLogs } from '@/data/calls';
 import { seedChats } from '@/data/chats';
@@ -29,7 +29,7 @@ export interface CallPrefs { lowData: boolean; recordingMode: 'manual' | 'auto' 
 export const DEFAULT_CALL_PREFS: CallPrefs = { lowData: false, recordingMode: 'manual' };
 
 export interface AppState {
-  /** true when talking to the PingUp API (EXPO_PUBLIC_API_URL set); false = offline demo data */
+  /** true when talking to the Vaanio API (EXPO_PUBLIC_API_URL set); false = offline demo data */
   live: boolean;
   /** live presence by user id (drives re-renders; the people registry holds the same data) */
   presence: Record<UserId, { online: boolean; lastSeenAt?: number }>;
@@ -184,7 +184,7 @@ export type Action =
   /** Undo: put chats' list flags back exactly as they were */
   | { type: 'RESTORE_CHAT_FLAGS'; snapshot: ChatFlags[] }
   | { type: 'SET_KEEP_ARCHIVED'; value: boolean }
-  /* ---- live (PingUp API / socket) ---- */
+  /* ---- live (Vaanio API / socket) ---- */
   | { type: 'RESET'; state: AppState }
   /** replace the chat list with the server's (messages already loaded for kept chats stay) */
   | { type: 'HYDRATE_CHATS'; chats: Chat[]; keepUnread?: boolean }

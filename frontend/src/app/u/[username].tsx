@@ -14,7 +14,7 @@ import { useApp } from '@/store/AppStore';
 import { colors, fonts } from '@/theme';
 import { t } from '@/i18n';
 
-/** A profile link (<website>/u/<username> or pingup://u/<username>). Someone I already chat with opens at once;
+/** A profile link (<website>/u/<username> or vaanio://u/<username>). Someone I already chat with opens at once;
  *  for anyone else it shows who it is, and a new chat starts only when you tap Message. */
 export default function ProfileLink() {
   const raw = useLocalSearchParams<{ username?: string }>().username ?? '';

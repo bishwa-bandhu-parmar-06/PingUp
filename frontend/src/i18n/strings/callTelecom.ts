@@ -1,6 +1,6 @@
 import { defineStrings } from '../define';
 
-/** Calls from other apps (phone, WhatsApp) holding a PingUp call, and the other way round. */
+/** Calls from other apps (phone, WhatsApp) holding a Vaanio call, and the other way round. */
 export default defineStrings({
   en: {
     holdsOtherCall: 'Answering will put your other call on hold',

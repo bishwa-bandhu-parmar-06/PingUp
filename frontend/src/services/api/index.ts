@@ -8,7 +8,7 @@ import { createApiClient, type StoredSession, type TokenStorage } from './client
 export { ApiError, errorText } from './client';
 export type { ApiUser, AuthPayload } from './client';
 
-/** Base URL of the PingUp API. Development finds the PC running Expo by itself; release uses the live server.
+/** Base URL of the Vaanio API. Development finds the PC running Expo by itself; release uses the live server.
  *  See lib/apiUrl.ts. (EXPO_PUBLIC_* values are inlined into the bundle: never put secrets in them.) */
 export const API_URL = pickApiUrl(process.env.EXPO_PUBLIC_API_URL, __DEV__, Constants.expoConfig?.hostUri);
 if (__DEV__) console.log(API_URL ? `[api] using ${API_URL}` : '[api] no server: running as the offline demo');

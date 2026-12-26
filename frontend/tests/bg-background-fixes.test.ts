@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** Background messages while PingUp is closed or the phone is locked: reply drafts, push timing, reaction lines,
+/** Background messages while Vaanio is closed or the phone is locked: reply drafts, push timing, reaction lines,
  *  edit / delete lines, one decrypting layer at a time, mark-as-read, names. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -240,7 +240,7 @@ describe('MEDIUM 5: one decrypting layer at a time', () => {
   });
 });
 
-describe('LOW 7: Mark as read works while PingUp is closed', () => {
+describe('LOW 7: Mark as read works while Vaanio is closed', () => {
   it('a short run sends the receipts, only when my read-receipt setting is known', () => {
     assert.equal(mayMarkRead({ app: true }), true);
     assert.equal(mayMarkRead({ app: false }), false);

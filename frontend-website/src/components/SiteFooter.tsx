@@ -49,7 +49,7 @@ export function SiteFooter() {
       <div className="border-t border-line">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-5 py-6 text-xs text-ink-3 sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <p>
-            © 2026 {CONTACT.company ?? 'PingUp'}. All rights reserved.
+            © 2026 {CONTACT.company ?? 'Vaanio'}. All rights reserved.
           </p>
           <p>DPDP Act 2023 &amp; IT Rules 2021 ready · End-to-end encrypted</p>
         </div>

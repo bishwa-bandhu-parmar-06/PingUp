@@ -45,7 +45,7 @@ class IncomingCallActivity : Activity() {
     /** The app is up over the lock screen with the call: this screen is no longer needed. */
     fun handedOff() = main.postDelayed({ current?.get()?.close() }, 600)
 
-    /** Answered from a headset / watch / car: this screen (in front) shows "Connecting…" and opens PingUp.
+    /** Answered from a headset / watch / car: this screen (in front) shows "Connecting…" and opens Vaanio.
      *  false: it isn't showing that call. */
     fun answerFromSystem(callId: String): Boolean {
       val a = current?.get() ?: return false
@@ -142,7 +142,7 @@ class IncomingCallActivity : Activity() {
 
   private fun render() {
     pulse?.cancel()
-    val name = call.optString("name").ifEmpty { "PingUp" }
+    val name = call.optString("name").ifEmpty { "Vaanio" }
     val video = call.optString("media") == "video"
     val group = call.optBoolean("group")
     val caller = call.optString("caller")

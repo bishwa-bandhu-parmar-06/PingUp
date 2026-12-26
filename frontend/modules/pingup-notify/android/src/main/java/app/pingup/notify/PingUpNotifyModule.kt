@@ -125,7 +125,7 @@ class PingUpNotifyModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("PingUpNotify")
-    Events("onCallAction", "onPlayUpdateState", "onTelecom", "onCallFocus")
+    Events("onCallAction", "onPlayUpdateState", "onTelecom", "onCallFocus", OngoingCallReceiver.EVENT)
 
     OnCreate {
       appContext.reactContext?.let { CrashLog.install(it) }
@@ -133,7 +133,7 @@ class PingUpNotifyModule : Module() {
       // channel names follow the app language (it may have changed since they were made)
       appContext.reactContext?.let { try { Notifier.refreshChannelNames(it) } catch (_: Exception) {} }
     }
-    /** Why PingUp stopped since the last call: JSON for the diagnostics log. */
+    /** Why Vaanio stopped since the last call: JSON for the diagnostics log. */
     Function("takeCrashes") { CrashLog.take(context) }
 
     /** Settings › Notifications changed (or the app started): save + rebuild channels. */
@@ -150,20 +150,20 @@ class PingUpNotifyModule : Module() {
     Function("showCall") { json: String, timeoutMs: Double -> Notifier.showCall(context, JSONObject(json), timeoutMs.toLong()); Unit }
     Function("callOver") { callId: String -> Notifier.callOver(context, callId) }
     Function("cancelCall") { callId: String? -> Notifier.cancelCall(context, callId) }
-    /** Silence unknown callers for call pushes while PingUp is closed: { on, contacts: [userId] }. */
+    /** Silence unknown callers for call pushes while Vaanio is closed: { on, contacts: [userId] }. */
     Function("setCallSilence") { json: String -> Notifier.setSilence(context, json) }
     /** Call ids silenced from a push (JSON array), so Calls can label them. */
     Function("silencedCalls") { Notifier.silencedCalls(context) }
 
-    // Ongoing-call foreground service: keeps the mic (and camera) alive while PingUp is in the background
+    // Ongoing-call foreground service: keeps the mic (and camera) alive while Vaanio is in the background
     // on Android 14+, and shows the "Ongoing call" notification.
-    Function("startCallService") { title: String, video: Boolean -> PingUpCallService.start(context, title, video) }
+    Function("startCallService") { title: String, video: Boolean, muted: Boolean -> PingUpCallService.start(context, title, video, muted) }
     Function("stopCallService") { PingUpCallService.stop() }
 
     /** Call audio: "speaker", "auto" (speaker unless a headset is connected), "earpiece" (a headset wins) or
      *  "off" once no call is left. */
     Function("setCallAudio") { route: String -> CallAudio.set(context, route) }
-    /** Android Telecom (CallTelecom): the PingUp call's state as JSON; whether Telecom runs it; another call is on. */
+    /** Android Telecom (CallTelecom): the Vaanio call's state as JSON; whether Telecom runs it; another call is on. */
     Function("telecomUpdate") { json: String -> CallTelecom.update(context, json) }
     Function("telecomManaged") { CallTelecom.managed() }
     Function("telecomOtherCall") { CallTelecom.otherCallActive(context) }
@@ -227,7 +227,7 @@ class PingUpNotifyModule : Module() {
       }
     }
     AsyncFunction("startPlayUpdate") { immediate: Boolean, promise: Promise ->
-      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "PingUp isn’t open", null))
+      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "Vaanio isn’t open", null))
       try {
         playUpdates().start(activity, immediate) { ok, err -> if (ok != null) promise.resolve(ok) else promise.reject(CodedException("PLAY_UNAVAILABLE", err?.message ?: "Play updates unavailable", err)) }
       } catch (e: Exception) {
@@ -269,7 +269,7 @@ class PingUpNotifyModule : Module() {
       }
       context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
-    /** "Get calls and messages when PingUp is closed": the phone maker, and whether Android restricts PingUp. */
+    /** "Get calls and messages when Vaanio is closed": the phone maker, and whether Android restricts Vaanio. */
     Function("deviceMaker") { Build.MANUFACTURER.orEmpty().lowercase() }
     Function("isBackgroundRestricted") {
       if (Build.VERSION.SDK_INT < 28) false else (context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isBackgroundRestricted ?: false
@@ -326,7 +326,7 @@ class PingUpNotifyModule : Module() {
 
     /** The phone's own sound picker. Resolves { uri, title } — uri "none" for Silent — or null if cancelled. */
     AsyncFunction("pickTone") { ringtone: Boolean, current: String, promise: Promise ->
-      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "PingUp isn’t open", null))
+      val activity = appContext.currentActivity ?: return@AsyncFunction promise.reject(CodedException("NO_ACTIVITY", "Vaanio isn’t open", null))
       pickPromise?.resolve(null)
       pickPromise = promise
       pickRingtone = ringtone
@@ -355,16 +355,16 @@ class PingUpNotifyModule : Module() {
       p.resolve(out)
     }
 
-    /** Your own song as a tone: copied where the system can play it when PingUp is closed. Android 10+. */
+    /** Your own song as a tone: copied where the system can play it when Vaanio is closed. Android 10+. */
     AsyncFunction("importTone") { fileUri: String, name: String, mimeType: String, ringtone: Boolean ->
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw CodedException("UNSUPPORTED", "Needs Android 10 or newer", null)
       val resolver = context.contentResolver
-      val clean = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).ifEmpty { "PingUp tone" }
+      val clean = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).ifEmpty { "Vaanio tone" }
       val values = ContentValues().apply {
         put(MediaStore.Audio.Media.DISPLAY_NAME, clean)
         put(MediaStore.Audio.Media.TITLE, clean.substringBeforeLast('.'))
         put(MediaStore.Audio.Media.MIME_TYPE, mimeType.ifEmpty { "audio/mpeg" })
-        put(MediaStore.Audio.Media.RELATIVE_PATH, if (ringtone) "Ringtones/PingUp" else "Notifications/PingUp")
+        put(MediaStore.Audio.Media.RELATIVE_PATH, if (ringtone) "Ringtones/Vaanio" else "Notifications/Vaanio")
         put(if (ringtone) MediaStore.Audio.Media.IS_RINGTONE else MediaStore.Audio.Media.IS_NOTIFICATION, 1)
         put(MediaStore.Audio.Media.IS_MUSIC, 0)
         put(MediaStore.Audio.Media.IS_PENDING, 1)

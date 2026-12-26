@@ -75,7 +75,7 @@ describe('Google sign-in + contact discovery against the real backend', { skip: 
     await assert.rejects(p.auth.completeProfile(priyaMobile), (e) => e instanceof ApiError && e.status === 409 && e.code === 'mobile_taken');
   });
 
-  it('phone book sync finds friends on PingUp, lists the rest to invite, and opens the chat', async () => {
+  it('phone book sync finds friends on Vaanio, lists the rest to invite, and opens the chat', async () => {
     const rahul = await h.signup(server, { name: 'Rahul Password' }); // password account, also discoverable
     const me = phone(server.url);
     await me.auth.google(googleToken({ sub: `g3-${Date.now()}`, email: `me.${Date.now()}@gmail.com`, name: 'Me' }));
@@ -95,6 +95,6 @@ describe('Google sign-in + contact discovery against the real backend', { skip: 
     const priya = r.onPingUp.find((m) => m.contactName === 'Priya ❤️')!.user;
     assert.deepEqual(Object.keys(priya).sort(), ['about', 'avatarUrl', 'id', 'mobileHash', 'name', 'username']);
     const chat = await me.api.request<{ id: string }>('/chats/direct', { body: { userId: priya.id } });
-    assert.ok(chat.id, 'tapping "On PingUp" opens a 1-to-1 chat');
+    assert.ok(chat.id, 'tapping "On Vaanio" opens a 1-to-1 chat');
   });
 });

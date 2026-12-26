@@ -12,7 +12,7 @@ export function parseCallLink(raw: string): string | null {
 export const isCallCode = (c: string | undefined): c is string => !!c && CODE.test(c);
 
 export function callInviteText(media: 'voice' | 'video', code: string, title?: string) {
-  return `${title ? `${title}\n` : ''}Join my PingUp ${media} call:\n${callLinkUrl(code)}`;
+  return `${title ? `${title}\n` : ''}Join my Vaanio ${media} call:\n${callLinkUrl(code)}`;
 }
 
 /* ---------------- scheduled calls / events ---------------- */

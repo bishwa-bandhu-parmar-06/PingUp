@@ -45,7 +45,7 @@ export const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '👏', '🎉']
 const reaction = z.enum(CALL_REACTIONS);
 export const gcallReactSchema = z.object({ roomId: uuid, emoji: reaction });
 export const gcallHandSchema = z.object({ roomId: uuid, raised: z.boolean() });
-// external: held for a call in another app (SIM, WhatsApp), not a PingUp 1-to-1 call
+// external: held for a call in another app (SIM, WhatsApp), not a Vaanio 1-to-1 call
 export const gcallHoldSchema = z.object({ roomId: uuid, held: z.boolean(), external: z.boolean().optional() });
 export const callReactSchema = z.object({ callId: uuid, emoji: reaction });
 export const linkJoinSchema = z.object({ code: linkCode });

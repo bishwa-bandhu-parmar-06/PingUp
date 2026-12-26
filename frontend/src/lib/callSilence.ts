@@ -19,7 +19,7 @@ setSilenceSources({
     ids = [...ids.filter((x) => x !== callId), callId].slice(-500);
     void getCatalog()?.setPref(KEY, JSON.stringify(ids)).catch(() => undefined);
   },
-  // also the calls the phone silenced from a push while PingUp was closed (modules/pingup-notify)
+  // also the calls the phone silenced from a push while Vaanio was closed (modules/pingup-notify)
   silenced: (callId) => ids.includes(callId) || pushSilenced().includes(callId),
 });
 

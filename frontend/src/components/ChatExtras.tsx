@@ -151,7 +151,7 @@ export function StickerPanel({ onSend, chatId }: { onSend: (packId: string, s: S
   );
 }
 
-/** GIF / sticker search tab (through PingUp's server). */
+/** GIF / sticker search tab (through Vaanio's server). */
 export function GifPanel({ kind, onPick, provider }: { kind: GifKind; onPick: (item: GifItem, file: { uri: string; mimeType: string; width: number; height: number }) => void; provider: string | null }) {
   const [q, setQ] = useState('');
   const [items, setItems] = useState<GifItem[]>([]);

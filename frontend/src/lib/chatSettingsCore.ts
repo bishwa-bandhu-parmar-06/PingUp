@@ -118,7 +118,7 @@ const OMITTED: Record<string, string> = { image: '<Photo omitted>', video: '<Vid
 
 /** A chat as plain text, oldest first: "21/12/2026, 10:30 - Rahul: hello" (media is left out). */
 export function formatChatExport(title: string, lines: ExportLine[], exportedAt: number): string {
-  const head = [`PingUp chat with ${title}`, `Exported ${stamp(exportedAt)} · media not included`, ''];
+  const head = [`Vaanio chat with ${title}`, `Exported ${stamp(exportedAt)} · media not included`, ''];
   const body = [...lines].sort((a, b) => a.createdAt - b.createdAt).map((l) => {
     if (l.system) return `${stamp(l.createdAt)} - ${l.text ?? ''}`.trimEnd();
     const what = l.deleted
@@ -131,5 +131,5 @@ export function formatChatExport(title: string, lines: ExportLine[], exportedAt:
   });
   return [...head, ...body, ''].join('\n');
 }
-/** A safe file name for the export: "PingUp chat with Rahul.txt" */
-export const exportFileName = (title: string) => `PingUp chat with ${title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 60) || 'chat'}.txt`;
+/** A safe file name for the export: "Vaanio chat with Rahul.txt" */
+export const exportFileName = (title: string) => `Vaanio chat with ${title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 60) || 'chat'}.txt`;

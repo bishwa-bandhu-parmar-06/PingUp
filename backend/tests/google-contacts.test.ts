@@ -163,7 +163,7 @@ describe('complete-profile', { timeout: 30_000 }, () => {
 describe('hashed contact sync', { timeout: 30_000 }, () => {
   test('returns only registered users (by sha256 of E.164), never me, never unmatched hashes', async () => {
     const me = await signup(s);
-    const friend = await signup(s, { name: 'Friend On PingUp' });
+    const friend = await signup(s, { name: 'Friend On Vaanio' });
     const unknown = hash('+919000000001');
     const r = await api()
       .post('/api/v1/contacts/sync')
@@ -174,7 +174,7 @@ describe('hashed contact sync', { timeout: 30_000 }, () => {
     const m = r.body.matches[0];
     assert.deepEqual(Object.keys(m).sort(), ['about', 'avatarUrl', 'id', 'mobileHash', 'name', 'username']);
     assert.equal(m.id, friend.id);
-    assert.equal(m.name, 'Friend On PingUp');
+    assert.equal(m.name, 'Friend On Vaanio');
     assert.equal(m.mobileHash, hash(friend.mobile));
     assert.ok(!JSON.stringify(r.body).includes(unknown), 'unmatched hashes are not echoed');
   });

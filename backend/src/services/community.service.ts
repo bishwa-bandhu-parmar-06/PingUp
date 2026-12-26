@@ -164,7 +164,7 @@ async function linkChats(ctx: AppContext, me: string, c: Community, groups: Chat
 }
 
 export async function createCommunity(ctx: AppContext, me: string, input: { name: string; description?: string; avatarUrl?: string; groupIds?: string[] }) {
-  if (input.avatarUrl && !isOwnAvatarUrl(ctx, me, input.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with PingUp first');
+  if (input.avatarUrl && !isOwnAvatarUrl(ctx, me, input.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with Vaanio first');
   const groups = await linkable(ctx, me, input.groupIds ?? [], null);
   // checked before anything is created: a refused community must not stay behind
   if (groups.length) {
@@ -257,7 +257,7 @@ export async function communityMembers(ctx: AppContext, me: string, communityId:
 
 export async function updateCommunity(ctx: AppContext, me: string, communityId: string, patch: { name?: string; description?: string; avatarUrl?: string | null; adminOnlyAddGroups?: boolean }) {
   const { c } = await requireAdmin(ctx, communityId, me);
-  if (patch.avatarUrl && !isOwnAvatarUrl(ctx, me, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with PingUp first');
+  if (patch.avatarUrl && !isOwnAvatarUrl(ctx, me, patch.avatarUrl)) throw badRequest('invalid_avatar', 'Upload the photo with Vaanio first');
   const description = patch.description !== undefined ? patch.description || null : undefined;
   await ctx.db.update(communities).set({ ...patch, ...(description !== undefined ? { description } : {}) }).where(eq(communities.id, c.id));
   // the announcement group mirrors the community's name, description and photo

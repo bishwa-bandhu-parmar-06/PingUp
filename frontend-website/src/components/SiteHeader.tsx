@@ -14,7 +14,7 @@ export function SiteHeader() {
         Skip to content
       </a>
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-        <Link href="/" aria-label="PingUp home" className="rounded-lg">
+        <Link href="/" aria-label="Vaanio home" className="rounded-lg">
           <Wordmark />
         </Link>
         <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
@@ -30,7 +30,7 @@ export function SiteHeader() {
             href="/#download"
             className="hidden rounded-full bg-accent px-4 py-2 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover sm:inline-flex"
           >
-            Get PingUp
+            Get Vaanio
           </Link>
           <MobileMenu />
         </div>

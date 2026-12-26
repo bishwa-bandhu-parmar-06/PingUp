@@ -1,4 +1,4 @@
-/** PingUp call features for the native (development / EAS) build. */
+/** Vaanio call features for the native (development / EAS) build. */
 const { AndroidConfig, withAndroidManifest, withMainApplication } = require('expo/config-plugins');
 
 const CALL_PERMISSIONS = [
@@ -7,7 +7,7 @@ const CALL_PERMISSIONS = [
   'android.permission.MODIFY_AUDIO_SETTINGS',
   'android.permission.ACCESS_NETWORK_STATE',
   'android.permission.BLUETOOTH_CONNECT',
-  // ongoing-call foreground service (keeps the mic / camera while PingUp is in the background)
+  // ongoing-call foreground service (keeps the mic / camera while Vaanio is in the background)
   'android.permission.FOREGROUND_SERVICE',
   'android.permission.FOREGROUND_SERVICE_MICROPHONE',
   'android.permission.FOREGROUND_SERVICE_CAMERA',

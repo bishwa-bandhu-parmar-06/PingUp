@@ -1,4 +1,4 @@
-/** GIF and sticker search through PingUp's server (the provider never sees this phone, its IP or its account).
+/** GIF and sticker search through Vaanio's server (the provider never sees this phone, its IP or its account).
  *  The picked file is downloaded through the same proxy and then sent like any photo / video: encrypted. */
 import { File, Paths } from 'expo-file-system';
 import { api, API_URL, isApiConfigured } from '@/services/api';

@@ -62,7 +62,7 @@ export default function StatusAudiencePick() {
     return () => { live = false; };
   }, [load, attempt]);
 
-  /** everyone who could see a status: saved contacts on PingUp + people you chat with */
+  /** everyone who could see a status: saved contacts on Vaanio + people you chat with */
   const everyone = useMemo(() => {
     const seen = new Set<string>();
     const out: Person[] = [];

@@ -7,7 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONObject
 
-/** Notification buttons that work without opening PingUp: Decline a call, Mark as read, and swipe-away bookkeeping. */
+/** Notification buttons that work without opening Vaanio: Decline a call, Mark as read, and swipe-away bookkeeping. */
 class NotifyActionReceiver : BroadcastReceiver() {
   companion object {
     const val ACTION_DECLINE = "app.pingup.notify.DECLINE"
@@ -23,7 +23,7 @@ class NotifyActionReceiver : BroadcastReceiver() {
       ACTION_DISMISS_MISSED -> Notifier.prefs(context).edit().remove("missed").apply()
       ACTION_MARK_READ -> intent.getStringExtra("chatId")?.takeIf { SAFE_ID.matches(it) }?.let {
         Notifier.markReadLater(context, it)
-        // the server hears now (read receipts if they're on), not only when PingUp next opens
+        // the server hears now (read receipts if they're on), not only when Vaanio next opens
         MessageTask.onRead(context, it)
       }
       ACTION_DECLINE -> {

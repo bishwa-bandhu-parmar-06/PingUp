@@ -38,7 +38,7 @@ export default function NotificationsScreen() {
   // which phone settings this maker needs (Samsung: never sleeping; Xiaomi: auto-start + lock screen)
   const [oemSteps] = useState(() => callCapabilities(Number(Platform.Version) || 0, backgroundHelp.maker()).oemSteps);
 
-  // the phone's own switches win over these settings: say so when PingUp's notifications are off there
+  // the phone's own switches win over these settings: say so when Vaanio's notifications are off there
   useFocusEffect(useCallback(() => {
     let alive = true;
     const read = () => {

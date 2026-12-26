@@ -7,11 +7,11 @@ const JS_MAP = 'generated/sourcemaps/react/release/index.android.bundle.map';
 
 export function saveBuild({ kind, version, versionCode, outputs, project }) {
   if (kind === 'apk') {
-    const apk = path.join(project, 'apk', 'PingUp.apk');
+    const apk = path.join(project, 'apk', 'Vaanio.apk');
     mkdirSync(path.dirname(apk), { recursive: true });
     copyFileSync(path.join(outputs, 'apk/release/app-release.apk'), apk);
     const saved = [apk];
-    const extras = [[path.join(path.dirname(outputs), JS_MAP), 'PingUp.js.map'], [path.join(outputs, 'mapping/release/mapping.txt'), 'PingUp-mapping.txt']];
+    const extras = [[path.join(path.dirname(outputs), JS_MAP), 'Vaanio.js.map'], [path.join(outputs, 'mapping/release/mapping.txt'), 'Vaanio-mapping.txt']];
     for (const [from, name] of extras) {
       if (!existsSync(from)) continue;
       const to = path.join(project, 'apk', name);
@@ -21,7 +21,7 @@ export function saveBuild({ kind, version, versionCode, outputs, project }) {
     return saved;
   }
   const dir = path.join(project, 'release', version);
-  const aab = path.join(dir, `PingUp-${version}-${versionCode}.aab`);
+  const aab = path.join(dir, `Vaanio-${version}-${versionCode}.aab`);
   mkdirSync(dir, { recursive: true });
   copyFileSync(path.join(outputs, 'bundle/release/app-release.aab'), aab);
   const mapping = path.join(outputs, 'mapping/release/mapping.txt');
@@ -32,7 +32,7 @@ export function saveBuild({ kind, version, versionCode, outputs, project }) {
   const saved = [aab, savedMapping];
   const jsMap = path.join(path.dirname(outputs), JS_MAP);
   if (existsSync(jsMap)) {
-    const to = path.join(dir, `PingUp-${version}-${versionCode}.js.map`);
+    const to = path.join(dir, `Vaanio-${version}-${versionCode}.js.map`);
     copyFileSync(jsMap, to);
     saved.push(to);
   }

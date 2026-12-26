@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import org.json.JSONObject
 
-/** A message push while PingUp is closed: +1 on the home-screen widget. Writes pingup-widget's own snapshot
+/** A message push while Vaanio is closed: +1 on the home-screen widget. Writes pingup-widget's own snapshot
  *  format (WidgetStore: prefs "pingup_widget", key "snapshot"); the next snapshot from JS replaces it. */
 object WidgetBump {
   private const val PREFS = "pingup_widget"

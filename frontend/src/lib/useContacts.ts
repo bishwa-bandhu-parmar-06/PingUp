@@ -23,7 +23,7 @@ export async function checkContactsPermission(): Promise<ContactsPermission> {
 
 /** After sign-in: show the cached contacts at once, then — if the user already allowed contacts and the copy is old
  *  — refresh quietly in the background (like WhatsApp). */
-/** Contact settings › PingUp contacts, saved on this phone ('0' = off; on by default). */
+/** Contact settings › Vaanio contacts, saved on this phone ('0' = off; on by default). */
 const SYNC_PREF = 'contactSync';
 async function loadSyncPref(): Promise<boolean> {
   if (!storageSupported) return true;
@@ -45,13 +45,13 @@ export function useContacts() {
   const state = useSyncExternalStore(contactsStore.subscribe, contactsStore.get);
   /** Sync now (permission must already be granted). */
   const refresh = useCallback(() => contactsStore.refresh(deviceContactsDeps()), []);
-  /** Ask the OS (call after PingUp's own explanation). Returns the new state. */
+  /** Ask the OS (call after Vaanio's own explanation). Returns the new state. */
   const ask = useCallback(async (): Promise<ContactsPermission> => {
     const ok = await askContactsPermission().catch(() => false);
     return ok ? (contactsStore.setPermission('granted'), 'granted') : checkContactsPermission();
   }, []);
   const openSettings = useCallback(() => void Linking.openSettings().catch(() => {}), []);
-  /** Contact settings › PingUp contacts on/off (off also forgets the synced list on this phone). */
+  /** Contact settings › Vaanio contacts on/off (off also forgets the synced list on this phone). */
   const setSyncEnabled = useCallback(async (on: boolean) => {
     if (storageSupported) await getCatalog().setPref(SYNC_PREF, on ? '1' : '0').catch(() => {});
     await contactsStore.setEnabled(on, contactsCache());

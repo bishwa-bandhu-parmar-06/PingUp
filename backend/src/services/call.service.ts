@@ -280,7 +280,7 @@ export class CallManager {
     if (ttlSeconds <= 0) return;
     call.pushed = true;
     void this.ctx.push.sendToUser(call.calleeId, {
-      title: callerName ?? 'PingUp',
+      title: callerName ?? 'Vaanio',
       // the phone writes this text in its own language (Notifier.kt); English is only a fallback
       body: `Incoming ${call.media} call`,
       // ru: when the ring ends (epoch ms), so the phone stops ringing on time
@@ -387,7 +387,7 @@ export class CallManager {
   private async sendMissed(call: LiveCall) {
     const to = call.calleeId;
     const [caller] = await this.ctx.db.select({ name: users.name }).from(users).where(eq(users.id, call.callerId));
-    void this.ctx.push.sendToUser(to, { title: caller?.name ?? 'PingUp', body: `Missed ${call.media} call`, data: { type: 'missed_call', callId: call.id, media: call.media, callerId: call.callerId } });
+    void this.ctx.push.sendToUser(to, { title: caller?.name ?? 'Vaanio', body: `Missed ${call.media} call`, data: { type: 'missed_call', callId: call.id, media: call.media, callerId: call.callerId } });
   }
 
   /** "Decline" pressed on the notification (verified token). */
@@ -400,7 +400,7 @@ export class CallManager {
     return { declined: true };
   }
 
-  /** The phone shows the call from its push (PingUp closed or locked): the caller sees "Ringing". Same token as
+  /** The phone shows the call from its push (Vaanio closed or locked): the caller sees "Ringing". Same token as
    *  Decline; repeats and calls that are over are harmless. */
   ringingFromPush(callId: string, token: string) {
     const userId = verifyDeclineToken(this.ctx.config.jwt.accessSecret, callId, token);

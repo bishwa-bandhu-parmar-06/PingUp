@@ -15,7 +15,7 @@ export interface CallCaps {
   backgroundStartLimits: boolean;
   /** the full-screen call screen needs the user's OK (14+) */
   fullScreenPermission: boolean;
-  /** a phone / WhatsApp call holds PingUp's instead of ending it (core-telecom, 9+) */
+  /** a phone / WhatsApp call holds Vaanio's instead of ending it (core-telecom, 9+) */
   telecom: boolean;
   /** CallStyle buttons (12+); older phones get the same buttons as plain actions (NotificationCompat) */
   callStyle: boolean;
@@ -29,7 +29,7 @@ export interface CallCaps {
   focus: 'request' | 'stream';
   /** over the lock screen: activity setters (8.1+) or window flags */
   overLock: 'activity' | 'windowFlags';
-  /** phone settings the person must change by hand for calls while PingUp is closed */
+  /** phone settings the person must change by hand for calls while Vaanio is closed */
   oemSteps: OemStep[];
 }
 

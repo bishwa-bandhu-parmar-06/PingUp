@@ -69,14 +69,14 @@ export interface GroupRoom extends RoomDTO {
   onHold: string[];
   /** each person's connection: 'connecting' | 'connected' | 'disconnected' | 'failed' */
   peerState?: Record<string, string>;
-  /** who is talking now (me included), null: nobody; only while PingUp is on screen */
+  /** who is talking now (me included), null: nobody; only while Vaanio is on screen */
   speaking: string | null;
 }
 export interface GroupIncoming {
   roomId: string; media: Media; from: string; participants: string[];
   /** the group chat it was started from (null: someone called me and others) */
   chatId: string | null;
-  /** the server's decline token for this room: Decline on the call notification works with PingUp in the background */
+  /** the server's decline token for this room: Decline on the call notification works with Vaanio in the background */
   dt?: string;
 }
 export interface GroupCallState { room: GroupRoom | null; incoming: GroupIncoming | null; ended: { reason: string; durationSec: number } | null; /** connected to the server */ ready: boolean }
@@ -318,7 +318,7 @@ const STATS_MS = 1_000;
 const QUALITY_EVERY = 3;
 let statsTimer: ReturnType<typeof setInterval> | undefined;
 let statsTick = 0;
-/** PingUp is on screen (or in PiP); off: remote video rests and nobody's level is read */
+/** Vaanio is on screen (or in PiP); off: remote video rests and nobody's level is read */
 let visible = true;
 function watchLinks() {
   if (statsTimer) return;
@@ -353,7 +353,7 @@ function watchLinks() {
     });
   }, STATS_MS);
 }
-/** Remote video on or off (PingUp in the background without PiP: nothing to show, less to decode). */
+/** Remote video on or off (Vaanio in the background without PiP: nothing to show, less to decode). */
 function showRemoteVideo() {
   for (const e of peers.values()) {
     for (const r of (e.pc as unknown as { getReceivers?: () => { track?: { kind?: string; enabled: boolean } | null }[] }).getReceivers?.() ?? []) {
@@ -1030,7 +1030,7 @@ export const groupCall = {
     return done;
   },
   setSpeaker(speaker: boolean) { patchRoom({ speaker, speakerPicked: true }); },
-  /** PingUp on screen or in PiP (true), or in the background without PiP (false): remote video and the
+  /** Vaanio on screen or in PiP (true), or in the background without PiP (false): remote video and the
    *  talking indicator rest meanwhile. Independent of my own camera pause (setVideo). */
   setVisible(on: boolean) {
     if (visible === on) return;

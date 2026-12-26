@@ -222,7 +222,7 @@ export function StickerPicker({ visible, onPick, onMusic, onClose }: { visible: 
     }
     if (c === 'photo') {
       setPhotoError(false);
-      // a PingUp-opened system screen: App lock's "Immediately" mustn't lock behind it
+      // a Vaanio-opened system screen: App lock's "Immediately" mustn't lock behind it
       const r = await withSystemUi(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: false })).catch(() => null);
       if (!r) return setPhotoError(true);
       const a = !r.canceled ? r.assets[0] : undefined;

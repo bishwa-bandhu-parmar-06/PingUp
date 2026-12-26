@@ -1,4 +1,4 @@
-/** Settings › Appearance › App icon: PingUp's alternative launcher icons. */
+/** Settings › Appearance › App icon: Vaanio's alternative launcher icons. */
 const fs = require('fs');
 const path = require('path');
 const { AndroidConfig, withAndroidManifest, withDangerousMod } = require('expo/config-plugins');

@@ -4,7 +4,7 @@ import type { AppContext } from '../context.js';
 import { chats, pendingMessages } from '../db/schema.js';
 import { blockedBetween } from './user.service.js';
 
-/** "Delivered to the phone" (✓✓) from the push itself, while PingUp is closed and can't decrypt yet.
+/** "Delivered to the phone" (✓✓) from the push itself, while Vaanio is closed and can't decrypt yet.
  *  The push carries a signed range of the waiting rows it is about; the phone posts it back, no sign-in needed. */
 
 /** old tokens named at most this many messages (FCM data must stay under 4 KB) */

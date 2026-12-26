@@ -54,7 +54,7 @@ describe('contact matching (hash on the phone, batches of ≤500)', () => {
   const user = (id: string, e164: string): Promise<MatchedUser> =>
     sha(e164).then((mobileHash) => ({ id, name: `User ${id}`, username: `u${id}`, avatarUrl: null, about: null, mobileHash }));
 
-  test('splits the address book into On PingUp / Invite; only hashes leave the phone', async () => {
+  test('splits the address book into On Vaanio / Invite; only hashes leave the phone', async () => {
     const priya = await user('1', '+919811111111');
     const sent: string[][] = [];
     const r = await matchContacts(

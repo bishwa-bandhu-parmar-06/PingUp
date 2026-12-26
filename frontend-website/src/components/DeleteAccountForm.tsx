@@ -9,7 +9,7 @@ type Step =
   | { kind: 'offline'; email?: string };
 
 interface Props {
-  /** The PingUp API base URL; empty = not configured, show the email fallback. */
+  /** The Vaanio API base URL; empty = not configured, show the email fallback. */
   apiUrl: string;
   /** Where deletion requests go by email when the API can't be reached. */
   fallbackEmail: string | null;
@@ -75,10 +75,10 @@ export function DeleteAccountForm({ apiUrl, fallbackEmail }: Props) {
   if (step.kind === 'done') {
     return (
       <div role="status" className="rounded-2xl border border-line bg-surface p-6">
-        <h3 className="font-display text-lg font-bold">Your PingUp account has been deleted</h3>
+        <h3 className="font-display text-lg font-bold">Your Vaanio account has been deleted</h3>
         <p className="mt-2 text-ink-2">
           Your profile, sign-ins, encryption keys and undelivered messages are gone. To remove chats from your phone,
-          uninstall PingUp or clear its data.
+          uninstall Vaanio or clear its data.
         </p>
       </div>
     );
@@ -86,13 +86,13 @@ export function DeleteAccountForm({ apiUrl, fallbackEmail }: Props) {
 
   if (step.kind === 'offline') {
     const subject = 'Account deletion request';
-    const body = `Please delete my PingUp account.\n\nAccount email: ${step.email ?? ''}\n\nI understand deletion is permanent.`;
+    const body = `Please delete my Vaanio account.\n\nAccount email: ${step.email ?? ''}\n\nI understand deletion is permanent.`;
     return (
       <div className="rounded-2xl border border-line bg-surface p-6">
         <h3 className="font-display text-lg font-bold">Request deletion by email</h3>
         <p className="mt-2 text-ink-2">
           {apiUrl
-            ? "We couldn't reach the PingUp server just now."
+            ? "We couldn't reach the Vaanio server just now."
             : 'Online deletion isn’t available on this site yet.'}{' '}
           Send us a request from the email address on your account and we’ll delete it and confirm by email. You can also
           delete your account instantly in the app (steps above).
@@ -157,7 +157,7 @@ export function DeleteAccountForm({ apiUrl, fallbackEmail }: Props) {
   return (
     <form onSubmit={confirmDelete} className="rounded-2xl border border-line bg-surface p-6">
       <p className="text-ink-2">
-        If a PingUp account uses <strong className="text-ink">{step.email}</strong>, we’ve emailed it a 6-digit code.
+        If a Vaanio account uses <strong className="text-ink">{step.email}</strong>, we’ve emailed it a 6-digit code.
       </p>
       <label htmlFor="del-code" className="mt-5 mb-2 block font-semibold">
         6-digit code

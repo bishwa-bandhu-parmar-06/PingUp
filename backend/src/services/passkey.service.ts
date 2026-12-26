@@ -139,7 +139,7 @@ export async function loginWithPasskey(ctx: AppContext, input: { challengeId: st
   const { rpId, origins } = rp(ctx);
   const expectedChallenge = await takeChallenge(ctx, input.challengeId, 'login');
   const [pk] = await ctx.db.select().from(passkeys).where(eq(passkeys.credentialId, input.credential.id)).limit(1);
-  if (!pk) throw unauthorized('passkey_unknown', 'This passkey isn’t linked to a PingUp account any more');
+  if (!pk) throw unauthorized('passkey_unknown', 'This passkey isn’t linked to a Vaanio account any more');
   let result: Awaited<ReturnType<typeof verifyAuthenticationResponse>>;
   try {
     result = await webauthn.verifyAuthenticationResponse({
@@ -153,7 +153,7 @@ export async function loginWithPasskey(ctx: AppContext, input: { challengeId: st
   if (!result.verified) throw unauthorized('passkey_invalid', PASSKEY_FAILED);
   await ctx.db.update(passkeys).set({ counter: result.authenticationInfo.newCounter, backedUp: result.authenticationInfo.credentialBackedUp, lastUsedAt: new Date() }).where(eq(passkeys.id, pk.id));
   const [user] = await ctx.db.select().from(users).where(eq(users.id, pk.userId)).limit(1);
-  if (!user) throw unauthorized('passkey_unknown', 'This passkey isn’t linked to a PingUp account any more');
+  if (!user) throw unauthorized('passkey_unknown', 'This passkey isn’t linked to a Vaanio account any more');
   logger.security('passkey_login', { userId: user.id });
   await requirePinIfSet(ctx, user, 'passkey');
   const tokens = await issueSession(ctx, user, input.device);

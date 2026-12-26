@@ -16,7 +16,7 @@ export interface Person {
   online?: boolean;
   /** epoch ms (live mode, from presence events) */
   lastSeenAt?: number;
-  /** the name they chose on PingUp, when `name` is how I saved them in my phonebook */
+  /** the name they chose on Vaanio, when `name` is how I saved them in my phonebook */
   profileName?: string;
   /** profile photo (null/undefined → gradient + initials) */
   avatarUrl?: string | null;
@@ -95,7 +95,7 @@ export interface Message {
   local?: boolean;
   /** Photo / voice note file. `localUri` = on this phone (shown while uploading); `url` = uploaded */
   media?: MessageMedia;
-  /** Came from the PingUp API (real timestamps) */
+  /** Came from the Vaanio API (real timestamps) */
   server?: boolean;
   /** shows a subtle "Forwarded" label above the bubble */
   forwarded?: boolean;

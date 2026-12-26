@@ -34,7 +34,7 @@ internal object CallAudio {
   private var proximity: PowerManager.WakeLock? = null
   private var app: Context? = null
 
-  /** a PingUp call has the phone's call audio (the route isn't "off") */
+  /** a Vaanio call has the phone's call audio (the route isn't "off") */
   val inCall: Boolean get() = route != "off"
 
   private val devices: AudioDeviceCallback = object : AudioDeviceCallback() {
@@ -108,7 +108,7 @@ internal object CallAudio {
     }
   }
 
-  /** The other call ended: PingUp's call takes the audio back. */
+  /** The other call ended: Vaanio's call takes the audio back. */
   fun resume() {
     main.post {
       if (!suspended) return@post

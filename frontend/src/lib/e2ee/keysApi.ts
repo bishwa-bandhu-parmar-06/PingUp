@@ -2,7 +2,7 @@ import type { ApiClient } from '@/services/api/client';
 import type { KeysApi } from './client';
 import type { PreKeyBundle } from './x3dh';
 
-/** The public-key directory over the PingUp REST API (only public keys ever go over the wire). */
+/** The public-key directory over the Vaanio REST API (only public keys ever go over the wire). */
 export const keysApi = (api: Pick<ApiClient, 'request'>): KeysApi => ({
   uploadBundle: (bundle) => api.request<{ count: number }>('/keys/bundle', { body: bundle }),
   fetchBundle: (userId) => api.request<PreKeyBundle>(`/keys/bundle/${encodeURIComponent(userId)}`),

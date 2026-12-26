@@ -153,7 +153,7 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.get('/relay/pending', ...authed, e.pending);
   r.post('/relay/ack', ...authed, e.ack);
   r.post('/relay/media-downloaded', ...authed, e.mediaDownloaded);
-  // the phone got a message push (PingUp closed): ✓✓ for the messages that push names; its signed token is the proof
+  // the phone got a message push (Vaanio closed): ✓✓ for the messages that push names; its signed token is the proof
   r.post('/relay/delivered', ...limit.pushDelivered((req) => {
     const b = (req.body ?? {}) as { u?: unknown; k?: unknown };
     return verifyDeliveryToken(ctx.config.jwt.accessSecret, String(b.u ?? ''), String(b.k ?? '')) ? `d:${String(b.u)}` : null;

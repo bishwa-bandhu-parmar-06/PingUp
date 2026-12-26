@@ -20,7 +20,7 @@ import { useApp } from '@/store/AppStore';
 import { t } from '@/i18n';
 import { colors } from '@/theme';
 
-/** "Continue with Google" matched an existing PingUp account whose email was never verified. */
+/** "Continue with Google" matched an existing Vaanio account whose email was never verified. */
 /** ← / Android back: forget the pending Google token and return to Log in. */
 const cancel = () => { clearPendingGoogleLink(); nav.replace('/login'); };
 

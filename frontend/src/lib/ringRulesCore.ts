@@ -29,7 +29,7 @@ export function ringDecision(o: { ringerMode: RingerMode; filter: DndFilter; pri
 /** What native reports for tones (nativeNotify.soundState). */
 export interface SoundState { ringerMode: RingerMode; filter: DndFilter; audioMode: number; inCall: boolean; ringing: boolean }
 
-/** Conversation tones: only on a normal ringer, DND off, and no call (PingUp's or another app's) or ring going on. */
+/** Conversation tones: only on a normal ringer, DND off, and no call (Vaanio's or another app's) or ring going on. */
 export function toneAllowed(s: SoundState): boolean {
   if (s.ringerMode !== 'normal') return false;
   if (s.filter !== 'all' && s.filter !== 'unknown') return false;
@@ -88,7 +88,7 @@ export function callActionStale(a: { callId: string; at: number; now: number; fr
 
 /* ------------------------------ call waiting ------------------------------ */
 
-/** A call push while I'm on a PingUp call: no ringing over it. The open app's waiting sheet beeps itself;
+/** A call push while I'm on a Vaanio call: no ringing over it. The open app's waiting sheet beeps itself;
  *  in the background a small heads-up (never the full-screen screen). */
 export function waitingAlert(o: { pingUpInCall: boolean; appForeground: boolean }): 'ring' | 'quiet' | 'none' {
   if (!o.pingUpInCall) return 'ring';

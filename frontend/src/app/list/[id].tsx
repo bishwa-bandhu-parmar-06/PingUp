@@ -32,7 +32,7 @@ export default function ListPage() {
   const { locked } = useChatLock();
   const preset = PRESETS.find((p) => p.key === id)?.key as PresetKey | undefined;
   const favorites = preset === 'favorites';
-  const auto = preset === 'unread' || preset === 'groups'; // filled in by PingUp, not by hand
+  const auto = preset === 'unread' || preset === 'groups'; // filled in by Vaanio, not by hand
   const list = preset ? undefined : prefs.lists.find((l) => l.id === id);
   const onTab = !preset || !prefs.hidden.includes(preset);
   const deletable = !!list || (!!preset && (REMOVABLE as string[]).includes(preset) && onTab);

@@ -89,7 +89,7 @@ export function LocationCard({ location, onLongPress, onPress }: { location: Sha
 
 /* ---------------------------- contact details ---------------------------- */
 
-/** A shared contact: call a number, message them on PingUp, save them, or invite them. */
+/** A shared contact: call a number, message them on Vaanio, save them, or invite them. */
 export function ContactSheet({ contact, onClose }: { contact: SharedContact | null; onClose: () => void }) {
   const { lookupNumber, openChatWith, toast } = useApp();
   const [busy, setBusy] = useState(false);

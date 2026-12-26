@@ -1,4 +1,4 @@
-/** Live mode: keeps the store in sync with the PingUp API. */
+/** Live mode: keeps the store in sync with the Vaanio API. */
 import { contactText, locationText } from '@/lib/shareCards';
 import type { Dispatch } from 'react';
 import type { Socket } from 'socket.io-client';
@@ -69,7 +69,7 @@ export type StatusPost = (
   scheduleAt?: number;
 };
 
-/** POST /users/lookup-number → which PingUp user (if any) has this number. */
+/** POST /users/lookup-number → which Vaanio user (if any) has this number. */
 export interface NumberLookup { number: string; self: boolean; userId: UserId | null }
 
 /** WebRTC ICE server (STUN / TURN) as the server sends it */
@@ -143,7 +143,7 @@ export interface LiveDeps {
   retryPause?: { first: number; max: number };
   /** where the offline action queue is kept, per account (the app: SQLite prefs). Default: memory only. */
   pendingStore?: { load: (userId: string) => Promise<string | null | undefined>; save: (userId: string, json: string) => Promise<void> };
-  /** headless run while PingUp is closed (src/lib/bg): no per-group member fetches */
+  /** headless run while Vaanio is closed (src/lib/bg): no per-group member fetches */
   background?: boolean;
 }
 
@@ -1291,7 +1291,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     listen('status:reaction', (p: { statusId: string; userId: string; name?: string; emoji: string | null; at: string }) => {
       if (p.emoji) {
         dispatch({ type: 'INCOMING_STATUS_REACTION', statusId: p.statusId, personId: p.userId, emoji: p.emoji, time: statusTime(Date.parse(p.at), now()) });
-        notify?.({ personId: p.userId, title: p.name ?? 'PingUp', body: t('store.reactedToStatus', { emoji: p.emoji }), href: '/my-status', tag: `status:${p.statusId}:status_reaction` });
+        notify?.({ personId: p.userId, title: p.name ?? 'Vaanio', body: t('store.reactedToStatus', { emoji: p.emoji }), href: '/my-status', tag: `status:${p.statusId}:status_reaction` });
       }
       reloadStatusesSoon();
     });
@@ -1626,7 +1626,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       for (const [name, run] of [...undone]) void step(name, run);
       if (sec?.e2ee) void sec.resume().catch(() => {});
     },
-    /** PingUp closed (headless): this phone's lists, then, with `drain`, what waits on the relay (HTTP only).
+    /** Vaanio closed (headless): this phone's lists, then, with `drain`, what waits on the relay (HTTP only).
      *  False when not signed in or the keys couldn't open. */
     async syncInBackground(drain = true): Promise<boolean> {
       await warmStart();
@@ -1787,7 +1787,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       }
     },
 
-    /** New chat search: is this one typed number on PingUp? (rate-limited server-side; nothing stored) */
+    /** New chat search: is this one typed number on Vaanio? (rate-limited server-side; nothing stored) */
     async lookupNumber(raw: string): Promise<NumberLookup> {
       const r = await api.request<{ number: string; self: boolean; user: PublicUserDTO | null }>('/users/lookup-number', { body: { mobile: raw } });
       if (r.user) registerPeople([toPerson(r.user)]);

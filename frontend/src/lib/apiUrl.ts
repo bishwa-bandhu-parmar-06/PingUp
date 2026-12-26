@@ -1,4 +1,4 @@
-/** The live PingUp API (Render). Release builds use it unless EXPO_PUBLIC_API_URL names another https server. */
+/** The live Vaanio API (Render). Release builds use it unless EXPO_PUBLIC_API_URL names another https server. */
 export const LIVE_API_URL = 'https://pingup-l3dl.onrender.com';
 
 const clean = (v: string | undefined) => (v ?? '').trim().replace(/\/+$/, '');

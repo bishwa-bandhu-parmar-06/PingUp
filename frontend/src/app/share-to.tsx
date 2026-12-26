@@ -24,7 +24,7 @@ import { colors, fonts } from '@/theme';
 const initialCaption = (p: ReturnType<typeof planShare> | null) =>
   p && p.items.length <= 1 && p.text ? (p.items.length ? p.text.slice(0, 1024) : p.text) : '';
 
-/** Share → PingUp: pick up to 5 chats, add a caption, send. Locked, archived and read-only chats aren't listed. */
+/** Share → Vaanio: pick up to 5 chats, add a caption, send. Locked, archived and read-only chats aren't listed. */
 export default function ShareTo() {
   const insets = useSafeAreaInsets();
   const { state, sendMediaBatch, sendMessage, toast } = useApp();

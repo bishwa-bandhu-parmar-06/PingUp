@@ -2,7 +2,7 @@ import { io, type Socket } from 'socket.io-client';
 import type { ApiClient } from '../api/client';
 import { payloadBytes, recordUsage, socketCategory } from '@/lib/dataSettingsCore';
 
-/** Real-time connection to the PingUp API (Socket.io over WebSocket) — framework-free, so the live sync can be
+/** Real-time connection to the Vaanio API (Socket.io over WebSocket) — framework-free, so the live sync can be
  *  tested end to end in Node (tests/e2e). The app uses the instance in ./index.ts. */
 export type Ack<T = unknown> = { ok: true; data: T } | { ok: false; error: { code: string; message: string } };
 

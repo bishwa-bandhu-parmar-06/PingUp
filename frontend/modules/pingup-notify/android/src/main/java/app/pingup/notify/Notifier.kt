@@ -20,7 +20,7 @@ import androidx.core.app.Person
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Builds every PingUp notification, from a push or from the running app.
+/** Builds every Vaanio notification, from a push or from the running app.
  *  Settings come from SharedPreferences, so they apply even when JavaScript isn't running. */
 object Notifier {
   private const val PREFS = "pingup_notify"
@@ -85,10 +85,10 @@ object Notifier {
       val existing = nm.getNotificationChannel(id)
       if (existing != null) {
         // renamed in place when the app language changes; the user's sound and other choices stay
-        rename(nm, existing, c.optString("name", "PingUp"), c.optString("description", ""))
+        rename(nm, existing, c.optString("name", "Vaanio"), c.optString("description", ""))
         continue
       }
-      val ch = NotificationChannel(id, c.optString("name", "PingUp"), if (c.optInt("importance", 4) >= 4) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT)
+      val ch = NotificationChannel(id, c.optString("name", "Vaanio"), if (c.optInt("importance", 4) >= 4) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT)
       ch.description = c.optString("description", "")
       val ringtone = c.optString("usage") == "ringtone"
       val attrs = AudioAttributes.Builder()
@@ -216,7 +216,7 @@ object Notifier {
 
   /** Opens a screen of the app (expo-router deep link), e.g. "chat/<id>", "calls", "chats". */
   private fun openLink(ctx: Context, path: String, req: Int): PendingIntent {
-    val i = Intent(Intent.ACTION_VIEW, Uri.parse("pingup://$path")).setPackage(ctx.packageName)
+    val i = Intent(Intent.ACTION_VIEW, Uri.parse("vaanio://$path")).setPackage(ctx.packageName)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     return PendingIntent.getActivity(ctx, req, i, flags())
   }
@@ -295,7 +295,7 @@ object Notifier {
   /** Builds and posts a chat's notification from its saved lines. */
   private fun postChat(ctx: Context, chatId: String, stored: JSONObject, quiet: Boolean, failed: Boolean = false) {
     val group = stored.optBoolean("group")
-    val title = stored.optString("title").ifEmpty { "PingUp" }
+    val title = stored.optString("title").ifEmpty { "Vaanio" }
     val channel = channelId(ctx, stored.optString("base").ifEmpty { if (group) "grp" else "msg" })
     val lines = stored.optJSONArray("lines") ?: JSONArray()
     val count = stored.optInt("count", 1).coerceAtLeast(1)
@@ -320,7 +320,7 @@ object Notifier {
     val newCount = newMessages(ctx, count)
     if (locked) {
       // Chat lock: never who or what, and no reply
-      b.setContentTitle("PingUp")
+      b.setContentTitle("Vaanio")
         .setContentText(newCount)
         .setContentIntent(openLink(ctx, "chats", chatNotifId(chatId)))
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -351,7 +351,7 @@ object Notifier {
       b.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .setPublicVersion(
           NotificationCompat.Builder(ctx, channel).setSmallIcon(smallIcon(ctx)).setColor(ACCENT)
-            .setContentTitle("PingUp").setContentText(newCount).setNumber(unread).build()
+            .setContentTitle("Vaanio").setContentText(newCount).setNumber(unread).build()
         )
     }
     val n = b.build()
@@ -464,7 +464,7 @@ object Notifier {
 
   private fun newMessages(ctx: Context, count: Int) = ctx.resources.getQuantityString(R.plurals.pingup_push_new_messages, count, count)
 
-  /** Bundles several chats under one "PingUp" header (silent: each chat already alerted). */
+  /** Bundles several chats under one "Vaanio" header (silent: each chat already alerted). */
   private fun summary(ctx: Context, channel: String) {
     val p = prefs(ctx)
     val chats = p.all.keys.count { it.startsWith(K_CHAT) }
@@ -474,7 +474,7 @@ object Notifier {
     val n = NotificationCompat.Builder(ctx, channel)
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)
-      .setContentTitle("PingUp")
+      .setContentTitle("Vaanio")
       .setContentText(line)
       .setStyle(NotificationCompat.InboxStyle().setSummaryText(line))
       .setGroup(GROUP_MESSAGES)
@@ -571,11 +571,11 @@ object Notifier {
     if (!call.optBoolean("again") && (wasMissed(ctx, callId) || isOver(ctx, callId))) return false
     // the push and the running app both show this call; posting it again would make Android stop the ringtone
     if (isRinging(ctx, callId)) { CallRinger.resume(callId); return false }
-    // call waiting: never a ring or the full-screen screen over my PingUp call; the open app's sheet beeps itself
+    // call waiting: never a ring or the full-screen screen over my Vaanio call; the open app's sheet beeps itself
     val waiting = waitingAlert(CallAudio.inCall && CallEvents.jsAlive, appInForeground(ctx))
     if (waiting == "none") return false
     val loud = callChannel(ctx)
-    val name = call.optString("name").ifEmpty { "PingUp" }
+    val name = call.optString("name").ifEmpty { "Vaanio" }
     val video = call.optString("media") == "video"
     val group = call.optBoolean("group")
     val callerName = call.optString("caller")
@@ -695,7 +695,7 @@ object Notifier {
     return true
   }
 
-  /** Answered from a headset / watch / car with PingUp closed: open it. Android 10+ blocks starts from the
+  /** Answered from a headset / watch / car with Vaanio closed: open it. Android 10+ blocks starts from the
    *  background, so a "Tap to join" alert (full-screen on a locked phone) stays until it opens. */
   fun openToAnswer(ctx: Context, call: JSONObject) {
     val pi = launchWithCall(ctx, "answer", call, 24)
@@ -720,7 +720,7 @@ object Notifier {
     val n = NotificationCompat.Builder(ctx, channel)
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)
-      .setContentTitle(call.optString("name").ifEmpty { "PingUp" })
+      .setContentTitle(call.optString("name").ifEmpty { "Vaanio" })
       .setContentText(ctx.getString(R.string.pingup_call_tap_to_join))
       .setCategory(NotificationCompat.CATEGORY_CALL)
       .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -734,7 +734,7 @@ object Notifier {
     notify(ctx, JOIN_TAG, CALL_ID, n)
   }
 
-  /** Silence unknown callers while PingUp is closed: { on, contacts: [userId] } written by the app.
+  /** Silence unknown callers while Vaanio is closed: { on, contacts: [userId] } written by the app.
    *  A silenced call doesn't ring; its id is kept so the Calls tab can label it. */
   fun silenceCall(ctx: Context, callId: String?, callerId: String?): Boolean {
     val raw = prefs(ctx).getString(K_SILENCE, null) ?: return false
@@ -823,7 +823,7 @@ object Notifier {
     val n = NotificationCompat.Builder(ctx, channelId(ctx, "other"))
       .setSmallIcon(smallIcon(ctx))
       .setColor(ACCENT)
-      .setContentTitle(if (count == 1) name else "PingUp")
+      .setContentTitle(if (count == 1) name else "Vaanio")
       .setContentText(text)
       .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
       .setNumber(count)

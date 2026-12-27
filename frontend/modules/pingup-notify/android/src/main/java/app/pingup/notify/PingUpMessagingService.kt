@@ -108,8 +108,11 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
   }
 
   /** ms a call push may ring: the app's limit cut to the server's deadline (0 = already over). */
-  private fun ringWindow(ctx: Context, d: Map<String, String>): Long =
-    RingTime.window(Notifier.settings(ctx).optLong("ringMs", RingTime.DEFAULT_MS), d["ru"]?.toLongOrNull(), System.currentTimeMillis())
+  private fun ringWindow(ctx: Context, d: Map<String, String>): Long {
+    val now = System.currentTimeMillis()
+    val until = RingTime.local(d["ru"]?.toLongOrNull(), d["sa"]?.toLongOrNull(), now)
+    return RingTime.window(Notifier.settings(ctx).optLong("ringMs", RingTime.DEFAULT_MS), until, now)
+  }
 
   /** A scheduled call was cancelled or changed while Vaanio is closed: its saved reminders (callEventAlarms.ts) are
    *  removed, or moved with the new start time. Without a time to compare they stay. */

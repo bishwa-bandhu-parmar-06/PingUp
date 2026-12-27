@@ -1166,7 +1166,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     });
 
     /* calls */
-    listen('call:incoming', (p: { callId: string; chatId: string; media: 'voice' | 'video'; from: PublicUserDTO; dt?: string; waiting?: boolean; ringUntil?: number | string }) => {
+    listen('call:incoming', (p: { callId: string; chatId: string; media: 'voice' | 'video'; from: PublicUserDTO; dt?: string; waiting?: boolean; ringUntil?: number | string; sentAt?: number }) => {
       registerPeople([toPerson(p.from)]);
       if (getState().blocked.includes(p.from.id)) return void emitWithAck('call:decline', { callId: p.callId }).catch(() => {});
       // Settings › Privacy › Calls › Silence unknown callers: no ring, no call screen — a quiet notice, and
@@ -1178,7 +1178,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       // tell the caller it's ringing here (their screen switches from "Calling…" to "Ringing…")
       void emitWithAck('call:ringing', { callId: p.callId }).catch(() => {});
       // the server's ring deadline: the ring here ends with it
-      noteRingUntil(p.callId, p.ringUntil);
+      noteRingUntil(p.callId, p.ringUntil, p.sentAt);
       dispatch({ type: 'SET_INCOMING_CALL', call: { callId: p.callId, personId: p.from.id, chatId: p.chatId, media: p.media, dt: p.dt, ...(p.waiting ? { waiting: true } : {}) } });
       limitRing(() => dispatch({ type: 'CLEAR_INCOMING_CALL', callId: p.callId }));
     });

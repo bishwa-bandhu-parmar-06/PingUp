@@ -56,10 +56,17 @@ export function ringWindowMs(ringMs: number, ringUntil: number | undefined | nul
   return left <= 0 ? 0 : Math.min(base, left);
 }
 
+/** The deadline on this phone's clock: with the server's send time (sentAt / sa) a wrong phone clock can't
+ *  cut the ring short or stop it. Without sentAt (older server) the deadline is used as sent. */
+export function localRingUntil(ringUntil: number | undefined, sentAt: unknown, now: number): number | undefined {
+  const sa = parseRingUntil(sentAt);
+  return ringUntil === undefined || sa === undefined ? ringUntil : now + (ringUntil - sa);
+}
+
 const deadlines = new Map<string, number>();
-/** call:incoming / gcall:incoming carried ringUntil: remembered for the ring of that call */
-export function noteRingUntil(callId: string, v: unknown) {
-  const t = parseRingUntil(v);
+/** call:incoming / gcall:incoming carried ringUntil (+ sentAt): remembered for the ring of that call */
+export function noteRingUntil(callId: string, v: unknown, sentAt?: unknown, now = Date.now()) {
+  const t = localRingUntil(parseRingUntil(v), sentAt, now);
   if (!callId || t === undefined) return;
   deadlines.delete(callId);
   deadlines.set(callId, t);

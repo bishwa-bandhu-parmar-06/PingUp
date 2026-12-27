@@ -236,7 +236,7 @@ export class GroupCallManager {
       r.rangAt.set(id, Date.now());
       rung.push(id);
       const dt = groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, id);
-      this.ctx.realtime.toUser(id, 'gcall:incoming', { ...this.state(r), from: fromP, participants: this.members(r).map((u) => profiles.get(u)).filter(Boolean), dt, ringUntil: this.ringUntil(r, id), ...(r.askedAgain.has(id) ? { again: true } : {}) });
+      this.ctx.realtime.toUser(id, 'gcall:incoming', { ...this.state(r), from: fromP, participants: this.members(r).map((u) => profiles.get(u)).filter(Boolean), dt, ringUntil: this.ringUntil(r, id), sentAt: Date.now(), ...(r.askedAgain.has(id) ? { again: true } : {}) });
       if (!this.ctx.presence.isForeground(id)) {
         this.pushRing(r, id, from, fromP?.name, groupName);
       } else {
@@ -283,7 +283,7 @@ export class GroupCallManager {
       title: fromName ?? 'Vaanio',
       // the phone writes this text in its own language (Notifier.kt); English is only a fallback
       body: `Incoming group ${r.media} call`,
-      data: { type: 'group_call', roomId: r.id, chatId: r.chatId ?? '', media: r.media, callerId: from, groupName, dt: groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, id), ru: String(this.ringUntil(r, id)), ...(late ? { late: '1' } : {}), ...(r.askedAgain.has(id) ? { again: '1' } : {}) },
+      data: { type: 'group_call', roomId: r.id, chatId: r.chatId ?? '', media: r.media, callerId: from, groupName, dt: groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, id), ru: String(this.ringUntil(r, id)), sa: String(Date.now()), ...(late ? { late: '1' } : {}), ...(r.askedAgain.has(id) ? { again: '1' } : {}) },
       ttlSeconds,
     }, {
       still: () => this.isOpen(r) && r.ringing.get(id) === ring,
@@ -379,6 +379,11 @@ export class GroupCallManager {
   private async enter(r: Room, me: string) {
     // it may have ended while the caller was checking: joining it would leave me "busy" for good
     this.room(r.id);
+    // joined by link while it rang here: that ring (and any knock) ends, or its timeout would "miss" me mid-call
+    const ring = r.ringing.get(me);
+    if (ring) { clearTimeout(ring); r.ringing.delete(me); }
+    r.pushed.delete(me);
+    r.knocking.delete(me);
     const now = new Date();
     r.joined.add(me);
     this.byUser.set(me, r.id);
@@ -457,7 +462,7 @@ export class GroupCallManager {
     if (!this.rooms.get(r.id)?.ringing.has(userId)) return null;
     return {
       ...this.state(r), from: profiles.get(r.hostId), participants: this.members(r).map((u) => profiles.get(u)).filter(Boolean), groupName,
-      dt: groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, userId), ringUntil: this.ringUntil(r, userId), ...(r.askedAgain.has(userId) ? { again: true } : {}),
+      dt: groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, userId), ringUntil: this.ringUntil(r, userId), sentAt: Date.now(), ...(r.askedAgain.has(userId) ? { again: true } : {}),
     };
   }
 
@@ -470,7 +475,7 @@ export class GroupCallManager {
     if (!r) return;
     void publicProfiles(this.ctx, userId, [r.hostId, ...this.members(r)]).then((profiles) => {
       if (!this.rooms.get(r.id)?.ringing.has(userId)) return;
-      this.ctx.realtime.toUser(userId, 'gcall:incoming', { ...this.state(r), from: profiles.get(r.hostId), participants: this.members(r).map((u) => profiles.get(u)).filter(Boolean), dt: groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, userId), ringUntil: this.ringUntil(r, userId), ...(r.askedAgain.has(userId) ? { again: true } : {}) });
+      this.ctx.realtime.toUser(userId, 'gcall:incoming', { ...this.state(r), from: profiles.get(r.hostId), participants: this.members(r).map((u) => profiles.get(u)).filter(Boolean), dt: groupDeclineToken(this.ctx.config.jwt.accessSecret, r.id, userId), ringUntil: this.ringUntil(r, userId), sentAt: Date.now(), ...(r.askedAgain.has(userId) ? { again: true } : {}) });
     }).catch(() => {});
   }
 

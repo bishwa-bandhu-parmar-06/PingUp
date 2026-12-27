@@ -627,6 +627,9 @@ object Notifier {
       }
     }
 
+    // another call took over the one call notification: its ring stops now, or no later stop would match it
+    val before = prefs(ctx).getString("ringing", null)
+    if (before != null && before != callId) CallRinger.stop(null)
     // before anything is shown: the incoming-call screen checks it
     prefs(ctx).edit().putString("ringing", callId).apply()
     ringPostedAt = SystemClock.elapsedRealtime()

@@ -139,7 +139,9 @@ export class CallManager {
     if (!m || !this.groupOf(userId)) return null;
     // sent again: the room now, and they offer everyone (the host's first offer never reached their room)
     const now = this.groupRoomFor(userId, m.callId);
-    return { callId: m.callId, ...m.payload, ...(now ? { room: { ...(m.payload.room as object), ...now } } : {}) };
+    // they left that room since (and may be in another): the old move is never sent again
+    if (!now) return null;
+    return { callId: m.callId, ...m.payload, room: { ...(m.payload.room as object), ...now } };
   }
   /** set by the group call manager: that room as it is now, with `peers` = everyone else in it */
   groupRoomFor: (userId: string, roomId: string) => Record<string, unknown> | null = () => null;
@@ -252,7 +254,7 @@ export class CallManager {
     const from = (await publicProfiles(this.ctx, toUserId, [me])).get(me);
     // `dt`: the backgrounded app's call notification can Decline with it (same token as the push)
     this.ctx.realtime.toUser(toUserId, 'call:incoming', {
-      callId: call.id, chatId, media, from, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, toUserId), ringUntil: call.ringUntil, ...(call.waiting ? { waiting: true } : {}),
+      callId: call.id, chatId, media, from, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, toUserId), ringUntil: call.ringUntil, sentAt: Date.now(), ...(call.waiting ? { waiting: true } : {}),
     });
     // an app in the background may be paused: it rings by push (the same notification as its own)
     if (!this.ctx.presence.isForeground(toUserId)) this.pushRing(call, chatId, from?.name);
@@ -283,8 +285,8 @@ export class CallManager {
       title: callerName ?? 'Vaanio',
       // the phone writes this text in its own language (Notifier.kt); English is only a fallback
       body: `Incoming ${call.media} call`,
-      // ru: when the ring ends (epoch ms), so the phone stops ringing on time
-      data: { type: 'call', callId: call.id, chatId, media: call.media, callerId: call.callerId, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, call.calleeId), ru: String(call.ringUntil) },
+      // ru: when the ring ends (epoch ms); sa: server time now, so a phone with a wrong clock still rings
+      data: { type: 'call', callId: call.id, chatId, media: call.media, callerId: call.callerId, dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, call.calleeId), ru: String(call.ringUntil), sa: String(Date.now()) },
       ttlSeconds,
     }, {
       still: () => this.live.get(call.id) === call && call.state === 'ringing',
@@ -420,7 +422,7 @@ export class CallManager {
       if (this.live.get(call.id)?.state !== 'ringing') return;
       void getOrCreateDirect(this.ctx, call.callerId, userId).then((chatId) => {
         this.ctx.realtime.toUser(userId, 'call:incoming', {
-          callId: call.id, chatId, media: call.media, from: p.get(call.callerId), dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, userId), ringUntil: call.ringUntil, ...(call.waiting ? { waiting: true } : {}),
+          callId: call.id, chatId, media: call.media, from: p.get(call.callerId), dt: declineToken(this.ctx.config.jwt.accessSecret, call.id, userId), ringUntil: call.ringUntil, sentAt: Date.now(), ...(call.waiting ? { waiting: true } : {}),
         });
       });
     }).catch(() => {});

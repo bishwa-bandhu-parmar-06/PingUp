@@ -7,7 +7,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   AUDIO_MODE, CALL_ACTION_MAX_AGE_MS, CALL_ACTION_SEEN_TTL_MS, DEFAULT_RING_MS, callActionKey, callActionStale, dndBlocks,
-  noteRingUntil, parseRingUntil, ringDecision, ringLeftMs, ringWindowMs, toneAllowed, waitingAlert, type SoundState,
+  localRingUntil, noteRingUntil, parseRingUntil, ringDecision, ringLeftMs, ringWindowMs, toneAllowed, waitingAlert, type SoundState,
 } from '@/lib/ringRulesCore';
 
 const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
@@ -173,12 +173,29 @@ describe('ring deadline: the server\'s ringUntil / ru, else 30 s', () => {
     assert.equal(ringLeftMs('c-unknown', now), 30_000);
   });
 
+  it('a phone clock that is wrong still rings the full time (server sentAt / sa)', () => {
+    const server = 1_700_000_000_000;
+    // phone 60 s fast: the deadline moves onto the phone's clock, so it still rings 30 s
+    const fast = server + 60_000;
+    noteRingUntil('c-fast', server + 30_000, server, fast);
+    assert.equal(ringLeftMs('c-fast', fast), 30_000);
+    // phone 60 s slow: never rings past the server's deadline either
+    const slow = server - 60_000;
+    noteRingUntil('c-slow', String(server + 20_000), String(server), slow);
+    assert.equal(ringLeftMs('c-slow', slow), 20_000);
+    // an older server without sentAt: the deadline as sent
+    assert.equal(localRingUntil(server, undefined, fast), server);
+    assert.equal(localRingUntil(undefined, server, fast), undefined);
+  });
+
   it('native mirrors it (RingTime), the push reads ru, and nothing says 35 s any more', () => {
     const w = slice(ringer, 'fun window(', '\n  }');
     assert.match(w, /if \(left <= 0\) 0 else minOf\(base, left\)/);
     assert.match(ringer, /const val DEFAULT_MS = 30_000L/);
     const svc = read(`${NATIVE}PingUpMessagingService.kt`);
-    assert.match(svc, /RingTime\.window\(Notifier\.settings\(ctx\)\.optLong\("ringMs", RingTime\.DEFAULT_MS\), d\["ru"\]\?\.toLongOrNull\(\), System\.currentTimeMillis\(\)\)/);
+    assert.match(svc, /RingTime\.local\(d\["ru"\]\?\.toLongOrNull\(\), d\["sa"\]\?\.toLongOrNull\(\), now\)/);
+    assert.match(svc, /RingTime\.window\(Notifier\.settings\(ctx\)\.optLong\("ringMs", RingTime\.DEFAULT_MS\), until, now\)/);
+    assert.match(slice(ringer, 'fun local(', '\n}'), /now \+ \(ringUntil - sentAt\)/);
     for (const branch of ['"call" -> {', '"group_call" -> {']) assert.match(slice(svc, branch, '\n      }'), /if \(ring <= 0\) return/, branch);
     assert.doesNotMatch(svc, /45_000/);
     assert.match(showCall, /timeoutMs\.coerceIn\(1_000, 120_000\)/);
@@ -186,8 +203,8 @@ describe('ring deadline: the server\'s ringUntil / ru, else 30 s', () => {
     assert.match(settings, /const RING_MS = DEFAULT_RING_MS;/);
     assert.doesNotMatch(settings + js, /35_000/);
     assert.match(js, /const left = ringLeftMs\(c\.callId\);\s*\/\/[^\n]*\n\s*if \(left <= 0\) return;/);
-    assert.match(read('src/store/live.ts'), /noteRingUntil\(p\.callId, p\.ringUntil\)/);
-    assert.match(read('src/lib/groupCall.ts'), /noteRingUntil\(roomId!, d\.ringUntil\)/);
+    assert.match(read('src/store/live.ts'), /noteRingUntil\(p\.callId, p\.ringUntil, p\.sentAt\)/);
+    assert.match(read('src/lib/groupCall.ts'), /noteRingUntil\(roomId!, d\.ringUntil, d\.sentAt\)/);
   });
 });
 

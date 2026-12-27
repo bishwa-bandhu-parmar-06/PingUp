@@ -775,6 +775,8 @@ function onEvent(event: string, d: Record<string, unknown>) {
   switch (event) {
     case 'gcall:incoming': {
       if (room) { void port?.emit('gcall:decline', { roomId }); return; }
+      // another group call is already ringing here: this one is declined, so its caller isn't left on "Ringing"
+      if (state.incoming && state.incoming.roomId !== roomId) { void port?.emit('gcall:decline', { roomId }); return; }
       const from = (d.from as { id?: string } | undefined)?.id ?? (d.hostId as string);
       const chatId = (d.chatId as string | null | undefined) || null;
       // Silence unknown callers, like 1-to-1 calls: a call from one of my groups is never "unknown"; one
@@ -783,7 +785,7 @@ function onEvent(event: string, d: Record<string, unknown>) {
       // confirm ringing only when we really ring; otherwise the server rings by push
       void port?.emit('gcall:ringing', { roomId });
       // the server's ring deadline: the ring here ends with it
-      noteRingUntil(roomId!, d.ringUntil);
+      noteRingUntil(roomId!, d.ringUntil, d.sentAt);
       const participants = ((d.participants as { id: string }[] | undefined) ?? []).map((p) => p.id).filter((id) => id !== me);
       set({ incoming: { roomId: roomId!, media: d.media as Media, from, participants: participants.length ? participants : [from], chatId, dt: typeof d.dt === 'string' ? d.dt : undefined } });
       ringTimer = setTimeout(() => groupCall.stopRinging(roomId), RING_LIMIT_MS);

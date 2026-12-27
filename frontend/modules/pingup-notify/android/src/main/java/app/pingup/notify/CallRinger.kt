@@ -220,6 +220,10 @@ internal object RingTime {
     val left = ringUntil - now
     return if (left <= 0) 0 else minOf(base, left)
   }
+
+  /** The deadline on this phone's clock, from the server's send time (sa): a wrong phone clock can't stop the ring. */
+  fun local(ringUntil: Long?, sentAt: Long?, now: Long): Long? =
+    if (ringUntil == null || sentAt == null || sentAt <= 0) ringUntil else now + (ringUntil - sentAt)
 }
 
 /** Volume key pressed while ringing: the ring goes quiet, like WhatsApp (seen as a ring-volume change). */

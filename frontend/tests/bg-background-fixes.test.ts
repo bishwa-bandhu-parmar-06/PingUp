@@ -52,7 +52,7 @@ describe('HIGH 1: a notification reply is never sent twice', () => {
     assert.match(done, /if \(result == "failed"\) changed = ReplyDrafts\.markFailed\(ctx, id\)/);
     assert.match(done, /ReplyDrafts\.remove\(ctx, id\)/);
     assert.match(read(`${NATIVE}PingUpNotifyModule.kt`), /Function\("replyResult"\)/);
-    const task = read('src/lib/bg/messageTask.ts');
+    const task = read('src/lib/bg/messageTask.ts').replace(/\r\n/g, '\n');
     assert.ok(task.indexOf('await rt.flush();\n  done(replyResultOf(st))') > 0, 'saved to the database before it is reported queued');
   });
 });

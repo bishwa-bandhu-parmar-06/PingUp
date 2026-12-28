@@ -3,6 +3,7 @@ import { defineStrings } from '../define';
 export default defineStrings({
   en: {
     deleted: 'This message was deleted',
+    youDeleted: 'You deleted this message',
     media: 'Media',
     statusQuote: 'Status · {preview}',
     spoilerA11y: 'Spoiler. Tap to reveal',
@@ -84,6 +85,7 @@ export default defineStrings({
   },
   hi: {
     deleted: 'यह मैसेज हटा दिया गया',
+    youDeleted: 'आपने यह मैसेज हटा दिया',
     media: 'मीडिया',
     statusQuote: 'स्टेटस · {preview}',
     spoilerA11y: 'स्पॉइलर। देखने के लिए टैप करें',
@@ -165,6 +167,7 @@ export default defineStrings({
   },
   bn: {
     deleted: 'এই মেসেজটি মুছে ফেলা হয়েছে',
+    youDeleted: 'আপনি এই মেসেজটি মুছে ফেলেছেন',
     media: 'মিডিয়া',
     statusQuote: 'স্ট্যাটাস · {preview}',
     spoilerA11y: 'স্পয়লার। দেখতে ট্যাপ করুন',
@@ -246,6 +249,7 @@ export default defineStrings({
   },
   mr: {
     deleted: 'हा मेसेज हटवला गेला',
+    youDeleted: 'तुम्ही हा मेसेज हटवला',
     media: 'मीडिया',
     statusQuote: 'स्टेटस · {preview}',
     spoilerA11y: 'स्पॉयलर. पाहण्यासाठी टॅप करा',
@@ -327,6 +331,7 @@ export default defineStrings({
   },
   te: {
     deleted: 'ఈ మెసేజ్ తొలగించబడింది',
+    youDeleted: 'మీరు ఈ మెసేజ్‌ను తొలగించారు',
     media: 'మీడియా',
     statusQuote: 'స్టేటస్ · {preview}',
     spoilerA11y: 'స్పాయిలర్. చూడటానికి నొక్కండి',
@@ -408,6 +413,7 @@ export default defineStrings({
   },
   ta: {
     deleted: 'இந்தச் செய்தி நீக்கப்பட்டது',
+    youDeleted: 'இந்தச் செய்தியை நீக்கினீர்கள்',
     media: 'மீடியா',
     statusQuote: 'ஸ்டேட்டஸ் · {preview}',
     spoilerA11y: 'ஸ்பாய்லர். பார்க்கத் தட்டவும்',
@@ -489,6 +495,7 @@ export default defineStrings({
   },
   gu: {
     deleted: 'આ મેસેજ ડિલીટ કરવામાં આવ્યો હતો',
+    youDeleted: 'તમે આ મેસેજ ડિલીટ કર્યો',
     media: 'મીડિયા',
     statusQuote: 'સ્ટેટસ · {preview}',
     spoilerA11y: 'સ્પોઇલર. જોવા માટે ટૅપ કરો',
@@ -570,6 +577,7 @@ export default defineStrings({
   },
   kn: {
     deleted: 'ಈ ಸಂದೇಶವನ್ನು ಅಳಿಸಲಾಗಿದೆ',
+    youDeleted: 'ನೀವು ಈ ಸಂದೇಶವನ್ನು ಅಳಿಸಿದ್ದೀರಿ',
     media: 'ಮೀಡಿಯಾ',
     statusQuote: 'ಸ್ಟೇಟಸ್ · {preview}',
     spoilerA11y: 'ಸ್ಪಾಯ್ಲರ್. ನೋಡಲು ಟ್ಯಾಪ್ ಮಾಡಿ',
@@ -651,6 +659,7 @@ export default defineStrings({
   },
   ml: {
     deleted: 'ഈ മെസേജ് ഇല്ലാതാക്കി',
+    youDeleted: 'നിങ്ങൾ ഈ മെസേജ് ഇല്ലാതാക്കി',
     media: 'മീഡിയ',
     statusQuote: 'സ്റ്റാറ്റസ് · {preview}',
     spoilerA11y: 'സ്‌പോയിലർ. കാണാൻ ടാപ്പ് ചെയ്യുക',
@@ -732,6 +741,7 @@ export default defineStrings({
   },
   pa: {
     deleted: 'ਇਹ ਮੈਸੇਜ ਮਿਟਾ ਦਿੱਤਾ ਗਿਆ',
+    youDeleted: 'ਤੁਸੀਂ ਇਹ ਮੈਸੇਜ ਮਿਟਾ ਦਿੱਤਾ',
     media: 'ਮੀਡੀਆ',
     statusQuote: 'ਸਟੇਟਸ · {preview}',
     spoilerA11y: 'ਸਪੌਇਲਰ। ਦੇਖਣ ਲਈ ਟੈਪ ਕਰੋ',

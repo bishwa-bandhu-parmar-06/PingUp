@@ -7,7 +7,7 @@ export type TextPiece =
   | { type: 'link'; text: string; href: string };
 
 // http(s)://…, www.… and bare e-mail addresses; a mention is @ + a name-like word
-const TOKEN = /(https?:\/\/[^\s<>"]+|www\.[^\s<>"]+\.[^\s<>"]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|@[A-Za-z][A-Za-z0-9._]{0,23})/g;
+const TOKEN = /(https?:\/\/[^\s<>"]+|www\.[^\s<>"]+\.[^\s<>"]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|@[A-Za-z0-9](?:[A-Za-z0-9._]{0,22}[A-Za-z0-9])?)/g;
 /** punctuation that ends a sentence, not the link ("see https://x.com/a." → the dot stays text) */
 const TRAILING = /[.,!?;:'"’”)\]}]+$/;
 

@@ -12,7 +12,7 @@ test('the mic turns into Send while a voice note is recording', () => {
 
 test('releasing a held mic is never also a tap, so slide up to lock cannot send', () => {
   const bar = readFileSync(new URL('../src/components/InputBar.tsx', import.meta.url), 'utf8');
-  assert.match(bar, /onPress=\{\(\) => \{ if \(!hold\.current\.held\)/);
+  assert.match(bar, /onPress=\{\(\) => \{\s*if \(hold\.current\.held\) return;/);
   // the swapped icon must not own the touch, or the release is lost
   assert.match(bar, /pointerEvents="none">\s*<PopOnChange trigger=\{button/);
 });

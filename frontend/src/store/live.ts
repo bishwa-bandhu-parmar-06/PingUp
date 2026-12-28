@@ -12,7 +12,7 @@ import { scheduleHooks } from '@/lib/scheduleHooks';
 import { reminderHooks } from '@/lib/reminderHooks';
 import type { CallLog, Chat, ChatId, Message, MessageId, UserId } from '@/data/types';
 import {
-  asMe, fromGroupInfo, statusTime, toChat as toChatBase, toGroupAvatar, toMessage, toPerson, toPoll, toStatusFeed, toViewers, freshFeed,
+  asMe, eventPeople, fromGroupInfo, statusTime, toChat as toChatBase, toGroupAvatar, toMessage, toPerson, toPoll, toStatusFeed, toViewers, freshFeed,
   type ChatDTO, type GroupInfoDTO, type MessageDTO, type PublicUserDTO, type StatusDTO, type StatusFeedDTO, type StatusViewerDTO,
 } from '@/services/api/mappers';
 import type { SocketManager } from '@/services/socket/manager';
@@ -130,6 +130,8 @@ export interface LiveDeps {
   secure?: SecureDeps;
   /** signed in and the profile is loaded (the app loads contacts, checks backups then) / signed out */
   onSignedIn?: (myId: string) => void;
+  /** this phone's own database is open (before the server answers): load what it keeps, like saved contact names */
+  onLocalReady?: () => Promise<void>;
   /** a new received photo / video is on this phone (gallery copy, per Settings › Chats) */
   onMediaReceived?: (m: Message, fileUri: string) => void;
   onSignedOut?: () => void;
@@ -153,7 +155,7 @@ function extractPeople(r: unknown): PublicUserDTO[] {
   return evs.flatMap((e) => [e?.host, ...(e?.guests ?? []).map((g) => g.user)]).filter((p): p is PublicUserDTO => !!p?.id);
 }
 
-export function createLiveSync({ api: client, sockets, dispatch, getState, toast, readFile, notify, media: store, log, secure, onSignedIn, onSignedOut, onMediaReceived, onIncoming, pendingStore, prepareMedia, retryPause, peersCanRead, background }: LiveDeps) {
+export function createLiveSync({ api: client, sockets, dispatch, getState, toast, readFile, notify, media: store, log, secure, onSignedIn, onLocalReady, onSignedOut, onMediaReceived, onIncoming, pendingStore, prepareMedia, retryPause, peersCanRead, background }: LiveDeps) {
   const getSocket = sockets.get;
   /** goes up on sign-out: whatever still runs for the previous account stops at its next answer */
   let account = 0;
@@ -1253,7 +1255,8 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     });
     for (const ev of ['gcall:incoming', 'gcall:state', 'gcall:joined', 'gcall:left', 'gcall:declined', 'gcall:ended', 'gcall:signal', 'gcall:media', 'gcall:hand', 'gcall:hold', 'gcall:react', 'gcall:knock', 'gcall:admitted', 'call-event:changed']) {
       listen(ev, (p: Record<string, unknown>) => {
-        const people = [p.from, p.user, ...((p.participants as unknown[] | undefined) ?? []), ...((p.people as unknown[] | undefined) ?? [])].filter(Boolean) as PublicUserDTO[];
+        // only whole people: a signal's `from` is a bare id, and a throw here would drop the event
+        const people = eventPeople(p);
         if (people.length) registerPeople(people.map(toPerson));
         if (ev === 'gcall:incoming' && getState().blocked.includes((p.from as PublicUserDTO | undefined)?.id ?? '')) {
           void emitWithAck('gcall:decline', { roomId: p.roomId }).catch(() => {});
@@ -1362,12 +1365,15 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       await opsReady(); // what I changed offline is laid over the cached lists below
       check(a);
       await sec.start(id); // keys + message db + queued messages (🕓) — all on this phone
+      // saved contact names, alongside the cached lists, so chat titles don't flash profile names
+      const names = onLocalReady?.().catch(() => {});
       const [meDto, chats, calls, feed] = await Promise.all([
         sec.loadSnapshot<MeDTO>('me'),
         sec.loadSnapshot<ChatDTO[]>('chats'),
         sec.loadSnapshot<CallDTO[]>('calls'),
         sec.loadSnapshot<StatusFeedDTO>('statuses'),
       ]);
+      await names;
       check(a);
       if (meDto && !fresh.me && meDto.id === id) applyMe(meDto);
       if (chats && !fresh.chats) await applyChats(chats);
@@ -1632,6 +1638,8 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       await warmStart();
       if (!sec?.e2ee) return false;
       if (drain) await sec.onConnect();
+      // a new chat's first message: its notice waits for the chat list
+      if (drain) await sec.announced(8_000);
       return true;
     },
     /** Ends this layer's work without resetting shared state (a headless run handing the keys to the app). */

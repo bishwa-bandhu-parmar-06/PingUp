@@ -48,6 +48,7 @@ interface NativeNotify {
   ringInApp?(callId: string, callerId: string): boolean;
   soundState?(): SoundState;
   setCallerNumbers?(json: string): void;
+  setSavedNames?(json: string): void;
   syncChatShortcuts?(json: string, keep: string[] | null): void;
   checkPlayUpdate?(): Promise<PlayUpdateInfo>;
   startPlayUpdate?(immediate: boolean): Promise<boolean>;
@@ -133,6 +134,8 @@ export const nativeNotify = {
   soundState: (): SoundState | null => call((m) => (typeof m.soundState === 'function' ? m.soundState() ?? null : null), null),
   /** { userId: E.164 } of saved contacts, kept on this phone: DND "calls from contacts" for their calls */
   setCallerNumbers: (map: Record<string, string>) => call((m) => m.setCallerNumbers?.(JSON.stringify(map)), undefined),
+  /** { userId: name saved in contacts }: notifications and the call screen use these over profile names */
+  setSavedNames: (map: Record<string, string>) => call((m) => m.setSavedNames?.(JSON.stringify(map)), undefined),
   /** long-press shortcuts for these chats; chat shortcuts outside `keep` (also pinned ones) are disabled */
   syncChatShortcuts: (list: { id: string; label: string; uri: string; launcher?: false }[], keep: string[] | null) => call((m) => m.syncChatShortcuts?.(JSON.stringify(list), keep), undefined),
   /** Google Play in-app updates: null when this build or install can't use them (dev / sideloaded) */

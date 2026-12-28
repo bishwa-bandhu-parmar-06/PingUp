@@ -38,7 +38,10 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
   private fun handle(d: Map<String, String>) {
     val ctx = applicationContext
     val type = d["type"] ?: return
+    // the server sends the person's profile name; the name saved in this phone's contacts wins
+    val saved = Notifier.savedName(ctx, d["senderId"] ?: d["callerId"])
     val title = d["h"] ?: "Vaanio"
+    val person = saved ?: title
     val body = d["b"] ?: ""
     val foreground = Notifier.appInForeground(ctx)
     when (type) {
@@ -50,12 +53,12 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
         if (type == "message" && !Notifier.isLocked(ctx, chatId)) try { WidgetBump.message(ctx, chatId) } catch (_: Exception) {}
         val group = d["group"] == "1"
         // group bodies are "<sender>: <what>"; the what is rebuilt in the app language
-        val sender = if (group) body.substringBeforeLast(": ", "") else title
+        val sender = saved ?: if (group) body.substringBeforeLast(": ", "") else title
         val server = if (group && body.contains(": ")) body.substringAfterLast(": ") else body
         val text = if (type == "reaction") PushText.body(ctx, type, d, server) else PushText.messageBody(ctx, d["kind"], server)
         // the running app may have shown it already; a reaction's id is its relay id too (one line, one sound)
         val mid = d["mid"]?.takeIf { it.isNotEmpty() && it.length <= 64 }
-        Notifier.showChat(ctx, chatId, type, group, title, sender, text, false, mid)
+        Notifier.showChat(ctx, chatId, type, group, if (group) title else person, sender, text, false, mid)
       }
       // a muted chat: nothing to show, only the delivery confirmation below
       "delivered" -> {}
@@ -64,7 +67,7 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
         if (Notifier.silenceCall(ctx, d["callId"], d["callerId"])) return
         val call = JSONObject()
           .put("callId", d["callId"]).put("chatId", d["chatId"]).put("media", d["media"]).put("callerId", d["callerId"])
-          .put("name", title).put("token", d["dt"])
+          .put("name", person).put("token", d["dt"])
         // the server's ring deadline (ru): a push that arrives late rings only what is left, or not at all
         val ring = ringWindow(ctx, d)
         if (ring <= 0) return
@@ -81,7 +84,7 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
         if (chatId.isEmpty() && Notifier.silenceCall(ctx, roomId, d["callerId"])) return
         val call = JSONObject()
           .put("callId", roomId).put("chatId", chatId).put("media", d["media"]).put("callerId", d["callerId"])
-          .put("name", d["groupName"].orEmpty().ifEmpty { title }).put("caller", title)
+          .put("name", d["groupName"].orEmpty().ifEmpty { person }).put("caller", person)
           .put("group", true).put("token", d["dt"]).put("again", d["again"] == "1")
         val ring = ringWindow(ctx, d)
         if (ring <= 0) return
@@ -91,7 +94,7 @@ class PingUpMessagingService : ExpoFirebaseMessagingService() {
         // the caller hung up (or nobody answered): the ring and the incoming-call screen stop at once
         Notifier.callOver(ctx, d["callId"])
         CallTelecom.ringEnded(d["callId"])
-        if (!foreground) Notifier.showMissedCall(ctx, title, d["media"] ?: "voice", d["group"] == "1", d["callId"])
+        if (!foreground) Notifier.showMissedCall(ctx, if (d["group"] == "1") title else person, d["media"] ?: "voice", d["group"] == "1", d["callId"])
       }
       "call_event" -> if (!foreground) {
         d["eventId"]?.let { updateReminders(ctx, it, d["kind"], d["startsAt"]?.toLongOrNull(), body) }

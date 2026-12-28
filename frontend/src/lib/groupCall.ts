@@ -176,6 +176,8 @@ interface Peer {
   /** link quality from stats, and what was last applied to my senders */
   quality: QualityTracker;
   counters?: Counters;
+  /** stats checks so far (a reading goes to the log every few) */
+  statChecks?: number;
   tuned?: string;
 }
 const peers = new Map<string, Peer>();
@@ -341,6 +343,9 @@ function watchLinks() {
       const first = !e.counters;
       e.counters = counters;
       if (first) return;
+      // a reading every few checks per person (Help › Diagnostics): direct or relay, delay, loss
+      e.statChecks = (e.statChecks ?? 0) + 1;
+      if (e.statChecks % 5 === 0) log?.event('gcall_stats', { peer: who(id), route: sample.route ?? 'unknown', rttMs: sample.rttMs, lossPct: Math.round(sample.lossPct), jitterMs: sample.jitterMs });
       const before = e.quality.current;
       if (e.quality.push(classify(sample)) !== before) log?.event('gcall_link_quality', { peer: who(id), quality: e.quality.current, ...sample });
       void tune(e);

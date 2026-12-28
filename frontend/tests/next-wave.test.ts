@@ -86,7 +86,7 @@ describe('PingUp/ folder paths', () => {
     assert.equal(relPath('recordings', 'r.m4a'), 'Recordings/r.m4a');
     assert.match(mediaFileName('abc-123', 'image/jpeg'), /^abc-123\.jpg$/);
     assert.doesNotMatch(safeFileName('../../etc/passwd'), /[\\/]|\.\./);
-    assert.equal(logFileName(new Date(2026, 11, 9)), 'pingup-2026-12-09.log');
+    assert.equal(logFileName(new Date(2026, 11, 9)), 'vaanio-2026-12-09.log');
     const now = new Date(2026, 11, 19);
     assert.deepEqual(expiredLogs(['pingup-2026-12-19.log', 'pingup-2026-12-12.log', 'pingup-2026-12-11.log', 'notes.txt'], now, 7), ['pingup-2026-12-12.log', 'pingup-2026-12-11.log'], 'keeps 7 daily files: today + the 6 before');
   });
@@ -216,7 +216,7 @@ describe('error log: redaction, rotation, size', () => {
     const log = createLogger({ sink, now: () => new Date(2026, 11, 19, 9) });
     log.warn('x');
     await log.flush();
-    assert.deepEqual([...files.keys()].sort(), ['pingup-2026-12-15.log', 'pingup-2026-12-19.log']);
+    assert.deepEqual([...files.keys()].sort(), ['pingup-2026-12-15.log', 'vaanio-2026-12-19.log']);
     const s = await log.summary();
     assert.equal(s.warnings, 1);
     await log.clear();

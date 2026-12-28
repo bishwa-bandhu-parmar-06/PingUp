@@ -116,3 +116,8 @@ export function statusSeen(s: { id: string; viewed?: boolean; items?: readonly {
   if (!s.items?.length) return !!s.viewed || !!viewed[s.id];
   return s.items.every((i) => !!i.viewed || !!viewed[i.id]);
 }
+
+/** typing right after a send: the box may still hold the sent text in front of the new; null once it doesn't */
+export function stripResent(incoming: string, sent: string): string | null {
+  return sent && incoming.startsWith(sent) ? incoming.slice(sent.length) : null;
+}

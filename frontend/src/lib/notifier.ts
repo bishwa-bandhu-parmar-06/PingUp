@@ -282,17 +282,23 @@ export function unregisterPush() {
   void cancelReminder();
   lastCallers = '';
   nativeNotify.setCallerNumbers({});
+  nativeNotify.setSavedNames({});
 }
 
-/** Saved contacts' numbers (this phone's address book) → native, for DND "calls from contacts". Never sent. */
+/** Saved contacts' numbers and names (this phone's address book) → native: DND "calls from contacts", saved names. Never sent. */
 let lastCallers = '';
 function syncCallerNumbers() {
   const map: Record<string, string> = {};
-  for (const r of contactsStore.get().book?.onPingUp ?? []) if (r.number) map[r.user.id] = r.number;
-  const json = JSON.stringify(map);
+  const names: Record<string, string> = {};
+  for (const r of contactsStore.get().book?.onPingUp ?? []) {
+    if (r.number) map[r.user.id] = r.number;
+    if (r.contactName.trim()) names[r.user.id] = r.contactName.trim();
+  }
+  const json = JSON.stringify([map, names]);
   if (json === lastCallers) return;
   lastCallers = json;
   nativeNotify.setCallerNumbers(map);
+  nativeNotify.setSavedNames(names);
 }
 
 /* ------------------------------ start ------------------------------ */

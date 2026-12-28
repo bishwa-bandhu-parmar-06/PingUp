@@ -54,6 +54,8 @@ function VideoCallScreen({ pid }: { pid: string }) {
   const recMine = call.call?.recording?.by === 'me';
   const look: PersonLook = (looks as Record<string, PersonLook>)[p.id] ?? { bg: [p.gradient[0], '#0F0F12'], long: false };
   // a shared screen is shown whatever their camera is doing
+  // still ringing out: my camera fills the screen until they answer
+  const selfStage = call.phase !== 'connected' && !!engine.localUrl && !camOff && !actions.lowData;
   const remoteShown = !!engine.remoteUrl && engine.remoteVideo && (call.call?.screenShare === 'peer' || !call.call?.peerVideoPaused);
   const inPip = usePip();
 
@@ -158,10 +160,12 @@ function VideoCallScreen({ pid }: { pid: string }) {
       {/* remoteRev re-binds the surface when video starts mid-call (a voice call switched to video) */}
       {remoteShown
         ? <RtcVideo key={engine.remoteRev} url={engine.remoteUrl ?? ''} style={StyleSheet.absoluteFill} fit="cover" />
-        : <PersonScene {...look} />}
+        : selfStage && engine.localUrl
+          ? <RtcVideo url={engine.localUrl} mirror={engine.frontCamera} style={StyleSheet.absoluteFill} fit="cover" />
+          : <PersonScene {...look} />}
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         {title}
-        <View style={{ width: 108, height: 156, flexShrink: 0, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)', backgroundColor: colors.surface }}>
+        {selfStage ? null : <View style={{ width: 108, height: 156, flexShrink: 0, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)', backgroundColor: colors.surface }}>
           {engine.localUrl && !camOff && !actions.lowData ? (
             <RtcVideo url={engine.localUrl} overlay mirror={engine.frontCamera} style={{ flex: 1 }} />
           ) : camOff || actions.lowData ? (
@@ -172,7 +176,7 @@ function VideoCallScreen({ pid }: { pid: string }) {
           ) : (
             <PersonScene {...looks.me} />
           )}
-        </View>
+        </View>}
       </View>
       <View style={{ marginTop: 10, gap: 8, alignItems: 'center' }}>
         <QualityPill />

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Animated, Image, Pressable, Share, View, useAnimatedValue, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +26,8 @@ import { startCall } from '@/lib/calls';
 import { chatLock, useChatLock, useLockHold } from '@/lib/chatLock';
 import { chatMediaOf, fmtBytes } from '@/lib/chatMedia';
 import { nav } from '@/lib/nav';
+import { contactsStore } from '@/lib/contactsStore';
+import { savedNumberOf } from '@/lib/contactSync';
 import { nowMs } from '@/lib/time';
 import { formatStamp } from '@/services/api/mappers';
 import { safeId } from '@/lib/validation';
@@ -74,6 +76,7 @@ function InfoRow({ icon: Icon, title, sub, right, danger, onPress }: { icon: Luc
 export default function ContactInfo() {
   const id = safeId(useLocalSearchParams<{ id: string }>().id) ?? '';
   const app = useApp();
+  const contacts = useSyncExternalStore(contactsStore.subscribe, contactsStore.get, contactsStore.get);
   const { state, toast } = app;
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -107,6 +110,8 @@ export default function ContactInfo() {
   const person = getPerson(personId);
   const name = isSelf ? t('contacts.nameYou', { name: state.profile.name }) : chat.title;
   const about = isSelf ? state.profile.about : person.about;
+  // their number as saved in my phonebook (Vaanio never stores or shares numbers)
+  const savedNumber = isSelf ? undefined : savedNumberOf(contacts.book, personId);
   const blocked = !isSelf && state.blocked.includes(personId);
   const live = state.live;
   const seen = live ? state.presence[personId] : undefined;
@@ -157,6 +162,7 @@ export default function ContactInfo() {
             </Pressable>
           </Animated.View>
           <AppText variant="h1" style={{ marginTop: 18, fontSize: 27, textAlign: 'center' }} numberOfLines={2}>{name}</AppText>
+          {savedNumber ? <AppText selectable color={colors.textSecondary} style={{ marginTop: 4, fontSize: 16 }}>{savedNumber}</AppText> : null}
           {!isSelf ? <AppText color={colors.textSecondary} style={{ marginTop: 4, fontSize: 15 }}>@{person.username}{presence ? ` · ${presence}` : ''}</AppText> : null}
         </View>
 

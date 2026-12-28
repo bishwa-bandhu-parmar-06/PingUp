@@ -48,6 +48,9 @@ export function createCallPair(make: () => Engine) {
       } else if (i < 0 && active().getState().callId && active().getState().callId === heldId) select(1 - cur);
       return active().start(opts);
     },
+    /** my camera while my video call rings: only when no call is on this engine (else none is shown) */
+    preview(callId: string) { return active().preview(callId); },
+    endPreview() { for (const e of engines) e.endPreview(); },
     /** the active call is over (a held one keeps running) */
     stop() {
       const id = active().getState().callId;

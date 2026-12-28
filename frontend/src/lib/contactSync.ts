@@ -100,3 +100,6 @@ export function inviteText(contactName: string, url = INVITE_URL): string {
   const greet = first && !/^\+?\d/.test(first) ? `Hi ${first}! ` : '';
   return `${greet}${INVITE_MESSAGE}\n${url}`;
 }
+
+/** The number I saved for this Vaanio user in my phonebook, if any. */
+export const savedNumberOf = (book: SyncResult | null | undefined, userId: string): string | undefined => book?.onPingUp.find((r) => r.user.id === userId)?.number;

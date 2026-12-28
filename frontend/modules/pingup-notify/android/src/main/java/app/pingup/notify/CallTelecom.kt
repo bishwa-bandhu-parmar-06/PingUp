@@ -87,6 +87,9 @@ internal object CallTelecom {
   /** The current Vaanio call is live in Telecom (Telecom then asks for hold / resume itself). */
   fun managed(): Boolean = session?.let { it.control != null && it.state != "ended" } ?: false
 
+  /** Telecom owns the call's audio focus, also while it is still being added (slow on some Samsungs). */
+  fun ownsFocus(): Boolean = session?.let { it.state != "ended" } ?: false
+
   /** Answering a Vaanio call now would hold another app's call (no phone-state permission: the audio mode). */
   fun otherCallActive(ctx: Context): Boolean = try {
     val a = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -271,7 +274,8 @@ internal object CallTelecom {
   /** Telecom (a headset, car, watch, or another app's call) asks for something. */
   private fun fromSystem(s: Session, action: String) {
     when (action) {
-      "hold" -> if (s.state == "active") s.state = "inactive"
+      // only an active call can be held: Samsung sends one as a new call takes focus, before it is active
+      "hold" -> if (s.state == "active") s.state = "inactive" else return
       "resume", "answer" -> s.state = "active"
       "end" -> {
         if (s.state == "ended") return

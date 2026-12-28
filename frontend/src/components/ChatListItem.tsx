@@ -85,6 +85,8 @@ type RowProps = Omit<ChatListItemProps, 'messages' | 'lastCall' | 'callsDeletedA
 const Row = memo(RowView, sameRow);
 
 function RowView({ chat, preview: p, online, onPress, onLongPress, onPhotoPress, selected, selecting }: RowProps) {
+  // nothing to show under the name (history not on this phone): the name sits in the middle of the row
+  const emptyLine = !chat.typing && !chat.left && p.kind === 'text' && !p.text && !p.fromMe && !chat.unread && !chat.markedUnread && !chat.favorite && !chat.muted && !chat.pinned;
   const unread = isUnread(chat);
   const photoPress = selecting ? undefined : onPhotoPress;
   return (
@@ -116,6 +118,7 @@ function RowView({ chat, preview: p, online, onPress, onLongPress, onPhotoPress,
             {p.time}
           </AppText>
         </View>
+        {emptyLine ? null : (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 2 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
             {chat.typing && !chat.left ? (
@@ -152,6 +155,7 @@ function RowView({ chat, preview: p, online, onPress, onLongPress, onPhotoPress,
             ) : null}
           </View>
         </View>
+        )}
       </View>
     </Pressable>
   );

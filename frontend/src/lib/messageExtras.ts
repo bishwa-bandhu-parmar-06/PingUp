@@ -7,7 +7,20 @@ import { linkInText } from './linkPreview';
 export function noticeText(m: Pick<Message, 'notice' | 'noticeFor' | 'text'>, nameOf: (id: UserId) => string): string | undefined {
   if (m.notice === 'security_code_changed' && m.noticeFor) return t('msgExtras.securityCodeChanged', { name: nameOf(m.noticeFor) });
   if (m.notice === 'calls_deleted') return t('calls.logDeleted');
+  // built when shown, so it uses the saved contact name (old copies stored the profile name)
+  if (m.notice === 'undecryptable' && m.noticeFor) return t('store.waitingForMessage', { name: nameOf(m.noticeFor) });
   return m.text;
+}
+
+/** A group system line as I read it: who did it ("You" or my saved name) + the server's text, with
+ *  members' profile names swapped for the names I saved them under. */
+export function systemLineText(text: string, actor: string | undefined, saved: readonly { name: string; profileName?: string }[]): string {
+  let out = text;
+  for (const p of saved) {
+    if (!p.profileName || p.profileName === p.name || p.profileName.length < 2) continue;
+    out = out.split(p.profileName).join(p.name);
+  }
+  return actor ? `${actor} ${out}` : out;
 }
 
 /** After a group sender's first name: "~ Surname · Teacher", just "Teacher", or nothing (no dangling "~"). */

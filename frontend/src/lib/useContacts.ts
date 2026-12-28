@@ -30,6 +30,12 @@ async function loadSyncPref(): Promise<boolean> {
   return (await getCatalog().getPref(SYNC_PREF).catch(() => undefined)) !== '0';
 }
 
+/** Startup, before the server answers: the last synced names from this phone's database. */
+export async function warmContacts() {
+  const cache = contactsCache();
+  if (cache && (await loadSyncPref())) await contactsStore.loadCache(cache);
+}
+
 export async function bootContacts() {
   const cache = contactsCache();
   if (!cache) return;

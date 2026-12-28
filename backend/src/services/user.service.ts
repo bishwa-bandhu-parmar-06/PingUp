@@ -173,6 +173,24 @@ export async function ownersWithContact(db: Q, userId: string, owners?: string[]
   return new Set(rows.map((r) => r.id));
 }
 
+/** Like ownersWithContact, with when each owner made `userId` a contact (their first message / accept there). */
+export async function contactSince(db: Q, userId: string, owners: string[]): Promise<Map<string, Date>> {
+  if (!owners.length) return new Map();
+  const rows = await db
+    .select({ id: chatMembers.userId, at: chatMembers.engagedAt })
+    .from(chatMembers)
+    .innerJoin(chats, and(eq(chats.id, chatMembers.chatId), eq(chats.type, 'direct')))
+    .where(
+      and(
+        ne(chatMembers.userId, userId),
+        inArray(chatMembers.userId, owners),
+        sql`${chatMembers.engagedAt} is not null`,
+        sql`${chatMembers.chatId} in (select chat_id from chat_members where user_id = ${userId})`,
+      ),
+    );
+  return new Map(rows.filter((r) => r.at).map((r) => [r.id, r.at as Date]));
+}
+
 /** Every user I share any chat with (who should hear about my presence). */
 export async function relatedUserIds(db: Q, userId: string): Promise<string[]> {
   const rows = await db

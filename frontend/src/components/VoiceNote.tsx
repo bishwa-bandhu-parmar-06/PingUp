@@ -122,7 +122,8 @@ function VoiceNoteView({ id, senderId, bubbleColor, meta, onLongPress, loader, p
   const progress = drag ?? (durationSec > 0 ? Math.min(1, pos / durationSec) : 0);
   const busy = !!loader;
   const elapsed = drag !== null ? drag * durationSec : pos;
-  const time = playing || elapsed > 0 ? voiceTime(elapsed) : voiceTime(durationSec);
+  // the length rounds, so a 1.9 s note reads 0:02 before and after it's sent
+  const time = playing || elapsed > 0 ? voiceTime(elapsed) : voiceTime(Math.round(durationSec));
   const mine = senderId === 'me';
   const heard = mine || wasPlayed;
   const boxWidth = useBubbleWidth(268);

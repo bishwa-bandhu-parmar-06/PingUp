@@ -65,7 +65,7 @@ describe('ring rules: ringer switch, Do Not Disturb, the call channel', () => {
     assert.match(showCall, /RingPlan\.of\(ctx, loud, tel\)/);
     assert.match(notifier, /Uri\.parse\("tel:\$tel"\)/);
     assert.match(mod, /Function\("setCallerNumbers"\)/);
-    assert.match(js, /for \(const r of contactsStore\.get\(\)\.book\?\.onPingUp \?\? \[\]\) if \(r\.number\) map\[r\.user\.id\] = r\.number;/);
+    assert.match(js, /if \(r\.number\) map\[r\.user\.id\] = r\.number;/);
     assert.match(js, /nativeNotify\.setCallerNumbers\(\{\}\)/, 'cleared on sign-out');
     // the prefs file never leaves the phone (backup rules only include the encrypted chat backup)
     assert.doesNotMatch(read('plugins/withPingUpBackupRules.js'), /sharedpref/);

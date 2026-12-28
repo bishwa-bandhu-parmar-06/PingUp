@@ -16,6 +16,7 @@ import { tombstoned, withReaction, type Action, type AppState } from './reducer'
 import { runSelfTicks } from './selfTicks';
 import { transfers, withTimeout } from '@/lib/transfers';
 import { linksIn } from '@/lib/chatMedia';
+import { mentionsUser } from '@/lib/textFormat';
 import { stampExpiry, ttlOf } from '@/lib/disappearing';
 import { autoDownloadAllowed } from '@/lib/dataSettingsCore';
 import { DELETE_FOR_EVERYONE_MS, EDIT_WINDOW_MS } from '@/lib/selection';
@@ -774,10 +775,16 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
 
   /** Sound, badge and notification. A new chat has to be in the list first. */
   function announce(e: Parameters<NonNullable<Ctx['onIncoming']>>[0], tries = 0, s = session) {
+    if (tries > 0) waiting.delete(e);
     if (s !== session) return;
     // a message request: no sound or banner (the chat list shows it)
     if (chatOf(e.chatId)) return isRequest(e.chatId) ? undefined : ctx.onIncoming?.(e);
-    if (tries < 60) setTimeout(() => announce(e, tries + 1, s), 500);
+    if (tries < 60) { waiting.add(e); setTimeout(() => announce(e, tries + 1, s), 500); }
+  }
+  /** notices still waiting for their chat to load: a background run waits for them before Android freezes it */
+  const waiting = new Set<object>();
+  async function announced(maxMs: number) {
+    for (let t = 0; waiting.size && t < maxMs; t += 250) await new Promise((r) => setTimeout(r, 250));
   }
 
   async function applyPayload(env: InboxItem['env'], p: Payload, s: number) {
@@ -839,7 +846,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
         markE2ee(chatId);
         queueReceipt(chatId, env.senderId, p.id);
         fetchMedia(m, true);
-        announce({ kind: 'message', chatId, from, message: m, mention: m.everyone || undefined });
+        announce({ kind: 'message', chatId, from, message: m, mention: m.everyone || mentionsUser(m.text ?? m.caption, getPerson('me').username) || undefined });
         return;
       }
       case 'receipt':
@@ -1120,6 +1127,7 @@ export function createSecureMessaging(deps: SecureDeps, ctx: Ctx) {
     start,
     attach,
     onConnect,
+    announced,
     overlayChats,
     drainPending,
     /** offline cold start: the last chat list / call log / status feed / profile saved on this phone */

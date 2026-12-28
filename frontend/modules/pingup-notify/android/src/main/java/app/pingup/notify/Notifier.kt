@@ -45,6 +45,7 @@ object Notifier {
   private const val K_CALL_TAPS = "callTapsSeen"
   /** userId → E.164 of my saved contacts (on this phone only): DND exceptions for their calls */
   private const val K_CALLER_TEL = "callerTel"
+  private const val K_SAVED_NAMES = "savedNames"
   private val CHANNEL_BASES = Regex("^(msg|grp|call|status|other)_")
   private const val QUIET_CHANNEL = "requests_quiet"
   /** PingUpCallService's ongoing-call channel */
@@ -616,7 +617,8 @@ object Notifier {
       // Android 14+ without the full-screen permission: a heads-up that still rings
       if (fullScreen) b.setFullScreenIntent(screen, true)
       // CallStyle needs a full-screen intent or a foreground service (Android 12+)
-      else return b.addAction(0, ctx.getString(R.string.pingup_call_decline), decline).addAction(0, ctx.getString(R.string.pingup_call_answer), answer).build()
+      // below Android 12 the compat CallStyle swaps our "Incoming video call" for a plain "Incoming call"
+      if (!fullScreen || Build.VERSION.SDK_INT < 31) return b.addAction(0, ctx.getString(R.string.pingup_call_decline), decline).addAction(0, ctx.getString(R.string.pingup_call_answer), answer).build()
       return try {
         b.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer).setIsVideo(video)).build()
       } catch (_: Exception) {
@@ -674,6 +676,17 @@ object Notifier {
   /** My saved contacts' numbers, written by the app from the phone's own address book (never sent anywhere). */
   fun setCallerNumbers(ctx: Context, json: String) {
     prefs(ctx).edit().putString(K_CALLER_TEL, json).apply()
+  }
+
+  fun setSavedNames(ctx: Context, json: String) {
+    prefs(ctx).edit().putString(K_SAVED_NAMES, json).apply()
+  }
+
+  /** The name this person is saved under in the phone's contacts (what the app shows), else null. */
+  fun savedName(ctx: Context, userId: String?): String? {
+    if (userId.isNullOrEmpty()) return null
+    val n = try { JSONObject(prefs(ctx).getString(K_SAVED_NAMES, null) ?: return null).optString(userId) } catch (_: Exception) { return null }
+    return n.trim().takeIf { it.isNotEmpty() }
   }
 
   /** tel: uri of a caller who is a saved contact, else null. */

@@ -253,6 +253,13 @@
       "when": 1800000016000,
       "tag": "0035_about_default_vaanio",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1800000017000,
+      "tag": "0036_about_text_vaanio",
+      "breakpoints": true
     }
   ]
 }

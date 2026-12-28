@@ -71,8 +71,9 @@ export function isInsidePingUp(uri: string, rootUri: string): boolean {
 
 /* ---------- logs ---------- */
 const pad = (n: number) => String(n).padStart(2, '0');
-export const logFileName = (d: Date) => `pingup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.log`;
-const LOG_RE = /^pingup-(\d{4})-(\d{2})-(\d{2})\.log$/;
+export const logFileName = (d: Date) => `vaanio-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.log`;
+// old "pingup-" files still count, so they show and expire
+const LOG_RE = /^(?:vaanio|pingup)-(\d{4})-(\d{2})-(\d{2})\.log$/;
 
 /** Log files older than `keepDays` days (by the date in their name) — deleted on rotation. */
 export function expiredLogs(names: string[], now: Date, keepDays = 7): string[] {

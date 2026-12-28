@@ -8,7 +8,7 @@ import { contactIds, firstName, getPerson, PLACEHOLDER_NAME, savedNameOf } from 
 import { noteRequestChats } from '@/lib/messageRequests';
 import type { ActiveCall, Banner, CallLog, Chat, ChatId, LinkPreview, Message, MessageId, MessageStatus, PrivacyKey, PrivacyLevel, QuotedMessage, UserId } from '@/data/types';
 import { noteCallsDeleted } from '@/lib/callDeletions';
-import { callPreviewKind } from '@/lib/chatCallCore';
+import { callPreviewKind, latestCallByChat } from '@/lib/chatCallCore';
 import { cancelChatDeliveries, cancelDeliveries, flightKey } from '@/lib/deliveries';
 import { createRateLimiter } from '@/lib/rateLimit';
 import { LIMITS, sanitizeAbout, sanitizeGroupName, sanitizeMessage, sanitizeName, sanitizeText } from '@/lib/validation';
@@ -20,7 +20,8 @@ import '@/lib/scheduledStore';
 import { sockets } from '@/services/socket';
 import { clockTime, formatStamp } from '@/services/api/mappers';
 import { contactsStore } from '@/lib/contactsStore';
-import { bootContacts } from '@/lib/useContacts';
+import { bootContacts, warmContacts } from '@/lib/useContacts';
+import { markChatsCleared } from '@/lib/clearedChats';
 import { aboutCacheKey } from '@/lib/aboutList';
 import { getBackupManager } from '@/lib/backup/device';
 import { backupPrompts } from '@/lib/backup/prompts';
@@ -60,7 +61,7 @@ import { buildPoll } from '@/lib/polls';
 import { countdown, slowModeWait } from '@/lib/messageExtras';
 import { setSessionOwner } from '@/lib/sessionOwner';
 import { slowMode } from '@/lib/slowModeStore';
-import { mentionsEveryone, plainPreview } from '@/lib/textFormat';
+import { mentionsEveryone, nameMentions, plainPreview } from '@/lib/textFormat';
 import { readTickColors, type ReadTickColor } from '@/theme';
 import { createRenderBatcher } from './renderBatch';
 import { MAX_PINNED, canPin, chatFlagsSnapshot, initialState, pendingMessages, reducer, type Action, type AppState, type CallPrefs, type ChatFlags, type DisappearingTimer, type SettingKey } from './reducer';
@@ -389,6 +390,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
       // end-to-end encryption (the server refuses plaintext); not on web (no Keystore / private files)
       secure: storageSupported ? deviceSecureDeps(apiClient) : undefined,
       // contacts: cached copy at once, quiet refresh if allowed and old
+      onLocalReady: warmContacts,
       onSignedIn: (myId) => {
         setMyId(myId);
         setSessionOwner(myId);
@@ -1391,6 +1393,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
         // the whole chat's reminders (older, unloaded messages too), except the starred ones kept
         reminderHooks.gone(chatId, undefined, [...kept]);
         live()?.emptyChat(chatId, keepStarred);
+        markChatsCleared(withLastCall(stateRef.current, [chatId]));
         dispatch({ type: 'CLEAR_CHAT', chatId, keepStarred });
         void live()?.clearChat(chatId, keepStarred);
         toast(t('store.chatCleared'));
@@ -1406,6 +1409,7 @@ export function AppProvider({ children, transport = mockTransport }: { children:
           dispatch({ type: 'CLEAR_CHAT', chatId, keepStarred });
           void live()?.clearChat(chatId, keepStarred);
         }
+        markChatsCleared(withLastCall(stateRef.current, ids));
         toast(t('store.chatsCleared', { count: ids.length }));
       },
       chatHistory: async (chatId) => {
@@ -1532,6 +1536,12 @@ export interface ChatPreview {
 const voiceLength = (sec = 0) => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}`;
 
 /** Preview line for the chat list — derived from the latest message, falling back to seed text. */
+/** chats with their newest call counted as activity (what the Chats list sorts by) */
+function withLastCall(s: AppState, ids: ChatId[]) {
+  const calls = latestCallByChat(s.callLogs, s.chats);
+  return s.chats.filter((c) => ids.includes(c.id)).map((c) => ({ id: c.id, lastActivity: Math.max(c.lastActivity ?? 0, calls.get(c.id)?.at ?? 0) }));
+}
+
 export function chatPreview(chat: Chat, messages: Message[] | undefined, lastCall?: CallLog, callsDeletedAt = 0): ChatPreview {
   const last = lastShown(messages, nowMs());
   // its newest calls were deleted from the call log: "Call log deleted", until something newer
@@ -1560,7 +1570,7 @@ export function chatPreview(chat: Chat, messages: Message[] | undefined, lastCal
             : last.kind === 'viewOnce' ? t('store.photoViewOnce') : last.text ?? '';
   return {
     // formatting markers stripped, spoilers hidden
-    text: plainPreview(text).replace(/\s+/g, ' '), kind, fromMe, status: fromMe ? last.status : undefined,
+    text: plainPreview(nameMentions(text)).replace(/\s+/g, ' '), kind, fromMe, status: fromMe ? last.status : undefined,
     sender: chat.type === 'group' && !fromMe ? firstName(last.senderId) : undefined,
     time: last.server ? formatStamp(last.createdAt, nowMs()) : last.local ? formatTime(last.createdAt) : chat.time,
   };

@@ -19,9 +19,13 @@ export interface FocusMachine {
   heldSeen: boolean;
   /** resumed by hand while the focus was still lost: no hold again until the focus came back once */
   waived: boolean;
+  /** Telecom asked for hold at this time (0 = not): some phones flick it off and on at once when a call starts */
+  telecomSince: number;
 }
 
 export interface FocusCtx {
+  /** any Vaanio call at all (ringing out, connecting or up); none: the last call's focus is forgotten */
+  inCall?: boolean;
   /** the call is connected (1-to-1) or joined (group); never while ringing or connecting */
   connected: boolean;
   /** the call is on hold by me now (by hand, call waiting, or by us) */
@@ -46,16 +50,18 @@ export interface FocusStep {
   wakeAt: number | null;
 }
 
-export const initialFocus: FocusMachine = { lost: false, lostSince: 0, mode: 'normal', autoHeld: false, heldSeen: false, waived: false };
+export const initialFocus: FocusMachine = { lost: false, lostSince: 0, mode: 'normal', autoHeld: false, heldSeen: false, waived: false, telecomSince: 0 };
 
 export function focusStep(m: FocusMachine, ctx: FocusCtx, input: FocusInput, now: number): FocusStep {
+  // no call: a loss from the last one must not hold the next one the moment it connects
+  if (ctx.inCall === false) return { next: { ...initialFocus }, action: null, wakeAt: null };
   const s: FocusMachine = { ...m };
   let action: FocusStep['action'] = null;
 
   // the call isn't up (any more): nothing of ours is on hold
   if (!ctx.connected) {
-    if (input.type === 'focus') applyFocus(s, input, now);
-    return { next: { ...s, autoHeld: false, heldSeen: false }, action: null, wakeAt: null };
+    if (input.type === 'focus') applyFocus(s, input, now, ctx.telecom);
+    return { next: { ...s, autoHeld: false, heldSeen: false, telecomSince: 0 }, action: null, wakeAt: null };
   }
   if (s.autoHeld) {
     if (ctx.held) s.heldSeen = true;
@@ -70,14 +76,16 @@ export function focusStep(m: FocusMachine, ctx: FocusCtx, input: FocusInput, now
         s.autoHeld = false;
         s.heldSeen = false;
       }
-      applyFocus(s, input, now);
+      applyFocus(s, input, now, ctx.telecom);
       break;
     case 'telecomHold':
-      // a call held by hand stays the person's: it isn't resumed when the other call ends
-      if (!ctx.held && !s.autoHeld) { action = 'hold'; s.autoHeld = true; s.heldSeen = false; }
+      // held only if it lasts (below); a call held by hand stays the person's
+      if (!ctx.held && !s.autoHeld && !s.telecomSince) s.telecomSince = now;
       break;
     case 'telecomResume':
-      if (s.autoHeld || ctx.held) { action = 'resume'; s.autoHeld = false; s.heldSeen = false; }
+      // given back before it lasted: nothing was held
+      if (s.telecomSince) s.telecomSince = 0;
+      else if (s.autoHeld || ctx.held) { action = 'resume'; s.autoHeld = false; s.heldSeen = false; }
       break;
     case 'holdFailed':
       s.autoHeld = false;
@@ -89,8 +97,16 @@ export function focusStep(m: FocusMachine, ctx: FocusCtx, input: FocusInput, now
       break;
   }
 
+  // Telecom runs the call and has the focus: a loss is its own (another app's call comes as telecomHold)
+  if (ctx.telecom && s.lost && !s.autoHeld) { s.lost = false; s.waived = false; }
   let wakeAt: number | null = null;
-  if (!action && s.lost && !s.waived && !s.autoHeld && !ctx.held && !ctx.telecom && !ctx.ringing && s.mode !== 'ringtone') {
+  if (!action && s.telecomSince) {
+    const due = s.telecomSince + HOLD_AFTER_MS;
+    if (ctx.held || s.autoHeld) s.telecomSince = 0;
+    else if (now >= due) { action = 'hold'; s.autoHeld = true; s.heldSeen = false; s.telecomSince = 0; }
+    else wakeAt = due;
+  }
+  if (!action && !wakeAt && s.lost && !s.waived && !s.autoHeld && !ctx.held && !ctx.telecom && !ctx.ringing && s.mode !== 'ringtone') {
     const due = s.lostSince + HOLD_AFTER_MS;
     if (now >= due) { action = 'hold'; s.autoHeld = true; s.heldSeen = false; }
     else wakeAt = due;
@@ -98,10 +114,11 @@ export function focusStep(m: FocusMachine, ctx: FocusCtx, input: FocusInput, now
   return { next: s, action, wakeAt };
 }
 
-function applyFocus(s: FocusMachine, input: { focus: FocusKind; mode: AudioMode }, now: number) {
+function applyFocus(s: FocusMachine, input: { focus: FocusKind; mode: AudioMode }, now: number, telecom: boolean) {
   s.mode = input.mode;
   if (input.focus === 'duck') return;
   if (input.focus === 'gain') { s.lost = false; s.waived = false; return; }
+  if (telecom) return;
   if (!s.lost) { s.lost = true; s.lostSince = now; }
 }
 

@@ -195,3 +195,23 @@ export function mentionsEveryone(text: string | undefined): boolean {
   const outsideCode = text.replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ');
   return /(^|[^\p{L}\p{N}_.@])@everyone(?![\p{L}\p{N}_])/iu.test(outsideCode);
 }
+
+/** "@username" written as a mention of this user (not inside a word, an e-mail or code). */
+export function mentionsUser(text: string | undefined, username: string | undefined): boolean {
+  if (!text || !username) return false;
+  const outsideCode = text.replace(/```[\s\S]*?```|`[^`\n]*`/g, ' ');
+  const u = username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\p{L}\\p{N}_.@])@${u}(?![\\p{L}\\p{N}_]|\\.[\\p{L}\\p{N}])`, 'iu').test(outsideCode);
+}
+
+/** username → the name this phone shows (set by data/people); previews read @name, like the bubble */
+let mentionNamer: ((username: string) => string | undefined) | null = null;
+export const setMentionNamer = (f: typeof mentionNamer) => { mentionNamer = f; };
+export function nameMentions(text: string): string {
+  const f = mentionNamer;
+  if (!f || !text.includes('@')) return text;
+  return text.replace(/(^|[^\p{L}\p{N}_.@])@([A-Za-z0-9](?:[A-Za-z0-9._]{0,22}[A-Za-z0-9])?)(?![\p{L}\p{N}_])/gu, (all, pre: string, u: string) => {
+    const name = f(u);
+    return name ? `${pre}@${name}` : all;
+  });
+}

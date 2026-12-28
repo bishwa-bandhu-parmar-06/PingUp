@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Pressable, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { AtSign, Ban, Camera, Hourglass, Keyboard as KeyboardIcon, Mic, Paperclip, Pencil, Reply, SendHorizontal, Smile, X } from 'lucide-react-native';
@@ -8,13 +8,14 @@ import { nowMs } from '@/lib/time';
 import { LIMITS } from '@/lib/validation';
 import { colors, fonts } from '@/theme';
 import { AppText } from './AppText';
-import { composerButton, micHoldAction, quoteText } from './screenLogic';
+import { Avatar } from './Avatar';
+import { composerButton, micHoldAction, quoteText, stripResent } from './screenLogic';
 import { IconButton } from './IconButton';
 import { PopOnChange, PressableScale } from './Motion';
 import { EMOJI, EMOJI_GROUPS } from '@/lib/emoji';
 import { stickerSuggestionsFor, useChatSettings } from '@/lib/chatSettings';
 import { useFontScale } from '@/lib/fontScale';
-import { wrapSelection, type WrapKind } from '@/lib/textFormat';
+import { nameMentions, wrapSelection, type WrapKind } from '@/lib/textFormat';
 import { countdown } from '@/lib/messageExtras';
 import { useIncognitoInput } from '@/lib/incognitoKeyboard';
 import { t, type TKey } from '@/i18n';
@@ -24,7 +25,7 @@ export { EMOJI };
 export interface InputBarProps {
   value: string;
   onChangeText: (t: string) => void;
-  onSend: () => void;
+  onSend: (text: string) => void;
   onAttach: () => void;
   onCamera?: () => void;
   onMic?: () => void;
@@ -46,6 +47,8 @@ export interface InputBarProps {
   onMicHoldEnd?: (action: 'send' | 'cancel' | 'lock') => void;
   /** while the mic is held: the finger's slide so far (for the "slide to cancel" hint) */
   onMicHoldMove?: (dx: number, dy: number) => void;
+  /** groups: typing "@" lists these members to mention */
+  members?: readonly { id: string; name: string; username: string }[];
   /** group admins: typing "@" offers @everyone */
   canMentionEveryone?: boolean;
   /** group slow mode: seconds until I may send again (0 = now) */
@@ -58,6 +61,12 @@ export interface InputBarProps {
   onSendLongPress?: () => void;
   /** more tabs after the emoji groups (stickers, GIFs): `render` fills the panel */
   panelTabs?: { key: string; icon: React.ReactNode; label: string; render: () => React.ReactNode }[];
+}
+
+/** the "@…" word being typed at the cursor (start of the @, end, and what follows it) */
+function atQuery(text: string, at: number): { start: number; end: number; q: string } | null {
+  const m = text.slice(0, at).match(/(^|\s)@([A-Za-z0-9._]{0,24})$/);
+  return m ? { start: at - m[2].length - 1, end: at, q: m[2].toLowerCase() } : null;
 }
 
 /** the "@…" word being typed at the cursor, if it could still become @everyone */
@@ -85,7 +94,7 @@ export const emojiGroupLabel = (g: { key: string; label: string }) => (EMOJI_GRO
 
 /** Emoji · text · attach · camera, with the round mic button morphing into Send once there's text or a recording. Settings ›
  *  Chats: Enter is send (the return key sends), sticker suggestions (typing one emoji offers big versions to send). */
-export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMic, recording = false, attachOpen, replyTo, editing, onCancelContext, bottomInset, blockedName, onUnblock, onQuickSend, onMicHoldStart, onMicHoldEnd, onMicHoldMove, canMentionEveryone, slowWait = 0, replyFromTitle, aboveInput, onSendLongPress, panelTabs }: InputBarProps) {
+export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMic, members, recording = false, attachOpen, replyTo, editing, onCancelContext, bottomInset, blockedName, onUnblock, onQuickSend, onMicHoldStart, onMicHoldEnd, onMicHoldMove, canMentionEveryone, slowWait = 0, replyFromTitle, aboveInput, onSendLongPress, panelTabs }: InputBarProps) {
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [emojiGroup, setEmojiGroup] = useState(EMOJI_GROUPS[0].key);
   // hardware Back closes the emoji panel first (like WhatsApp), instead of leaving the chat
@@ -105,6 +114,8 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
   const [selection, setSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   const hasSelection = selection.end > selection.start && selection.end <= value.length;
   const everyone = canMentionEveryone && !editing && !hasSelection ? everyoneQuery(value, selection.end) : null;
+  const atWord = members?.length && !hasSelection ? atQuery(value, selection.end) : null;
+  const mentionHits = atWord ? members!.filter((p) => p.username && (p.name.toLowerCase().includes(atWord.q) || p.username.toLowerCase().startsWith(atWord.q))).slice(0, 6) : [];
   /** slow mode: sending waits (an edit isn't a new message) */
   const waiting = slowWait > 0 && !editing;
   /** hold-to-record: where the finger went down, whether it is holding now, and whether this press was a hold */
@@ -114,14 +125,40 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
   const isText = button === 'sendText';
   const ctx = editing ?? replyTo;
   const remaining = LIMITS.message.max - value.length;
-  // ignore repeat taps within 400 ms (double-tap / rapid-fire guard; the store also rate-limits)
-  const lastSend = useRef(0);
+  // the box's newest text: a tap can land before the screen redraws with the last keystrokes
+  const latest = useRef(value);
+  useEffect(() => { if (value === '') latest.current = ''; }, [value]);
+  // a double tap on the same text sends once; new text typed right after a send always goes
+  const lastSend = useRef({ at: 0, text: '', raw: '', pending: false });
+  /** what the box itself last reported (it can still hold earlier sent text the screen no longer shows) */
+  const raw = useRef(value);
+  const change = (v: string) => {
+    raw.current = v;
+    const s = lastSend.current;
+    // Android can drop the "clear" if typing goes on: the sent text then comes back in front of the new
+    const next = s.pending && nowMs() - s.at < 1500 ? stripResent(v, s.raw) : null;
+    if (next === null) s.pending = false;
+    latest.current = next ?? v;
+    onChangeText(next ?? v);
+  };
   const guardedSend = () => {
     const t = nowMs();
-    if (t - lastSend.current < 400) return;
-    lastSend.current = t;
-    onSend();
+    const text = latest.current;
+    if (!text.trim() || (t - lastSend.current.at < 400 && text === lastSend.current.text)) return;
+    lastSend.current = { at: t, text, raw: raw.current.endsWith(text) ? raw.current : text, pending: true };
+    onSend(text);
   };
+  // cleared (sent): the keyboard's half-typed word is dropped too, so it can't come back into the box
+  useEffect(() => { if (value === '') input.current?.clear(); }, [value]);
+  // starting a reply or an edit opens the keyboard, as people expect
+  const ctxId = ctx?.id;
+  useEffect(() => {
+    if (!ctxId) return;
+    // still focused after Back hid the keyboard: focus() alone won't bring it back on Android
+    if (input.current?.isFocused()) input.current.blur();
+    const t = setTimeout(() => input.current?.focus(), 60);
+    return () => clearTimeout(t);
+  }, [ctxId]);
 
   if (blockedName) {
     return (
@@ -153,23 +190,34 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
     const next = value.slice(0, start) + e + value.slice(end);
     if (next.length > LIMITS.message.max) return;
     cursor.current = { start: start + e.length, end: start + e.length };
-    onChangeText(next);
+    change(next);
   };
   const emojiList = EMOJI_GROUPS.find((g) => g.key === emojiGroup)?.list ?? EMOJI;
   const format = (kind: WrapKind) => {
     const r = wrapSelection(value, selection, kind);
     if (r.text === value || r.text.length > LIMITS.message.max) return;
-    onChangeText(r.text);
+    change(r.text);
     cursor.current = r.selection;
     setSelection(r.selection);
     setTimeout(() => input.current?.setSelection(r.selection.start, r.selection.end), 0);
+  };
+  const pickMember = (username: string) => {
+    if (!atWord) return;
+    const tag = `@${username} `;
+    const next = `${value.slice(0, atWord.start)}${tag}${value.slice(atWord.end)}`;
+    if (next.length > LIMITS.message.max) return;
+    const at = atWord.start + tag.length;
+    change(next);
+    cursor.current = { start: at, end: at };
+    setSelection({ start: at, end: at });
+    setTimeout(() => input.current?.setSelection(at, at), 0);
   };
   const pickEveryone = () => {
     if (!everyone) return;
     const next = `${value.slice(0, everyone.start)}@everyone ${value.slice(everyone.end)}`;
     if (next.length > LIMITS.message.max) return;
     const at = everyone.start + '@everyone '.length;
-    onChangeText(next);
+    change(next);
     cursor.current = { start: at, end: at };
     setSelection({ start: at, end: at });
     setTimeout(() => input.current?.setSelection(at, at), 0);
@@ -185,8 +233,8 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
               {editing ? t('composer.editMessage') : ctx.senderId === 'me' ? t('composer.replyingToYourself') : t('composer.replyingTo', { name: getPerson(ctx.senderId).name })}
               {!editing && replyFromTitle ? <AppText variant="caption" color={colors.textSecondary}>{` · ${replyFromTitle}`}</AppText> : null}
             </AppText>
-            <AppText numberOfLines={1} variant="caption" color={colors.textSecondary}>
-              {quoteText(ctx)}
+            <AppText numberOfLines={3} variant="caption" color={colors.textSecondary}>
+              {nameMentions(quoteText(ctx))}
             </AppText>
           </View>
           <IconButton icon={X} label={t('common.cancel')} size={18} box={32} color={colors.textSecondary} onPress={onCancelContext} />
@@ -208,6 +256,20 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
             <Pressable key={f.kind} onPress={() => format(f.kind)} accessibilityRole="button" accessibilityLabel={t(f.hint)} hitSlop={4}
               style={({ pressed }) => ({ minWidth: 44, height: 36, paddingHorizontal: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.raised : 'transparent' })}>
               <AppText style={[{ fontSize: 15 }, f.style]}>{f.label}</AppText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {mentionHits.length ? (
+        <View style={{ marginHorizontal: 4, marginBottom: 6, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' }}>
+          {mentionHits.map((p) => (
+            <Pressable key={p.id} onPress={() => pickMember(p.username)} accessibilityRole="button" accessibilityLabel={t('composer.mentionA11y', { name: p.name })}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: pressed ? colors.raised : 'transparent' })}>
+              <Avatar id={p.id} size={32} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <AppText numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 14.5 }}>{p.name}</AppText>
+                <AppText numberOfLines={1} variant="caption" color={colors.textSecondary}>@{p.username}</AppText>
+              </View>
             </Pressable>
           ))}
         </View>
@@ -242,7 +304,7 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
           <TextInput
             ref={input}
             value={value}
-            onChangeText={onChangeText}
+            onChangeText={change}
             onSelectionChange={(e) => { cursor.current = e.nativeEvent.selection; setSelection(e.nativeEvent.selection); }}
             onFocus={() => { setEmojiOpen(false); incognito.onFocus(); }}
             autoCorrect={incognito.autoCorrect}
@@ -264,7 +326,13 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
         <PressableScale
           disabled={isText && waiting}
           // letting go after a hold is onPressOut's job (send, cancel or lock); onPress still comes after it
-          onPress={() => { if (!hold.current.held) (isText ? guardedSend : onMic)?.(); }}
+          onPress={() => {
+            if (hold.current.held) return;
+            if (isText || (!recording && latest.current.trim())) return guardedSend();
+            // the button turns into the mic as the box clears: a quick second tap on Send isn't a voice note
+            if (!recording && nowMs() - lastSend.current.at < 700) return;
+            onMic?.();
+          }}
           onPressIn={(e) => { hold.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, on: false, held: false }; }}
           onLongPress={isText ? (onSendLongPress && !editing && !waiting ? onSendLongPress : undefined) : recording || !onMicHoldStart ? undefined : () => { hold.current.on = true; hold.current.held = true; onMicHoldStart(); }}
           delayLongPress={300}

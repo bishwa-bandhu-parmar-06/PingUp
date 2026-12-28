@@ -70,11 +70,30 @@ describe('audio-focus fallback (callFocusCore)', () => {
   it('never while Telecom runs the call (it asks for hold itself), and no double hold', () => {
     const r = play([[0, loss, { telecom: true }], [10_000, { type: 'tick' }, { telecom: true }]]);
     assert.deepEqual(r.actions, []);
-    const t = play([[0, loss, { telecom: true }], [100, { type: 'telecomHold' }, { telecom: true }], [200, { type: 'telecomHold' }, { telecom: true, held: true }], [10_000, { type: 'tick' }, { telecom: true, held: true }]]);
+    const t = play([[0, loss, { telecom: true }], [100, { type: 'telecomHold' }, { telecom: true }], [100 + HOLD_AFTER_MS, { type: 'tick' }, { telecom: true }], [200 + HOLD_AFTER_MS, { type: 'telecomHold' }, { telecom: true, held: true }], [10_000, { type: 'tick' }, { telecom: true, held: true }]]);
     assert.deepEqual(t.actions, ['hold']);
     // the other call ended: the focus / normal mode comes back → resumed
     const back = play([[11_000, gain, { telecom: true, held: true }]], t.m);
     assert.deepEqual(back.actions, ['resume']);
+  });
+
+  it('Telecom taking the call away for a moment (Samsung, as a call starts) never holds it', () => {
+    const r = play([[0, { type: 'telecomHold' }, { telecom: true }], [2, { type: 'telecomResume' }, { telecom: true }], [5_000, { type: 'tick' }, { telecom: true }]]);
+    assert.deepEqual(r.actions, []);
+    assert.equal(r.m.autoHeld, false);
+  });
+
+  it('a loss left from the last call never holds the next one as it connects', () => {
+    // call A: Telecom took the focus and never gave it back; call A ends; call B joins before its Telecom session
+    const r = play([[0, loss], [1_000, { type: 'tick' }, { inCall: false, connected: false }], [60_000, { type: 'tick' }]]);
+    assert.deepEqual(r.actions, []);
+    assert.equal(r.m.lost, false);
+  });
+
+  it('a loss while Telecom runs the call is Telecom\'s own, also once Telecom is gone', () => {
+    assert.deepEqual(play([[0, loss, { telecom: true }], [5_000, { type: 'tick' }]]).actions, []);
+    // lost just before the session was known, then Telecom had it
+    assert.deepEqual(play([[0, loss], [300, { type: 'tick' }, { telecom: true }], [5_000, { type: 'tick' }]]).actions, []);
   });
 
   it('no hold while the call still rings or connects, or while Vaanio itself rings', () => {

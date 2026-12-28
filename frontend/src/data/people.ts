@@ -1,3 +1,4 @@
+import { setMentionNamer } from '@/lib/textFormat';
 import type { Person } from './types';
 
 /** Mock contacts. Avatars are gradient + initials, so there are no image URLs to break. */
@@ -61,6 +62,8 @@ export function subscribePeople(fn: () => void) {
 export function registerPeople(list: (Partial<Person> & { id: string })[]) {
   let photoChanged = false;
   for (const p of list) {
+    // a bare id or a broken record is no person (it would throw below and lose the event)
+    if (!p || typeof p.id !== 'string' || !p.id) continue;
     const prev = live.get(p.id);
     if (p.avatarUrl !== undefined && (prev?.avatarUrl ?? null) !== (p.avatarUrl ?? null)) photoChanged = true;
     const next = { username: '', about: '', gradient: gradientFor(p.id), name: PLACEHOLDER_NAME, ...prev, ...p } as Person;
@@ -95,8 +98,26 @@ export function getPerson(id: string): Person {
   return saved && saved !== p.name ? { ...p, name: saved, profileName: p.name } : p;
 }
 
+/** People I saved under another name (as shown: saved name + their profile name), for name swaps in text. */
+export const renamedPeople = (): Person[] => [...savedNames.keys()].map(getPerson).filter((p) => !!p.profileName);
+/** A live user by @username (case-insensitive), for showing mentions. */
+export function personByUsername(username: string): Person | undefined {
+  const u = username.toLowerCase();
+  for (const p of live.values()) if (p.username?.toLowerCase() === u) return getPerson(p.id);
+  return undefined;
+}
+/** the name a mention shows: a contact's saved name, or mine */
+export function mentionName(username: string): string | undefined {
+  const me = getPerson(ME_ID);
+  if (me.username && me.username.toLowerCase() === username.toLowerCase()) return me.name;
+  return personByUsername(username)?.name;
+}
+setMentionNamer(mentionName);
+
 export function firstName(id: string): string {
-  return getPerson(id).name.split(' ')[0];
+  // skip emoji-only words, so a contact saved as "❤️ Mummy ❤️" reads "Mummy"
+  const name = getPerson(id).name.trim();
+  return name.split(/\s+/).find((w) => /\p{L}/u.test(w)) ?? name;
 }
 
 export function initialsOf(p: Person): string {

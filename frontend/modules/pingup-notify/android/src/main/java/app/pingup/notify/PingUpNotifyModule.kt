@@ -166,6 +166,7 @@ class PingUpNotifyModule : Module() {
     /** Android Telecom (CallTelecom): the Vaanio call's state as JSON; whether Telecom runs it; another call is on. */
     Function("telecomUpdate") { json: String -> CallTelecom.update(context, json) }
     Function("telecomManaged") { CallTelecom.managed() }
+    Function("telecomOwnsFocus") { CallTelecom.ownsFocus() }
     Function("telecomOtherCall") { CallTelecom.otherCallActive(context) }
     /** held / resumed because of another app's call: its audio is released meanwhile (CallFocus) */
     Function("setCallFocusHeld") { held: Boolean -> CallFocus.setHeld(context, held) }
@@ -438,6 +439,8 @@ class PingUpNotifyModule : Module() {
     }
     /** { userId: E.164 } of saved contacts, from this phone's address book: DND "calls from contacts". */
     Function("setCallerNumbers") { json: String -> Notifier.setCallerNumbers(context, json) }
+    // saved contact names: notifications and the call screen show these, not the profile name
+    Function("setSavedNames") { json: String -> Notifier.setSavedNames(context, json) }
 
     OnDestroy {
       CallEvents.sink = null

@@ -6,6 +6,7 @@ import { AppText } from '@/components/AppText';
 import { Badge } from '@/components/Badge';
 import { ChatListItem } from '@/components/ChatListItem';
 import { useCallDeletions } from '@/lib/callDeletions';
+import { hiddenAfterClear, useClearedChats } from '@/lib/clearedChats';
 import { callActivity, latestCallByChat, withCallActivity } from '@/lib/chatCallCore';
 import { CommunityAvatar } from '@/components/CommunityBits';
 import { communityRows, rowAnnouncementIds, type CommunityRow } from '@/lib/communityCore';
@@ -122,10 +123,13 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
   // the newest call of each chat, and deleted-call notes: shown as its last line, and they move it up
   const lastCalls = useMemo(() => latestCallByChat(state.callLogs, state.chats), [state.callLogs, state.chats]);
   const callsDeleted = useCallDeletions();
+  const cleared = useClearedChats();
   const visibleChats = useMemo(() => {
     const req = new Set(requests.map((c) => c.id));
-    return withCallActivity(withoutLocked(state.chats, locked).filter((c) => !req.has(c.id)), callActivity(lastCalls, callsDeleted));
-  }, [state.chats, locked, requests, lastCalls, callsDeleted]);
+    // a cleared chat leaves the list until a new message or call
+    return withCallActivity(withoutLocked(state.chats, locked).filter((c) => !req.has(c.id)), callActivity(lastCalls, callsDeleted))
+      .filter((c) => !hiddenAfterClear(c, cleared[c.id], state.messages[c.id]));
+  }, [state.chats, state.messages, locked, requests, lastCalls, callsDeleted, cleared]);
   // communities: one row each; their announcement chats are reached through it
   const myCommunities = useCommunities();
   const commRows = useMemo(() => communityRows(visibleChats, myCommunities), [visibleChats, myCommunities]);
@@ -270,6 +274,7 @@ function Chats({ openId, split }: { openId?: string; split?: boolean }) {
                   : filter === 'favorites' ? <EmptyState icon={Heart} title={t('tabs.noFavTitle')} sub={t('tabs.noFavSub')} />
                     : filter === 'groups' ? <EmptyState icon={Users} title={t('tabs.noGroupsTitle')} sub={t('tabs.noGroupsSub')} />
                       : activeList ? <EmptyState icon={ListPlus} title={t('tabs.noChatsInList', { name: activeList.name })} sub={t('tabs.noChatsInListSub')} />
+                      : state.live && !state.chatsReady ? null
                       : <EmptyState icon={MessageCircle} title={t('tabs.noChatsTitle')} sub={archived.total ? t('tabs.noChatsArchivedSub') : t('tabs.noChatsStartSub')} />
             ) : null}
             {filter === 'favorites' || activeList ? (

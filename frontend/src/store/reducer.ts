@@ -36,6 +36,8 @@ export interface AppState {
   /** live: per chat, is there older history on the server and is a page loading */
   history: Record<ChatId, { hasMore: boolean; loading: boolean }>;
   chats: Chat[];
+  /** live: the chat list came in (this phone's copy or the server); until then "No chats" isn't shown */
+  chatsReady?: boolean;
   messages: Record<ChatId, Message[]>;
   online: boolean;
   readTick: ReadTickColor;
@@ -461,7 +463,7 @@ export function reducer(s: AppState, a: Action): AppState {
       const keep = new Set(chats.map((c) => c.id));
       const messages: Record<ChatId, Message[]> = {};
       for (const [id, list] of Object.entries(s.messages)) if (keep.has(id)) messages[id] = list;
-      return { ...s, chats, messages };
+      return { ...s, chats, messages, chatsReady: true };
     }
     case 'MERGE_CHATS': {
       if (!a.chats.length) return s;

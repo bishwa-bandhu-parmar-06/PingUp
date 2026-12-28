@@ -147,12 +147,15 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   /** is the list scrolled to (near) the newest message? Only then do new messages pull it down */
   const atBottom = useRef(true);
   const listHeight = useRef(0);
+  const contentHeight = useRef(0);
   const [showJump, setShowJump] = useState(false);
   /** messages from others that arrived while scrolled up (the ↓ button's badge) */
   const [newBelow, setNewBelow] = useState(0);
+  // after an automatic scroll to the end, keep following it briefly: a bubble that grows as it lays out stays in view
+  const pinUntil = useRef(0);
+  const toEnd = (animated: boolean, holdMs = 900) => { pinUntil.current = Math.max(pinUntil.current, Date.now() + holdMs); atBottom.current = true; listRef.current?.scrollToEnd({ animated }); };
   const scrollToNewest = () => {
-    listRef.current?.scrollToEnd({ animated: true });
-    atBottom.current = true;
+    toEnd(true);
     setNewBelow(0);
     setShowJump(false);
   };
@@ -322,13 +325,17 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   };
 
   const isGroup = chat?.type === 'group';
+  // groups: who "@" can mention (everyone but me, as I saved them)
+  const mentionable = isGroup && chat ? chat.memberIds.filter((m) => m !== 'me').map((m) => { const p = getPerson(m); return { id: m, name: p.name, username: p.username }; }) : undefined;
   const history = id ? state.history[id] : undefined;
   const isSelf = !!chat?.isSelf;
   const partnerId = chat && !isGroup && !isSelf ? chat.avatarId : undefined;
   const blocked = !!partnerId && state.blocked.includes(partnerId);
 
-  const send = () => {
+  /** typed: the box's newest text (the screen may not have redrawn with the last keystrokes yet) */
+  const send = (typed?: string) => {
     if (!chat) return;
+    const body = typed ?? text;
     if (editing) {
       // the 15-minute edit window is checked again on save (the edit bar may have been open a while);
       // other phones reject a late edit as well
@@ -338,12 +345,12 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
         return;
       }
       // unchanged text: just close the edit bar (no "Edited" label, nothing sent)
-      if (text.trim() !== (editing.text ?? '').trim()) app.editMessage(chat.id, editing.id, text);
+      if (body.trim() !== (editing.text ?? '').trim()) app.editMessage(chat.id, editing.id, body);
       stopEditing();
       return;
     }
     const quote = replyTo ? { ...quoteOf(replyTo), ...(replyFrom ? { fromChatId: replyFrom.chatId, fromTitle: replyFrom.title } : {}) } : undefined;
-    if (app.sendMessage(chat.id, text, quote, { linkPreview: extras.previewFor(text) })) {
+    if (app.sendMessage(chat.id, body, quote, { linkPreview: extras.previewFor(body) })) {
       setReplyTo(null);
       setReplyFrom(null);
       setText('');
@@ -719,23 +726,33 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
             data={rows}
             keyExtractor={(r) => r.key}
             contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 12, flexGrow: 1 }}
-            onContentSizeChange={() => {
+            onContentSizeChange={(_w, h) => {
+              const grew = h > contentHeight.current;
+              contentHeight.current = h;
               const newestMsg = messages.at(-1);
               const newest = newestMsg?.id;
-              if (newest === scrolledTo.current) return;
+              // a photo or link card got taller once loaded: stay at the end if we were there
+              // still opening (rows render in batches): jump, don't glide
+              if (newest === scrolledTo.current) { if (grew && atBottom.current && newest) toEnd(Date.now() >= pinUntil.current); return; }
               const seenTo = scrolledTo.current;
               const first = seenTo === undefined;
               scrolledTo.current = newest;
               if (first) {
                 // opened with unread messages: start at the "N unread messages" divider, not the very end
                 const at = dividerId ? rows.findIndex((r) => r.message.id === dividerId || r.album?.some((x) => x.id === dividerId)) : -1;
-                if (at > 0) setTimeout(() => listRef.current?.scrollToIndex({ index: at, viewPosition: 0.15, animated: false }), 0);
-                else listRef.current?.scrollToEnd({ animated: false });
+                // a few unread fit on screen: just show the end (jumping to unmeasured rows can land too high)
+                if (at > 0 && rows.length - at > 6) setTimeout(() => listRef.current?.scrollToIndex({ index: at, viewPosition: 0.15, animated: false }), 0);
+                else {
+                  // later batches of rows make it taller: keep following the end until the user drags
+                  toEnd(false, 2_500);
+                  for (const ms of [150, 500, 1_000]) setTimeout(() => { if (Date.now() < pinUntil.current) listRef.current?.scrollToEnd({ animated: false }); }, ms);
+                }
                 return;
               }
               // reading older messages: a new one doesn't yank the list down — the ↓ button counts it instead
               if (atBottom.current || newestMsg?.senderId === 'me') {
-                listRef.current?.scrollToEnd({ animated: true });
+                // the reply bar closing / a quote measuring late changes the layout right after: keep following
+                toEnd(true, newestMsg?.senderId === 'me' ? 1_500 : 900);
                 return;
               }
               // several may have come at once
@@ -748,20 +765,20 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
               const h = e.nativeEvent.layout.height;
               const shorter = h < listHeight.current;
               listHeight.current = h;
-              if (shorter && atBottom.current) requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }));
+              if ((shorter && atBottom.current) || Date.now() < pinUntil.current) requestAnimationFrame(() => toEnd(false));
             }}
             onScroll={(e) => {
               const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
               if (contentOffset.y < 120 && history?.hasMore) app.loadOlder(chat.id);
               const near = isNearBottom(contentOffset.y, layoutMeasurement.height, contentSize.height);
-              atBottom.current = near;
+              atBottom.current = near || Date.now() < pinUntil.current;
               // the ↓ button shows a screen or so above the end
               const far = contentSize.height - (contentOffset.y + layoutMeasurement.height) > layoutMeasurement.height * 0.6;
               if (far !== showJump) setShowJump(far);
               if (near && newBelow) setNewBelow(0);
             }}
             scrollEventThrottle={120}
-            onScrollBeginDrag={() => setAnchor(null)}
+            onScrollBeginDrag={() => { pinUntil.current = 0; setAnchor(null); }}
             onScrollToIndexFailed={(info) => {
               listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
               setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.4, animated: true }), 250);
@@ -782,7 +799,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
             ListEmptyComponent={
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingTop: 80 }}>
                 <Avatar id={chat.avatarId} size={72} />
-                <AppText variant="bodyStrong">{t('chat.sayHi', { name: chat.type === 'group' ? chat.title : firstName(chat.avatarId) })}</AppText>
+                <AppText variant="bodyStrong">{chat.isSelf ? t('chat.selfEmpty') : t('chat.sayHi', { name: chat.type === 'group' ? chat.title : firstName(chat.avatarId) })}</AppText>
                 <AppText variant="caption" color={colors.textSecondary}>{t('chat.emptySub')}</AppText>
               </View>
             }
@@ -972,6 +989,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
           replyTo={replyTo}
           editing={editing}
           onCancelContext={() => { setReplyTo(null); setReplyFrom(null); stopEditing(); }}
+          members={mentionable}
           canMentionEveryone={isGroup && !!chat.adminIds?.includes('me')}
           slowWait={slowWait}
           replyFromTitle={replyFrom?.title}

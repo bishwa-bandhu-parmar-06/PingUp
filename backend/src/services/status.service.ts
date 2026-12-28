@@ -7,7 +7,7 @@ import { MAX_SCHEDULED_STATUSES, MAX_VOICE_STATUS_SEC } from '../validators/stat
 import { getOrCreateDirect } from './chat.service.js';
 import { deleteOwnedObject, isOwnMediaUrl, keyFromMediaUrl } from './media.service.js';
 import { sendMessage } from './message.service.js';
-import { blockedBetween, contactIdsOf, ownersWithContact, publicProfiles } from './user.service.js';
+import { blockedBetween, contactIdsOf, contactSince, ownersWithContact, publicProfiles } from './user.service.js';
 
 export const STATUS_TTL_MS = 24 * 3_600_000;
 const live = () => gt(statuses.expiresAt, new Date());
@@ -79,12 +79,25 @@ async function isCloseFriend(ctx: AppContext, owner: string, viewer: string) {
 
 /** May `viewer` see this one status? Statuses posted since migration 0019 carry `viewers`, the audience worked out
  *  when it was posted: privacy changes afterwards don't affect it (as the app promises), only a block does. */
-async function canSee(ctx: AppContext, viewer: string, s: Pick<Status, 'userId' | 'audience'> & { viewers?: string[] | null }): Promise<boolean> {
+async function canSee(ctx: AppContext, viewer: string, s: Pick<Status, 'id' | 'userId' | 'audience' | 'createdAt'> & { viewers?: string[] | null }): Promise<boolean> {
   if (viewer === s.userId) return true;
-  if (s.viewers) return s.viewers.includes(viewer) && !(await blockedBetween(ctx.db, viewer, [s.userId])).has(s.userId);
+  if (s.viewers) {
+    if ((await blockedBetween(ctx.db, viewer, [s.userId])).has(s.userId)) return false;
+    return s.viewers.includes(viewer) || (await lateContacts(ctx, viewer, [s])).has(s.id);
+  }
   if (s.audience !== 'close_friends') return canView(ctx, viewer, s.userId);
   if ((await blockedBetween(ctx.db, viewer, [s.userId])).has(s.userId)) return false;
   return (await isCloseFriend(ctx, s.userId, viewer)) && (await contactIdsOf(ctx.db, s.userId, [viewer])).has(viewer);
+}
+
+/** Statuses with a `viewers` snapshot that `viewer` may see anyway: they became the owner's contact only after it
+ *  was posted (so the snapshot couldn't include them) and the owner's current setting allows them. */
+async function lateContacts(ctx: AppContext, viewer: string, list: (Pick<Status, 'id' | 'userId' | 'audience' | 'createdAt'> & { viewers?: string[] | null })[]): Promise<Set<string>> {
+  const cand = list.filter((s) => s.viewers && s.audience === 'contacts' && !s.viewers.includes(viewer) && s.userId !== viewer);
+  if (!cand.length) return new Set();
+  const owners = [...new Set(cand.map((s) => s.userId))];
+  const [since, allowed] = await Promise.all([contactSince(ctx.db, viewer, owners), ownersAllowing(ctx, viewer, owners)]);
+  return new Set(cand.filter((s) => allowed.has(s.userId) && (since.get(s.userId)?.getTime() ?? 0) > s.createdAt.getTime()).map((s) => s.id));
 }
 
 async function postedAs(ctx: AppContext, me: string, clientId: string): Promise<Status | undefined> {
@@ -245,8 +258,9 @@ export async function feed(ctx: AppContext, me: string) {
   const currentlyAllowed = await ownersAllowing(ctx, me, [...new Set(othersAll.filter((s) => !s.viewers).map((s) => s.userId))]);
   // close-friends statuses only from people who put me on their list
   const cfOf = new Set((await ctx.db.select({ owner: statusCloseFriends.ownerId }).from(statusCloseFriends).where(eq(statusCloseFriends.userId, me))).map((r) => r.owner));
+  const late = await lateContacts(ctx, me, othersAll);
   const others = othersAll.filter((s) =>
-    s.viewers ? s.viewers.includes(me) : currentlyAllowed.has(s.userId) && (s.audience !== 'close_friends' || cfOf.has(s.userId)));
+    s.viewers ? s.viewers.includes(me) || late.has(s.id) : currentlyAllowed.has(s.userId) && (s.audience !== 'close_friends' || cfOf.has(s.userId)));
   // everyone's views of my statuses, only my own of other people's
   const [views, seenByMe] = await Promise.all([
     mine.length ? ctx.db.select().from(statusViews).where(inArray(statusViews.statusId, mine.map((s) => s.id))) : [],

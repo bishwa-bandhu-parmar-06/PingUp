@@ -7,6 +7,7 @@ import type { TelecomEvent } from './callTelecomCore';
 interface Native {
   telecomUpdate?(json: string): void;
   telecomManaged?(): boolean;
+  telecomOwnsFocus?(): boolean;
   telecomOtherCall?(): boolean;
   setCallFocusHeld?(held: boolean): void;
   addListener?(event: 'onTelecom', fn: (e: { action: TelecomEvent; key: string }) => void): { remove(): void };
@@ -30,6 +31,8 @@ export const callTelecom = {
   update: (json: string) => run((m) => m.telecomUpdate?.(json), undefined),
   /** Telecom runs the current call: it asks for hold itself */
   managed: () => run((m) => m.telecomManaged?.(), false),
+  /** also while the call is still being added: Telecom has its audio focus already */
+  ownsFocus: () => run((m) => m.telecomOwnsFocus?.() ?? m.telecomManaged?.(), false),
   /** a phone / WhatsApp call is on and answering would hold it */
   otherCallActive: () => run((m) => m.telecomOtherCall?.(), false),
   /** held / resumed because of another app's call: its audio is released meanwhile */

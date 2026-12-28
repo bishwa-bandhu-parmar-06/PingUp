@@ -79,7 +79,7 @@ describe('native incoming-call screen', () => {
     const svc = read(`${NATIVE}PingUpMessagingService.kt`);
     const missed = svc.slice(svc.indexOf('"missed_call" -> {'), svc.indexOf('"call_event" ->'));
     assert.ok(missed.indexOf('Notifier.callOver(') >= 0 && missed.indexOf('Notifier.callOver(') < missed.indexOf('showMissedCall'));
-    assert.match(missed, /showMissedCall\(ctx, title, d\["media"\] \?: "voice", d\["group"\] == "1", d\["callId"\]\)/);
+    assert.match(missed, /showMissedCall\(ctx, if \(d\["group"\] == "1"\) title else person, d\["media"\] \?: "voice", d\["group"\] == "1", d\["callId"\]\)/);
     const n = read(`${NATIVE}Notifier.kt`);
     assert.match(n, /if \(wasMissed\(ctx, callId\)\) return/);
     // a late ring push for a call that is already over doesn't ring

@@ -1,6 +1,6 @@
 /** Settings › Notifications — the pure part (unit-tested). */
 import { t } from '@/i18n/core';
-import { plainPreview } from './textFormat';
+import { nameMentions, plainPreview } from './textFormat';
 
 export type VibrateMode = 'off' | 'default' | 'short' | 'long';
 export type LightColor = 'none' | 'white' | 'red' | 'yellow' | 'green' | 'cyan' | 'blue' | 'purple';
@@ -239,10 +239,10 @@ export function nativeConfig(s: NotifySettings, extra: { locked: string[]; apiUr
 
 /** The line a notification / banner shows for a message (never the content of a view-once photo). */
 export function messagePreview(kind: string, text?: string, caption?: string, viewOnce?: boolean): string {
-  const cap = caption?.trim() ? ` ${caption.trim()}` : '';
+  const cap = caption?.trim() ? ` ${nameMentions(caption.trim())}` : '';
   switch (kind) {
     // formatting markers stripped, spoilers hidden
-    case 'text': return plainPreview(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) || t('common.message');
+    case 'text': return plainPreview(nameMentions(text ?? '')).replace(/\s+/g, ' ').trim().slice(0, 200) || t('common.message');
     case 'image': return viewOnce ? `📷 ${t('notify.viewOncePhoto')}` : `📷${cap || ` ${t('common.photo')}`}`;
     case 'video': return viewOnce ? `🎥 ${t('notify.viewOnceVideo')}` : `🎥${cap || ` ${t('common.video')}`}`;
     case 'voice':

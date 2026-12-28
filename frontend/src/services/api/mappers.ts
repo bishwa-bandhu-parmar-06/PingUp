@@ -135,6 +135,12 @@ export function labelDays(list: Message[], now: number): Message[] {
   });
 }
 
+/** The people a call event carries (caller, participants). Bare ids (a signal's `from`) aren't people. */
+export function eventPeople(p: Record<string, unknown>): PublicUserDTO[] {
+  const all = [p.from, p.user, ...(Array.isArray(p.participants) ? p.participants : []), ...(Array.isArray(p.people) ? p.people : [])];
+  return all.filter((u): u is PublicUserDTO => !!u && typeof u === 'object' && typeof (u as { id?: unknown }).id === 'string');
+}
+
 export function toPerson(u: PublicUserDTO): Partial<Person> & { id: string } {
   return {
     id: u.id,
@@ -229,7 +235,7 @@ export function toChat(c: ChatDTO, myId: string, now: number): Chat {
     unread: c.unreadCount,
     preview: last
       ? last.deleted ? t('bubble.deleted')
-        : last.kind === 'system' ? `${last.actorId === 'me' ? t('common.you') : ''} ${last.text ?? ''}`.trim()
+        : last.kind === 'system' ? `${last.actorId === 'me' ? t('common.you') : last.actorId ? savedNameOf(last.actorId) ?? '' : ''} ${last.text ?? ''}`.trim()
           : last.kind === 'image' ? last.caption || t('common.photo')
           : last.kind === 'video' ? last.caption || t('common.video')
             : last.kind === 'poll' ? last.poll?.question ?? t('common.poll')

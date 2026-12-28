@@ -124,6 +124,29 @@ describe('privacy settings', { timeout: 60_000 }, () => {
     assert.equal(await sees(before.id), false, 'blocked: hidden');
   });
 
+  test('a status posted before two people became contacts shows once they are (not for people still excluded)', async () => {
+    const owner = await signup(s);
+    const late = await signup(s);
+    const hidden = await signup(s);
+    const sees = async (u: TestUser, id: string) =>
+      ((await api().get('/api/v1/statuses').set(auth(u))).body.updates as { user: { id: string }; statuses: { id: string }[] }[])
+        .some((x) => x.user.id === owner.id && x.statuses.some((y) => y.id === id));
+    assert.equal((await api().put('/api/v1/statuses/audience').set(auth(owner)).send({ audience: 'except', except: [hidden.id] })).status, 200);
+    const st = (await api().post('/api/v1/statuses').set(auth(owner)).send({ kind: 'text', text: 'before we chatted', background: '#7C3AED' })).body;
+    assert.ok(st.id, JSON.stringify(st));
+    assert.equal(await sees(late, st.id), false, 'not a contact yet');
+    // they start chatting after it was posted
+    await direct(owner, late);
+    await direct(late, owner);
+    await direct(owner, hidden);
+    await direct(hidden, owner);
+    assert.equal(await sees(late, st.id), true, 'a contact now: the status shows');
+    assert.equal((await api().post(`/api/v1/statuses/${st.id}/view`).set(auth(late))).status < 300, true, 'and opens');
+    assert.equal(await sees(hidden, st.id), false, 'the owner’s except list still hides it');
+    await api().put(`/api/v1/users/${late.id}/block`).set(auth(owner));
+    assert.equal(await sees(late, st.id), false, 'blocked: hidden');
+  });
+
   test('presence events respect the except list', async () => {
     const { owner, friend, other } = await circle();
     await settings(owner, { privacy: { lastSeen: 'except', online: 'same' }, exceptions: { lastSeen: [friend.id] } });

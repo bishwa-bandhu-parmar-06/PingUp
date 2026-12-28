@@ -65,9 +65,10 @@ export function CallTelecomHost() {
   const ctxNow = (): FocusCtx => {
     const l = latest.current;
     return {
+      inCall: !!l.direct || !!l.room,
       connected: l.direct ? l.direct.phase === 'connected' : !!l.room && !l.room.waiting,
       held: l.direct ? !!l.direct.heldByMe : l.groupHeld,
-      telecom: callTelecom.managed(),
+      telecom: callTelecom.ownsFocus(),
       ringing: !!l.inc,
     };
   };
@@ -156,7 +157,7 @@ export function CallTelecomHost() {
     feed({ type: 'tick' });
     // a group call that ended while held here: nothing to restore any more
     if (!room && groupLocal.current) { groupLocal.current = null; setGroupLocalHeld(false); }
-  }, [connected, heldNow, ringing, !!room]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connected, heldNow, ringing, !!room, !!direct]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 3) the call screen and the peer see the usual "On hold"; this says why
   if (!autoHeld || (!direct && !room)) return null;

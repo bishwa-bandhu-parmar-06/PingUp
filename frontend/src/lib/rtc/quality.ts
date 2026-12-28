@@ -6,6 +6,8 @@ export interface Sample {
   lossPct: number;
   rttMs: number;
   jitterMs: number;
+  /** how the call's media travels: straight between phones, or through the TURN relay (unknown: not reported) */
+  route?: 'direct' | 'relay';
 }
 
 export function classify(s: Sample): Quality {
@@ -58,12 +60,19 @@ export interface StatEntry {
   fractionLost?: number;
   bytesSent?: number;
   bytesReceived?: number;
+  id?: string;
+  localCandidateId?: string;
+  candidateType?: string;
 }
 
 /** Turn a stats snapshot into a window sample (loss from counter deltas vs. the previous snapshot). */
 export function readStats(entries: Iterable<StatEntry>, prev?: Counters): { sample: Sample; counters: Counters } {
   let lost = 0, received = 0, jitter = 0, rtt = 0, remoteLoss: number | null = null;
+  const types = new Map<string, string>();
+  let localId: string | undefined;
   for (const e of entries) {
+    if (e.type === 'local-candidate' && e.id && e.candidateType) types.set(e.id, e.candidateType);
+    if (e.type === 'candidate-pair' && e.nominated && e.state === 'succeeded' && e.localCandidateId) localId = e.localCandidateId;
     if (e.type === 'inbound-rtp') {
       lost += Math.max(0, e.packetsLost ?? 0);
       received += e.packetsReceived ?? 0;
@@ -75,11 +84,13 @@ export function readStats(entries: Iterable<StatEntry>, prev?: Counters): { samp
       if (e.fractionLost != null) remoteLoss = Math.max(remoteLoss ?? 0, e.fractionLost * 100);
     }
   }
+  const type = localId ? types.get(localId) : undefined;
+  const route = type ? (type === 'relay' ? 'relay' as const : 'direct' as const) : undefined;
   const dLost = prev ? Math.max(0, lost - prev.packetsLost) : 0;
   const dRecv = prev ? Math.max(0, received - prev.packetsReceived) : 0;
   const inLoss = dLost + dRecv > 0 ? (dLost / (dLost + dRecv)) * 100 : 0;
   return {
-    sample: { lossPct: Math.max(inLoss, remoteLoss ?? 0), rttMs: Math.round(rtt), jitterMs: Math.round(jitter) },
+    sample: { lossPct: Math.max(inLoss, remoteLoss ?? 0), rttMs: Math.round(rtt), jitterMs: Math.round(jitter), ...(route ? { route } : {}) },
     counters: { packetsLost: lost, packetsReceived: received },
   };
 }

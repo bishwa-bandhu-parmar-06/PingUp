@@ -3,13 +3,13 @@ import { Animated, Linking, PanResponder, Pressable, View, useAnimatedValue } fr
 import { AlertCircle, Ban, Bookmark, FileText, Image as ImageIcon, Lock, Mic, PhoneOff, Reply, ShieldAlert, Star, Timer, Video } from 'lucide-react-native';
 import { nav } from '@/lib/nav';
 import type { ChatId, Message, MessageStatus } from '@/data/types';
-import { firstName, getPerson, namesVersion } from '@/data/people';
+import { firstName, getPerson, namesVersion, mentionName, renamedPeople } from '@/data/people';
 import { sameBubble } from '@/lib/bubbleMemo';
 import { formatTime, useBubbleApp } from '@/store/AppStore';
 import { jumboEmojiCount } from '@/lib/chatSettings';
 import { BubbleInkProvider, useBubbleInk, useBubbles } from '@/lib/bubbleTheme';
 import { splitMessageText } from '@/lib/chatLinks';
-import { parseFormatted, plainPreview, type FmtRun } from '@/lib/textFormat';
+import { nameMentions, parseFormatted, plainPreview, type FmtRun } from '@/lib/textFormat';
 import { colors, fonts, memberNameColor, radii } from '@/theme';
 import { AppText } from './AppText';
 import { Avatar } from './Avatar';
@@ -22,7 +22,7 @@ import { EnterView, PopOnChange } from './Motion';
 import { kindLabel } from './screenLogic';
 import { LinkPreviewCard, StickerBody, StickerPackCard } from './ChatExtras';
 import { PACK_MIME } from '@/lib/stickers';
-import { noticeText, senderExtra } from '@/lib/messageExtras';
+import { noticeText, senderExtra, systemLineText } from '@/lib/messageExtras';
 import { linkInText } from '@/lib/linkPreview';
 import { t } from '@/i18n';
 import { TranslatedBody, VoiceTranscript } from './LanguageBits';
@@ -112,6 +112,9 @@ function RichText({ text, style, onLongPress }: { text: string; style?: { fontSi
   );
 }
 
+/** "@username" of someone I know reads "@Their name" (as I saved them), like other chat apps */
+const mentionLabel = (tok: string) => { const name = mentionName(tok.slice(1)); return name ? `@${name}` : tok; };
+
 function Linked({ text, onLongPress }: { text: string; onLongPress?: () => void }) {
   const ink = useBubbleInk();
   return (
@@ -119,7 +122,7 @@ function Linked({ text, onLongPress }: { text: string; onLongPress?: () => void 
       {splitMessageText(text).map((p, i) =>
         p.type === 'mention' ? (
           <AppText key={i} variant="message" color={ink?.accent ?? colors.accentText} style={{ fontFamily: fonts.semibold, backgroundColor: colors.accentTint }}>
-            {p.text}
+            {mentionLabel(p.text)}
           </AppText>
         ) : p.type === 'link' ? (
           <AppText
@@ -263,7 +266,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
     return (
       <View style={{ alignItems: 'center', marginVertical: 4 }}>
         <View style={{ paddingHorizontal: 12, paddingVertical: 4, borderRadius: radii.chip, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
-          <AppText style={{ fontSize: 11.5, fontFamily: fonts.medium, textAlign: 'center' }} color={colors.textSecondary}>{m.text}</AppText>
+          <AppText style={{ fontSize: 11.5, fontFamily: fonts.medium, textAlign: 'center' }} color={colors.textSecondary}>{systemLineText(m.text ?? '', m.actorId === 'me' ? t('common.you') : m.actorId ? getPerson(m.actorId).name : undefined, renamedPeople())}</AppText>
         </View>
       </View>
     );
@@ -286,7 +289,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
       {m.starred ? <Star size={11} color="rgba(255,255,255,0.9)" fill="rgba(255,255,255,0.9)" /> : null}
       <AppText style={{ fontSize: 11, fontFamily: fonts.regular }} color="rgba(255,255,255,0.92)">{formatTime(m.createdAt)}</AppText>
-      {mine ? <TickIcon status={m.status} /> : null}
+      {mine && !m.deleted ? <TickIcon status={m.status} /> : null}
     </View>
   );
 
@@ -305,7 +308,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
         ) : null}
         {formatTime(m.createdAt)}
       </AppText>
-      {mine ? <TickIcon status={m.status} /> : null}
+      {mine && !m.deleted ? <TickIcon status={m.status} /> : null}
     </View>
   );
 
@@ -314,7 +317,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
     body = (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Ban size={14} color={colors.textSecondary} />
-        <AppText variant="message" color={colors.textSecondary} style={{ fontStyle: 'italic' }}>{t('bubble.deleted')}</AppText>
+        <AppText variant="message" color={colors.textSecondary} style={{ fontStyle: 'italic' }}>{t(mine ? 'bubble.youDeleted' : 'bubble.deleted')}</AppText>
       </View>
     );
   } else if (m.kind === 'video' && !m.viewOnce) {
@@ -435,7 +438,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
         maxWidth: '82%', backgroundColor: bg, borderRadius: radii.bubble,
         borderTopLeftRadius: !mine && first ? radii.tail : radii.bubble,
         borderTopRightRadius: mine && first ? radii.tail : radii.bubble,
-        paddingHorizontal: isImage ? PHOTO_PAD : 11, paddingTop: isImage ? PHOTO_PAD : m.kind === 'poll' ? 10 : 7, paddingBottom: metaOnPhoto ? PHOTO_PAD : 7,
+        paddingHorizontal: isImage ? PHOTO_PAD : 11, paddingTop: isImage ? PHOTO_PAD : m.kind === 'poll' ? 10 : 7, paddingBottom: (metaOnPhoto ? PHOTO_PAD : 7) + (hasReactions ? 7 : 0), // room so the reaction badge doesn't cover the time and ticks
       }}
     >
       {showGroupMeta && first ? (
@@ -451,7 +454,8 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
           accessibilityRole={onQuotePress ? 'button' : undefined}
           accessibilityHint={onQuotePress ? t('bubble.quoteHint') : undefined}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderLeftWidth: 3, borderLeftColor: ink.accent, backgroundColor: 'rgba(0,0,0,0.22)', borderRadius: 10, paddingVertical: 6, paddingLeft: 9, paddingRight: 8, marginBottom: 5 }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
+          {/* its own width counts (not flex: 1), so a short reply like "ok" doesn't cut the quote */}
+          <View style={{ flexShrink: 1, flexGrow: 1, minWidth: 0 }}>
             <AppText style={{ fontFamily: fonts.semibold, fontSize: 12.5 }} color={colors.accentText}>
               {m.replyTo.senderId === 'me' ? t('common.you') : getPerson(m.replyTo.senderId).name}
               {m.replyTo.fromTitle ? <AppText style={{ fontSize: 12 }} color={colors.textSecondary}>{` · ${m.replyTo.fromTitle}`}</AppText> : null}
@@ -460,7 +464,7 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
             </AppText>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               {QuoteIcon ? <QuoteIcon size={13} color={ink.secondary} /> : null}
-              <AppText numberOfLines={1} style={{ fontSize: 13, flexShrink: 1 }} color={ink.secondary}>{plainPreview(m.replyTo.text)}</AppText>
+              <AppText numberOfLines={4} style={{ fontSize: 13, flexShrink: 1 }} color={ink.secondary}>{plainPreview(nameMentions(m.replyTo.text))}</AppText>
             </View>
           </View>
           {quoted ? <QuoteThumb m={quoted} /> : null}

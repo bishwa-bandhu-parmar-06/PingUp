@@ -96,6 +96,9 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
 
   let pc: PC | null = null;
   let local: RTCMediaStream | null = null;
+  /** my camera while an outgoing video call rings; start() takes its track over */
+  let preview: { callId: string; stream: RTCMediaStream } | null = null;
+  let previewRun = 0;
   let screen: RTCMediaStream | null = null;
   let screenTrack: RTCTrack | null = null;
   /** the shared screen isn't being sent (on hold) */
@@ -262,6 +265,7 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
     for (const c of list) await pc?.addIceCandidate(new R.RTCIceCandidate(c as { candidate: string; sdpMid: string; sdpMLineIndex: number })).catch(() => {});
   };
 
+  let statPolls = 0;
   const pollStats = async () => {
     if (!pc) return;
     try {
@@ -271,6 +275,8 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       const b = transportBytes(report.values());
       recordUsage('calls', Math.max(0, b.sent - wire.sent), Math.max(0, b.received - wire.received));
       wire = b;
+      // a reading every few polls (Help › Diagnostics): direct or relay, delay, loss
+      if (++statPolls % 5 === 0) deps.log?.event('call_stats', { route: sample.route ?? 'unknown', rttMs: sample.rttMs, lossPct: Math.round(sample.lossPct), jitterMs: sample.jitterMs });
       const before = tracker.current;
       const q = tracker.push(classify(sample));
       if (q !== before) {
@@ -300,20 +306,47 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       }) ?? null;
     },
 
+    /** Show my camera while my video call rings (like other apps). Ended by stop() or taken over by start(). */
+    async preview(callId: string) {
+      const R = rtc();
+      if (!R || state.callId || preview?.callId === callId) return;
+      engine.endPreview();
+      const mine = ++previewRun;
+      try {
+        const s = await R.mediaDevices.getUserMedia({ audio: false, video: cameraConstraints() as never });
+        if (mine !== previewRun || state.callId) { endStream(s); return; }
+        preview = { callId, stream: s };
+        set({ localUrl: s.toURL() });
+      } catch (err) {
+        deps.log?.warn('call_preview_failed', { err });
+      }
+    },
+    endPreview() {
+      previewRun += 1;
+      const had = preview;
+      preview = null;
+      if (!had) return;
+      endStream(had.stream);
+      if (!state.callId) set({ localUrl: null });
+    },
+
     async start(opts: { callId: string; media: 'voice' | 'video'; outgoing: boolean; lowData: boolean; iceServers: IceServerConfig[]; iceTransportPolicy?: 'all' | 'relay'; refreshIce?: IceRefresh }) {
       const R = rtc();
       if (!R || !signal) return false;
       if (state.callId === opts.callId) return starting ?? true;
+      // the ringing preview's camera carries on into the call (no second camera open, no black flash)
+      const kept = preview?.callId === opts.callId && opts.media === 'video' ? preview.stream : null;
+      if (kept) { preview = null; previewRun += 1; }
       engine.stop();
       const mine = run;
-      const p = engine.open(R, opts, mine);
+      const p = engine.open(R, opts, mine, kept);
       starting = p;
       void p.finally(() => { if (starting === p) starting = null; });
       return p;
     },
 
     /** start()'s work. true when the call ended meanwhile: whatever opened is closed and nothing failed. */
-    async open(R: RTCModule, opts: { callId: string; media: 'voice' | 'video'; outgoing: boolean; lowData: boolean; iceServers: IceServerConfig[]; iceTransportPolicy?: 'all' | 'relay'; refreshIce?: IceRefresh }, mine: number): Promise<boolean> {
+    async open(R: RTCModule, opts: { callId: string; media: 'voice' | 'video'; outgoing: boolean; lowData: boolean; iceServers: IceServerConfig[]; iceTransportPolicy?: 'all' | 'relay'; refreshIce?: IceRefresh }, mine: number, kept: RTCMediaStream | null = null): Promise<boolean> {
       const over = () => run !== mine;
       const capture = async (video: unknown) => {
         const s = await R.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } as never, video: video as never });
@@ -325,10 +358,12 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       tracker = new QualityTracker();
       // mute / camera choices made while it was still ringing carry into the media
       set({ ...IDLE, ...controlsOf(state), callId: opts.callId });
+      const keptVideo = kept?.getVideoTracks()[0];
       try {
         try {
-          const got = await capture(opts.media === 'video' ? cameraConstraints() : false);
-          if (!got) return true;
+          const got = await capture(opts.media === 'video' && !keptVideo ? cameraConstraints() : false);
+          if (!got) { if (kept) endStream(kept); return true; }
+          if (keptVideo) (got as unknown as { addTrack: (t: unknown) => void }).addTrack(keptVideo);
           local = got;
         } catch (err) {
           if (over()) return true;
@@ -341,6 +376,7 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
           } catch (err2) {
             if (over()) return true;
             set({ mediaError: 'mic' });
+            if (kept) endStream(kept);
             throw err2;
           }
           deps.log?.warn('call_camera_failed', { err });
@@ -591,6 +627,7 @@ export function createCallEngine(deps: { log?: Pick<Logger, 'warn' | 'event'> } 
       if (shared) releaseScreen(shared);
       pc = null; local = null; screen = null; screenTrack = null; cameraTrack = null; audioSender = null; videoSender = null;
       counters = undefined; wire = { sent: 0, received: 0 }; pendingIce = []; remoteSet = false; offered = false; needOffer = false;
+      if (preview) engine.endPreview();
       if (state.callId) set({ ...IDLE, ...controlsOf(state) });
     },
   };

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { Linking } from 'react-native';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
@@ -243,6 +243,17 @@ export function CallMediaHost() {
   // once per call: a switch between voice and video must not run the start-up checks (they can hang up) again
   const mediaNow = useRef(media);
   useEffect(() => { mediaNow.current = media; }, [media]);
+  const connectedNow = useRef(connected);
+  // layout effects run before the preview effect's cleanup, so it sees this render's value
+  useLayoutEffect(() => { connectedNow.current = connected; });
+  // my outgoing video call is ringing: show my camera meanwhile (start() takes it over on connect)
+  const ringPreview = !!callId && !connected && media === 'video' && !!call?.outgoing && !(call?.lowData ?? state.callPrefs.lowData) && rtcAvailable;
+  useEffect(() => {
+    if (!ringPreview || !callId) return;
+    void callEngine.preview(callId);
+    // on connect start() takes the camera over; a call that ends is stopped below
+    return () => { if (!connectedNow.current && !callEngine.getState().callId) callEngine.endPreview(); };
+  }, [ringPreview, callId]);
   useEffect(() => {
     if (!callId || !connected || media === 'group' || !media) {
       // a call that moved into a group call room is stopped once the room's media is up (above)

@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Typeface
@@ -15,6 +16,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -59,7 +61,10 @@ class IncomingCallActivity : Activity() {
   private var callId = ""
   private var answering = false
   private val expire = Runnable { close() }
+  private val hush = Runnable { if (showing) Notifier.hushCall(this) }
   private var pulse: Animator? = null
+  /** the rising arrows above Answer and Decline */
+  private val hints = mutableListOf<Animator>()
   private var status: TextView? = null
   private var buttons: View? = null
 
@@ -81,6 +86,18 @@ class IncomingCallActivity : Activity() {
     showing = true
   }
 
+  override fun onResume() {
+    super.onResume()
+    // no call pop-up over this screen; again once a dozing screen has woken (the pop-up comes late)
+    Notifier.hushCall(this)
+    main.postDelayed(hush, 3_000)
+  }
+
+  override fun onPause() {
+    main.removeCallbacks(hush)
+    super.onPause()
+  }
+
   override fun onStop() {
     super.onStop()
     if (current?.get() === this) showing = false
@@ -89,6 +106,7 @@ class IncomingCallActivity : Activity() {
   override fun onDestroy() {
     main.removeCallbacks(expire)
     pulse?.cancel()
+    stopHints()
     if (current?.get() === this) {
       current = null
       showing = false
@@ -142,6 +160,7 @@ class IncomingCallActivity : Activity() {
 
   private fun render() {
     pulse?.cancel()
+    stopHints()
     val name = call.optString("name").ifEmpty { "Vaanio" }
     val video = call.optString("media") == "video"
     val group = call.optBoolean("group")
@@ -236,16 +255,52 @@ class IncomingCallActivity : Activity() {
     gravity = Gravity.CENTER
   }
 
+  private fun stopHints() {
+    for (h in hints) h.cancel()
+    hints.clear()
+  }
+
+  /** Three chevrons that rise and fade in turn (bottom first), so they read as an arrow pointing up. */
+  private fun arrows(): LinearLayout {
+    val box = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER_HORIZONTAL
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+    val moving = animationsOn()
+    for (i in 0 until ARROWS) {
+      val v = ImageView(this).apply { setImageResource(R.drawable.pingup_ic_chevron_up); alpha = if (moving) 0.15f else 0.6f }
+      box.addView(v, LinearLayout.LayoutParams(dp(22), dp(22)).apply { if (i > 0) topMargin = -dp(8) })
+      if (!moving) continue
+      // index from the bottom: the lowest arrow lights first
+      val fromBottom = ARROWS - 1 - i
+      val a = AnimatorSet().apply {
+        playTogether(
+          ObjectAnimator.ofFloat(v, View.ALPHA, 0.15f, 1f, 0.15f).apply { repeatCount = ValueAnimator.INFINITE; startDelay = fromBottom * 170L },
+          ObjectAnimator.ofFloat(v, View.TRANSLATION_Y, dp(4).toFloat(), -dp(4).toFloat(), dp(4).toFloat()).apply { repeatCount = ValueAnimator.INFINITE; startDelay = fromBottom * 170L },
+        )
+        duration = 1_100
+      }
+      hints.add(a)
+      a.start()
+    }
+    return box
+  }
+
+  /** Answer / Decline: swiped up to act (a tap only nudges it, so a pocket can't answer); screen readers click. */
+  @SuppressLint("ClickableViewAccessibility")
   private fun button(label: String, color: Int, icon: Int, onTap: () -> Unit): View {
     val col = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER_HORIZONTAL
     }
+    val up = arrows()
     val circle = FrameLayout(this).apply {
       background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
       contentDescription = label
       isClickable = true
       isFocusable = true
+      // TalkBack's double-tap: it can't swipe
       setOnClickListener { onTap() }
       addView(
         ImageView(this@IncomingCallActivity).apply {
@@ -255,6 +310,36 @@ class IncomingCallActivity : Activity() {
         FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER),
       )
     }
+    val goal = dp(SWIPE_DP).toFloat()
+    var startY = 0f
+    var startAt = 0L
+    circle.setOnTouchListener { v, e ->
+      when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> { startY = e.rawY; startAt = e.eventTime; v.animate().cancel() }
+        MotionEvent.ACTION_MOVE -> {
+          val dy = (e.rawY - startY).coerceIn(-goal * 1.25f, 0f)
+          v.translationY = dy
+          val p = (-dy / goal).coerceIn(0f, 1f)
+          up.alpha = 1f - p
+          v.scaleX = 1f + 0.12f * p
+          v.scaleY = v.scaleX
+        }
+        MotionEvent.ACTION_UP -> {
+          val dy = e.rawY - startY
+          val quick = dy < -dp(40) && e.eventTime - startAt < 250
+          when {
+            dy <= -goal || quick -> { v.animate().translationY(-goal * 1.25f).setDuration(120).start(); onTap() }
+            dy > -dp(8) && dy < dp(8) -> v.animate().translationY(-dp(28).toFloat()).setDuration(160)
+              .withEndAction { v.animate().translationY(0f).setDuration(260).start() }.start()
+            else -> v.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(200).start()
+          }
+          if (dy > -goal && !quick) up.animate().alpha(1f).setDuration(200).start()
+        }
+        MotionEvent.ACTION_CANCEL -> { v.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(200).start(); up.alpha = 1f }
+      }
+      true
+    }
+    col.addView(up, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
     col.addView(circle, LinearLayout.LayoutParams(dp(72), dp(72)))
     col.addView(text(label, 14f, 0xFFFFFFFF.toInt()).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
     return col
@@ -305,3 +390,6 @@ private const val TOP = 0xFF3A0D1C.toInt()
 private const val ACCENT = 0xFF8B1E3F.toInt()
 private const val RED = 0xFFE53935.toInt()
 private const val GREEN = 0xFF22A447.toInt()
+/** same as swipeAnswerCore.ts SWIPE_ANSWER_DISTANCE */
+private const val SWIPE_DP = 110
+private const val ARROWS = 3

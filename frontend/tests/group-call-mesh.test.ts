@@ -149,7 +149,7 @@ describe('groupCall.ts wiring', () => {
   it('every new or closed connection re-shares the uplink; links are watched with stats', () => {
     assert.match(fn('openPeer'), /entry\.audio = pc\.addTrack\(t, local!\);[\s\S]{0,120}tuneAll\(\)/);
     assert.match(fn('dropPeer'), /if \(e\) tuneAll\(\)/);
-    assert.match(fn('tune'), /meshVideo\(peers\.size, q, !!screen\)/);
+    assert.match(fn('tune'), /meshVideo\(peers\.size, theirs \? 'poor' : q, !!screen\)/);
     assert.match(fn('watchLinks'), /readStats\(report\.values\(\), e\.counters\)/);
     assert.match(fn('enterRoom'), /watchLinks\(\)/);
     assert.match(fn('stopMedia'), /clearInterval\(statsTimer\)/);

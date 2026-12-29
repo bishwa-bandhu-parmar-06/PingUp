@@ -1,6 +1,7 @@
 /// <reference types="node" />
 /** Settings › Chat settings: saved settings, reactions, stickers, gallery saving, export and all-chats actions. */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   cleanReactions, DEFAULT_CHAT_SETTINGS, exportFileName, FONT_SCALE, fontLabel, formatChatExport, isSingleEmoji, jumboEmojiCount,
@@ -140,4 +141,11 @@ describe('chat history: all-chats actions on the store', () => {
     s = reducer(s, { type: 'DELETE_CHATS', ids });
     assert.equal(s.chats.length, 0);
   });
+});
+
+it('emoji-only messages show without a bubble, the time in a small pill under them', () => {
+  const b = readFileSync('src/components/MessageBubble.tsx', 'utf8');
+  assert.match(b, /const bare = m\.kind === 'text' && !m\.deleted && !m\.replyTo && !m\.forwarded && !\(showGroupMeta && first\) && jumboEmojiCount\(m\.text\) > 0;/);
+  assert.match(b, /const bg = sticker \|\| bare \? 'transparent'/);
+  assert.match(b, /backgroundColor: 'rgba\(0,0,0,0\.45\)' \}\}>\{overlayMeta\}/);
 });

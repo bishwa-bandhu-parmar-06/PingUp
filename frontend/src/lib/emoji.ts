@@ -1,8 +1,8 @@
 /** Emoji lists shared by the input bar, reactions and the photo editor's stickers. Plain data with no imports, so
  *  any component can use it without creating a require cycle. */
-export const EMOJI = ['😀', '😂', '🤣', '😊', '😍', '😘', '😎', '🤔', '😅', '😭', '😡', '🥳', '👍', '🙏', '👏', '🙌', '💪', '🔥', '❤️', '💯', '🎉', '✨', '☕', '🍿', '🏏', '🌴', '🚀', '✅'];
+export const EMOJI = ['😀', '😂', '🤣', '😊', '😍', '😘', '😎', '🤔', '😅', '😭', '💀', '😡', '🥳', '👍', '🙏', '👏', '🙌', '💪', '🔥', '❤️', '💯', '🎉', '✨', '☕', '🍿', '🏏', '🌴', '🚀', '✅'];
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
-export const MORE_REACTIONS = ['🔥', '🎉', '👏', '😍', '🤣', '😡', '🤯', '💯', '🙌', '👀', '🥳', '😅', '🤝', '✅', '💔', '🤔'];
+export const MORE_REACTIONS = ['💀', '🔥', '🎉', '👏', '😍', '🤣', '😡', '🤯', '💯', '🙌', '👀', '🥳', '😅', '🤝', '✅', '💔', '🤔'];
 /** Every reaction emoji (the "+" in the reaction bar). */
 export const ALL_REACTIONS = [...new Set([...QUICK_REACTIONS, ...MORE_REACTIONS, ...EMOJI])];
 

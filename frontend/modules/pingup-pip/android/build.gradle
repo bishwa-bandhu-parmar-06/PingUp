@@ -22,4 +22,6 @@ dependencies {
   implementation 'com.facebook.react:react-android'
   // PiP mode changes (ComponentActivity listener)
   implementation 'androidx.activity:activity:1.8.0'
+  // live captions shown in English: on-device translation (ML Kit; models download once, text stays on the phone)
+  implementation 'com.google.mlkit:translate:17.0.3'
 }

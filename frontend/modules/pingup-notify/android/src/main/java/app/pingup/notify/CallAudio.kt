@@ -19,6 +19,8 @@ import androidx.core.content.ContextCompat
 internal object CallAudio {
   /** Android 7-11 open the Bluetooth call channel in about a second; after this the phone's own sound is used */
   private const val BLUETOOTH_WAIT_MS = 5_000L
+  /** Android keeps a call volume per output, often near zero for the loudspeaker: lifted to this share */
+  private const val SPEAKER_FLOOR = 0.6f
   private val WIRED = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
   private val HEADSETS = WIRED + setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
 
@@ -93,7 +95,30 @@ internal object CallAudio {
         }
       }
       applyRoute(a)
+      // just moved to the loudspeaker: make sure it's loud enough (volume keys still win after this)
+      if (next != was && loud(next) && !loud(was)) liftSpeaker(a, 3)
     }
+  }
+
+  private fun loud(r: String) = r == "speaker" || r == "auto"
+
+  /** Raises the loudspeaker's call volume to the floor, never lowers it. Telecom routes a moment
+   *  later, so this waits until the call sound is really on the speaker (a few tries). */
+  private fun liftSpeaker(a: AudioManager, tries: Int) {
+    main.postDelayed({
+      if (suspended || !loud(route) || headsetConnected(a)) return@postDelayed
+      val onSpeaker = try {
+        if (Build.VERSION.SDK_INT >= 31) a.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else a.isSpeakerphoneOn
+      } catch (_: Exception) { false }
+      if (!onSpeaker) { if (tries > 1) liftSpeaker(a, tries - 1); return@postDelayed }
+      try {
+        val max = a.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+        val floor = Math.ceil((max * SPEAKER_FLOOR).toDouble()).toInt()
+        if (a.getStreamVolume(AudioManager.STREAM_VOICE_CALL) < floor) a.setStreamVolume(AudioManager.STREAM_VOICE_CALL, floor, 0)
+      } catch (_: Exception) {
+        // not allowed now (Do Not Disturb on some phones): the volume keys still work
+      }
+    }, 500L)
   }
 
   /** Held for another app's call: release the call mode and routes, so that call has the audio. */

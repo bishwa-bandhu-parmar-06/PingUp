@@ -91,6 +91,8 @@ export function setSavedNames(saved: Record<string, string>) {
   for (const [id, n] of Object.entries(saved)) if (n.trim()) savedNames.set(id, n.trim());
 }
 export const savedNameOf = (id: string): string | undefined => savedNames.get(id);
+/** a real account I haven't saved in my phonebook (demo people count as saved) */
+export const unsavedLive = (id: string): boolean => live.has(id) && !savedNames.has(id);
 
 export function getPerson(id: string): Person {
   const p = live.get(id) ?? people[id] ?? { id, name: /^[0-9a-f-]{36}$/i.test(id) ? PLACEHOLDER_NAME : id, username: id, about: '', gradient: gradientFor(id) };

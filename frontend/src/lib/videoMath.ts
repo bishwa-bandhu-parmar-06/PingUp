@@ -74,3 +74,6 @@ export function standardVideoSize(w?: number, h?: number, maxSide = 1280): { wid
   if (long <= maxSide) return { width: -1, height: -1 };
   return w >= h ? { width: maxSide, height: -1 } : { width: -1, height: maxSide };
 }
+
+/** a place inside the video, whatever was asked for */
+export const seekTo = (sec: number, total: number): number => Math.max(0, Math.min(total > 0 ? total : 0, Number.isFinite(sec) ? sec : 0));

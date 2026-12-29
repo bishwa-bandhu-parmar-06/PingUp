@@ -2,7 +2,7 @@ import { and, eq, inArray, like, ne, or, sql } from 'drizzle-orm';
 import type { AppContext } from '../context.js';
 import { cancelScheduledForBlock } from './scheduled.service.js';
 import type { Q } from '../db/index.js';
-import { aboutHistory, blocks, chatMembers, chats, privacyExceptions, sessions, users, type PrivacyLevel, type PrivacyListKey, type User } from '../db/schema.js';
+import { DEFAULT_ABOUT, aboutHistory, blocks, chatMembers, chats, privacyExceptions, sessions, users, type PrivacyLevel, type PrivacyListKey, type User } from '../db/schema.js';
 import { AppError, badRequest, notFound } from '../utils/errors.js';
 import { normalizeMobile } from '../utils/identity.js';
 import { logger } from '../utils/logger.js';
@@ -129,7 +129,8 @@ export function toPublic(u: User, rel: { isContact: boolean; blocked: boolean; o
     name: u.name,
     username: u.username,
     // never the mobile number: people who have it find each other by its hash (contact sync)
-    about: !hide && visible(u.privacyAbout, rel.isContact, ex('about')) ? u.about : null,
+    // the standard line says nothing personal: on the default setting, people who aren't contacts yet see it too
+    about: !hide && (visible(u.privacyAbout, rel.isContact, ex('about')) || (u.privacyAbout === 'contacts' && u.about === DEFAULT_ABOUT)) ? u.about : null,
     avatarUrl: !hide && visible(u.privacyAvatar, rel.isContact, ex('avatar')) ? u.avatarUrl : null,
     online: showOnline ? !!rel.online : null,
     // reciprocity: with my own last seen on Nobody I don't see anyone else's (online still follows their choice)
@@ -276,7 +277,7 @@ export async function updateProfile(ctx: AppContext, userId: string, patch: { na
   const now = new Date();
   const [u, oldAvatar] = await ctx.db.transaction(async (tx) => {
     const [before] = await tx.select({ avatarUrl: users.avatarUrl }).from(users).where(eq(users.id, userId)).for('no key update');
-    const [after] = await tx.update(users).set({ ...patch, updatedAt: now }).where(eq(users.id, userId)).returning();
+    const [after] = await tx.update(users).set({ ...patch, ...(patch.about !== undefined ? { about: patch.about.trim() || DEFAULT_ABOUT } : {}), updatedAt: now }).where(eq(users.id, userId)).returning();
     return [after, before?.avatarUrl] as const;
   });
   if (u.avatarUrl !== oldAvatar) void releasePhoto(ctx, oldAvatar).catch((e: unknown) => logger.warn('old avatar not deleted', { userId, err: (e as Error).message }));

@@ -27,3 +27,14 @@ export function waitingChoice(inc: IncomingCall | null, active: ActiveCall | nul
 export function heldLabel(name: string, heldByPeer?: boolean): string {
   return heldByPeer ? t('callExtras.nameOnHoldByThem', { name }) : t('callExtras.nameOnHold', { name });
 }
+
+/** "Add to group call": a call ringing (or taken, group call on hold) while I'm in a group call room with space.
+ *  Not while another 1-to-1 call is also in play: one merge source at a time. */
+export function canMergeIntoGroup(
+  callId: string | undefined, active: ActiveCall | null, held: ActiveCall | null, roomPeople: number, maxPeople: number,
+): boolean {
+  if (!callId || roomPeople < 1 || roomPeople >= maxPeople) return false;
+  // the merged call is the ringing one (nothing else live) or my live 1-to-1 call (the group call is on hold)
+  const otherLive = [active, held].some((c) => c?.callId && c.callId !== callId);
+  return !otherLive;
+}

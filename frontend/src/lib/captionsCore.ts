@@ -15,7 +15,7 @@ export const NO_ANSWER_MS = 12_000;
 
 export type CaptionMsg =
   | { t: 'cc-want'; on: boolean }
-  | { t: 'cc'; text: string; final: boolean }
+  | { t: 'cc'; text: string; final: boolean; lang?: string }
   | { t: 'cc-na'; reason: CaptionUnavailable };
 
 export type CaptionUnavailable = 'unavailable' | 'language' | 'audio' | 'permission' | 'service' | 'error';
@@ -26,7 +26,8 @@ export function parseCaption(msg: unknown): CaptionMsg | null {
   if (m.t === 'cc-want' && typeof m.on === 'boolean') return { t: 'cc-want', on: m.on };
   if (m.t === 'cc' && typeof m.text === 'string' && typeof m.final === 'boolean') {
     const text = m.text.replace(/\s+/g, ' ').trim().slice(-MAX_CAPTION_CHARS);
-    return text ? { t: 'cc', text, final: m.final } : null;
+    const lang = typeof m.lang === 'string' && LANG_TAG.test(m.lang) ? m.lang : undefined;
+    return text ? { t: 'cc', text, final: m.final, ...(lang ? { lang } : {}) } : null;
   }
   if (m.t === 'cc-na' && typeof m.reason === 'string') {
     const reasons: CaptionUnavailable[] = ['unavailable', 'language', 'audio', 'permission', 'service'];
@@ -35,7 +36,10 @@ export function parseCaption(msg: unknown): CaptionMsg | null {
   return null;
 }
 
-export interface CaptionLine { text: string; final: boolean; at: number }
+/** a BCP-47 tag as the recognizer gives it (hi-IN, en-IN) */
+const LANG_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/;
+
+export interface CaptionLine { text: string; final: boolean; at: number; lang?: string; translated?: string }
 export interface CaptionState {
   /** I asked to see captions */
   want: boolean;
@@ -57,7 +61,9 @@ export function applyCaption(s: CaptionState, from: string, msg: CaptionMsg, now
     }
     case 'cc': {
       const { [from]: _na, ...unavailable } = s.unavailable;
-      return { ...s, unavailable, lines: { ...s.lines, [from]: { text: msg.text, final: msg.final, at: now } } };
+      // the last translation stays until the new words' one arrives (no flicker back to Hindi mid-sentence)
+      const was = s.lines[from]?.translated;
+      return { ...s, unavailable, lines: { ...s.lines, [from]: { text: msg.text, final: msg.final, at: now, lang: msg.lang, ...(was ? { translated: was } : {}) } } };
     }
     case 'cc-na':
       return { ...s, unavailable: { ...s.unavailable, [from]: msg.reason } };
@@ -84,7 +90,34 @@ export function visibleCaption(s: CaptionState, from: string, now: number): stri
   if (!s.want) return null;
   const l = s.lines[from];
   if (!l) return null;
-  return now - l.at < (l.final ? FINAL_SHOW_MS : PARTIAL_SHOW_MS) ? l.text : null;
+  return now - l.at < (l.final ? FINAL_SHOW_MS : PARTIAL_SHOW_MS) ? l.translated ?? l.text : null;
+}
+
+/* ---------- shown in English: which captions need translating ---------- */
+const SCRIPTS: [RegExp, string][] = [
+  [/[\u0900-\u097F]/, 'hi'], [/[\u0980-\u09FF]/, 'bn'], [/[\u0A00-\u0A7F]/, 'pa'], [/[\u0A80-\u0AFF]/, 'gu'],
+  [/[\u0B80-\u0BFF]/, 'ta'], [/[\u0C00-\u0C7F]/, 'te'], [/[\u0C80-\u0CFF]/, 'kn'], [/[\u0D00-\u0D7F]/, 'ml'],
+  [/[\u0600-\u06FF]/, 'ur'],
+];
+
+/** the caption's language: its script wins (Devanagari is Hindi even from an "en" recognizer), else the tag */
+export function captionLang(text: string, tag?: string): string {
+  for (const [re, lang] of SCRIPTS) if (re.test(text)) return tag && tag.split('-')[0] === 'mr' && lang === 'hi' ? 'mr' : lang;
+  // Latin letters (English, or Hinglish typed out) read fine as they are
+  return /[A-Za-z]/.test(text) ? 'en' : (tag?.split('-')[0] ?? 'en');
+}
+
+/** the language to translate this line from for someone reading `target` (null: show it as it is) */
+export function needsTranslation(text: string, tag: string | undefined, target: string): string | null {
+  const lang = captionLang(text, tag);
+  return lang === target ? null : lang;
+}
+
+/** a translation arrived: kept only if that line is still the one translated */
+export function applyTranslation(s: CaptionState, from: string, original: string, translated: string): CaptionState {
+  const l = s.lines[from];
+  if (!l || l.text !== original || !translated.trim()) return s;
+  return { ...s, lines: { ...s.lines, [from]: { ...l, translated: translated.trim() } } };
 }
 
 /** why someone's captions aren't coming, in words (null: nothing to say yet) */
@@ -105,4 +138,11 @@ export function localProblem(a: { onDevice: boolean; tap: boolean; sdk: number }
   if (!a.onDevice) return a.sdk < 31 ? t('callExtras.localOldAndroid') : t('callExtras.localNoRecognition');
   if (!a.tap && a.sdk < 33) return t('callExtras.localAndroid12Mic');
   return null;
+}
+
+/** the languages my phone listens for, likeliest first: my pick, else the app's language, then Hindi and English
+ *  (Android 14+ switches between them as I speak; older phones use the first one installed) */
+export function spokenLanguages(pick: string | null, appTag: string): string[] {
+  const all = pick ? [pick, appTag, 'hi-IN', 'en-IN'] : [appTag, 'hi-IN', 'en-IN'];
+  return [...new Map(all.map((x) => [x.toLowerCase(), x])).values()].slice(0, 4);
 }

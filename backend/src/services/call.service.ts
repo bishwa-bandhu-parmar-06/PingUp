@@ -60,6 +60,12 @@ export interface GroupAdopter {
   adoptOneToOne(c: { callId: string; hostId: string; peerId: string; media: Media; answeredAt: Date; video: Record<string, boolean> }, invitees: string[]): Promise<{ room: Record<string, unknown>; rung: string[] }>;
 }
 
+/** The group call side of a merge (GroupCallManager): someone on a 1-to-1 call with me joins my room. */
+export interface GroupMerger {
+  canAdmit(hostId: string, userId: string): Promise<unknown>;
+  admitFromCall(hostId: string, userId: string, video: boolean): Promise<Record<string, unknown> & { roomId: string; peers: string[]; people: unknown[] }>;
+}
+
 /** 1-to-1 call signalling (WebRTC offer/answer/ICE are relayed, never inspected) + the call log. Live call state is
  *  in memory (single instance); the DB keeps the history. */
 /** "Decline" works with the phone locked: the push carries a token that can only decline this one call for this one
@@ -132,13 +138,13 @@ export class CallManager {
   /** calls becoming group calls: whose "end" still means hanging up (their phone may not know yet) */
   private readonly moving = new Map<string, Set<string>>();
   /** people moved into a group call by "Add participant": `call:to-group` again after a reconnect (it may be lost) */
-  private readonly moved = new Map<string, { callId: string; payload: Record<string, unknown>; timer: NodeJS.Timeout }>();
+  private readonly moved = new Map<string, { callId: string; roomId?: string; payload: Record<string, unknown>; timer: NodeJS.Timeout }>();
   /** what `call:to-group` told this person, while their move is recent and they're still in that room */
   movedTo(userId: string) {
     const m = this.moved.get(userId);
     if (!m || !this.groupOf(userId)) return null;
     // sent again: the room now, and they offer everyone (the host's first offer never reached their room)
-    const now = this.groupRoomFor(userId, m.callId);
+    const now = this.groupRoomFor(userId, m.roomId ?? m.callId);
     // they left that room since (and may be in another): the old move is never sent again
     if (!now) return null;
     return { callId: m.callId, ...m.payload, room: { ...(m.payload.room as object), ...now } };
@@ -638,6 +644,44 @@ export class CallManager {
     moving.delete(me);
     setTimeout(() => this.moving.delete(callId), MOVED_GRACE_MS).unref?.();
     return { room: { ...room, peers: [peer] }, rung, people: [...forMe.values()] };
+  }
+
+  /** Merge: a call ringing for me as call waiting, or the one I took while my group call waits on hold, joins my
+   *  group call. The other person moves into the room without ringing again; my 1-to-1 call ends here. */
+  async mergeIntoGroup(me: string, callId: string, group: GroupMerger) {
+    const call = this.get(callId);
+    const peer = this.peerOf(call, me);
+    const ringingHere = call.state === 'ringing' && call.calleeId === me;
+    if (!ringingHere && call.state !== 'ongoing') throw conflict('call_not_connected', 'Wait until the call is connected');
+    if (!this.groupOf(me)) throw conflict('no_group_call', 'You’re not in a group call');
+    if (call.heldBy?.has(peer)) throw conflict('on_hold', 'They put this call on hold');
+    await group.canAdmit(me, peer);
+    if (this.live.get(callId) !== call) throw new AppError(404, 'call_not_found', 'This call has already ended');
+    const video = this.videoOf(call, peer);
+    // a group call I held for this one comes back
+    this.finish(call);
+    const now = new Date();
+    const durationSec = call.answeredAt ? Math.round((now.getTime() - call.answeredAt.getTime()) / 1000) : 0;
+    await this.ctx.db.update(calls).set({ state: 'ended', answeredAt: call.answeredAt ?? now, endedAt: now }).where(eq(calls.id, callId));
+    await this.ctx.db.update(callParticipants).set({ leftAt: now }).where(eq(callParticipants.callId, callId));
+    let joined: Awaited<ReturnType<GroupMerger['admitFromCall']>>;
+    try {
+      joined = await group.admitFromCall(me, peer, video);
+    } catch (err) {
+      // the room ended meanwhile: the call is over for both, not left hanging
+      for (const u of [peer, me]) this.ctx.realtime.toUser(u, 'call:ended', { callId, reason: 'hangup', durationSec });
+      throw err;
+    }
+    // their phone moves into the room and offers everyone in it (as when joining)
+    const payload = { from: me, room: joined, people: joined.people };
+    this.ctx.realtime.toUser(peer, 'call:to-group', { callId, ...payload });
+    const prev = this.moved.get(peer);
+    if (prev) clearTimeout(prev.timer);
+    const timer = setTimeout(() => { if (this.moved.get(peer)?.timer === timer) this.moved.delete(peer); }, MOVED_GRACE_MS);
+    timer.unref?.();
+    this.moved.set(peer, { callId, roomId: joined.roomId, payload, timer });
+    this.ctx.realtime.toUser(me, 'call:ended', { callId, reason: 'merged', durationSec });
+    return { roomId: joined.roomId };
   }
 
   /** WebRTC offer / answer / ICE: relayed to the other participant only. */

@@ -79,7 +79,8 @@ function everyoneQuery(text: string, at: number): { start: number; end: number }
 
 const FORMATS: { kind: WrapKind; label: string; hint: TKey; style: object }[] = [
   { kind: 'bold', label: 'B', hint: 'composer.bold', style: { fontFamily: fonts.bold } },
-  { kind: 'italic', label: 'I', hint: 'composer.italic', style: { fontStyle: 'italic' } },
+  // the spaces keep Android from cutting off the slanted edge
+  { kind: 'italic', label: '\u00a0I\u00a0', hint: 'composer.italic', style: { fontStyle: 'italic' } },
   { kind: 'strike', label: 'S', hint: 'composer.strikethrough', style: { textDecorationLine: 'line-through' } },
   { kind: 'mono', label: '</>', hint: 'composer.monospace', style: { fontFamily: 'monospace' } },
   { kind: 'spoiler', label: '▒▒', hint: 'composer.spoiler', style: {} },
@@ -110,7 +111,7 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
   const stickers = settings.stickerSuggestions && !editing && onQuickSend ? stickerSuggestionsFor(value) : [];
   const input = useRef<TextInputInstance>(null);
   const incognito = useIncognitoInput(input);
-  /** a selection in the box: the B / I / S / Mono bar shows above it */
+  /** a selection in the box: the B / I / S / Mono bar shows below it */
   const [selection, setSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   const hasSelection = selection.end > selection.start && selection.end <= value.length;
   const everyone = canMentionEveryone && !editing && !hasSelection ? everyoneQuery(value, selection.end) : null;
@@ -250,16 +251,6 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
           ))}
         </ScrollView>
       ) : null}
-      {hasSelection ? (
-        <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 4, marginHorizontal: 4, marginBottom: 6, padding: 4, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
-          {FORMATS.map((f) => (
-            <Pressable key={f.kind} onPress={() => format(f.kind)} accessibilityRole="button" accessibilityLabel={t(f.hint)} hitSlop={4}
-              style={({ pressed }) => ({ minWidth: 44, height: 36, paddingHorizontal: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.raised : 'transparent' })}>
-              <AppText style={[{ fontSize: 15 }, f.style]}>{f.label}</AppText>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
       {mentionHits.length ? (
         <View style={{ marginHorizontal: 4, marginBottom: 6, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' }}>
           {mentionHits.map((p) => (
@@ -359,6 +350,18 @@ export function InputBar({ value, onChangeText, onSend, onAttach, onCamera, onMi
           </View>
         </PressableScale>
       </View>
+      {/* below the box: Android draws its Cut / Copy menu above the selected text, over anything there.
+          The top gap leaves room for the selection handles. */}
+      {hasSelection ? (
+        <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 4, marginHorizontal: 4, marginTop: 14, padding: 4, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
+          {FORMATS.map((f) => (
+            <Pressable key={f.kind} onPress={() => format(f.kind)} accessibilityRole="button" accessibilityLabel={t(f.hint)} hitSlop={4}
+              style={({ pressed }) => ({ minWidth: 44, height: 36, paddingHorizontal: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.raised : 'transparent' })}>
+              <AppText style={[{ fontSize: 15 }, f.style]}>{f.label}</AppText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       {emojiOpen ? (
         <View style={{ paddingTop: 8, paddingBottom: bottomInset + 6 }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={{ paddingHorizontal: 4 }}

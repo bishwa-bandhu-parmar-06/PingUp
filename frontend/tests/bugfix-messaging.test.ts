@@ -10,7 +10,7 @@ import { chatDrafts, composerSchedule } from '@/lib/chatExtras';
 import { createLocalStore } from '@/lib/localExtras';
 import { cleanPreview, linkInText } from '@/lib/linkPreview';
 import { scrubMp4Location } from '@/lib/mediaMeta';
-import { noticeText, previewAfterEdit, senderExtra, withEdit } from '@/lib/messageExtras';
+import { noticeText, previewAfterEdit, senderLine, withEdit } from '@/lib/messageExtras';
 import { cancelOutcome, mergeSynced, orphanItems, parseScheduled, reconcile, type ScheduledDTO, type ScheduledItem } from '@/lib/scheduledMessages';
 import { contactText, locationText } from '@/lib/shareCards';
 import { FORMAT_LIMIT, parseFormatted, plainPreview, wrapSelection } from '@/lib/textFormat';
@@ -372,11 +372,12 @@ describe('Messaging text', () => {
     assert.doesNotMatch(s, /'Files can be up to 32 MB'|'This chat can’t have scheduled messages'|'Couldn’t encrypt this message/);
     assert.doesNotMatch(src('lib/stickerStore.ts'), /`A pack holds up to/);
   });
-  it('no dangling "~" after a one-word name', () => {
-    assert.equal(senderExtra('Asha'), '');
-    assert.equal(senderExtra('Asha', 'Teacher'), 'Teacher');
-    assert.equal(senderExtra('Asha Rao', 'Teacher'), '~ Rao · Teacher');
-    assert.equal(senderExtra('Asha Rao'), '~ Rao');
+  it('group sender line: the whole saved name in one style, "~" only for people not saved', () => {
+    // a saved name stays whole, in one style (testers: "Abhishek Ranjan (Neta)" was split into "Abhishek ~ Ranjan")
+    assert.deepEqual(senderLine('Abhishek Ranjan (Neta)', true), { name: 'Abhishek Ranjan (Neta)', extra: '' });
+    assert.deepEqual(senderLine('HARIOM  PRAKASH', true, 'Admin'), { name: 'HARIOM PRAKASH', extra: 'Admin' });
+    // not saved: "~" before their own name; the grey part is only the label and role
+    assert.deepEqual(senderLine('Asha Rao', false, 'Teacher · Admin'), { name: '~ Asha Rao', extra: 'Teacher · Admin' });
   });
   it('a Spoiler button in the formatting bar; mentions use the accent colour', () => {
     assert.deepEqual(wrapSelection('a secret here', { start: 2, end: 8 }, 'spoiler'), { text: 'a ||secret|| here', selection: { start: 4, end: 10 } });

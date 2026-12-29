@@ -39,12 +39,14 @@ export const gcallSignalSchema = z.object({
   candidate: z.object({ candidate: z.string().max(2_000), sdpMid: z.string().max(64).nullable().optional(), sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional() }).optional(),
 });
 /** `screen`: the video is their shared screen */
-export const gcallMediaSchema = z.object({ roomId: uuid, muted: z.boolean(), video: z.boolean(), screen: z.boolean().optional() });
+export const gcallMediaSchema = z.object({ roomId: uuid, muted: z.boolean(), video: z.boolean(), screen: z.boolean().optional(), lowData: z.boolean().optional() });
 /** In-call reactions: a fixed set, so nothing else can ride along. */
-export const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '👏', '🎉'] as const;
+export const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '💀', '👏', '🎉'] as const;
 const reaction = z.enum(CALL_REACTIONS);
 export const gcallReactSchema = z.object({ roomId: uuid, emoji: reaction });
 export const gcallHandSchema = z.object({ roomId: uuid, raised: z.boolean() });
+export const gcallMutePeerSchema = z.object({ roomId: uuid, userId: uuid });
+export const gcallChatSchema = z.object({ chatId: uuid });
 // external: held for a call in another app (SIM, WhatsApp), not a Vaanio 1-to-1 call
 export const gcallHoldSchema = z.object({ roomId: uuid, held: z.boolean(), external: z.boolean().optional() });
 export const callReactSchema = z.object({ callId: uuid, emoji: reaction });

@@ -11,6 +11,8 @@ const createdAt = () => ts('created_at').notNull().defaultNow();
 /** the Postgres enum the privacy columns used before 0018 (kept so old databases match) */
 export const privacyLevel = pgEnum('privacy_level', ['everyone', 'contacts', 'nobody']);
 export type PrivacyLevel = 'everyone' | 'contacts' | 'except' | 'nobody';
+/** everyone's About until they write their own (the app has the same text in lib/aboutList) */
+export const DEFAULT_ABOUT = 'Hey there! I am using Vaanio';
 export type PrivacyListKey = 'lastSeen' | 'avatar' | 'about' | 'groups';
 export const statusAudience = pgEnum('status_audience', ['contacts', 'except', 'only']);
 export const otpPurpose = pgEnum('otp_purpose', ['login', 'reset', 'delete', 'verify_email', 'password', 'change_email', 'email_proof', 'two_step_email', 'two_step_reset', 'reauth']);
@@ -48,7 +50,7 @@ export const users = pgTable(
     /** When the owner proved this email address (an emailed OTP, or Google with email_verified). Null = only
      *  claimed at signup. */
     emailVerifiedAt: ts('email_verified_at'),
-    about: varchar('about', { length: 139 }).notNull().default('Hey there! I am using Vaanio'),
+    about: varchar('about', { length: 139 }).notNull().default(DEFAULT_ABOUT),
     avatarUrl: text('avatar_url'),
     lastSeenAt: ts('last_seen_at'),
     /** Settings › Privacy. 'except' = my contacts except the people in privacy_exceptions for that setting. */

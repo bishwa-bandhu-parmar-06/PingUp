@@ -15,8 +15,9 @@ import { t } from '@/i18n/core';
 import { buildRtcConfig } from '@/lib/rtc/ice';
 import { protectIpNow } from '@/lib/rtc/ipProtectCore';
 import { CAPTION_CHANNEL } from '@/lib/rtc/engine';
-import { addErrorText, answerFits, audioLevels, pickSpeaker, incomingOfferStep, MAX_OFFER_RESENDS, MAX_ROOM_PEOPLE, meshDegradation, meshVideo, notRungText, offerStep, politeTo, restartDelay, sendWithRetry, STALE_OFFER_MS } from '@/lib/rtc/groupCallCore';
+import { addErrorText, answerFits, audioLevels, cameraCapture, pickSpeaker, incomingOfferStep, MAX_OFFER_RESENDS, MAX_ROOM_PEOPLE, meshDegradation, meshVideo, notRungText, offerStep, politeTo, restartDelay, sendWithRetry, STALE_OFFER_MS } from '@/lib/rtc/groupCallCore';
 import { preferOpus } from '@/lib/rtc/sdp';
+import { loadWebRTC } from '@/lib/rtc/loadWebRTC';
 import { audioBitrate, classify, QualityTracker, readStats, type Counters, type StatEntry } from '@/lib/rtc/quality';
 
 /** Mesh group calls: every phone connects to every other, so a call holds at most this many people. */
@@ -32,7 +33,7 @@ interface IceServer { urls: string | string[]; username?: string; credential?: s
 
 interface RoomDTO { roomId: string; media: Media; hostId: string; chatId: string | null; linkCode: string | null; joined: string[]; ringing: string[]; knocking: string[]; hands?: string[]; onHold?: string[];
   /** reconnecting members, and everyone's last mute / camera / screen (server-kept) */
-  away?: string[]; peerMedia?: Record<string, { muted: boolean; video: boolean; screen?: boolean }> }
+  away?: string[]; peerMedia?: Record<string, { muted: boolean; video: boolean; screen?: boolean; lowData?: boolean }> }
 
 
 export interface GroupRoom extends RoomDTO {
@@ -50,7 +51,9 @@ export interface GroupRoom extends RoomDTO {
   /** the microphone is open (the permission was given) */
   micOn: boolean;
   /** other people's mute / camera state */
-  peerMedia: Record<string, { muted: boolean; video: boolean; /** their video is their screen */ screen?: boolean }>;
+  peerMedia: Record<string, { muted: boolean; video: boolean; /** their video is their screen */ screen?: boolean; /** they asked for light video and sound */ lowData?: boolean }>;
+  /** Low data: my camera isn't sent, my sound is lighter, and the others send me lighter video */
+  lowData: boolean;
   /** I'm sharing my screen, and with it the phone's own sound */
   sharing: boolean;
   sharingAudio: boolean;
@@ -79,9 +82,20 @@ export interface GroupIncoming {
   /** the server's decline token for this room: Decline on the call notification works with Vaanio in the background */
   dt?: string;
 }
-export interface GroupCallState { room: GroupRoom | null; incoming: GroupIncoming | null; ended: { reason: string; durationSec: number } | null; /** connected to the server */ ready: boolean }
+/** a group chat's running call, for the chat's "Join" bar */
+export interface ChatCall { roomId: string; media: Media; joined: string[]; max: number }
+export interface GroupCallState { room: GroupRoom | null; incoming: GroupIncoming | null; ended: { reason: string; durationSec: number } | null; /** connected to the server */ ready: boolean;
+  /** running calls of my group chats, by chat id (told by the server, or asked when a chat opens) */
+  chatCalls: Record<string, ChatCall> }
 
-let state: GroupCallState = { room: null, incoming: null, ended: null, ready: false };
+let state: GroupCallState = { room: null, incoming: null, ended: null, ready: false, chatCalls: {} };
+const setChatCall = (chatId: string, c: ChatCall | null) => {
+  const next = { ...state.chatCalls };
+  if (c) next[chatId] = c; else delete next[chatId];
+  set({ chatCalls: next });
+};
+const toChatCall = (d: Record<string, unknown>): ChatCall | null => (typeof d.roomId === 'string' && Array.isArray(d.joined)
+  ? { roomId: d.roomId, media: d.media === 'video' ? 'video' : 'voice', joined: d.joined as string[], max: typeof d.max === 'number' ? d.max : MAX_CALL_PEOPLE } : null);
 const subs = new Set<() => void>();
 let ringTimer: ReturnType<typeof setTimeout> | undefined;
 const set = (patch: Partial<GroupCallState>) => {
@@ -111,11 +125,18 @@ function freeCamera() {
 
 let answering = 0;
 let externalHold = false;
+/** another call (SIM, other app) has the phone: silent here at once, whatever the server says */
+let localHold = false;
+const heldHere = () => !!state.room && (localHold || isHeld(state.room.onHold, me));
 let port: GroupPort | null = null;
 let off: (() => void) | null = null;
 let me = '';
 let getIce: () => Promise<IceServer[]> = async () => [];
 let toast: (msg: string) => void = () => {};
+/** the Low data setting (Settings > Calls): a new call starts with it */
+let lowDataPref: () => boolean = () => false;
+/** a person's first name for toasts (set by the screen layer: keeps people data out of this module) */
+let nameOf: (id: string) => string = () => '';
 /** diagnostics: people are "p1", "p2"…, never their ids */
 let log: Pick<Logger, 'warn' | 'event'> | undefined;
 const labels = new Map<string, string>();
@@ -138,8 +159,7 @@ type RTCModule = typeof import('react-native-webrtc');
 let R: RTCModule | null = null;
 const rtc = () => {
   if (!rtcAvailable) return null;
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  R ??= require('react-native-webrtc') as RTCModule;
+  R ??= loadWebRTC();
   return R;
 };
 let local: RTCMediaStream | null = null;
@@ -201,7 +221,7 @@ function ensureLocal() {
 let denied = -1;
 const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true } as never;
 // smaller frames: up to 3 outgoing video streams at once
-const VIDEO = { facingMode: 'user', width: 480, height: 360, frameRate: 20 } as never;
+const VIDEO = { facingMode: 'user', ...cameraCapture(1) } as never;
 
 async function openLocal() {
   const m = rtc();
@@ -248,10 +268,11 @@ function noMedia(mic: boolean, camera: boolean) {
 function sendMedia() {
   const room = state.room;
   // an older app shows my video only when it's "on", also when that is my screen
-  if (room) void port?.emit('gcall:media', { roomId: room.roomId, muted: room.muted, video: room.video || room.sharing, screen: room.sharing });
+  // Low data: my camera is off for everyone (the screen I share still goes)
+  if (room) void port?.emit('gcall:media', { roomId: room.roomId, muted: room.muted, video: (room.video && !room.lowData) || room.sharing, screen: room.sharing, lowData: room.lowData });
 }
 /** for someone new: they take me for unmuted, with the camera as the call started, until I say otherwise */
-const tellNewcomer = (room: GroupRoom) => { if (room.muted || room.sharing || room.video !== (room.media === 'video')) sendMedia(); };
+const tellNewcomer = (room: GroupRoom) => { if (room.muted || room.sharing || room.lowData || room.video !== (room.media === 'video')) sendMedia(); };
 /** the phone answered about the microphone / camera, and there is none to turn on */
 const refused = (kind: 'audio' | 'video') => !!rtc() && !!state.room && !state.room.waiting && capture?.gen !== gen
   && !(kind === 'audio' ? local?.getAudioTracks() : local?.getVideoTracks())?.length;
@@ -271,7 +292,7 @@ async function turnOn(kind: 'audio' | 'video') {
     if (gen !== mine || !track) { endStream(got); if (gen === mine) throw new Error('no_track'); return; }
     if (local) { local.addTrack(track); endStream(got, { tracks: false }); } else local = got;
     // a held call stays silent until Return
-    if ((state.room && isHeld(state.room.onHold, me)) || (kind === 'video' && screen)) track.enabled = false;
+    if (heldHere() || (kind === 'video' && screen)) track.enabled = false;
     // on at once: while it isn't, any room update in a voice call releases the camera again
     patchRoom(kind === 'audio' ? { muted: false, micOn: true } : { video: true, localUrl: local.toURL() });
     if (kind === 'video') await syncVideo();
@@ -296,8 +317,10 @@ async function tune(e: Peer) {
   const room = state.room;
   if (!room) return;
   const q = e.quality.current;
-  const v = e.video && e.sending ? meshVideo(peers.size, q, !!screen) : null;
-  const a = audioBitrate(q, false, false, room.sharingAudio);
+  // they're on Low data: the lightest video and sound to them, whatever the link
+  const theirs = !!room.peerMedia[[...peers].find(([, x]) => x === e)?.[0] ?? '']?.lowData;
+  const v = e.video && e.sending ? meshVideo(peers.size, theirs ? 'poor' : q, !!screen) : null;
+  const a = audioBitrate(q, room.lowData || theirs, false, room.sharingAudio);
   const key = `${a}|${screen ? 's' : 'c'}|${v ? `${v.maxBitrate}/${v.maxFramerate}/${v.scaleResolutionDownBy}` : '-'}`;
   if (e.tuned === key) return;
   e.tuned = key;
@@ -313,7 +336,18 @@ async function tune(e: Peer) {
     if (v) await apply(e.video, { ...v }, meshDegradation(!!screen));
   } catch { e.tuned = undefined; /* WebRTC picks its own rates */ }
 }
-const tuneAll = () => { for (const e of peers.values()) void tune(e); };
+const tuneAll = () => { for (const e of peers.values()) void tune(e); void fitCamera(); };
+/** camera capture follows how many people get my video (set once per change, per camera track) */
+let fitted = '';
+async function fitCamera() {
+  const track = local?.getVideoTracks()[0] as (RTCTrack & { applyConstraints?: (c: object) => Promise<void> }) | undefined;
+  if (!track?.applyConstraints) return;
+  const want = cameraCapture(peers.size);
+  const key = `${track.id}|${want.width}|${want.frameRate}`;
+  if (fitted === key) return;
+  fitted = key;
+  await track.applyConstraints(want).catch((err: unknown) => { fitted = ''; log?.warn('gcall_camera_fit_failed', { err }); });
+}
 
 /** each second (on screen): who is talking; every third: each link's loss / delay sets what I send that person */
 const STATS_MS = 1_000;
@@ -440,7 +474,7 @@ async function openPeer(userId: string, wanted: () => boolean): Promise<Peer | n
     return { peer: who(userId), state: s.connectionState, ice: s.iceConnectionState, signaling: s.signalingState, answered: entry.remoteSet, routes: [...entry.routes].sort().join(' ') || 'none', ms: nowMs() - since };
   };
   const entry: Peer = {
-    pc, remoteSet: false, ice: [], routes: new Set(), restarts: 0, desc: 0, offerAt: 0, resends: 0, quality: new QualityTracker(),
+    pc, remoteSet: false, ice: [], routes: new Set(), restarts: 0, desc: 0, offerAt: 0, resends: 0, quality: new QualityTracker(2, 2),
     slow: setTimeout(() => log?.warn('gcall_not_connected', status()), CONNECT_WARN_MS),
   };
   peers.set(userId, entry);
@@ -484,7 +518,7 @@ async function openPeer(userId: string, wanted: () => boolean): Promise<Peer | n
   p.addEventListener('track', (e) => {
     const s = e.streams?.[0];
     if (!s || !state.room) return;
-    if (e.track?.kind === 'audio' && isHeld(state.room.onHold, me)) (e.track as { enabled?: boolean }).enabled = false;
+    if (e.track?.kind === 'audio' && heldHere()) (e.track as { enabled?: boolean }).enabled = false;
     if (e.track?.kind === 'video' && !visible) (e.track as { enabled?: boolean }).enabled = false;
     const { streams, videoRev } = state.room;
     patchRoom({ streams: { ...streams, [userId]: s.toURL() }, ...(e.track?.kind === 'video' ? { videoRev: { ...videoRev, [userId]: (videoRev[userId] ?? 0) + 1 } } : {}) });
@@ -496,10 +530,10 @@ async function openPeer(userId: string, wanted: () => boolean): Promise<Peer | n
 function applyHold() {
   const room = state.room;
   if (!room) return;
-  const held = isHeld(room.onHold, me);
+  const held = heldHere();
   applyMic(local?.getAudioTracks() ?? [], { paused: held, muted: room.muted, shared: room.sharingAudio, wasShared: audioShared });
   audioShared = room.sharingAudio;
-  for (const t of local?.getVideoTracks() ?? []) t.enabled = !screen && trackOn('video', room, held);
+  for (const t of local?.getVideoTracks() ?? []) t.enabled = !screen && !room.lowData && trackOn('video', room, held);
   // a disabled screen track would end Android's capture: on hold it just isn't sent
   if (screen) void syncVideo();
   for (const e of peers.values()) {
@@ -609,6 +643,9 @@ async function makeOffer(userId: string, restart: boolean) {
 type SignalIn = { roomId: string; from: string; kind: 'offer' | 'answer' | 'ice'; sdp?: { type: string; sdp: string }; candidate?: unknown };
 /** goes up when someone leaves: their signals still queued from before are dropped, not given a new connection */
 const departures = new Map<string, number>();
+/** connections started over per person this call: a fresh one fits their new offer */
+const rebuilt = new Map<string, number>();
+const MAX_REBUILDS = 3;
 function onSignal(d: SignalIn) {
   const seen = departures.get(d.from) ?? 0;
   return serial(d.from, async () => { if ((departures.get(d.from) ?? 0) === seen) await handleSignal(d); });
@@ -634,7 +671,17 @@ async function handleSignal(d: SignalIn) {
       e.ufrag = ufrag ?? e.ufrag;
       // my own offer gave way to theirs: offer the added track again afterwards
       if (e.added) e.added = 'wait';
-      await e.pc.setRemoteDescription(new m.RTCSessionDescription(d.sdp));
+      try {
+        await e.pc.setRemoteDescription(new m.RTCSessionDescription(d.sdp));
+      } catch (err) {
+        // they started over (my answer never reached them): the new offer can't fit, so I start over too
+        const n = rebuilt.get(d.from) ?? 0;
+        if (!e.remoteSet || n >= MAX_REBUILDS) throw err;
+        rebuilt.set(d.from, n + 1);
+        log?.event('gcall_peer_rebuilt', { peer: who(d.from) });
+        dropPeer(d.from);
+        return handleSignal(d);
+      }
       e.remoteSet = true;
       e.lastOffer = d.sdp.sdp;
       await flushIce(m, e);
@@ -703,6 +750,8 @@ function stopMedia() {
   audioShared = false;
   opening.clear();
   chains.clear();
+  rebuilt.clear();
+  localHold = false;
   departures.clear();
   clearInterval(statsTimer);
   statsTimer = undefined;
@@ -725,6 +774,7 @@ function enterRoom(d: RoomDTO & { peers?: string[]; waiting?: boolean }, keep?: 
       waiting: !!d.waiting,
       startedAt: prev?.startedAt ?? (d.joined.length > 1 ? nowMs() : null),
       muted: prev?.muted ?? false, video: prev?.video ?? d.media === 'video', frontCamera: prev?.frontCamera ?? true, speaker: prev?.speaker ?? d.media === 'video', speakerPicked: prev?.speakerPicked ?? false, micOn: prev?.micOn ?? false,
+      lowData: prev?.lowData ?? lowDataPref(),
       sharing: prev?.sharing ?? false, sharingAudio: prev?.sharingAudio ?? false, shareAsking: prev?.shareAsking ?? false,
       peerMedia: { ...(prev?.peerMedia ?? {}), ...othersMedia(d.peerMedia) }, away: d.away ?? [], streams: prev?.streams ?? {}, videoRev: prev?.videoRev ?? {}, localUrl: prev?.localUrl ?? null,
       hands: d.hands ?? prev?.hands ?? [], reactions: prev?.reactions ?? [], onHold: d.onHold ?? prev?.onHold ?? [],
@@ -817,7 +867,23 @@ function onEvent(event: string, d: Record<string, unknown>) {
     case 'gcall:signal': void onSignal(d as never); return;
     case 'gcall:media': {
       if (!room || room.roomId !== roomId) return;
-      patchRoom({ peerMedia: { ...room.peerMedia, [d.userId as string]: { muted: !!d.muted, video: !!d.video, screen: !!d.screen } } });
+      const id = d.userId as string;
+      const was = !!room.peerMedia[id]?.lowData;
+      patchRoom({ peerMedia: { ...room.peerMedia, [id]: { muted: !!d.muted, video: !!d.video, screen: !!d.screen, lowData: !!d.lowData } } });
+      // they turned Low data on or off: what I send them changes
+      const e = peers.get(id);
+      if (e && was !== !!d.lowData) void tune(e);
+      return;
+    }
+    case 'gcall:chat-live': {
+      if (typeof d.chatId === 'string') setChatCall(d.chatId, toChatCall(d));
+      return;
+    }
+    case 'gcall:muted-by': {
+      // someone in the call muted me: my own mic goes off here, and only I can turn it back on
+      if (!room || room.roomId !== roomId || typeof d.by !== 'string') return;
+      if (!room.muted) groupCall.setMuted(true);
+      toast(t('callScreen.mutedBy', { name: nameOf(d.by) }));
       return;
     }
     case 'gcall:hand': {
@@ -862,13 +928,15 @@ export const groupCall = {
   },
   onData(cb: (from: string, msg: unknown) => void) { dataListeners.add(cb); return () => void dataListeners.delete(cb); },
   /** Mounted once (GroupCallHost): hook into the socket. */
-  attach(p: GroupPort | null, opts: { myId: string; iceServers: () => Promise<IceServer[]>; toast: (m: string) => void; silenceUnknown?: () => boolean; log?: Pick<Logger, 'warn' | 'event'> }) {
+  attach(p: GroupPort | null, opts: { myId: string; iceServers: () => Promise<IceServer[]>; toast: (m: string) => void; nameOf?: (id: string) => string; lowData?: () => boolean; silenceUnknown?: () => boolean; log?: Pick<Logger, 'warn' | 'event'> }) {
     off?.();
     log = opts.log ?? log;
     port = p;
     me = opts.myId;
     getIce = opts.iceServers;
     toast = opts.toast;
+    if (opts.nameOf) nameOf = opts.nameOf;
+    if (opts.lowData) lowDataPref = opts.lowData;
     silenceUnknown = opts.silenceUnknown ?? (() => false);
     early = [];
     off = p?.on(onPortEvent) ?? null;
@@ -986,6 +1054,22 @@ export const groupCall = {
     enterRoom(r.data);
     return true;
   },
+  /** Ask whether this group chat has a call running (the chat screen, when it opens). */
+  async checkChat(chatId: string) {
+    if (!port) return;
+    const r = await port.emit<Record<string, unknown>>('gcall:chat-call', { chatId });
+    if (r.ok) setChatCall(chatId, toChatCall(r.data));
+  },
+  /** Join the group chat's running call from the chat (WhatsApp's "Join"). */
+  async joinChat(roomId: string) {
+    if (!port) { toast(offlineMessage()); return false; }
+    if (!requireOnline()) return false;
+    if (state.room) { toast(t('callExtras.gAlreadyOnCall')); return false; }
+    const r = await port.emit<RoomDTO & { peers: string[] }>('gcall:join-chat', { roomId });
+    if (!r.ok) { log?.warn('gcall_join_chat_failed', { errorCode: r.error.code }); toast(r.error.message); return false; }
+    enterRoom(r.data);
+    return true;
+  },
   async admit(userId: string, allow: boolean) {
     const room = state.room;
     if (!room || !port) return;
@@ -997,6 +1081,16 @@ export const groupCall = {
     patchRoom({ muted });
     applyHold();
     sendMedia();
+  },
+  /** Low data (WhatsApp's "use less data"): my camera stops, my sound gets lighter, and the others send me less. */
+  setLowData(on: boolean) {
+    const room = state.room;
+    if (!room || room.lowData === on) return;
+    patchRoom({ lowData: on });
+    applyHold();
+    sendMedia();
+    tuneAll();
+    toast(on ? t('callScreen.lowDataOn') : t('callScreen.lowDataOff'));
   },
   setVideo(video: boolean) {
     if (video && refused('video')) { void turnOn('video'); return; }
@@ -1049,12 +1143,20 @@ export const groupCall = {
   get held() { return !!state.room && isHeld(state.room.onHold, me); },
   /** held for a call in another app: only that call ending brings the room back */
   get externalHold() { return externalHold && groupCall.held; },
+  /** Another call took the phone: my mic, camera and everyone's sound stop here now (no server round trip). */
+  setLocalHold(on: boolean) {
+    if (localHold === on) return;
+    localHold = on;
+    applyHold();
+  },
   /** a 1-to-1 call is being answered after holding the room: no automatic return meanwhile */
   get answering() { return answering > 0; },
   markAnswering(on: boolean) { answering = Math.max(0, answering + (on ? 1 : -1)); },
   /** Hold the room to take a 1-to-1 call, or come back to it (the server holds my live 1-to-1 call then). */
   async hold(held: boolean, external = false): Promise<{ ok: boolean; swapped: string | null }> {
     const room = state.room;
+    // "Return" (by hand or by itself) ends the quiet another call caused
+    if (!held && localHold) { localHold = false; applyHold(); }
     if (!room || !port || room.waiting) return { ok: false, swapped: null };
     const r = await port.emit<{ held: boolean; swapped: string | null }>('gcall:hold', { roomId: room.roomId, held, ...(external ? { external: true } : {}) });
     if (state.room?.roomId !== room.roomId) return { ok: false, swapped: null };
@@ -1063,6 +1165,14 @@ export const groupCall = {
     const others = state.room.onHold.filter((id) => id !== me);
     setOnHold(held ? [...others, me] : others);
     return { ok: true, swapped: r.data.swapped };
+  },
+  /** Ask someone to mute (WhatsApp-style): their app turns their mic off; only they can turn it on again. */
+  async mutePeer(userId: string) {
+    const room = state.room;
+    if (!room || !port || room.waiting) return;
+    const r = await port.emit('gcall:mute-peer', { roomId: room.roomId, userId });
+    if (r.ok) toast(t('callScreen.youMutedPeer', { name: nameOf(userId) }));
+    else toast(r.error.message);
   },
   /** ✋ shown on my tile for everyone, in the order hands went up */
   async raiseHand(raised: boolean) {

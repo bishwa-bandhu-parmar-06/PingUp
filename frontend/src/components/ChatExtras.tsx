@@ -152,6 +152,12 @@ export function StickerPanel({ onSend, chatId }: { onSend: (packId: string, s: S
 }
 
 /** GIF / sticker search tab (through Vaanio's server). */
+/** one tap to popular topics (search words go to the GIF provider in English, which it understands best) */
+const GIF_TOPICS: Record<GifKind, string[]> = {
+  gifs: ['meme', 'lol', 'love', 'sad', 'wow', 'thank you', 'bye', 'dance'],
+  stickers: ['meme', 'lol', 'love', 'cute', 'sad', 'wow', 'hi', 'ok'],
+};
+
 export function GifPanel({ kind, onPick, provider }: { kind: GifKind; onPick: (item: GifItem, file: { uri: string; mimeType: string; width: number; height: number }) => void; provider: string | null }) {
   const [q, setQ] = useState('');
   const [items, setItems] = useState<GifItem[]>([]);
@@ -193,6 +199,17 @@ export function GifPanel({ kind, onPick, provider }: { kind: GifKind; onPick: (i
         <TextInput value={q} onChangeText={(v) => { setQ(v); setState('loading'); }} placeholder={kind === 'gifs' ? t('msgExtras.searchGifs') : t('msgExtras.searchStickers')} placeholderTextColor={colors.textSecondary} maxLength={100}
           style={{ flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 14, paddingVertical: 6 }} accessibilityLabel={kind === 'gifs' ? t('msgExtras.searchGifs') : t('msgExtras.searchStickers')} />
       </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 6, paddingBottom: 4 }}>
+        {['', ...GIF_TOPICS[kind]].map((topic) => {
+          const on = q.trim().toLowerCase() === topic;
+          return (
+            <Pressable key={topic || 'trending'} onPress={() => { if (!on) { setQ(topic); setState('loading'); } }} accessibilityRole="button" accessibilityState={{ selected: on }}
+              style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: on ? colors.accent : colors.surface, borderWidth: 1, borderColor: on ? colors.accent : colors.border }}>
+              <AppText style={{ fontSize: 13, fontFamily: fonts.medium }} color={on ? colors.white : colors.text}>{topic || t('msgExtras.gifTrending')}</AppText>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
       {state === 'error' && !items.length ? <AppText style={{ textAlign: 'center', marginTop: 30 }} color={colors.textSecondary}>{t('msgExtras.couldntLoad')}</AppText>
         : state === 'loading' && !items.length ? <ActivityIndicator style={{ marginTop: 30 }} color={colors.accentText} />
           : !items.length ? <AppText style={{ textAlign: 'center', marginTop: 30 }} color={colors.textSecondary}>{t('msgExtras.nothingFound')}</AppText>

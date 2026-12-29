@@ -173,6 +173,7 @@ export function apiRouter(ctx: AppContext, limit: Limiters) {
   r.get('/gifs/config', ...authed, x.gifConfig);
   r.get('/gifs/search', ...authed, limit.gifSearch, x.gifSearch);
   r.get('/gifs/media/:token', requireAuth(ctx), limit.gifMedia, x.gifMedia);
+  r.get('/emoji/anim/:code', requireAuth(ctx), limit.gifMedia, x.animatedEmoji);
 
   /* groups ---------------------------------------------------------------- */
   const g = groupsController(ctx);

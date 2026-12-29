@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Animated, FlatList, Keyboard, KeyboardAvoidingView, PanResponder, Pressable, TextInput, View, useAnimatedValue, useWindowDimensions } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,12 +12,15 @@ import { IconButton } from '@/components/IconButton';
 import { LightStatusBar } from '@/components/Screen';
 import { useLocalMedia, useMediaLoader } from '@/components/MediaBits';
 import { VideoPage } from '@/components/VideoPage';
+import { ZoomablePhoto } from '@/components/ZoomablePhoto';
 import { MediaLoader } from '@/components/MediaLoader';
 import { EmojiPickerSheet } from '@/components/ReactionBar';
+import { RichText } from '@/components/MessageBubble';
 import { quoteOf } from '@/components/screenLogic';
 import { ChoiceDialog } from '@/components/Sheets';
 import { getPerson } from '@/data/people';
 import type { Message } from '@/data/types';
+import { BubbleInkProvider } from '@/lib/bubbleTheme';
 import { chatFocus } from '@/lib/chatExtras';
 import { setPhotoWallpaper } from '@/lib/wallpaperStore';
 import { rotatedCopy } from '@/lib/imagePrep';
@@ -37,78 +40,11 @@ import { t } from '@/i18n';
 import { colors, fonts } from '@/theme';
 import { withSystemUi } from '@/lib/appLock';
 
-const MAX_ZOOM = 4;
-const DOUBLE_TAP_MS = 280;
-
-/** Pinch / drag / double-tap zoom, kept outside React: the gesture's numbers live in this closure and only drive
- *  Animated values (nothing re-renders while a finger moves). */
-function createZoom(v: { scale: Animated.Value; tx: Animated.Value; ty: Animated.Value }, size: { width: number; height: number }, onZoom: (zoomed: boolean) => void, onSingleTap?: () => void) {
-  const g = { s: 1, x: 0, y: 0, d0: 0, s0: 1, x0: 0, y0: 0, lastTap: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined };
-  const set = (s: number, x: number, y: number) => {
-    const max = ((s - 1) * Math.max(size.width, size.height)) / 2;
-    g.s = s;
-    g.x = Math.max(-max, Math.min(max, x));
-    g.y = Math.max(-max, Math.min(max, y));
-    v.scale.setValue(g.s);
-    v.tx.setValue(g.x);
-    v.ty.setValue(g.y);
-  };
-  const reset = (zoomIn: boolean) => {
-    const target = zoomIn ? 2.5 : 1;
-    g.s = target;
-    g.x = 0;
-    g.y = 0;
-    Animated.parallel([
-      Animated.spring(v.scale, { toValue: target, useNativeDriver: true, speed: 20, bounciness: 0 }),
-      Animated.spring(v.tx, { toValue: 0, useNativeDriver: true, speed: 20, bounciness: 0 }),
-      Animated.spring(v.ty, { toValue: 0, useNativeDriver: true, speed: 20, bounciness: 0 }),
-    ]).start();
-    onZoom(zoomIn);
-  };
-  const dist = (t: readonly { pageX: number; pageY: number }[]) => Math.hypot(t[0].pageX - t[1].pageX, t[0].pageY - t[1].pageY);
-  const responder = PanResponder.create({
-    onStartShouldSetPanResponder: (e) => e.nativeEvent.touches.length === 2 || g.s > 1,
-    onMoveShouldSetPanResponder: (e) => e.nativeEvent.touches.length === 2 || g.s > 1,
-    onPanResponderGrant: (e) => {
-      g.s0 = g.s;
-      g.x0 = g.x;
-      g.y0 = g.y;
-      g.d0 = e.nativeEvent.touches.length === 2 ? dist(e.nativeEvent.touches) : 0;
-    },
-    onPanResponderMove: (e, gs) => {
-      const t = e.nativeEvent.touches;
-      if (t.length === 2) {
-        if (!g.d0) { g.d0 = dist(t); g.s0 = g.s; }
-        set(Math.max(1, Math.min(MAX_ZOOM, (g.s0 * dist(t)) / g.d0)), g.x, g.y);
-        onZoom(true);
-      } else if (g.s > 1) set(g.s, g.x0 + gs.dx, g.y0 + gs.dy);
-    },
-    onPanResponderRelease: () => {
-      if (g.s <= 1.05) reset(false);
-    },
-    onPanResponderTerminationRequest: () => g.s <= 1,
-  });
-  const tap = () => {
-    const t = Date.now();
-    if (t - g.lastTap < DOUBLE_TAP_MS) {
-      g.lastTap = 0;
-      clearTimeout(g.timer);
-      reset(g.s <= 1);
-    } else {
-      g.lastTap = t;
-      // a single tap shows / hides the bars — only once it's clearly not a double tap
-      clearTimeout(g.timer);
-      g.timer = setTimeout(() => onSingleTap?.(), DOUBLE_TAP_MS);
-    }
-  };
-  return { panHandlers: responder.panHandlers, tap };
-}
-
 /** Swipe down (at 1×) to close: the photo follows the finger and the black fades out. */
 function createSwipeDown(dy: Animated.Value, close: () => void) {
   const st = { zoomed: false };
   const r = PanResponder.create({
-    onMoveShouldSetPanResponderCapture: (_, g) => !st.zoomed && g.dy > 12 && Math.abs(g.dy) > Math.abs(g.dx) * 1.6,
+    onMoveShouldSetPanResponderCapture: (_, g) => !st.zoomed && g.numberActiveTouches === 1 && g.dy > 12 && Math.abs(g.dy) > Math.abs(g.dx) * 1.6,
     onPanResponderMove: (_, g) => dy.setValue(Math.max(0, g.dy)),
     onPanResponderRelease: (_, g) => {
       if (g.dy > 140 || g.vy > 1.1) {
@@ -120,36 +56,7 @@ function createSwipeDown(dy: Animated.Value, close: () => void) {
   return { panHandlers: r.panHandlers, setZoomed: (z: boolean) => { st.zoomed = z; } };
 }
 
-/** Pinch to zoom (2 fingers), drag when zoomed, double-tap to zoom in/out; `rotation` turns it smoothly. */
-function Zoomable({ uri, width, height, rotation = 0, onZoom, onTap }: { uri: string; width: number; height: number; rotation?: number; onZoom: (zoomed: boolean) => void; onTap?: () => void }) {
-  const scale = useAnimatedValue(1);
-  const tx = useAnimatedValue(0);
-  const ty = useAnimatedValue(0);
-  const turn = useAnimatedValue(rotation);
-  const shown = useRef(rotation);
-  useEffect(() => {
-    // opening a photo doesn't turn it: only a tap on Rotate does
-    if (shown.current === rotation) return;
-    shown.current = rotation;
-    // 270 → 0 keeps turning clockwise (to 360) instead of spinning back
-    Animated.timing(turn, { toValue: rotation === 0 ? 360 : rotation, duration: 220, useNativeDriver: true }).start(() => { if (rotation === 0) turn.setValue(0); });
-  }, [rotation, turn]);
-  const zoom = useMemo(() => createZoom({ scale, tx, ty }, { width, height }, onZoom, onTap), [scale, tx, ty, width, height, onZoom, onTap]);
-  // a quarter turn swaps the box so "contain" still fits the screen
-  const sideways = rotation % 180 !== 0;
-  const boxW = sideways ? height : width;
-  const boxH = sideways ? width : height;
-  const rotate = turn.interpolate({ inputRange: [0, 360], outputRange: ['0deg', '360deg'] });
-  return (
-    <Pressable onPress={zoom.tap} style={{ width, height, overflow: 'hidden' }} accessibilityHint={t('msgScreens.zoomHint')}>
-      <Animated.View {...zoom.panHandlers} style={{ width, height, alignItems: 'center', justifyContent: 'center', transform: [{ translateX: tx }, { translateY: ty }, { scale }] }}>
-        <Animated.Image source={{ uri }} style={{ width: boxW, height: boxH, transform: [{ rotate }] }} resizeMode="contain" accessibilityLabel={t('common.photo')} />
-      </Animated.View>
-    </Pressable>
-  );
-}
-
-function Page({ m, width, height, rotation, onZoom, onTap, active }: { m: Message; width: number; height: number; rotation: number; onZoom: (z: boolean) => void; onTap: () => void; active: boolean }) {
+function Page({ m, width, height, rotation, onZoom, onTap, active, bars, setBars, hold, bottom }: { m: Message; width: number; height: number; rotation: number; onZoom: (z: boolean) => void; onTap: () => void; active: boolean; bars: boolean; setBars: (on: boolean) => void; hold: boolean; bottom: number }) {
   const local = useLocalMedia(m);
   const loader = useMediaLoader(m, local);
   if (!local.uri) {
@@ -159,8 +66,8 @@ function Page({ m, width, height, rotation, onZoom, onTap, active }: { m: Messag
       </Pressable>
     );
   }
-  if (m.kind === 'video') return <VideoPage uri={local.uri} gif={m.media?.gif} active={active} width={width} height={height} onTap={onTap} />;
-  return <Zoomable uri={local.uri} width={width} height={height} rotation={rotation} onZoom={onZoom} onTap={onTap} />;
+  if (m.kind === 'video') return <VideoPage uri={local.uri} gif={m.media?.gif} active={active} width={width} height={height} onTap={onTap} bars={bars} setBars={setBars} hold={hold} bottom={bottom} />;
+  return <ZoomablePhoto uri={local.uri} width={width} height={height} rotation={rotation} onZoom={onZoom} onTap={onTap} />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -203,6 +110,9 @@ function Viewer({ params }: { params: ViewerParams }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [picker, setPicker] = useState(false);
   const [reply, setReply] = useState('');
+  const [typing, setTyping] = useState(false);
+  /** the bottom bar's height: a video's position line sits above it */
+  const [barHeight, setBarHeight] = useState(0);
   /** per photo: quarter turns shown in the viewer (saved / shared as a rotated copy) */
   const [rotation, setRotation] = useState<Record<string, number>>({});
   const store = getMediaStore();
@@ -431,11 +341,11 @@ function Viewer({ params }: { params: ViewerParams }) {
             keyExtractor={(m) => m.id}
             showsHorizontalScrollIndicator={false}
             onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
-            renderItem={({ item }) => <Page m={item} width={width} height={height} rotation={rotation[item.id] ?? 0} onZoom={onZoom} onTap={toggleChrome} active={item.id === current?.id} />}
+            renderItem={({ item }) => <Page m={item} width={width} height={height} rotation={rotation[item.id] ?? 0} onZoom={onZoom} onTap={toggleChrome} active={item.id === current?.id} bars={chrome} setBars={setChrome} hold={menu || picker || deleteOpen || typing || !!reply} bottom={barHeight} />}
             style={{ flex: 1 }}
           />
         ) : safe && params.uri ? (
-          <Zoomable uri={params.uri} width={width} height={height} onZoom={onZoom} onTap={toggleChrome} />
+          <ZoomablePhoto uri={params.uri} width={width} height={height} onZoom={onZoom} onTap={toggleChrome} />
         ) : (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <AppText color={colors.textSecondary}>{t('msgScreens.photoUnavailable')}</AppText>
@@ -460,16 +370,23 @@ function Viewer({ params }: { params: ViewerParams }) {
 
       {/* bottom: caption, then Reply… + quick reactions (lifts above the keyboard) */}
       <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
-        <Animated.View pointerEvents={chrome ? 'box-none' : 'none'} style={{ opacity: fade }}>
+        <Animated.View pointerEvents={chrome ? 'box-none' : 'none'} onLayout={(e) => setBarHeight(e.nativeEvent.layout.height)} style={{ opacity: fade }}>
           <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.82)']} style={{ paddingTop: 36, paddingBottom: insets.bottom + 10, gap: 10 }}>
             {current?.caption ? (
-              <AppText style={{ textAlign: 'center', fontSize: 15.5, lineHeight: 21, paddingHorizontal: 20 }} color={colors.white} numberOfLines={6}>{current.caption}</AppText>
+              // white on black in both themes
+              <BubbleInkProvider value={{ text: colors.white, secondary: 'rgba(255,255,255,0.75)', accent: colors.white }}>
+                <View style={{ paddingHorizontal: 20 }}>
+                  <RichText text={current.caption} style={{ textAlign: 'center', fontSize: 15.5, lineHeight: 21 }} numberOfLines={6} />
+                </View>
+              </BubbleInkProvider>
             ) : null}
             {inChat && canReact ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10 }}>
                 {canSend ? <View style={{ flex: 1, minHeight: 46, borderRadius: 23, backgroundColor: 'rgba(40,40,46,0.92)', paddingHorizontal: 16, justifyContent: 'center' }}>
                   <TextInput
                     value={reply}
+                    onFocus={() => setTyping(true)}
+                    onBlur={() => setTyping(false)}
                     onChangeText={(v) => setReply(v.slice(0, LIMITS.message.max))}
                     placeholder={t('msgScreens.replyPlaceholder')}
                     placeholderTextColor="rgba(255,255,255,0.55)"

@@ -4,9 +4,10 @@ import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
-import { Pause, PhoneOff, PhoneIncoming, X } from 'lucide-react-native';
+import { Merge, Pause, PhoneOff, PhoneIncoming, X } from 'lucide-react-native';
 import { getPerson } from '@/data/people';
-import { waitingChoice } from '@/lib/callWaiting';
+import { canMergeIntoGroup, waitingChoice } from '@/lib/callWaiting';
+import { MAX_ROOM_PEOPLE } from '@/lib/rtc/groupCallCore';
 import { groupCall } from '@/lib/groupCall';
 import { usePip } from '@/lib/pip';
 import { callScreen } from '@/lib/useCallSession';
@@ -32,7 +33,7 @@ function playBeep() {
 }
 
 /** Call waiting: someone calls while I'm on a call. A sheet over everything with Decline / Hold & accept /
- *  End & accept, and a soft beep instead of the ringtone. Mounted once in the root layout. */
+ *  Add to group call / End & accept, and a soft beep instead of the ringtone. Mounted once in the root layout. */
 export function CallWaiting() {
   const { state, declineCall, acceptCall, callControls, toast } = useApp();
   const insets = useSafeAreaInsets();
@@ -56,18 +57,25 @@ export function CallWaiting() {
   if (!waiting || !inc || handled === inc.callId || inPip) return null;
   const p = getPerson(inc.personId);
   const callId = inc.callId;
+  // ringing during my group call: they can join it instead of a separate call
+  const canMerge = choice.ends === 'group' && canMergeIntoGroup(callId, state.activeCall, state.heldCall, group.room?.joined.length ?? 0, MAX_ROOM_PEOPLE);
   const go = () => {
     const target = callScreen({ personId: inc.personId, media: inc.media });
     if (pathname.startsWith('/call')) router.replace(target);
     else router.push(target);
   };
-  const run = async (what: 'hold' | 'end' | 'decline') => {
+  const run = async (what: 'hold' | 'end' | 'decline' | 'merge') => {
     if (busy) return;
     setBusy(what);
     try {
       if (what === 'decline') {
         setHandled(callId);
         declineCall(callId);
+        return;
+      }
+      if (what === 'merge') {
+        // they join the group call I'm already on: nothing to open
+        if (await callControls.mergeIntoGroup(callId)) setHandled(callId);
         return;
       }
       let ok: boolean;
@@ -110,6 +118,7 @@ export function CallWaiting() {
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <Btn busy={busy} id="decline" label={t('callExtras.decline')} icon={X} bg={colors.endCall} onPress={() => void run('decline')} />
         {choice.canHold && <Btn busy={busy} id="hold" label={t('callExtras.holdAccept')} icon={Pause} bg="#2563EB" onPress={() => void run('hold')} />}
+        {canMerge && <Btn busy={busy} id="merge" label={t('callExtras.mergeAccept')} icon={Merge} bg="#7C3AED" onPress={() => void run('merge')} />}
         {/* nothing to end (only a call on hold): a plain Accept */}
         <Btn busy={busy} id="end" label={choice.ends ? t('callExtras.endAccept') : t('callScreen.accept')} icon={choice.ends ? PhoneOff : PhoneIncoming} bg="#16A34A" onPress={() => void run('end')} />
       </View>

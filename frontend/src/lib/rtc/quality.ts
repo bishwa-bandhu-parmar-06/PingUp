@@ -21,20 +21,24 @@ const RANK: Record<Quality, number> = { good: 0, fair: 1, poor: 2 };
 export class QualityTracker {
   private level: Quality = 'good';
   private better = 0;
-  constructor(private readonly recoverAfter = 3) {}
+  private worse = 0;
+  /** `worsenAfter`: bad samples in a row before stepping down (1 = at once; more ignores a single spike) */
+  constructor(private readonly recoverAfter = 3, private readonly worsenAfter = 1) {}
   get current(): Quality { return this.level; }
   /** returns the (stable) level after this sample */
   push(q: Quality): Quality {
     if (RANK[q] > RANK[this.level]) {
-      this.level = q;
       this.better = 0;
+      if (++this.worse >= this.worsenAfter) { this.level = q; this.worse = 0; }
     } else if (RANK[q] < RANK[this.level]) {
+      this.worse = 0;
       if (++this.better >= this.recoverAfter) {
         this.level = RANK[this.level] - 1 === RANK.fair ? 'fair' : 'good';
         this.better = 0;
       }
     } else {
       this.better = 0;
+      this.worse = 0;
     }
     return this.level;
   }

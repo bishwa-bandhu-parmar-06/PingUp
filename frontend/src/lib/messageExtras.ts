@@ -24,9 +24,10 @@ export function systemLineText(text: string, actor: string | undefined, saved: r
 }
 
 /** After a group sender's first name: "~ Surname · Teacher", just "Teacher", or nothing (no dangling "~"). */
-export function senderExtra(fullName: string, tag?: string): string {
-  const last = fullName.trim().split(/\s+/)[1];
-  return [last ? `~ ${last}` : '', tag ?? ''].filter(Boolean).join(' · ');
+export function senderLine(fullName: string, saved: boolean, tag?: string): { name: string; extra: string } {
+  // WhatsApp-style: a saved contact's whole saved name; someone not saved gets "~" before their own name
+  const name = fullName.trim().replace(/\s+/g, ' ');
+  return { name: saved ? name : `~ ${name}`, extra: tag ?? '' };
 }
 
 /* ------------------------------ edit history ------------------------------ */

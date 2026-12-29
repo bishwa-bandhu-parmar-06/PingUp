@@ -2,15 +2,18 @@
   "expo": {
     "name": "Vaanio",
     "slug": "pingup",
-    "version": "1.0.0",
-    "scheme": ["vaanio", "pingup"],
+    "version": "1.0.1",
+    "scheme": [
+      "vaanio",
+      "pingup"
+    ],
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#0F0F12",
     "android": {
       "package": "app.vaanio.mobile",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#5C162B",
         "foregroundImage": "./assets/android-icon-foreground.png",

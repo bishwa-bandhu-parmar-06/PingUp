@@ -1203,7 +1203,9 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
     listen('call:ended', (p: { callId: string; reason: string; durationSec: number }) => {
       const c = getState().activeCall;
       if (p.reason !== 'hangup' && p.reason !== 'cancelled') log?.event('call_ended', { reason: p.reason });
-      if (c?.callId === p.callId) {
+      if (p.reason === 'merged') {
+        // merged into my group call: that already said who joined
+      } else if (c?.callId === p.callId) {
         toast(p.reason === 'no_answer' ? t('store.noAnswer') : p.reason === 'connection_lost' ? t('store.callDropped') : p.durationSec ? t('store.callEndedAfter', { time: fmtDur(p.durationSec) }) : t('store.callEnded'));
       } else if (getState().heldCall?.callId === p.callId) {
         toast(t('callExtras.heldCallEndedBy', { name: getPersonName(getState().heldCall!.personId) }));
@@ -1244,7 +1246,8 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       if (p.people?.length) registerPeople(p.people.map(toPerson));
       // sent again while the move is pending: already in that room
       if (getState().activeCall?.callId !== p.callId || movedCalls.has(p.callId)) return;
-      toast(t('store.nowGroupCall', { name: getPersonName(p.from) }));
+      // a different room id: they merged my call into their group call (not "added people")
+      toast(t(p.room.roomId !== p.callId ? 'store.addedToGroupCall' : 'store.nowGroupCall', { name: getPersonName(p.from) }));
       moveToRoom(p.callId, p.room);
     });
     listen('call:missed', (p: { callId: string; from: string; media: 'voice' | 'video'; reason?: string }) => {
@@ -1253,7 +1256,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       if (!wasSilenced(p.callId)) notify?.({ personId: p.from, title: getPersonName(p.from), body: t(p.media === 'video' ? 'store.missedVideoCall' : 'store.missedVoiceCall'), href: '/calls', media: p.media, callId: p.callId });
       reloadCallsSoon();
     });
-    for (const ev of ['gcall:incoming', 'gcall:state', 'gcall:joined', 'gcall:left', 'gcall:declined', 'gcall:ended', 'gcall:signal', 'gcall:media', 'gcall:hand', 'gcall:hold', 'gcall:react', 'gcall:knock', 'gcall:admitted', 'call-event:changed']) {
+    for (const ev of ['gcall:incoming', 'gcall:state', 'gcall:joined', 'gcall:left', 'gcall:declined', 'gcall:ended', 'gcall:signal', 'gcall:media', 'gcall:hand', 'gcall:muted-by', 'gcall:chat-live', 'gcall:hold', 'gcall:react', 'gcall:knock', 'gcall:admitted', 'call-event:changed']) {
       listen(ev, (p: Record<string, unknown>) => {
         // only whole people: a signal's `from` is a bare id, and a throw here would drop the event
         const people = eventPeople(p);
@@ -2113,6 +2116,25 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
         return false;
       }
       moveToRoom(c.callId, r.data.room);
+      return true;
+    },
+    /** Merge: the waiting call, or my live 1-to-1 call (group call on hold), joins my group call. */
+    async mergeCallIntoGroup(callId: string): Promise<boolean> {
+      const st = getState();
+      const personId = [st.incomingCall, st.activeCall, st.heldCall].find((c) => c?.callId === callId)?.personId;
+      const name = personId ? getPersonName(personId).split(' ')[0] : '';
+      const r = await emitWithAck<{ roomId: string }>('call:merge', { callId }).catch(() => null);
+      if (!r?.ok) {
+        const code = r && !r.ok ? r.error.code : null;
+        toast(!r ? offlineMessage()
+          : code === 'too_many_participants' ? t('callExtras.mergeFull', { max: MAX_ROOM_PEOPLE })
+          : code === 'user_unavailable' ? t('callExtras.mergeUnavailable', { name })
+          : code === 'in_group_call' ? t('callExtras.mergeInOtherGroup', { name })
+          : code === 'call_not_found' ? t('store.callEnded')
+          : t('callExtras.mergeFailed'));
+        return false;
+      }
+      toast(t('callExtras.mergedJoined', { name }));
       return true;
     },
     /** the media host moves the call's media into the group call room (see CallMediaHost) */

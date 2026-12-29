@@ -81,6 +81,8 @@ export function CallTelecomHost() {
       await inflight.current.run(a, async () => {
         if (a === 'hold' || a === 'resume') ok = await callControls.hold(a === 'hold');
         else if (a === 'holdGroup') {
+          // silent here at once: the server's answer can be slow, and the other call is already on
+          groupCall.setLocalHold(true);
           // everyone sees "On hold"; the local mute below is only the fallback (offline, older server)
           if ((await groupCall.hold(true, true)).ok) return;
           const r = latest.current.room;
@@ -89,6 +91,7 @@ export function CallTelecomHost() {
           if (r?.video) groupCall.setVideo(false);
           setGroupLocalHeld(true);
         } else if (a === 'resumeGroup') {
+          groupCall.setLocalHold(false);
           if (groupCall.externalHold) { ok = (await groupCall.hold(false, true)).ok; return; }
           const before = groupLocal.current;
           if (before) {

@@ -31,6 +31,9 @@ class PingUpCaptionsModule : Module() {
   private var recognizer: SpeechRecognizer? = null
   private var running = false
   private var language = Locale.getDefault().toLanguageTag()
+  // installed languages it may switch between (Android 14+), and the one heard last
+  private var allowed: List<String> = emptyList()
+  private var heard: String? = null
   private var feed: Feed? = null
   private var failures = 0
 
@@ -79,6 +82,13 @@ class PingUpCaptionsModule : Module() {
     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+    if (allowed.size > 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      // Hindi and English (and the app's language) in one call: it follows whichever is spoken
+      putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+      putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, ArrayList(allowed))
+      putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+      putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, ArrayList(allowed))
+    }
     if (f != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, f.pipe[0])
       putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
@@ -116,11 +126,16 @@ class PingUpCaptionsModule : Module() {
       }
     }
     override fun onEvent(eventType: Int, params: Bundle?) {}
+    override fun onLanguageDetection(results: Bundle) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        results.getString(SpeechRecognizer.DETECTED_LANGUAGE)?.takeIf { it.isNotBlank() }?.let { heard = it }
+      }
+    }
   }
 
   private fun emit(b: Bundle?, final: Boolean) {
     val text = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-    if (text.isNotEmpty()) sendEvent("onCaption", mapOf("text" to text, "final" to final))
+    if (text.isNotEmpty()) sendEvent("onCaption", mapOf("text" to text, "final" to final, "lang" to (heard ?: language)))
   }
 
   private fun errorName(e: Int) = when (e) {
@@ -163,17 +178,30 @@ class PingUpCaptionsModule : Module() {
     recognizer = null
   }
 
-  /** The language to use: the phone's own if installed for on-device use, else en-IN / hi-IN, else what is there. */
-  private fun pickLanguage(c: Context, then: (String) -> Unit) {
+  /** The language to use: the first wanted one installed for on-device use (the app's language, then en-IN / hi-IN,
+   *  then the phone's), else what is there. A wanted one not installed starts downloading for next time. */
+  private fun pickLanguage(c: Context, spoken: List<String>, then: (String) -> Unit) {
     val device = Locale.getDefault().toLanguageTag()
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return then(device)
+    allowed = emptyList()
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return then(spoken.firstOrNull() ?: device)
     val probe = SpeechRecognizer.createOnDeviceSpeechRecognizer(c)
     try {
       probe.checkRecognitionSupport(intent(null), java.util.concurrent.Executor { main.post(it) }, object : RecognitionSupportCallback {
         override fun onSupportResult(s: RecognitionSupport) {
           probe.destroy()
           val installed = s.installedOnDeviceLanguages
-          val wanted = listOf(device, "en-IN", "hi-IN")
+          val wanted = (spoken + listOf("en-IN", "hi-IN", device)).distinctBy { it.lowercase() }
+          allowed = wanted.mapNotNull { w -> installed.firstOrNull { it.equals(w, true) } }.take(3)
+          // the two likeliest languages missing: the phone fetches them for next time (Google's speech model, no audio sent)
+          for (w in wanted.take(2)) {
+            if (installed.any { it.equals(w, true) } || s.pendingOnDeviceLanguages.any { it.equals(w, true) } ||
+              s.supportedOnDeviceLanguages.none { it.equals(w, true) }) continue
+            try {
+              val dl = SpeechRecognizer.createOnDeviceSpeechRecognizer(c)
+              dl.triggerModelDownload(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE, w))
+              main.postDelayed({ dl.destroy() }, 5_000)
+            } catch (_: Exception) {}
+          }
           val hit = wanted.firstOrNull { w -> installed.any { it.equals(w, true) } }
             ?: installed.firstOrNull { it.substringBefore('-').equals(Locale.getDefault().language, true) }
             ?: installed.firstOrNull { it.startsWith("en", true) }
@@ -201,12 +229,13 @@ class PingUpCaptionsModule : Module() {
       mapOf("onDevice" to onDevice(c), "tap" to canFeed(), "sdk" to Build.VERSION.SDK_INT)
     }
 
-    AsyncFunction("start") { promise: Promise ->
+    AsyncFunction("start") { spoken: List<String>?, promise: Promise ->
       val c = context
       if (!onDevice(c)) return@AsyncFunction promise.resolve(mapOf("ok" to false, "reason" to "unavailable"))
       if (running) return@AsyncFunction promise.resolve(mapOf("ok" to true, "language" to language, "tap" to (feed != null)))
-      pickLanguage(c!!) { lang ->
+      pickLanguage(c!!, spoken.orEmpty().filter { it.isNotBlank() }.take(4)) { lang ->
         language = lang
+        heard = null
         running = true
         failures = 0
         listenOnce()

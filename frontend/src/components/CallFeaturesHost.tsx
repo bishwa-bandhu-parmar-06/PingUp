@@ -1,15 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { usePathname } from 'expo-router';
-import { captions, captionsNative, useCaptions } from '@/lib/captions';
-import { shouldTranscribe, WANT_REPEAT_MS, type CaptionMsg, type CaptionUnavailable } from '@/lib/captionsCore';
+import { captionPrefs, captions, captionsNative, captionTranslate, useCaptions } from '@/lib/captions';
+import { needsTranslation, shouldTranscribe, spokenLanguages, WANT_REPEAT_MS, type CaptionMsg, type CaptionUnavailable } from '@/lib/captionsCore';
 import { groupCall, useGroupCall, groupIsVideo } from '@/lib/groupCall';
 import { pip, pipWanted } from '@/lib/pip';
 import { callEngine, useCallEngine } from '@/lib/rtc';
 import { useApp } from '@/store/AppStore';
-import { t } from '@/i18n';
+import { getLocale, LOCALE_INFO, t } from '@/i18n';
 
 /** partial captions go out at most this often (final lines at once) */
 const PARTIAL_EVERY_MS = 300;
+/** words still being spoken are translated at most this often per person (finished lines at once) */
+const TRANSLATE_PARTIAL_MS = 700;
 
 /** Mounted once in the root layout: live captions (both directions) and picture-in-picture for video calls. */
 export function CallFeaturesHost() {
@@ -32,7 +34,42 @@ export function CallFeaturesHost() {
     return groupCall.onData((from, m) => captions.receive(from, m, Date.now()));
   }, [key, peerId]);
 
-  const { s, now } = useCaptions();
+  const { s, now, prefs } = useCaptions();
+  useEffect(() => { void captionPrefs.load(); }, []);
+
+  // shown in English: others' lines in Hindi (or another language) are translated on this phone
+  const lines = s.want && prefs.english ? s.lines : null;
+  const tx = useRef(new Map<string, { busy: boolean; done: string; next: string | null; at: number; timer?: ReturnType<typeof setTimeout> }>());
+  useEffect(() => {
+    if (!lines || !captionTranslate.available()) return;
+    for (const [from, l] of Object.entries(lines)) {
+      const src = needsTranslation(l.text, l.lang, 'en');
+      if (!src) continue;
+      const j = tx.current.get(from) ?? { busy: false, done: '', next: null, at: 0 };
+      tx.current.set(from, j);
+      if (j.done === l.text) continue;
+      j.next = l.text;
+      const run = () => {
+        const text = j.next;
+        if (!text || j.busy) return;
+        j.busy = true; j.next = null; j.at = Date.now();
+        void captionTranslate.translate(text, src, 'en').then((out) => {
+          j.busy = false; j.done = text;
+          if (out) captions.translated(from, text, out);
+          if (j.next) run();
+        });
+      };
+      clearTimeout(j.timer);
+      const wait = l.final ? 0 : Math.max(0, TRANSLATE_PARTIAL_MS - (Date.now() - j.at));
+      if (wait) j.timer = setTimeout(run, wait); else run();
+    }
+  }, [lines]);
+  useEffect(() => {
+    if (lines) return;
+    for (const j of tx.current.values()) clearTimeout(j.timer);
+    tx.current.clear();
+  }, [!!lines]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => captionTranslate.release(), [key]);
   // my ask to see captions, repeated so late joiners (and a data channel still opening) get it
   const asked = useRef(false);
   useEffect(() => {
@@ -69,14 +106,15 @@ export function CallFeaturesHost() {
       captions.setSpeaking(false);
       send({ t: 'cc-na', reason });
     };
-    const onText = captionsNative.onCaption((text, final) => {
+    const onText = captionsNative.onCaption((text, final, lang) => {
       clearTimeout(pending);
-      const go = () => { lastSent = Date.now(); send({ t: 'cc', text, final }); };
+      const go = () => { lastSent = Date.now(); send({ t: 'cc', text, final, ...(lang ? { lang } : {}) }); };
       if (final || Date.now() - lastSent >= PARTIAL_EVERY_MS) go();
       else pending = setTimeout(go, PARTIAL_EVERY_MS);
     });
     const onErr = captionsNative.onError(fail);
-    void captionsNative.start().then((r) => {
+    const spoken = spokenLanguages(captionPrefs.get().speech, LOCALE_INFO[getLocale()].tag);
+    void captionsNative.start(spoken).then((r) => {
       if (!alive) return;
       if (r.ok) captions.setSpeaking(true);
       else fail(r.reason);
@@ -89,7 +127,7 @@ export function CallFeaturesHost() {
       captionsNative.stop();
       captions.setSpeaking(false);
     };
-  }, [transcribe, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [transcribe, key, prefs.speech]); // eslint-disable-line react-hooks/exhaustive-deps
   // someone (new) asks again while my phone can't caption: tell them why
   const wanters = Object.keys(s.wantedBy).sort().join(',');
   useEffect(() => {

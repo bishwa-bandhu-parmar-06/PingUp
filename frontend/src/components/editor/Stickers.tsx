@@ -157,7 +157,7 @@ const EMOJI_STICKERS = [...new Set([...ALL_REACTIONS, ...EMOJI, '⭐', '🌸', '
 /** a few words per emoji so search finds the common ones */
 const EMOJI_WORDS: Record<string, string> = {
   '❤️': 'love heart red', '😂': 'laugh lol funny tears', '😍': 'love eyes heart', '😮': 'wow surprised', '😢': 'sad cry tear', '🙏': 'thanks please pray',
-  '👍': 'like ok yes thumbs', '🔥': 'fire hot lit', '🎉': 'party celebrate congrats', '😎': 'cool sunglasses', '🥰': 'love hearts', '😇': 'angel halo',
+  '💀': 'skull dead death laugh lol funny', '👍': 'like ok yes thumbs', '🔥': 'fire hot lit', '🎉': 'party celebrate congrats', '😎': 'cool sunglasses', '🥰': 'love hearts', '😇': 'angel halo',
   '🤩': 'star struck wow', '🤯': 'mind blown', '😴': 'sleep tired', '🤝': 'deal handshake', '✌️': 'peace victory', '👋': 'hi hello bye wave',
   '🫶': 'heart hands love', '⭐': 'star', '🌸': 'flower blossom', '🌈': 'rainbow', '☀️': 'sun sunny', '🌙': 'moon night', '⚡': 'lightning zap',
   '🎂': 'birthday cake', '🎁': 'gift present', '🍕': 'pizza food', '☕': 'coffee tea', '⚽': 'football soccer', '🏆': 'trophy win', '🚀': 'rocket launch',
@@ -176,7 +176,7 @@ const CHIPS: { card: CardId | 'photo'; label: 'msgScreens.chipAddYours' | 'msgSc
 /** stickers used this session, newest first (the "Recent" row) */
 const recentStore = { list: [] as string[] };
 const rememberEmoji = (e: string) => { recentStore.list = [e, ...recentStore.list.filter((x) => x !== e)].slice(0, 16); };
-const REACTION_CHOICES = ['😍', '😂', '😮', '🔥', '😢', '👏', '🥰', '💯'];
+const REACTION_CHOICES = ['😍', '😂', '💀', '😮', '🔥', '😢', '👏', '🥰', '💯'];
 
 function Chip({ label, icon, onPress, children }: { label: string; icon?: React.ReactNode; onPress: () => void; children?: React.ReactNode }) {
   return (

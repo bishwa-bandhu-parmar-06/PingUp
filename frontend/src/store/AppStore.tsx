@@ -218,6 +218,8 @@ export interface Api {
     holdGroupAndAnswer: (callId: string) => Promise<boolean>;
     /** back to the held group call; my live 1-to-1 call goes on hold */
     returnToGroup: () => Promise<boolean>;
+    /** merge: the waiting call (or my 1-to-1 call, group call on hold) joins my group call */
+    mergeIntoGroup: (callId: string) => Promise<boolean>;
   };
   /** live calls (resolve false when the call couldn't start / be answered — the reason is toasted) */
   placeCall: (personId: UserId, media: 'voice' | 'video', group?: { chatId: ChatId }) => Promise<boolean>;
@@ -1134,6 +1136,12 @@ export function AppProvider({ children, transport = mockTransport }: { children:
           } finally {
             groupCall.markAnswering(false);
           }
+        },
+        mergeIntoGroup: async (callId) => {
+          const l = live();
+          if (l) return l.mergeCallIntoGroup(callId);
+          toast(offlineMessage());
+          return false;
         },
         returnToGroup: async () => {
           const r = await groupCall.hold(false);

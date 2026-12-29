@@ -82,7 +82,8 @@ export function firstUnreadId(messages: readonly Msgish[], unread: number): stri
 
 /** within this many px of the end, the list counts as "at the bottom" (new messages scroll into view) */
 export const AT_BOTTOM_PX = 160;
-export const isNearBottom = (offsetY: number, viewH: number, contentH: number) => contentH - (offsetY + viewH) <= AT_BOTTOM_PX;
+/** `offset`: how far above the newest message the list is */
+export const isNearBottom = (offset: number) => offset <= AT_BOTTOM_PX;
 
 /** Search in chat: the loaded messages whose text / caption / file name contains `q` (oldest first). */
 export function searchChat(messages: readonly Msgish[], q: string): string[] {

@@ -1,5 +1,5 @@
 /** WhatsApp-style message formatting (pure, unit-tested): *bold*, _italic_, ~strike~, ```monospace```, `code`,
- *  ||spoiler||. Markers only count at word boundaries, never inside links / e-mails, and never across lines. */
+ *  ||spoiler||, "- " lists and "> " quotes. Markers only count at word boundaries, never inside links / e-mails, and never across lines. */
 
 export interface FmtRun {
   text: string;
@@ -12,24 +12,31 @@ export interface FmtRun {
   mono?: true;
   /** spoilers are numbered so each one is revealed on its own */
   spoiler?: number;
+  /** a "> " line; its text starts with QUOTE_BAR */
+  quote?: true;
 }
+export const QUOTE_BAR = '▎ ';
 type Style = Omit<FmtRun, 'text'>;
 
 const LINKISH = /(https?:\/\/[^\s<>"]+|www\.[^\s<>"]+\.[^\s<>"]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
 const MARKERS = ['||', '*', '_', '~'] as const;
 type Marker = (typeof MARKERS)[number];
 const FLAG: Record<Marker, keyof Style> = { '*': 'bold', _: 'italic', '~': 'strike', '||': 'spoiler' };
-const isWordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+const isWordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}\p{M}]/u.test(c);
 const isSpace = (c: string | undefined) => !c || /\s/.test(c);
 
 /** Links and e-mails: no marker inside them counts. A marker hugging a link ("*https://x.com*") is not part of it. */
 function protectedMask(s: string): Uint8Array {
   const mask = new Uint8Array(s.length);
   for (const m of s.matchAll(LINKISH)) {
-    const start = m.index ?? 0;
+    let start = m.index ?? 0;
     let tok = m[0];
     const before = s[start - 1];
     if (before && '*_~|'.includes(before)) tok = tok.replace(/[*_~|]+$/, '');
+    // "*see https://x.com*": a last marker with no partner inside the link closes the text around it
+    for (let c = tok.at(-1)!; '*_~|'.includes(c) && !tok.replace(/[*_~|]+$/, '').includes(c); c = tok.at(-1)!) tok = tok.slice(0, -1);
+    // "_me@x.com_": the first _ opens italic, it isn't part of the address
+    if (tok[0] === '_' && s[start + tok.length] === '_') { start++; tok = tok.slice(1); }
     mask.fill(1, start, start + tok.length);
   }
   return mask;
@@ -124,24 +131,37 @@ export function parseFormatted(text: string, limit = FORMAT_LIMIT): FmtRun[] {
   // code first: nothing inside ``` or ` is formatted
   const CODE = /```([\s\S]+?)```|`([^`\n]+)`/g;
   let at = 0;
-  const inline = (part: string) => {
-    if (part) parseInline(scan(part), 0, part.length, {}, out, spoilers);
+  // only the start of a real line can be a list or a quote, not the text after `code`
+  const inline = (part: string, lineStart: boolean) => {
+    if (!part) return;
+    const plain = (p: string) => { if (p) parseInline(scan(p), 0, p.length, {}, out, spoilers); };
+    const s = lineStart ? part : `\0${part}`;
+    // "- item" / "* item" → a bullet ("* not*" is left alone)
+    const listed = s.replace(/^( {0,3})(?:- |\* (?=[^*\n]*$))(?=\S)/gm, '$1• ');
+    let from = 0;
+    for (const q of listed.matchAll(/^> ?(?=\S)(.*)$/gm)) {
+      plain(listed.slice(from, q.index).replace('\0', ''));
+      out.push({ text: QUOTE_BAR, quote: true });
+      parseInline(scan(q[1]), 0, q[1].length, { quote: true }, out, spoilers);
+      from = (q.index ?? 0) + q[0].length;
+    }
+    plain(listed.slice(from).replace('\0', ''));
   };
   for (const m of head.matchAll(CODE)) {
     const start = m.index ?? 0;
-    inline(head.slice(at, start));
+    inline(head.slice(at, start), !at || head[at - 1] === '\n');
     if (m[1] !== undefined) out.push({ text: m[1], mono: true });
     else out.push({ text: m[2], code: true });
     at = start + m[0].length;
   }
-  inline(head.slice(at));
+  inline(head.slice(at), !at || head[at - 1] === '\n');
   if (tail) out.push({ text: tail });
   return out.length ? merge(out) : [{ text }];
 }
 
 function merge(runs: FmtRun[]): FmtRun[] {
   const out: FmtRun[] = [];
-  const same = (a: FmtRun, b: FmtRun) => a.bold === b.bold && a.italic === b.italic && a.strike === b.strike && a.code === b.code && a.mono === b.mono && a.spoiler === b.spoiler;
+  const same = (a: FmtRun, b: FmtRun) => a.bold === b.bold && a.italic === b.italic && a.strike === b.strike && a.code === b.code && a.mono === b.mono && a.spoiler === b.spoiler && a.quote === b.quote;
   for (const r of runs) {
     const prev = out.at(-1);
     if (prev && same(prev, r)) prev.text += r.text;
@@ -150,15 +170,15 @@ function merge(runs: FmtRun[]): FmtRun[] {
   return out;
 }
 
-export const hasFormatting = (text: string) => parseFormatted(text).some((r) => r.bold || r.italic || r.strike || r.code || r.mono || r.spoiler);
+export const hasFormatting = (text: string) => parseFormatted(text).some((r) => r.bold || r.italic || r.strike || r.code || r.mono || r.spoiler || r.quote);
 
 /** Chat list / notification preview: markers stripped, spoilers hidden. */
 const previewCache = new Map<string, string>();
 export function plainPreview(text: string): string {
-  if (!/[*_~|`]/.test(text)) return text;
+  if (!/[*_~|`]|^>|^ {0,3}- /m.test(text)) return text;
   const hit = previewCache.get(text);
   if (hit !== undefined) return hit;
-  const out = parseFormatted(text).map((r) => (r.spoiler ? '▒▒▒' : r.text)).join('');
+  const out = parseFormatted(text).map((r) => (r.spoiler ? '▒▒▒' : r.quote ? r.text.replace(QUOTE_BAR, '') : r.text)).join('');
   // small memo: the chat list re-renders the same previews often
   if (previewCache.size >= 300) previewCache.delete(previewCache.keys().next().value as string);
   previewCache.set(text, out);
@@ -167,6 +187,20 @@ export function plainPreview(text: string): string {
 
 const WRAP = { bold: '*', italic: '_', strike: '~', mono: '```', spoiler: '||' } as const;
 export type WrapKind = keyof typeof WRAP;
+const MARKERS_LONGEST = ['```', '||', '*', '_', '~'] as const;
+
+/** Takes one pair of `mk` off, even inside other markers (_*word*_); null when it isn't wrapped in it. */
+function without(s: string, mk: string): string | null {
+  let a = 0;
+  let b = s.length;
+  for (;;) {
+    const layer = MARKERS_LONGEST.find((x) => b - a > 2 * x.length && s.startsWith(x, a) && s.endsWith(x, b));
+    if (!layer) return null;
+    if (layer === mk) return s.slice(0, a) + s.slice(a + mk.length, b - mk.length) + s.slice(b);
+    a += layer.length;
+    b -= layer.length;
+  }
+}
 
 /** Composer: put markers around the selection (or take them off when it's already wrapped). */
 export function wrapSelection(text: string, sel: { start: number; end: number }, kind: WrapKind): { text: string; selection: { start: number; end: number } } {
@@ -177,15 +211,38 @@ export function wrapSelection(text: string, sel: { start: number; end: number },
   while (start < end && /\s/.test(text[start])) start++;
   while (end > start && /\s/.test(text[end - 1])) end--;
   if (start === end) return { text, selection: sel };
-  const before = text.slice(0, start);
   const inner = text.slice(start, end);
+  // markers never reach across lines (except ```): each line gets its own
+  if (kind !== 'mono' && inner.includes('\n')) {
+    const lines = inner.split('\n');
+    const parts = lines.map((l) => {
+      const lead = /^\s*(?:[-*>] |\d{1,3}\. )?\s*/.exec(l)![0];
+      const body = l.slice(lead.length).trimEnd();
+      return { l, lead, body, bare: without(body, mk) };
+    });
+    const off = parts.every((x) => !x.body || x.bare !== null);
+    const next = parts.map(({ l, lead, body, bare }) => {
+      if (!body) return l;
+      const rest = l.slice(lead.length + body.length);
+      if (off) return lead + bare + rest;
+      return bare !== null ? l : lead + mk + body + mk + rest;
+    }).join('\n');
+    return { text: text.slice(0, start) + next + text.slice(end), selection: { start, end: start + next.length } };
+  }
+  // already wrapped, maybe inside other markers too (*_word_*): take off just this one
+  for (let a = start, b = end; ;) {
+    const hug = MARKERS_LONGEST.find((x) => text.slice(0, a).endsWith(x) && text.startsWith(x, b));
+    if (!hug) break;
+    if (hug === mk) {
+      return { text: text.slice(0, a - mk.length) + text.slice(a, b) + text.slice(b + mk.length), selection: { start: start - mk.length, end: end - mk.length } };
+    }
+    a -= hug.length;
+    b += hug.length;
+  }
+  const before = text.slice(0, start);
   const after = text.slice(end);
-  if (before.endsWith(mk) && after.startsWith(mk)) {
-    return { text: before.slice(0, -mk.length) + inner + after.slice(mk.length), selection: { start: start - mk.length, end: end - mk.length } };
-  }
-  if (inner.length > 2 * mk.length && inner.startsWith(mk) && inner.endsWith(mk)) {
-    return { text: before + inner.slice(mk.length, -mk.length) + after, selection: { start, end: end - 2 * mk.length } };
-  }
+  const bare = without(inner, mk);
+  if (bare !== null) return { text: before + bare + after, selection: { start, end: end - 2 * mk.length } };
   return { text: before + mk + inner + mk + after, selection: { start: start + mk.length, end: end + mk.length } };
 }
 

@@ -6,6 +6,7 @@ import { audioBitrate, classify, QualityTracker, readStats, transportBytes, vide
 import { applyMic, captureScreen, releaseScreen } from './screenCapture';
 import { endStream, endTrack } from './endMedia';
 import { preferOpus } from './sdp';
+import { loadWebRTC } from './loadWebRTC';
 
 type Signal = 'call:offer' | 'call:answer' | 'call:ice-candidate';
 type SignalData = { callId: string; from?: string; sdp?: unknown; candidate?: unknown };
@@ -83,8 +84,7 @@ let mod: RTCModule | null = null;
 /** react-native-webrtc is only required in a development build — Expo Go never touches it */
 function rtc(): RTCModule | null {
   if (!rtcAvailable) return null;
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  mod ??= require('react-native-webrtc') as RTCModule;
+  mod ??= loadWebRTC() as RTCModule;
   return mod;
 }
 

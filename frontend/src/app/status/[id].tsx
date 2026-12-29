@@ -39,7 +39,7 @@ function timedFor(item?: { kind: string; durationSec?: number; music?: { duratio
   return Math.max(3000, Math.round((item.durationSec ?? 15) * 1000) + 400);
 }
 
-const STATUS_REACTIONS = ['😍', '😂', '😮', '😢', '👏', '🔥', '🙏', '💯'];
+const STATUS_REACTIONS = ['😍', '😂', '💀', '😮', '😢', '👏', '🔥', '🙏', '💯'];
 const HEART = '❤️';
 
 /** 14 · Full-screen status viewer — progress, tap left/right, like + emoji reactions, reply, mute. */

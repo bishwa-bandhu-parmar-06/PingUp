@@ -11,7 +11,7 @@ import { isAccessLive, verifyAccess } from '../services/token.service.js';
 import { broadcastPresence } from '../services/user.service.js';
 import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
-import { addPeopleSchema, callIdSchema, holdSchema, callLogDeleteSchema, iceSchema, inviteSchema, mediaStateSchema, recordingStartSchema, screenShareSchema, sdpSchema, gcallStartSchema, roomSchema, gcallAddSchema, gcallSignalSchema, gcallMediaSchema, linkJoinSchema, admitSchema, gcallReactSchema, gcallHandSchema, gcallHoldSchema, callReactSchema } from '../validators/calls.js';
+import { addPeopleSchema, callIdSchema, holdSchema, callLogDeleteSchema, iceSchema, inviteSchema, mediaStateSchema, recordingStartSchema, screenShareSchema, sdpSchema, gcallStartSchema, roomSchema, gcallAddSchema, gcallSignalSchema, gcallMediaSchema, linkJoinSchema, admitSchema, gcallReactSchema, gcallHandSchema, gcallMutePeerSchema, gcallChatSchema, gcallHoldSchema, callReactSchema } from '../validators/calls.js';
 import { deliveredSchema, mediaDownloadedSchema, readSchema, relayAckSchema, relayMediaSchema, relaySendSchema, sendMessageSchema, syncSchema, typingSchema } from '../validators/chats.js';
 import { parse } from '../validators/common.js';
 
@@ -160,6 +160,10 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
     on('call:media-state', mediaStateSchema, (d) => calls.mediaState(userId, d.callId, d));
     on('call:react', callReactSchema, (d) => calls.react(userId, d.callId, d.emoji));
     on('call:log-delete', callLogDeleteSchema, (d) => deleteCallHistory(ctx, userId, d.callIds));
+    on('call:merge', callIdSchema, (d) => {
+      if (!groupCalls) throw new AppError(503, 'unavailable', 'Merging calls isn’t available right now');
+      return calls.mergeIntoGroup(userId, d.callId, groupCalls);
+    });
     on('call:add-people', addPeopleSchema, (d) => {
       if (!groupCalls) throw new AppError(503, 'unavailable', 'Adding people isn’t available right now');
       return calls.addPeople(userId, d.callId, d.userIds, groupCalls);
@@ -178,6 +182,9 @@ export function registerSockets(io: Server, ctx: AppContext, calls: CallManager,
       on('gcall:media', gcallMediaSchema, (d) => g.media(userId, d));
       on('gcall:react', gcallReactSchema, (d) => g.react(userId, d));
       on('gcall:hand', gcallHandSchema, (d) => g.hand(userId, d));
+      on('gcall:mute-peer', gcallMutePeerSchema, (d) => g.mutePeer(userId, d));
+      on('gcall:chat-call', gcallChatSchema, (d) => g.chatCall(userId, d.chatId));
+      on('gcall:join-chat', roomSchema, (d) => g.joinChat(userId, d.roomId));
       on('gcall:hold', gcallHoldSchema, (d) => g.hold(userId, d.roomId, d.held, !!d.external));
       on('gcall:link-preview', linkJoinSchema, (d) => g.linkPreview(userId, d.code));
       on('gcall:link-join', linkJoinSchema, (d) => g.joinLink(userId, d.code));

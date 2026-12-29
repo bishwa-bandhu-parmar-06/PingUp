@@ -64,7 +64,7 @@ export function CallReactionBar({ onReact, hand, onHand }: { onReact: (e: CallRe
           accessibilityLabel={hand ? t('callScreen.lowerHand') : t('callScreen.raiseHand')}
           accessibilityState={{ selected: !!hand }}
           hitSlop={4}
-          style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: hand ? '#F5C451' : 'transparent', opacity: pressed ? 0.7 : 1 })}
+          style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: hand ? '#F5C451' : 'transparent', opacity: pressed ? 0.7 : 1 })}
         >
           <Hand size={20} color={hand ? '#111' : '#fff'} />
         </Pressable>
@@ -76,7 +76,7 @@ export function CallReactionBar({ onReact, hand, onHand }: { onReact: (e: CallRe
           accessibilityRole="button"
           accessibilityLabel={t('callScreen.reactA11y', { emoji: e })}
           hitSlop={2}
-          style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 1.25 : 1 }] })}
+          style={({ pressed }) => ({ width: 38, height: 44, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 1.25 : 1 }] })}
         >
           <AppText style={{ fontSize: 24 }}>{e}</AppText>
         </Pressable>

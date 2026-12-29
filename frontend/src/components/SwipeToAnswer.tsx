@@ -32,14 +32,24 @@ function RisingChevron({ index }: { index: number }) {
   );
 }
 
-/** The incoming call's answer button: swipe it up to answer; animated arrows above it show the way. */
-export function SwipeToAnswer({ media, disabled, onAnswer }: { media: 'voice' | 'video'; disabled?: boolean; onAnswer: () => void }) {
+type SwipeUpProps = {
+  color: string;
+  glow: string;
+  icon: React.ReactNode;
+  label: string;
+  hint: string;
+  disabled?: boolean;
+  onDone: () => void;
+};
+
+/** An incoming-call button that must be swiped up (answer or decline); animated arrows above it show the way. */
+export function SwipeUpButton({ color, glow, icon, label, hint, disabled, onDone }: SwipeUpProps) {
   const drag = useAnimatedValue(0);
-  const answerRef = useRef(onAnswer);
-  useEffect(() => { answerRef.current = onAnswer; });
-  // a swipe past the goal bumps this; the effect then calls the latest onAnswer
-  const [answered, setAnswered] = useState(0);
-  useEffect(() => { if (answered) answerRef.current(); }, [answered]);
+  const doneRef = useRef(onDone);
+  useEffect(() => { doneRef.current = onDone; });
+  // a swipe past the goal bumps this; the effect then calls the latest onDone
+  const [done, setDone] = useState(0);
+  useEffect(() => { if (done) doneRef.current(); }, [done]);
 
   const [pan] = useState(() => {
     const springBack = () => Animated.spring(drag, { toValue: 0, friction: 6, tension: 80, useNativeDriver: true }).start();
@@ -53,7 +63,7 @@ export function SwipeToAnswer({ media, disabled, onAnswer }: { media: 'voice' | 
       if (end === 'answer') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         Animated.timing(drag, { toValue: -SWIPE_ANSWER_DISTANCE * 1.25, duration: 120, useNativeDriver: true }).start();
-        setAnswered((n) => n + 1);
+        setDone((n) => n + 1);
       } else if (end === 'tap') {
         // a tap only nudges the button up: it has to be swiped
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -67,10 +77,9 @@ export function SwipeToAnswer({ media, disabled, onAnswer }: { media: 'voice' | 
   });
   });
 
-  // arrows and the label fade as the button rises; the button grows a little near the goal
+  // arrows and the caption fade as the button rises; the button grows a little near the goal
   const rest = drag.interpolate({ inputRange: [-SWIPE_ANSWER_DISTANCE, 0], outputRange: [0, 1], extrapolate: 'clamp' });
   const scale = drag.interpolate({ inputRange: [-SWIPE_ANSWER_DISTANCE, 0], outputRange: [1.12, 1], extrapolate: 'clamp' });
-  const label = t(media === 'video' ? 'callScreen.acceptVideo' : 'callScreen.acceptVoice');
 
   return (
     <View style={{ alignItems: 'center' }}>
@@ -82,19 +91,34 @@ export function SwipeToAnswer({ media, disabled, onAnswer }: { media: 'voice' | 
         accessible
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityHint={t('callScreen.swipeUp')}
+        accessibilityHint={hint}
         accessibilityState={{ disabled: !!disabled }}
-        // screen readers can't swipe: a double-tap answers
+        // screen readers can't swipe: a double-tap acts
         accessibilityActions={[{ name: 'activate' }]}
-        onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'activate' && !disabled) onAnswer(); }}
+        onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'activate' && !disabled) onDone(); }}
         hitSlop={16}
-        style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: GREEN, alignItems: 'center', justifyContent: 'center', shadowColor: '#22C55E', shadowOpacity: 0.6, shadowRadius: 16, elevation: 10, transform: [{ translateY: drag }, { scale }] }}
+        style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: color, alignItems: 'center', justifyContent: 'center', shadowColor: glow, shadowOpacity: 0.6, shadowRadius: 16, elevation: 10, transform: [{ translateY: drag }, { scale }] }}
       >
-        {media === 'video' ? <Video size={30} color="#fff" /> : <Phone size={30} color="#fff" />}
+        {icon}
       </Animated.View>
       <Animated.View style={{ opacity: rest, marginTop: 10, maxWidth: 120 }}>
-        <AppText variant="caption" color="rgba(255,255,255,0.75)" numberOfLines={2} style={{ textAlign: 'center' }}>{t('callScreen.swipeUp')}</AppText>
+        <AppText variant="caption" color="rgba(255,255,255,0.75)" numberOfLines={2} style={{ textAlign: 'center' }}>{hint}</AppText>
       </Animated.View>
     </View>
+  );
+}
+
+/** The incoming call's answer button: swipe it up to answer. */
+export function SwipeToAnswer({ media, disabled, onAnswer }: { media: 'voice' | 'video'; disabled?: boolean; onAnswer: () => void }) {
+  return (
+    <SwipeUpButton
+      color={GREEN}
+      glow="#22C55E"
+      icon={media === 'video' ? <Video size={30} color="#fff" /> : <Phone size={30} color="#fff" />}
+      label={t(media === 'video' ? 'callScreen.acceptVideo' : 'callScreen.acceptVoice')}
+      hint={t('callScreen.swipeUp')}
+      disabled={disabled}
+      onDone={onAnswer}
+    />
   );
 }

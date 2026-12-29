@@ -51,7 +51,7 @@ describe('Protect IP address in calls', () => {
 
 describe('call reactions', () => {
   it('matches the server’s set', () => {
-    assert.deepEqual([...CALL_REACTIONS], ['👍', '❤️', '😂', '😮', '👏', '🎉']);
+    assert.deepEqual([...CALL_REACTIONS], ['👍', '❤️', '😂', '😮', '💀', '👏', '🎉']);
   });
   it('keeps at most 12 floating', () => {
     for (let i = 0; i < 20; i++) pushCallReaction('c1', 'u', '👍');

@@ -65,6 +65,27 @@ describe('in-call reactions and raised hands', T, () => {
     }
   });
 
+  test('group call: anyone in it can ask another person to mute; outsiders and self are refused', async () => {
+    const [a, b, c, d] = await Promise.all([signup(s), signup(s), signup(s), signup(s)]);
+    const [sa, sb, sc, sd] = await Promise.all([connect(s, a), connect(s, b), connect(s, c), connect(s, d)]);
+    try {
+      const st = await emitAck<{ roomId: string }>(sa, 'gcall:start', { userIds: [b.id, c.id], media: 'voice' });
+      const roomId = st.data!.roomId;
+      assert.ok((await emitAck(sb, 'gcall:accept', { roomId })).ok);
+      const muted = waitFor(sb, 'gcall:muted-by');
+      const notC = expectNo(sc, 'gcall:muted-by');
+      assert.ok((await emitAck(sa, 'gcall:mute-peer', { roomId, userId: b.id })).ok);
+      assert.deepEqual(await muted, { roomId, by: a.id });
+      await notC;
+      // c is still ringing, d was never in it, and nobody mutes themselves this way
+      assert.equal((await emitAck(sa, 'gcall:mute-peer', { roomId, userId: c.id })).error?.code, 'not_in_call');
+      assert.equal((await emitAck(sd, 'gcall:mute-peer', { roomId, userId: b.id })).error?.code, 'not_in_call');
+      assert.equal((await emitAck(sa, 'gcall:mute-peer', { roomId, userId: a.id })).error?.code, 'not_in_call');
+    } finally {
+      for (const x of [sa, sb, sc, sd]) x.close();
+    }
+  });
+
   test('1-to-1 call: reactions reach the other person only once connected', async () => {
     const [a, b] = await Promise.all([signup(s), signup(s)]);
     const [sa, sb] = await Promise.all([connect(s, a), connect(s, b)]);

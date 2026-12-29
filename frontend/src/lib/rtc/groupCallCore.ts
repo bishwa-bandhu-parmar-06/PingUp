@@ -103,11 +103,16 @@ export function restartDelay(conn: 'disconnected' | 'failed', me: string, other:
 
 export interface MeshEncoding { active: boolean; maxBitrate: number; maxFramerate: number; scaleResolutionDownBy: number }
 const CAMERA: Record<LinkQuality, [number, number, number][]> = {
-  // [bitrate, fps, scale] for 1, 2 and 3 copies of my video (capture is 480x360 @ 20)
-  good: [[650_000, 20, 1], [450_000, 20, 1], [260_000, 15, 1.5]],
-  fair: [[350_000, 15, 1.5], [250_000, 15, 1.5], [170_000, 12, 2]],
-  poor: [[110_000, 8, 2], [100_000, 8, 2], [80_000, 6, 2]],
+  // [bitrate, fps, scale] for 1, 2 and 3 copies (capture: see cameraCapture); a weak link loses
+  // sharpness before smoothness, so motion never drops to a slideshow
+  good: [[650_000, 20, 1], [400_000, 15, 1], [260_000, 15, 1]],
+  fair: [[350_000, 15, 1.5], [230_000, 15, 1.25], [170_000, 12, 1.25]],
+  poor: [[130_000, 12, 2], [110_000, 10, 1.5], [100_000, 10, 1.5]],
 };
+/** Camera capture for how many people I send to: with 2 or more, capture only what is sent (less CPU, heat). */
+export function cameraCapture(peers: number): { width: number; height: number; frameRate: number } {
+  return peers >= 2 ? { width: 320, height: 240, frameRate: 15 } : { width: 480, height: 360, frameRate: 20 };
+}
 const SCREEN: Record<LinkQuality, [number, number, number][]> = {
   good: [[900_000, 12, 1], [650_000, 10, 1], [500_000, 8, 1]],
   fair: [[550_000, 10, 1.25], [400_000, 8, 1.25], [300_000, 6, 1.25]],

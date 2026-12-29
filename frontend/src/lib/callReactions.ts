@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 /** The in-call reaction set (the server accepts only these). */
-export const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '👏', '🎉'] as const;
+export const CALL_REACTIONS = ['👍', '❤️', '😂', '😮', '💀', '👏', '🎉'] as const;
 export type CallReaction = (typeof CALL_REACTIONS)[number];
 export interface FloatingReaction { key: number; userId: string; emoji: string }
 /** how long a reaction floats on a tile */

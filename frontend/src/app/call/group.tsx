@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import {
-  ChevronDown, Link as LinkIcon, Lock, Mic, MicOff, Pause, Phone, PhoneOff, Repeat, Smile, SwitchCamera, UserPlus, Video, VideoOff, Volume2, type LucideIcon,
+  ChevronDown, Gauge, Link as LinkIcon, Lock, Mic, MicOff, Pause, Phone, PhoneOff, Repeat, Smile, SwitchCamera, UserPlus, Video, VideoOff, Volume2, type LucideIcon,
 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { withSystemUi } from '@/lib/appLock';
@@ -28,6 +28,7 @@ import { isHeld } from '@/lib/groupHoldCore';
 import { callScreen } from '@/lib/useCallSession';
 import { nativeNotify } from '@/lib/nativeNotify';
 import { ShareSheet, ShareStage, useGroupShare } from '@/components/ShareScreen';
+import { ConfirmDialog } from '@/components/Sheets';
 import { usePip } from '@/lib/pip';
 import { useKeepScreenOn } from '@/lib/rtc/keepScreenOn';
 import { nav } from '@/lib/nav';
@@ -68,7 +69,8 @@ const sameTile = (a: TileProps, b: TileProps) => (Object.keys(a) as (keyof TileP
 /** Someone's tile: their video, or their photo while the camera is off / voice call / still ringing. */
 function Tile({ id, room, self = false, photo }: { id: string; room: GroupRoom; self?: boolean; /** their picture: the video is a shared screen, shown elsewhere */ photo?: boolean }) {
   const who = self ? groupCall.myId : id;
-  const pm = self ? { muted: room.muted, video: room.video } : room.peerMedia[id];
+  // Low data: my camera isn't sent, so my tile shows my photo like everyone else sees
+  const pm = self ? { muted: room.muted, video: room.video && !room.lowData } : room.peerMedia[id];
   const url = (self ? room.localUrl : room.streams[id]) ?? null;
   return (
     <TileView
@@ -85,6 +87,9 @@ function Tile({ id, room, self = false, photo }: { id: string; room: GroupRoom; 
 }
 
 const SPEAKING = '#22C55E';
+/** a small tile in the row under an enlarged one */
+const STRIP_W = 88;
+const STRIP_H = 118;
 const statusText = (s: TileProps['status']) => (s === 'ringing' ? t('callScreen.ringing') : s === 'reconnecting' ? t('callScreen.reconnecting') : t('calls.connecting'));
 
 /** Memoised: a reaction or a hand elsewhere doesn't redraw every video (budget phones). */
@@ -98,9 +103,9 @@ const TileView = React.memo(function TileView({ id, self, url, videoKey, videoOn
           {status ? <AppText variant="caption" color={colors.textSecondary}>{statusText(status)}</AppText> : null}
         </View>
       )}
-      <View style={{ position: 'absolute', left: 8, bottom: 8, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: 'rgba(15,15,18,0.6)' }}>
+      <View style={{ position: 'absolute', left: 8, bottom: 8, maxWidth: '68%', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: 'rgba(15,15,18,0.6)' }}>
         {muted ? <MicOff size={12} color={colors.danger} /> : null}
-        <AppText style={{ fontFamily: fonts.medium, fontSize: 12 }} color="#fff" numberOfLines={1}>{self ? t('common.you') : firstName(id)}</AppText>
+        <AppText style={{ fontFamily: fonts.medium, fontSize: 12, flexShrink: 1 }} color="#fff" numberOfLines={1}>{self ? t('common.you') : firstName(id)}</AppText>
       </View>
       {hand >= 0 ? <HandBadge position={hand + 1} /> : null}
       {status === 'reconnecting' && videoOn && url ? (
@@ -203,11 +208,16 @@ function Incoming({ close }: { close: () => void }) {
 /** Live group call (mesh, up to 4 people) — also call-link calls. */
 export default function GroupCall() {
   const colors = callColors();
-  const { state, toast, callControls } = useApp();
+  const { state, callControls } = useApp();
   const { room, incoming, ready } = useGroupCall();
   const insets = useSafeAreaInsets();
   const [hadRoom, setHadRoom] = useState(false);
   const [reacting, setReacting] = useState(false);
+  /** the person tapped to fill the screen (WhatsApp-style); null: everyone in the grid */
+  const [focus, setFocus] = useState<string | null>(null);
+  /** long-pressed someone to mute them (asks first) */
+  const [muting, setMuting] = useState<string | null>(null);
+  const [gridWidth, setGridWidth] = useState(0);
   const inPip = usePip();
   const share = useGroupShare(room);
   const sharer = room ? sharerOf(room) : null;
@@ -285,7 +295,8 @@ export default function GroupCall() {
         </View>
         <CcBadge />
         {room.linkCode ? <IconButton color={colors.text} icon={LinkIcon} label={t('callScreen.shareCallLink')} onPress={shareLink} /> : null}
-        <IconButton color={colors.text} icon={UserPlus} label={t('callScreen.addParticipant')} onPress={() => (full ? toast(t('calls.callsMax', { max: MAX_CALL_PEOPLE })) : nav.push({ pathname: '/new-call', params: { add: '1' } }))} />
+        {/* at 4 people there's no room: the Add button goes away until someone leaves */}
+        {full ? null : <IconButton color={colors.text} icon={UserPlus} label={t('callScreen.addParticipant')} onPress={() => nav.push({ pathname: '/new-call', params: { add: '1' } })} />}
         <CallMoreMenu onShare={share.toggle} sharing={room.sharing} />
       </View>
     </>
@@ -338,12 +349,14 @@ export default function GroupCall() {
   );
   // the speaker stays in video calls too; the camera rests while the screen is shared
   const bar = groupControls({ video: room.video, sharing: room.sharing });
+  const camOn = room.video && !room.lowData;
   const button = (k: GroupControl) => {
     const size = bar.size;
     switch (k) {
       case 'switchCamera': return <RoundBtn key={k} size={size} icon={SwitchCamera} label={t('callScreen.switchCamera')} onPress={() => groupCall.switchCamera()} />;
       case 'speaker': return <RoundBtn key={k} size={size} icon={Volume2} label={t('callScreen.speaker')} on={room.speaker} onPress={() => groupCall.setSpeaker(!room.speaker)} />;
-      case 'camera': return <RoundBtn key={k} size={size} icon={room.video ? Video : VideoOff} label={room.video ? t('callScreen.camOff') : t('callScreen.camOn')} on={!room.video} onPress={() => groupCall.setVideo(!room.video)} />;
+      // on Low data the camera is off for everyone: turning it on ends Low data
+      case 'camera': return <RoundBtn key={k} size={size} icon={camOn ? Video : VideoOff} label={camOn ? t('callScreen.camOff') : t('callScreen.camOn')} on={!camOn} onPress={() => { if (room.lowData) { groupCall.setLowData(false); if (!room.video) groupCall.setVideo(true); } else groupCall.setVideo(!room.video); }} />;
       case 'mic': return <RoundBtn key={k} size={size} icon={room.muted ? MicOff : Mic} label={room.muted ? t('common.unmute') : t('common.mute')} on={room.muted} onPress={() => groupCall.setMuted(!room.muted)} />;
       case 'react': return <RoundBtn key={k} size={size} icon={Smile} label={reacting ? t('callScreen.hideReactions') : t('callScreen.reactionsHand')} on={reacting || room.hands.includes(groupCall.myId)} onPress={() => setReacting((v) => !v)} />;
       case 'end': return <RoundBtn key={k} size={size} icon={PhoneOff} label={t('callScreen.endCall')} danger onPress={() => { void groupCall.leave(); close(); }} />;
@@ -351,6 +364,15 @@ export default function GroupCall() {
   };
   const controls = (
     <>
+      {groupIsVideo(room) || room.media === 'video' || room.lowData ? (
+        <View style={{ alignItems: 'center', marginTop: 8 }}>
+          <Pressable onPress={() => groupCall.setLowData(!room.lowData)} accessibilityRole="switch" accessibilityState={{ checked: room.lowData }} accessibilityLabel={t('callScreen.lowDataA11y')}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: room.lowData ? '#fff' : 'rgba(15,15,18,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
+            <Gauge size={15} color={room.lowData ? '#111' : '#fff'} />
+            <AppText variant="caption" color={room.lowData ? '#111' : '#fff'}>{t('callScreen.lowData')}</AppText>
+          </Pressable>
+        </View>
+      ) : null}
       {reacting ? (
         <View style={{ marginTop: 10 }}>
           <CallReactionBar
@@ -367,6 +389,21 @@ export default function GroupCall() {
   );
   const shareSheet = <ShareSheet visible={share.asking} onClose={share.close} onStart={(audio) => void share.start(audio)} />;
 
+  const nameOf = (x: { id: string; self: boolean }) => (x.self ? t('common.you') : firstName(x.id));
+  // long press someone in the call who can be heard: mute them for everyone (WhatsApp-style)
+  const canMute = (x: { id: string; self: boolean }) => !x.self && room.joined.includes(x.id) && !room.peerMedia[x.id]?.muted;
+  const askMute = (x: { id: string; self: boolean }) => { if (canMute(x)) { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {}); setMuting(x.id); } };
+  const muteDialog = (
+    <ConfirmDialog
+      visible={!!muting} destructive={false}
+      title={muting ? t('callScreen.mutePeerQ', { name: firstName(muting) }) : ''}
+      message={muting ? t('callScreen.mutePeerInfo', { name: firstName(muting) }) : undefined}
+      confirmLabel={t('common.mute')}
+      onConfirm={() => { const id = muting; setMuting(null); if (id) void groupCall.mutePeer(id); }}
+      onCancel={() => setMuting(null)}
+    />
+  );
+
   // someone shares: the screen gets the room, everyone moves to the bottom
   if (room.sharing || sharer) {
     return (
@@ -377,29 +414,66 @@ export default function GroupCall() {
           onStop={share.toggle}
           header={<>{header}{sharer ? <AppText variant="caption" color={colors.textSecondary} style={{ textAlign: 'center', paddingBottom: 6 }}>{t('callScreen.sharingScreen', { name: firstName(sharer) })}</AppText> : null}</>}
           notice={notices}
-          people={all.map((x) => <View key={x.id || 'me'} style={{ width: 82, height: 110 }}><Tile id={x.id} room={room} self={x.self} photo={x.self ? room.sharing : x.id === sharer} /></View>)}
+          people={all.map((x) => (
+            <Pressable key={x.id || 'me'} style={{ width: 82, height: 110 }} disabled={!canMute(x)} onLongPress={() => askMute(x)} delayLongPress={450}
+              accessibilityRole="button" accessibilityLabel={canMute(x) ? t('callScreen.mutePeer', { name: nameOf(x) }) : nameOf(x)}>
+              <Tile id={x.id} room={room} self={x.self} photo={x.self ? room.sharing : x.id === sharer} />
+            </Pressable>
+          ))}
           controls={controls}
         />
+        {muteDialog}
       </View>
     );
   }
 
+  // tap a tile: that person fills the screen, the others wait in a row below; tap again for everyone
+  const big = all.length > 1 ? all.find((x) => x.id === focus) ?? null : null;
+  // enlarged: that tile takes the space above a row of the others (beside it, not over it: Android draws
+  // video surfaces in any order); same parent either way, so no video is re-mounted
+  const small = big ? all.filter((x) => x !== big) : [];
+  const tileBox = (x: { id: string; self: boolean }, i: number): object => {
+    if (!big) return { width: cells[i]?.width ?? '50%', height: cells[i]?.height ?? '50%', padding: 4 };
+    if (x === big) return { position: 'absolute', left: 4, right: 4, top: 0, bottom: STRIP_H + 8, padding: 4 };
+    const j = small.indexOf(x);
+    return { position: 'absolute', bottom: 4, width: STRIP_W, height: STRIP_H, padding: 4, left: Math.max(4, (gridWidth - small.length * STRIP_W) / 2) + j * STRIP_W };
+  };
+  const tapTile = (x: { id: string; self: boolean }, children: React.ReactNode) => (
+    <Pressable
+      style={{ flex: 1 }} disabled={all.length < 2}
+      onPress={() => setFocus(big?.id === x.id ? null : x.id)}
+      onLongPress={() => askMute(x)} delayLongPress={450}
+      accessibilityRole="button" accessibilityLabel={big?.id === x.id ? t('callScreen.showEveryone') : t('callScreen.enlargeTile', { name: nameOf(x) })}
+      accessibilityActions={canMute(x) ? [{ name: 'mute', label: t('callScreen.mutePeer', { name: nameOf(x) }) }] : undefined}
+      onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'mute') askMute(x); }}
+    >
+      {children}
+    </Pressable>
+  );
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
       <CallStatusBar />
       {header}
       {notices}
-      {/* one flat grid keyed by person: someone joining or leaving never re-mounts the other videos */}
-      <View style={{ flex: 1, paddingHorizontal: 4, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'stretch' }}>
+      {/* one flat grid keyed by person: someone joining, leaving or being enlarged never re-mounts the other videos */}
+      <View onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)} style={{ flex: 1, paddingHorizontal: 4, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'stretch' }}>
         {all.map((x, i) => (
-          <View key={x.id || 'me'} style={{ width: cells[i]?.width ?? '50%', height: cells[i]?.height ?? '50%', padding: 4 }}>
-            <Tile id={x.id} room={room} self={x.self} />
+          <View key={x.id || 'me'} style={tileBox(x, i)}>
+            {tapTile(x, <Tile id={x.id} room={room} self={x.self} />)}
+            {/* the same as a long press, where people can see it (a small tile has no room for it) */}
+            {canMute(x) && (!big || x === big) ? (
+              <Pressable onPress={() => askMute(x)} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('callScreen.mutePeer', { name: nameOf(x) })}
+                style={({ pressed }) => ({ position: 'absolute', right: 12, bottom: 12, width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? 'rgba(15,15,18,0.9)' : 'rgba(15,15,18,0.6)' })}>
+                <Mic size={18} color="#fff" />
+              </Pressable>
+            ) : null}
           </View>
         ))}
       </View>
 
       {controls}
       {shareSheet}
+      {muteDialog}
     </View>
   );
 }

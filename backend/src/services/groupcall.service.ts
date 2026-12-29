@@ -40,7 +40,8 @@ interface Room {
   /** people who put this call on hold to take a 1-to-1 call: still in it, no media */
   held: Set<string>;
   /** each member's last gcall:media, so newcomers and rejoiners see mute / camera / screen right away */
-  mediaOf: Map<string, { muted: boolean; video: boolean; screen: boolean }>;
+  /** lowData: they asked for light video and sound to them (Low data) */
+  mediaOf: Map<string, { muted: boolean; video: boolean; screen: boolean; lowData?: boolean }>;
   answeredAt?: Date;
 }
 
@@ -165,6 +166,49 @@ export class GroupCallManager {
   }
   private broadcast(r: Room, event: string, data: Record<string, unknown>, except?: string) {
     this.ctx.realtime.toUsers(this.everyone(r).filter((u) => u !== except), event, { roomId: r.id, ...data });
+    if (event === 'gcall:state') this.chatLive(r);
+  }
+
+  /** who's in a group chat's call, for its members' "Join" bar; sent only when that changes */
+  private chatSent = new Map<string, string>();
+  private chatLive(r: Room) {
+    if (!r.chatId) return;
+    const open = this.isOpen(r) && r.joined.size > 0;
+    const key = open ? `${r.media}|${[...r.joined].sort().join(',')}` : '';
+    if ((this.chatSent.get(r.id) ?? '') === key) return;
+    if (key) this.chatSent.set(r.id, key); else this.chatSent.delete(r.id);
+    const chatId = r.chatId;
+    const data = open ? { chatId, roomId: r.id, media: r.media, joined: this.members(r), max: MAX_CALL_PARTICIPANTS } : { chatId, roomId: null, endedRoomId: r.id };
+    void this.ctx.db.select({ id: chatMembers.userId }).from(chatMembers).where(and(eq(chatMembers.chatId, chatId), isNull(chatMembers.leftAt)))
+      .then((rows) => this.ctx.realtime.toUsers(rows.map((x) => x.id), 'gcall:chat-live', data))
+      .catch((err) => logger.warn('group call chat notice failed', { err: (err as Error).message }));
+  }
+
+  private async isChatMember(chatId: string, me: string) {
+    const [m] = await this.ctx.db.select({ id: chatMembers.userId }).from(chatMembers).where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, me), isNull(chatMembers.leftAt))).limit(1);
+    return !!m;
+  }
+
+  /** The group chat's running call, if any (the chat screen asks when it opens). */
+  async chatCall(me: string, chatId: string) {
+    if (!(await this.isChatMember(chatId, me))) throw forbidden('not_a_participant', 'You’re not in this group');
+    const r = [...this.rooms.values()].find((x) => x.chatId === chatId && x.joined.size > 0);
+    return r ? { chatId, roomId: r.id, media: r.media, joined: this.members(r), max: MAX_CALL_PARTICIPANTS } : { chatId, roomId: null };
+  }
+
+  /** Join the group chat's running call from the chat (WhatsApp's "Join"): members only, while there's room. */
+  async joinChat(me: string, roomId: string) {
+    const r = this.room(roomId);
+    if (!r.chatId || !(await this.isChatMember(r.chatId, me))) throw forbidden('not_a_participant', 'You’re not in this group');
+    if (r.joined.has(me)) throw conflict('already_in_call', 'You’re already on this call');
+    if (this.busy(me)) throw conflict('already_in_call', 'You’re already on a call');
+    const others = () => this.everyone(r).filter((u) => u !== me);
+    if (others().length >= MAX_CALL_PARTICIPANTS) throw conflict('call_full', `This call is full (${MAX_CALL_PARTICIPANTS} people)`);
+    if ((await blockedBetween(this.ctx.db, me, others())).size) throw forbidden('user_unavailable', 'You can’t join this call');
+    // checked again: someone may have come in, or it ended, while the database answered
+    if (!r.ringing.has(me) && others().length >= MAX_CALL_PARTICIPANTS) throw conflict('call_full', `This call is full (${MAX_CALL_PARTICIPANTS} people)`);
+    if (this.busy(me)) throw conflict('already_in_call', 'You’re already on a call');
+    return this.enter(r, me);
   }
 
   /** who may be rung: exists, not me, no block either way */
@@ -328,6 +372,24 @@ export class GroupCallManager {
     for (const id of [c.hostId, c.peerId]) if (!this.ctx.presence.isOnline(id)) void this.onUserOffline(id, this.ctx.config.callReconnectGraceMs + MOVED_REJOIN_EXTRA_MS);
     // each person's camera as it was in the 1-to-1 call (their phone keeps it)
     return { room: { ...this.state(r), ...(c.video ? { video: c.video } : {}) }, rung };
+  }
+
+  /** Merge: can this person (on a 1-to-1 call with `hostId`) join the host's room? Throws the reason if not. */
+  async canAdmit(hostId: string, userId: string) {
+    const r = this.room(this.byUser.get(hostId) ?? '');
+    if (this.byUser.has(userId)) throw conflict('in_group_call', 'They’re in another group call');
+    if (!r.ringing.has(userId) && this.everyone(r).length >= MAX_CALL_PARTICIPANTS) {
+      throw badRequest('too_many_participants', `Calls can have up to ${MAX_CALL_PARTICIPANTS} people`);
+    }
+    if (!(await this.withoutBlocks(r, [userId])).length) throw forbidden('user_unavailable', 'This person can’t be added to the call');
+    return r;
+  }
+
+  /** Merge: they join the host's room straight away (they're already calling, so no ring) and offer everyone. */
+  async admitFromCall(hostId: string, userId: string, video: boolean) {
+    const r = await this.canAdmit(hostId, userId);
+    r.mediaOf.set(userId, { muted: false, video: r.media === 'video' && video, screen: false });
+    return this.enter(r, userId);
   }
 
   /** Start a call with up to 3 people (or a group chat's members). */
@@ -534,6 +596,7 @@ export class GroupCallManager {
     await this.ctx.db.update(calls).set({ state: r.answeredAt ? 'ended' : 'missed', endedAt: now }).where(eq(calls.id, r.id));
     await this.ctx.db.update(callParticipants).set({ leftAt: now }).where(and(eq(callParticipants.callId, r.id), isNull(callParticipants.leftAt)));
     this.ctx.realtime.toUsers(last, 'gcall:ended', { roomId: r.id, reason: 'ended', durationSec: r.answeredAt ? Math.round((now.getTime() - r.answeredAt.getTime()) / 1000) : 0 });
+    this.chatLive(r);
   }
 
   /** Add people while in the call (anyone in it). */
@@ -561,12 +624,12 @@ export class GroupCallManager {
   }
 
   /** muted / camera off — shown on everyone's tile */
-  media(me: string, d: { roomId: string; muted: boolean; video: boolean; screen?: boolean }) {
+  media(me: string, d: { roomId: string; muted: boolean; video: boolean; screen?: boolean; lowData?: boolean }) {
     const r = this.room(d.roomId);
     if (!r.joined.has(me)) throw forbidden('not_in_call', 'You’re not part of this call');
     this.present(r, me);
-    r.mediaOf.set(me, { muted: d.muted, video: d.video, screen: !!d.screen });
-    this.broadcast(r, 'gcall:media', { userId: me, muted: d.muted, video: d.video, screen: !!d.screen }, me);
+    r.mediaOf.set(me, { muted: d.muted, video: d.video, screen: !!d.screen, lowData: !!d.lowData });
+    this.broadcast(r, 'gcall:media', { userId: me, muted: d.muted, video: d.video, screen: !!d.screen, lowData: !!d.lowData }, me);
     return { ok: true };
   }
 
@@ -576,6 +639,16 @@ export class GroupCallManager {
     if (!r.joined.has(me)) throw forbidden('not_in_call', 'You’re not part of this call');
     if (!this.reactLimit.take(me)) throw new AppError(429, 'rate_limited', 'Slow down a little');
     this.ctx.realtime.toUsers(this.members(r).filter((u) => u !== me), 'gcall:react', { roomId: r.id, userId: me, emoji: d.emoji });
+    return { ok: true };
+  }
+
+  /** Ask someone in the call to mute (WhatsApp-style): their app mutes its own mic and they can unmute. */
+  mutePeer(me: string, d: { roomId: string; userId: string }) {
+    const r = this.room(d.roomId);
+    if (!r.joined.has(me)) throw forbidden('not_in_call', 'You’re not part of this call');
+    if (d.userId === me || !r.joined.has(d.userId)) throw badRequest('not_in_call', 'They’re not in this call');
+    if (!this.reactLimit.take(me)) throw new AppError(429, 'rate_limited', 'Slow down a little');
+    this.ctx.realtime.toUser(d.userId, 'gcall:muted-by', { roomId: r.id, by: me });
     return { ok: true };
   }
 

@@ -773,6 +773,25 @@ object Notifier {
 
   fun silencedCalls(ctx: Context): String = prefs(ctx).getString(K_SILENCED, "[]") ?: "[]"
 
+  /** The full-screen call screen is up: the call notification moves to the low ongoing channel, so no pop-up
+   *  shows over it (Samsung shows one once the screen wakes). Only the quiet one: CallRinger rings, not the channel. */
+  fun hushCall(ctx: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    try {
+      val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+      val sbn = nm.activeNotifications.firstOrNull { it.id == CALL_ID && (it.tag == null || it.tag == "call") } ?: return
+      val n = sbn.notification
+      if (n.channelId != CallRinger.QUIET_CHANNEL) return
+      if (nm.getNotificationChannel(ONGOING_CHANNEL) == null) {
+        nm.createNotificationChannel(NotificationChannel(ONGOING_CHANNEL, ctx.getString(R.string.pingup_call_channel_ongoing), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+      }
+      val calm = Notification.Builder.recoverBuilder(ctx, n).setChannelId(ONGOING_CHANNEL).setOnlyAlertOnce(true).build()
+      nm.notify(sbn.tag, CALL_ID, calm)
+    } catch (_: Exception) {
+      // the pop-up stays: still answerable
+    }
+  }
+
   /** closeScreen = false: Answer on the incoming-call screen (it stays until the app is up). */
   @Synchronized
   fun cancelCall(ctx: Context, callId: String?, closeScreen: Boolean = true) {

@@ -38,8 +38,8 @@ describe('chat screen: unread divider, scroll, search', () => {
     assert.equal(firstUnreadId(list, 9), '1');
   });
   test('near the bottom only within the threshold', () => {
-    assert.equal(isNearBottom(1000, 800, 1900), true);
-    assert.equal(isNearBottom(0, 800, 1900), false);
+    assert.equal(isNearBottom(100), true);
+    assert.equal(isNearBottom(1100), false);
   });
   test('search matches text, captions and file names, skipping deleted messages', () => {
     const list = [

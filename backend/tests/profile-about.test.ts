@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { DEFAULT_ABOUT } from '../src/db/schema.js';
 import { ABOUT_HISTORY_MAX } from '../src/services/user.service.js';
 import { auth, connect, pair, signup, startTestServer, waitFor, type TestServer } from './helpers.js';
 
@@ -86,6 +87,20 @@ describe('About history', { timeout: 30_000 }, () => {
     await setAbout(a, 'Battery about to die');
     await setAbout(a, 'Available');
     assert.deepEqual((await history(a)).map((h) => h.text), ['Available', 'Battery about to die', 'At work 💼']);
+  });
+
+  test('everyone starts with the standard About; it is never blank; strangers see it, but not my own words', async () => {
+    const a = await signup(s);
+    const stranger = await signup(s);
+    const seen = async () => (await api().get(`/api/v1/users/${a.id}`).set(auth(stranger))).body.about;
+    assert.equal((await api().get('/api/v1/users/me').set(auth(a))).body.about, DEFAULT_ABOUT);
+    assert.equal(await seen(), DEFAULT_ABOUT);
+    await setAbout(a, 'At work');
+    assert.equal(await seen(), null);
+    assert.equal((await setAbout(a, '  ')).body.about, DEFAULT_ABOUT);
+    assert.deepEqual((await history(a)).map((h) => h.text), ['At work']);
+    await api().patch('/api/v1/users/me/settings').set(auth(a)).send({ privacy: { about: 'nobody' } });
+    assert.equal(await seen(), null);
   });
 
   test('delete one, clear all; only my own entries; needs auth', async () => {

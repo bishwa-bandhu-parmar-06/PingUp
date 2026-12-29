@@ -43,6 +43,8 @@ function VideoCallScreen({ pid }: { pid: string }) {
   useKeepScreenOn(true);
   const actions = useCallActions(call.call);
   const [adding, setAdding] = useState(false);
+  /** tapped the small window: my camera fills the screen and theirs goes small (tap again to swap back) */
+  const [swapped, setSwapped] = useState(false);
   useFollowCallKind(call.call, 'video', adding);
   // camera / mic / speaker live in the call engine, so minimising and reopening shows the truth
   const engine = useCallEngine();
@@ -58,6 +60,9 @@ function VideoCallScreen({ pid }: { pid: string }) {
   const selfStage = call.phase !== 'connected' && !!engine.localUrl && !camOff && !actions.lowData;
   const remoteShown = !!engine.remoteUrl && engine.remoteVideo && (call.call?.screenShare === 'peer' || !call.call?.peerVideoPaused);
   const inPip = usePip();
+  // swap only while both videos are live; either one stopping puts them back
+  const canSwap = remoteShown && !!engine.localUrl && !camOff && !actions.lowData && !selfStage;
+  const mineBig = swapped && canSwap;
 
   const peerShares = call.call?.screenShare === 'peer';
   const title = (
@@ -158,15 +163,23 @@ function VideoCallScreen({ pid }: { pid: string }) {
     <View style={{ flex: 1, backgroundColor: '#000' }}>
       <CallStatusBar />
       {/* remoteRev re-binds the surface when video starts mid-call (a voice call switched to video) */}
-      {remoteShown
+      {remoteShown && mineBig && engine.localUrl
+        ? <RtcVideo url={engine.localUrl} mirror={engine.frontCamera} style={StyleSheet.absoluteFill} fit="cover" />
+        : remoteShown
         ? <RtcVideo key={engine.remoteRev} url={engine.remoteUrl ?? ''} style={StyleSheet.absoluteFill} fit="cover" />
         : selfStage && engine.localUrl
           ? <RtcVideo url={engine.localUrl} mirror={engine.frontCamera} style={StyleSheet.absoluteFill} fit="cover" />
           : <PersonScene {...look} />}
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         {title}
-        {selfStage ? null : <View style={{ width: 108, height: 156, flexShrink: 0, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)', backgroundColor: colors.surface }}>
-          {engine.localUrl && !camOff && !actions.lowData ? (
+        {selfStage ? null : <Pressable
+          onPress={() => setSwapped((v) => !v)} disabled={!canSwap}
+          accessibilityRole="button" accessibilityLabel={t('callScreen.swapVideos')}
+          style={{ width: 108, height: 156, flexShrink: 0, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)', backgroundColor: colors.surface }}
+        >
+          {mineBig ? (
+            <RtcVideo key={engine.remoteRev} url={engine.remoteUrl ?? ''} overlay style={{ flex: 1 }} />
+          ) : engine.localUrl && !camOff && !actions.lowData ? (
             <RtcVideo url={engine.localUrl} overlay mirror={engine.frontCamera} style={{ flex: 1 }} />
           ) : camOff || actions.lowData ? (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -176,7 +189,7 @@ function VideoCallScreen({ pid }: { pid: string }) {
           ) : (
             <PersonScene {...looks.me} />
           )}
-        </View>}
+        </Pressable>}
       </View>
       <View style={{ marginTop: 10, gap: 8, alignItems: 'center' }}>
         <QualityPill />

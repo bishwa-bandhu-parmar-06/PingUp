@@ -33,6 +33,8 @@ import { useAppActive } from '@/components/useAppActive';
 import { firstName, getPerson, savedNameOf } from '@/data/people';
 import type { Message } from '@/data/types';
 import { startCall } from '@/lib/calls';
+import { groupCall } from '@/lib/groupCall';
+import { GroupCallJoinBar } from '@/components/GroupCallJoinBar';
 import { callRowsFor, mergeByTime } from '@/lib/callEvents';
 import { useCallDeletions } from '@/lib/callDeletions';
 import { callsDeletedRow } from '@/lib/chatCallCore';
@@ -48,7 +50,7 @@ import { copyText, EDIT_WINDOW_MS, isSelectable, MAX_FORWARD, selectedInOrder, s
 import { canModerate, memberTag, roleOf } from '@/lib/groupRoles';
 import { PIN_DURATIONS, pinnedMessages, type PinDuration } from '@/lib/pinnedMessage';
 import { nativeNotify } from '@/lib/nativeNotify';
-import { chatDrafts, chatFocus, composerSchedule, firstUnreadId, isNearBottom, searchChat } from '@/lib/chatExtras';
+import { chatDrafts, chatFocus, composerSchedule, firstUnreadId, AT_BOTTOM_PX, isNearBottom, searchChat } from '@/lib/chatExtras';
 import { useChatExport } from '@/lib/useChatExport';
 import { useChatWallpaper } from '@/lib/useChatWallpaper';
 import { wallpaperStore } from '@/lib/wallpaperStore';
@@ -132,33 +134,54 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
     return calls.length ? labelDays(mergeByTime(messages, calls), nowMs()) : messages;
   }, [messages, chat, callLogs, callsDeleted]);
   // consecutive photos from one person show as a WhatsApp-style album
-  const rows = useMemo(() => groupAlbums(withCalls), [withCalls]);
+  // newest first: the list is upside down, so it opens at the newest message with nothing to scroll
+  const rows = useMemo(() => groupAlbums(withCalls).reverse(), [withCalls]);
   /** the photo / video a reply quotes, for its small picture */
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const quotedOf = (m: Message) => (m.replyTo?.kind === 'image' || m.replyTo?.kind === 'video' ? byId.get(m.replyTo.id) : undefined);
   const listRef = useRef<FlatList<AlbumRow>>(null);
-  /** newest message we last scrolled to — older pages loading above must not yank the list down */
-  const scrolledTo = useRef<string | undefined>(undefined);
-  // ids present when the screen opened → only newer bubbles get the entry animation
-  const [openedWith] = useState(() => new Set(messages.map((m) => m.id)));
-  // "N unread messages" divider: where the unread part started when the chat was opened (fixed until you leave)
   const [unreadAtOpen] = useState(() => (id ? state.chats.find((c) => c.id === id)?.unread ?? 0 : 0));
-  const [dividerId] = useState(() => firstUnreadId(messages, unreadAtOpen));
+  // until its history is read, a chat holds only its newest message: the list waits for the rest (a moment)
+  const historyRead = !state.live || (!!id && !!state.history[id]);
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (historyRead) return;
+    const timer = setTimeout(() => setWaited(true), 1500);
+    return () => clearTimeout(timer);
+  }, [historyRead]);
+  /** fixed when the list first shows: where the unread part starts, and the newest message (only later ones animate in) */
+  const [opened, setOpened] = useState<{ dividerId: string | null; newestAt: number } | null>(null);
+  if (!opened && (historyRead || waited)) {
+    setOpened({ dividerId: firstUnreadId(messages, unreadAtOpen), newestAt: messages.at(-1)?.createdAt ?? nowMs() });
+  }
+  // always opens at the newest message; the "N unread messages" divider is further up
+  const dividerId = opened?.dividerId ?? null;
   /** is the list scrolled to (near) the newest message? Only then do new messages pull it down */
   const atBottom = useRef(true);
-  const listHeight = useRef(0);
-  const contentHeight = useRef(0);
   const [showJump, setShowJump] = useState(false);
   /** messages from others that arrived while scrolled up (the ↓ button's badge) */
   const [newBelow, setNewBelow] = useState(0);
-  // after an automatic scroll to the end, keep following it briefly: a bubble that grows as it lays out stays in view
-  const pinUntil = useRef(0);
-  const toEnd = (animated: boolean, holdMs = 900) => { pinUntil.current = Math.max(pinUntil.current, Date.now() + holdMs); atBottom.current = true; listRef.current?.scrollToEnd({ animated }); };
   const scrollToNewest = () => {
-    toEnd(true);
+    atBottom.current = true;
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
     setNewBelow(0);
     setShowJump(false);
   };
+  // reading older messages: a new one doesn't yank the list down — the ↓ button counts it instead
+  const newestSeen = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const newest = messages.at(-1);
+    const before = newestSeen.current;
+    if (!opened || newest?.id === before) return;
+    newestSeen.current = newest?.id;
+    if (!before || !newest) return;
+    if (atBottom.current || newest.senderId === 'me') return void listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    const at = messages.findIndex((x) => x.id === before);
+    if (at < 0) return;
+    // several may have come at once
+    const came = messages.slice(at + 1).filter((x) => x.senderId !== 'me' && x.kind !== 'system').length;
+    if (came) setNewBelow((n) => n + came);
+  }, [messages, opened]);
   /** Search in chat (⋮ › Search): the query, its hits (oldest first) and the one shown */
   // Contact / group info › Search opens the chat with its search bar
   const [searchQ, setSearchQ] = useState<string | null>(() => (params.search === '1' ? '' : null));
@@ -212,7 +235,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   const jumpTo = useCallback((msgId: string) => {
     const index = rows.findIndex((r) => r.message.id === msgId || r.album?.some((x) => x.id === msgId));
     if (index < 0) return false;
-    listRef.current?.scrollToIndex({ index, viewPosition: 0.4, animated: true });
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.6, animated: true });
     setFlash((f) => ({ id: msgId, n: (f?.n ?? 0) + 1 }));
     return true;
   }, [rows]);
@@ -409,6 +432,12 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
   const call = (media: 'voice' | 'video', personId = chat.avatarId) => {
     if (chat.left) return app.toast(t('chat.cantCallLeft'));
     if (blocked) return app.toast(t('chat.unblockToCall', { name: firstName(chat.avatarId) }));
+    // the group already has a call running: join it (or go back to it) instead of starting another
+    const running = isGroup ? groupCall.getState().chatCalls[chat.id] : undefined;
+    if (running && groupCall.available) {
+      if (groupCall.getState().room?.roomId === running.roomId) return nav.push('/call/group');
+      return void groupCall.joinChat(running.roomId).then((ok) => { if (ok) nav.push('/call/group'); });
+    }
     startCall(personId, media);
   };
 
@@ -704,6 +733,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
         )}
       </View>
 
+      {isGroup ? <GroupCallJoinBar chatId={chat.id} disabled={chat.left} /> : null}
       {pinnedMsg ? (
         <Pressable onPress={jumpToPinned} accessibilityRole="button" accessibilityLabel={t('chat.pinnedA11y', { text: quoteText(pinnedMsg) })}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 4, paddingVertical: 6, backgroundColor: pressed ? colors.raised : colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border })}>
@@ -721,71 +751,39 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <View style={{ flex: 1 }}>
           <ChatWallpaper setting={wall.setting} scheme={wall.scheme} />
-          <FlatList
+          {opened ? <FlatList
             ref={listRef}
+            inverted
             data={rows}
             keyExtractor={(r) => r.key}
-            contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 12, flexGrow: 1 }}
-            onContentSizeChange={(_w, h) => {
-              const grew = h > contentHeight.current;
-              contentHeight.current = h;
-              const newestMsg = messages.at(-1);
-              const newest = newestMsg?.id;
-              // a photo or link card got taller once loaded: stay at the end if we were there
-              // still opening (rows render in batches): jump, don't glide
-              if (newest === scrolledTo.current) { if (grew && atBottom.current && newest) toEnd(Date.now() >= pinUntil.current); return; }
-              const seenTo = scrolledTo.current;
-              const first = seenTo === undefined;
-              scrolledTo.current = newest;
-              if (first) {
-                // opened with unread messages: start at the "N unread messages" divider, not the very end
-                const at = dividerId ? rows.findIndex((r) => r.message.id === dividerId || r.album?.some((x) => x.id === dividerId)) : -1;
-                // a few unread fit on screen: just show the end (jumping to unmeasured rows can land too high)
-                if (at > 0 && rows.length - at > 6) setTimeout(() => listRef.current?.scrollToIndex({ index: at, viewPosition: 0.15, animated: false }), 0);
-                else {
-                  // later batches of rows make it taller: keep following the end until the user drags
-                  toEnd(false, 2_500);
-                  for (const ms of [150, 500, 1_000]) setTimeout(() => { if (Date.now() < pinUntil.current) listRef.current?.scrollToEnd({ animated: false }); }, ms);
-                }
-                return;
-              }
-              // reading older messages: a new one doesn't yank the list down — the ↓ button counts it instead
-              if (atBottom.current || newestMsg?.senderId === 'me') {
-                // the reply bar closing / a quote measuring late changes the layout right after: keep following
-                toEnd(true, newestMsg?.senderId === 'me' ? 1_500 : 900);
-                return;
-              }
-              // several may have come at once
-              const came = messages.slice(messages.findIndex((x) => x.id === seenTo) + 1).filter((x) => x.senderId !== 'me' && x.kind !== 'system').length;
-              if (came) setNewBelow((n) => n + (messages.some((x) => x.id === seenTo) ? came : 1));
-            }}
-            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-            // the keyboard (or a taller input) made the list shorter: the newest message stays in view
-            onLayout={(e) => {
-              const h = e.nativeEvent.layout.height;
-              const shorter = h < listHeight.current;
-              listHeight.current = h;
-              if ((shorter && atBottom.current) || Date.now() < pinUntil.current) requestAnimationFrame(() => toEnd(false));
-            }}
+            // upside down: "top" is the bottom of the screen, and flex-end keeps a short chat at the top
+            contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 6, flexGrow: 1, justifyContent: 'flex-end' }}
+            initialNumToRender={14}
+            maxToRenderPerBatch={8}
+            windowSize={9}
+            // scrolled up: the view stays put when a message comes in; at the newest one it follows
+            maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: AT_BOTTOM_PX }}
+            onEndReached={() => { if (history?.hasMore) app.loadOlder(chat.id); }}
+            onEndReachedThreshold={1.5}
             onScroll={(e) => {
-              const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
-              if (contentOffset.y < 120 && history?.hasMore) app.loadOlder(chat.id);
-              const near = isNearBottom(contentOffset.y, layoutMeasurement.height, contentSize.height);
-              atBottom.current = near || Date.now() < pinUntil.current;
+              const { contentOffset, layoutMeasurement } = e.nativeEvent;
+              const near = isNearBottom(contentOffset.y);
+              atBottom.current = near;
               // the ↓ button shows a screen or so above the end
-              const far = contentSize.height - (contentOffset.y + layoutMeasurement.height) > layoutMeasurement.height * 0.6;
+              const far = contentOffset.y > layoutMeasurement.height * 0.6;
               if (far !== showJump) setShowJump(far);
               if (near && newBelow) setNewBelow(0);
             }}
             scrollEventThrottle={120}
-            onScrollBeginDrag={() => { pinUntil.current = 0; setAnchor(null); }}
+            onScrollBeginDrag={() => setAnchor(null)}
+            // that row isn't drawn yet: go as far as there are rows, then try again
             onScrollToIndexFailed={(info) => {
               listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-              setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.4, animated: true }), 250);
+              setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.6, animated: true }), 250);
             }}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            ListHeaderComponent={
+            ListFooterComponent={
               <View style={{ paddingTop: 4 }}>
                 {history?.loading ? (
                   <View style={{ alignItems: 'center', paddingVertical: 10 }} accessibilityLabel={t('chat.loadingEarlier')}>
@@ -805,7 +803,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
             }
             renderItem={({ item: row, index }) => {
               const item = row.message;
-              const prev = rows[index - 1]?.album?.at(-1) ?? rows[index - 1]?.message;
+              const prev = rows[index + 1]?.album?.at(-1) ?? rows[index + 1]?.message;
               const first = !prev || prev.senderId !== item.senderId || prev.kind === 'system' || prev.kind === 'call' || item.kind === 'call' || !!item.dayLabel;
               if (item.kind === 'call') {
                 return (
@@ -834,7 +832,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
                     first={first}
                     onLongPress={onLongPress}
                     onVote={app.vote}
-                    animateIn={!openedWith.has(item.id)}
+                    animateIn={item.createdAt > opened.newestAt}
                     selecting={selecting}
                     selected={selecting && (row.album ? row.album.every((x) => picked!.includes(x.id)) : picked!.includes(item.id))}
                     selectedIds={row.album && selecting ? picked! : undefined}
@@ -861,7 +859,7 @@ export function ChatScreen({ embedded }: { embedded?: { id: string; search?: boo
                 </View>
               );
             }}
-          />
+          /> : null}
           {showJump || newBelow ? (
             <Pressable
               onPress={scrollToNewest}

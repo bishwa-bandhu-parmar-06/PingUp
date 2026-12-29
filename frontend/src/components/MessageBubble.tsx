@@ -3,10 +3,12 @@ import { Animated, Linking, PanResponder, Pressable, View, useAnimatedValue } fr
 import { AlertCircle, Ban, Bookmark, FileText, Image as ImageIcon, Lock, Mic, PhoneOff, Reply, ShieldAlert, Star, Timer, Video } from 'lucide-react-native';
 import { nav } from '@/lib/nav';
 import type { ChatId, Message, MessageStatus } from '@/data/types';
-import { firstName, getPerson, namesVersion, mentionName, renamedPeople } from '@/data/people';
+import { firstName, getPerson, namesVersion, mentionName, renamedPeople, unsavedLive } from '@/data/people';
 import { sameBubble } from '@/lib/bubbleMemo';
 import { formatTime, useBubbleApp } from '@/store/AppStore';
 import { jumboEmojiCount } from '@/lib/chatSettings';
+import { animCode } from '@/lib/animatedEmojiList';
+import { AnimatedEmoji } from '@/components/AnimatedEmoji';
 import { BubbleInkProvider, useBubbleInk, useBubbles } from '@/lib/bubbleTheme';
 import { splitMessageText } from '@/lib/chatLinks';
 import { nameMentions, parseFormatted, plainPreview, type FmtRun } from '@/lib/textFormat';
@@ -22,7 +24,7 @@ import { EnterView, PopOnChange } from './Motion';
 import { kindLabel } from './screenLogic';
 import { LinkPreviewCard, StickerBody, StickerPackCard } from './ChatExtras';
 import { PACK_MIME } from '@/lib/stickers';
-import { noticeText, senderExtra, systemLineText } from '@/lib/messageExtras';
+import { noticeText, senderLine, systemLineText } from '@/lib/messageExtras';
 import { linkInText } from '@/lib/linkPreview';
 import { t } from '@/i18n';
 import { TranslatedBody, VoiceTranscript } from './LanguageBits';
@@ -88,25 +90,25 @@ function runStyle(r: FmtRun) {
 
 /** *bold* _italic_ ~strike~ ```mono``` `code` ||spoiler|| (tap to reveal), @mentions highlighted, links tappable
  *  (opened in the browser / mail app; no previews are fetched). */
-function RichText({ text, style, onLongPress }: { text: string; style?: { fontSize: number; lineHeight: number }; onLongPress?: () => void }) {
+export function RichText({ text, style, onLongPress, numberOfLines }: { text: string; style?: { fontSize: number; lineHeight: number; textAlign?: 'center' }; onLongPress?: () => void; numberOfLines?: number }) {
   const ink = useBubbleInk();
   const [shown, setShown] = useState<readonly number[]>([]);
   const runs = useMemo(() => parseFormatted(text), [text]);
   return (
-    <AppText variant="message" style={style}>
+    <AppText variant="message" style={style} numberOfLines={numberOfLines}>
       {runs.map((r, k) => {
         if (r.spoiler && !shown.includes(r.spoiler)) {
           const veil = ink?.secondary ?? colors.textSecondary;
           return (
-            <AppText key={k} variant="message" color={veil} style={{ backgroundColor: veil }} accessibilityRole="button" accessibilityLabel={t('bubble.spoilerA11y')}
+            <AppText key={k} variant="message" color={veil} style={[style, { backgroundColor: veil }]} accessibilityRole="button" accessibilityLabel={t('bubble.spoilerA11y')}
               onPress={() => setShown((s) => [...s, r.spoiler!])} onLongPress={onLongPress}>
               {r.text}
             </AppText>
           );
         }
         // nothing inside code is a link or a mention
-        if (r.code || r.mono) return <AppText key={k} variant="message" style={runStyle(r)}>{r.text}</AppText>;
-        return <AppText key={k} variant="message" style={runStyle(r)}><Linked text={r.text} onLongPress={onLongPress} /></AppText>;
+        if (r.code || r.mono) return <AppText key={k} variant="message" style={[style, runStyle(r)]}>{r.text}</AppText>;
+        return <AppText key={k} variant="message" color={r.quote ? ink?.secondary ?? colors.textSecondary : undefined} style={[style, runStyle(r)]}><Linked text={r.text} onLongPress={onLongPress} /></AppText>;
       })}
     </AppText>
   );
@@ -274,11 +276,14 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
 
   const mine = m.senderId === 'me';
   const sticker = m.kind === 'image' && !!m.sticker && !!m.media && !m.deleted && !m.viewOnce && !album;
-  const bg = sticker ? 'transparent' : mine ? bubbles.sent : bubbles.recv;
+  const showGroupMeta = isGroup && !mine;
+  // 1–3 emoji on their own: no bubble, like WhatsApp (a reply, forward or sender name keeps it, to stay readable)
+  const bare = m.kind === 'text' && !m.deleted && !m.replyTo && !m.forwarded && !(showGroupMeta && first) && jumboEmojiCount(m.text) > 0;
+  const bg = sticker || bare ? 'transparent' : mine ? bubbles.sent : bubbles.recv;
   const ink = mine
     ? { text: bubbles.sentText, secondary: bubbles.sentMeta, accent: bubbles.sentAccent }
     : { text: bubbles.recvText, secondary: bubbles.recvMeta, accent: bubbles.recvAccent };
-  const showGroupMeta = isGroup && !mine;
+  const sender = senderLine(getPerson(m.senderId).name, !unsavedLive(m.senderId), senderTag);
   // an album shows each photo's reactions on its own tile
   const hasReactions = !album && !!m.reactions?.length;
   const isImage = (m.kind === 'image' || m.kind === 'video') && !m.deleted && !m.viewOnce && !sticker;
@@ -398,8 +403,11 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
     // 1–3 emoji on their own render large, like a sticker (a sent sticker suggestion, a status reaction)
     const t = m.text ?? '';
     const jumbo = jumboEmojiCount(t);
-    const big = jumbo === 1 ? 40 : jumbo === 2 ? 34 : 30;
-    body = jumbo
+    const big = jumbo === 1 ? 52 : jumbo === 2 ? 44 : 38;
+    const anim = jumbo === 1 && bare ? animCode(t) : null;
+    body = anim
+      ? <AnimatedEmoji text={t.replace(/\s+/g, '')} code={anim} size={84} fontSize={big} />
+      : jumbo
       ? <AppText style={{ fontSize: big, lineHeight: Math.round(big * 1.22) }}>{t.replace(/\s+/g, '')}</AppText>
       : m.linkPreview && linkInText(m.linkPreview.url, t)
         ? (
@@ -438,12 +446,12 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
         maxWidth: '82%', backgroundColor: bg, borderRadius: radii.bubble,
         borderTopLeftRadius: !mine && first ? radii.tail : radii.bubble,
         borderTopRightRadius: mine && first ? radii.tail : radii.bubble,
-        paddingHorizontal: isImage ? PHOTO_PAD : 11, paddingTop: isImage ? PHOTO_PAD : m.kind === 'poll' ? 10 : 7, paddingBottom: (metaOnPhoto ? PHOTO_PAD : 7) + (hasReactions ? 7 : 0), // room so the reaction badge doesn't cover the time and ticks
+        paddingHorizontal: isImage ? PHOTO_PAD : bare ? 2 : 11, paddingTop: isImage ? PHOTO_PAD : bare ? 0 : m.kind === 'poll' ? 10 : 7, paddingBottom: (metaOnPhoto ? PHOTO_PAD : bare ? 2 : 7) + (hasReactions ? 7 : 0), // room so the reaction badge doesn't cover the time and ticks
       }}
     >
       {showGroupMeta && first ? (
-        <AppText style={{ fontFamily: fonts.semibold, fontSize: 12.5, marginBottom: 2, paddingHorizontal: isImage ? 6 : 0 }} color={memberNameColor(m.senderId, bg)}>
-          {firstName(m.senderId)}{senderExtra(getPerson(m.senderId).name, senderTag) ? <AppText style={{ fontSize: 11 }} color={colors.textSecondary}>{` ${senderExtra(getPerson(m.senderId).name, senderTag)}`}</AppText> : null}
+        <AppText numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 12.5, marginBottom: 2, paddingHorizontal: isImage ? 6 : 0 }} color={memberNameColor(m.senderId, bg)}>
+          {sender.name}{sender.extra ? <AppText style={{ fontSize: 11 }} color={colors.textSecondary}>{` ${sender.extra}`}</AppText> : null}
         </AppText>
       ) : null}
       {m.replyTo && !m.deleted ? (
@@ -471,10 +479,18 @@ function BubbleView({ message: first0, isGroup, first = true, onLongPress, onVot
         </Pressable>
       ) : null}
       {m.forwarded && !m.deleted ? <ForwardedLabel /> : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        {body}
-        {metaOnPhoto || (m.kind === 'voice' && !m.deleted) ? null : meta}
-      </View>
+      {bare ? (
+        // the time and ticks in a small dark pill under the emoji, readable on any wallpaper
+        <View style={{ alignItems: mine ? 'flex-end' : 'flex-start' }}>
+          {body}
+          <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.45)' }}>{overlayMeta}</View>
+        </View>
+      ) : (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          {body}
+          {metaOnPhoto || (m.kind === 'voice' && !m.deleted) ? null : meta}
+        </View>
+      )}
       {hasReactions ? (
         <PopOnChange
           trigger={m.reactions!.map((r) => `${r.emoji}${r.count}${r.mine ? '*' : ''}`).join()}

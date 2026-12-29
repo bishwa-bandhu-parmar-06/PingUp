@@ -1,5 +1,8 @@
 /** WhatsApp's "Select About" list (pure — unit tested). */
 
+/** what everyone starts with (the server has the same text in db/schema) */
+export const DEFAULT_ABOUT = 'Hey there! I am using Vaanio';
+
 export const ABOUT_PRESETS = [
   'Available',
   'Busy',

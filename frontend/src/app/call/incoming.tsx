@@ -11,7 +11,7 @@ import { PulseRing } from '@/components/Feedback';
 import { OtherCallNote } from '@/components/OtherCallNote';
 import { PressableScale } from '@/components/Motion';
 import { BottomSheet } from '@/components/Sheets';
-import { SwipeToAnswer } from '@/components/SwipeToAnswer';
+import { SwipeToAnswer, SwipeUpButton } from '@/components/SwipeToAnswer';
 import { getPerson } from '@/data/people';
 import { safeId } from '@/lib/validation';
 import { nativeNotify } from '@/lib/nativeNotify';
@@ -152,12 +152,14 @@ function IncomingCallScreen({ pid }: { pid: string }) {
 
       <View style={{ paddingHorizontal: 40, paddingBottom: insets.bottom + 40 }}>
         <View style={{ flexDirection: 'row', justifyContent: answering ? 'center' : 'space-between', alignItems: 'flex-end' }}>
-          <View style={{ alignItems: 'center', gap: 10 }}>
+          {/* while it rings both buttons are swiped up (no pocket answers); connecting, Decline is a plain tap */}
+          {answering ? <View style={{ alignItems: 'center', gap: 10 }}>
             <PressableScale onPress={decline} accessibilityRole="button" accessibilityLabel={t('callScreen.declineCall')} style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: colors.endCall, alignItems: 'center', justifyContent: 'center' }}>
               <Phone size={30} color="#fff" style={{ transform: [{ rotate: '135deg' }] }} />
             </PressableScale>
             <AppText variant="caption" color={colors.textSecondary}>{t('callScreen.decline')}</AppText>
-          </View>
+          </View> : <SwipeUpButton color={colors.endCall} glow={colors.endCall} icon={<Phone size={30} color="#fff" style={{ transform: [{ rotate: '135deg' }] }} />}
+            label={t('callScreen.declineCall')} hint={t('callScreen.swipeUpDecline')} disabled={handled} onDone={decline} />}
           {answering ? null : <View style={{ alignItems: 'center', gap: 10 }}>
             <PressableScale onPress={() => setReplyOpen(true)} accessibilityRole="button" accessibilityLabel={t('callScreen.replyMsg')} style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' }}>
               <MessageSquareText size={22} color="#fff" />

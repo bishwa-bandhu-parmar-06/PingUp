@@ -1,16 +1,18 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { Captions, EllipsisVertical, Pause, Play, PhoneOff, Repeat, ScreenShare, Users } from 'lucide-react-native';
+import { Captions, EllipsisVertical, Languages, Merge, Pause, Play, PhoneOff, Repeat, ScreenShare, Users } from 'lucide-react-native';
 import type { ActiveCall } from '@/data/types';
 import { getPerson } from '@/data/people';
-import { captions, captionsNative, useCaptions } from '@/lib/captions';
+import { captionPrefs, captions, captionsNative, useCaptions } from '@/lib/captions';
 import { captionProblem, captionsActive, localProblem, visibleCaption } from '@/lib/captionsCore';
 import { groupCallName } from '@/lib/callsUi';
 import { groupCall, useGroupCall } from '@/lib/groupCall';
 import { isHeld } from '@/lib/groupHoldCore';
+import { canMergeIntoGroup } from '@/lib/callWaiting';
+import { MAX_ROOM_PEOPLE } from '@/lib/rtc/groupCallCore';
 import { useApp } from '@/store/AppStore';
 import { fonts } from '@/theme';
-import { t } from '@/i18n';
+import { getLocale, LOCALE_INFO, t } from '@/i18n';
 import { AppText } from './AppText';
 import { IconButton } from './IconButton';
 import { PopupMenu, type MenuItem } from './Sheets';
@@ -26,7 +28,13 @@ export function HeldCallStrip() {
   const { room } = useGroupCall();
   const h = state.heldCall;
   // a group call held for this one: its name and Return (this call goes on hold then)
-  if (!h) return room && isHeld(room.onHold, groupCall.myId) ? <HeldGroupStrip name={groupCallName(room.joined.filter((id) => id !== groupCall.myId), room.ringing)} /> : null;
+  if (!h) {
+    if (!room || !isHeld(room.onHold, groupCall.myId)) return null;
+    const c = state.activeCall;
+    // this call can join the held group call instead (not while they hold it)
+    const mergeId = c && !c.heldByPeer && canMergeIntoGroup(c.callId, c, null, room.joined.length, MAX_ROOM_PEOPLE) ? c.callId ?? null : null;
+    return <HeldGroupStrip name={groupCallName(room.joined.filter((id) => id !== groupCall.myId), room.ringing)} mergeId={mergeId} />;
+  }
   const name = getPerson(h.personId).name;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center', paddingLeft: 12, paddingRight: 4, paddingVertical: 4, borderRadius: 999, ...glass }}>
@@ -42,17 +50,30 @@ export function HeldCallStrip() {
   );
 }
 
-function HeldGroupStrip({ name }: { name: string }) {
+function HeldGroupStrip({ name, mergeId }: { name: string; mergeId: string | null }) {
   const { callControls } = useApp();
+  const [merging, setMerging] = useState(false);
+  const merge = async () => {
+    if (!mergeId || merging) return;
+    setMerging(true);
+    try { await callControls.mergeIntoGroup(mergeId); } finally { setMerging(false); }
+  };
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center', paddingLeft: 12, paddingRight: 4, paddingVertical: 4, borderRadius: 999, ...glass }}>
       <Users size={13} color="#FDE68A" />
-      <AppText variant="caption" color="#fff" numberOfLines={1} style={{ maxWidth: 170 }}>{t('callExtras.nameOnHold', { name })}</AppText>
+      <AppText variant="caption" color="#fff" numberOfLines={1} style={{ maxWidth: mergeId ? 96 : 170 }}>{t('callExtras.nameOnHold', { name })}</AppText>
       <Pressable onPress={() => void callControls.returnToGroup()} hitSlop={HIT} accessibilityRole="button" accessibilityLabel={t('callExtras.returnToGroupA11y')}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: '#2563EB' }}>
         <Repeat size={13} color="#fff" />
         <AppText variant="caption" color="#fff" style={{ fontFamily: fonts.semibold }}>{t('callExtras.returnToGroup')}</AppText>
       </Pressable>
+      {mergeId ? (
+        <Pressable onPress={() => void merge()} disabled={merging} hitSlop={HIT} accessibilityRole="button" accessibilityLabel={t('callExtras.mergeAccept')} accessibilityState={{ busy: merging }}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: '#7C3AED', opacity: merging ? 0.6 : 1 }}>
+          <Merge size={13} color="#fff" />
+          <AppText variant="caption" color="#fff" style={{ fontFamily: fonts.semibold }}>{t('callExtras.mergeAccept')}</AppText>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -85,7 +106,8 @@ export function HoldNotice({ call }: { call: ActiveCall | null }) {
 export function CallMoreMenu({ call, top, onShare, sharing }: { call?: ActiveCall | null; top?: number; onShare?: () => void; sharing?: boolean }) {
   const { state, callControls, toast } = useApp();
   const [open, setOpen] = useState(false);
-  const { s } = useCaptions();
+  const [speechOpen, setSpeechOpen] = useState(false);
+  const { s, prefs } = useCaptions();
   const items: MenuItem[] = [];
   if (call?.callId && call.phase === 'connected' && !state.heldCall) {
     items.push(call.heldByMe
@@ -105,10 +127,23 @@ export function CallMoreMenu({ call, top, onShare, sharing }: { call?: ActiveCal
       toast(mine ? t('callExtras.captionsOnProblem', { problem: mine }) : t('callExtras.captionsOnInfo'));
     },
   });
+  // the language my phone listens for (Hindi, English…), and others' captions shown in English
+  const app = LOCALE_INFO[getLocale()];
+  const speechChoices = [...new Map([app, LOCALE_INFO.hi, LOCALE_INFO.en].map((l) => [l.tag, l])).values()];
+  const speechName = speechChoices.find((l) => l.tag === prefs.speech)?.native ?? t('callExtras.captionsAuto');
+  if (s.want) {
+    items.push({ label: t('callExtras.captionsMySpeech', { lang: speechName }), icon: Languages, onPress: () => setSpeechOpen(true) });
+    items.push({ label: t('callExtras.captionsEnglish'), checked: prefs.english, onPress: () => captionPrefs.set({ english: !prefs.english }) });
+  }
+  const speechItems: MenuItem[] = [
+    { label: t('callExtras.captionsAuto'), checked: !prefs.speech, onPress: () => captionPrefs.set({ speech: null }) },
+    ...speechChoices.map((l) => ({ label: l.native, checked: prefs.speech === l.tag, onPress: () => captionPrefs.set({ speech: l.tag }) })),
+  ];
   return (
     <>
       <IconButton icon={EllipsisVertical} label={t('callExtras.moreCallOptions')} color="#fff" box={32} size={20} onPress={() => setOpen(true)} />
       <PopupMenu visible={open} onClose={() => setOpen(false)} items={items} top={top} />
+      <PopupMenu visible={speechOpen} onClose={() => setSpeechOpen(false)} items={speechItems} top={top} />
     </>
   );
 }

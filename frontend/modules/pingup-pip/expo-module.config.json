@@ -1,6 +1,8 @@
 {
-  "platforms": ["android"],
+  "platforms": [
+    "android"
+  ],
   "android": {
-    "modules": ["app.pingup.pip.PingUpPipModule", "app.pingup.pip.PingUpCaptionsModule", "app.pingup.pip.PingUpScreenModule"]
+    "modules": ["app.pingup.pip.PingUpPipModule", "app.pingup.pip.PingUpCaptionsModule", "app.pingup.pip.PingUpScreenModule", "app.pingup.pip.PingUpTranslateModule"]
   }
 }

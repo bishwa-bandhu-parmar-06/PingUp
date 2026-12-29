@@ -23,7 +23,7 @@ import { t } from '@/i18n';
 /** an included chat's row in Edit (fixed height: the drag handle swaps rows by it) */
 const ROW = 68;
 
-const EMOJIS = ['💼', '👨‍👩‍👧', '❤️', '🎓', '🏠', '⭐', '🎉', '⚽', '🎮', '✈️', '🛒', '💰', '📚', '🍕', '🎵', '🙏'];
+const EMOJIS = ['💼', '👨‍👩‍👧', '❤️', '🎓', '🏠', '⭐', '🎉', '⚽', '🎮', '✈️', '🛒', '💰', '📚', '🍕', '🎵', '🙏', '💀'];
 
 /** WhatsApp Lists, as a bottom sheet. */
 export default function NewList() {

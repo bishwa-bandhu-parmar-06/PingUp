@@ -3,6 +3,7 @@ import { AppState, Pressable } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Phone, Users, Video } from 'lucide-react-native';
+import { firstName } from '@/data/people';
 import { groupCall, useGroupCall, groupIsVideo } from '@/lib/groupCall';
 import type { CallEvent } from '@/lib/callLinks';
 import { createCallReminders, onMyCallEventChange } from '@/lib/callEventReminders';
@@ -47,6 +48,8 @@ export function GroupCallHost() {
   useEffect(() => { toastRef.current = toast; }, [toast]);
   const silenceRef = useRef(state.settings.silenceUnknown);
   useEffect(() => { silenceRef.current = state.settings.silenceUnknown; }, [state.settings.silenceUnknown]);
+  const lowDataRef = useRef(state.callPrefs.lowData);
+  useEffect(() => { lowDataRef.current = state.callPrefs.lowData; }, [state.callPrefs.lowData]);
 
   const controlsRef = useRef(callControls);
   useEffect(() => { controlsRef.current = callControls; }, [callControls]);
@@ -56,7 +59,7 @@ export function GroupCallHost() {
       groupCall.attach(null, { myId: '', iceServers: async () => [], toast: (m) => toastRef.current(m) });
       return;
     }
-    groupCall.attach(callControls.group, { myId: groupCall.myId, iceServers: () => controlsRef.current.iceServers(), toast: (m) => toastRef.current(m), silenceUnknown: () => silenceRef.current, log });
+    groupCall.attach(callControls.group, { myId: groupCall.myId, iceServers: () => controlsRef.current.iceServers(), toast: (m) => toastRef.current(m), nameOf: firstName, lowData: () => !!lowDataRef.current, silenceUnknown: () => silenceRef.current, log });
     return () => groupCall.attach(null, { myId: '', iceServers: async () => [], toast: (m) => toastRef.current(m) });
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {

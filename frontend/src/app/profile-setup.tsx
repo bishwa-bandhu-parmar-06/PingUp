@@ -8,6 +8,7 @@ import { Button, Chip } from '@/components/Controls';
 import { EmojiField } from '@/components/EmojiInput';
 import { Header } from '@/components/Header';
 import { BottomInset, Screen } from '@/components/Screen';
+import { DEFAULT_ABOUT } from '@/lib/aboutList';
 import { LIMITS, sanitizeName } from '@/lib/validation';
 import { nav } from '@/lib/nav';
 import { useApp } from '@/store/AppStore';
@@ -23,7 +24,7 @@ export default function ProfileSetup() {
   const editing = edit === '1';
   const { state, setProfile, toast } = useApp();
   const [name, setName] = useState(state.profile.name);
-  const [about, setAbout] = useState(state.profile.about);
+  const [about, setAbout] = useState(state.profile.about || DEFAULT_ABOUT);
 
   // Signup → (verify email) → here: the screens underneath are Log in / Sign up, which a signed-in user must not
   // land on.
@@ -38,7 +39,7 @@ export default function ProfileSetup() {
 
   const save = () => {
     // editing: About is changed on its own screen (and saved there) — keep whatever is current
-    setProfile(name.trim() || t('misc.defaultProfileName'), editing ? state.profile.about : about.trim());
+    setProfile(name.trim() || t('misc.defaultProfileName'), editing ? state.profile.about : about.trim() || DEFAULT_ABOUT);
     if (editing) { toast(t('onboarding.profileUpdated')); router.back(); } else nav.home();
   };
 

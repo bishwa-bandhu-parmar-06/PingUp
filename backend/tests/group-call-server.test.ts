@@ -88,11 +88,11 @@ describe('group call server', T, () => {
       await incB;
       assert.ok((await emitAck(sb, 'gcall:accept', { roomId })).ok);
       assert.ok((await emitAck(sa, 'gcall:media', { roomId, muted: true, video: true, screen: true })).ok);
-      assert.ok((await emitAck(sb, 'gcall:media', { roomId, muted: false, video: false })).ok);
+      assert.ok((await emitAck(sb, 'gcall:media', { roomId, muted: false, video: false, lowData: true })).ok);
       const acc = await emitAck<{ peerMedia: Record<string, { muted: boolean; video: boolean; screen: boolean }> }>(sc, 'gcall:accept', { roomId });
       assert.ok(acc.ok);
-      assert.deepEqual(acc.data!.peerMedia[a.id], { muted: true, video: true, screen: true });
-      assert.deepEqual(acc.data!.peerMedia[b.id], { muted: false, video: false, screen: false });
+      assert.deepEqual(acc.data!.peerMedia[a.id], { muted: true, video: true, screen: true, lowData: false });
+      assert.deepEqual(acc.data!.peerMedia[b.id], { muted: false, video: false, screen: false, lowData: true });
 
       sb2 = await connect(s, b);
       await waitFor(sa, 'gcall:state', (p) => p.away?.includes(b.id));

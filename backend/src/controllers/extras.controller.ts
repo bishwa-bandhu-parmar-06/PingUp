@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import type { AppContext } from '../context.js';
 import { me } from '../middleware/auth.js';
 import { acceptChat, broadcastReach } from '../services/chat.service.js';
+import { animatedEmoji } from '../services/emoji.service.js';
 import { fetchGifMedia, searchGifs } from '../services/gif.service.js';
 import { cancelScheduledMessage, listScheduledMessages, scheduleMessage, sendScheduledNow } from '../services/scheduled.service.js';
 import { parse } from '../validators/common.js';
@@ -23,6 +24,12 @@ export const extrasController = (ctx: AppContext) => ({
   gifMedia: async (req: Request, res: Response) => {
     const f = await fetchGifMedia(ctx, String(req.params.token ?? ''));
     res.set({ 'Content-Type': f.mime, 'Cache-Control': 'private, max-age=600', 'X-Content-Type-Options': 'nosniff' }).send(f.bytes);
+  },
+
+  animatedEmoji: async (req: Request, res: Response) => {
+    const bytes = await animatedEmoji(String(req.params.code ?? ''));
+    // never changes: each phone keeps it after the first view
+    res.set({ 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=2592000, immutable', 'X-Content-Type-Options': 'nosniff' }).send(bytes);
   },
 
   accept: async (req: Request, res: Response) => res.json(await acceptChat(ctx, me(req), idParam(req, 'id'))),

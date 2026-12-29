@@ -21,6 +21,7 @@ import { t } from '@/i18n';
 import { requireOnline } from '@/lib/connectivity';
 import { autoDownloadAllowed } from '@/lib/dataSettingsCore';
 import { isQuietChat } from '@/lib/messageRequests';
+import { getVideoKit } from '@/lib/videoKit';
 
 const noop = () => () => {};
 const zero = () => 0;
@@ -286,6 +287,8 @@ export function VideoBody({ m, onOpen, onLongPress, disabled, overlay, width = P
   const r = radii.bubble - PHOTO_PAD;
   const thumb = m.media?.thumb;
   const len = m.media?.durationSec ?? m.durationSec ?? 0;
+  // a GIF on this phone plays by itself, silent and looping (like WhatsApp); a video keeps its ▶
+  const gifNow = !!m.media?.gif && !!uri && !loader && !!getVideoKit();
   return (
     <Pressable
       disabled={disabled}
@@ -296,9 +299,10 @@ export function VideoBody({ m, onOpen, onLongPress, disabled, overlay, width = P
       accessibilityLabel={t('bubble.playA11y', { what: `${m.media?.gif ? 'GIF' : t('bubble.videoLength', { time: `${Math.floor(len / 60)}:${String(Math.round(len % 60)).padStart(2, '0')}` })}${m.caption ? `: ${m.caption}` : ''}` })}
       style={{ width, height: h, borderRadius: r, overflow: 'hidden', backgroundColor: '#000' }}
     >
-      {thumb ? <Image source={{ uri: thumb }} style={{ width, height: h }} resizeMode="cover" blurRadius={uri ? 0 : 2} /> : <View style={{ width, height: h, backgroundColor: colors.raised }} />}
-      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
-        {loader ? (
+      {gifNow ? <GifLoop uri={uri!} width={width} height={h} />
+        : thumb ? <Image source={{ uri: thumb }} style={{ width, height: h }} resizeMode="cover" blurRadius={uri ? 0 : 2} /> : <View style={{ width, height: h, backgroundColor: colors.raised }} />}
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
+        {gifNow ? null : loader ? (
           <MediaLoader state={loader} />
         ) : (
           <View style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center' }}>
@@ -322,6 +326,25 @@ export function VideoBody({ m, onOpen, onLongPress, disabled, overlay, width = P
       </LinearGradient>
     </Pressable>
   );
+}
+
+function setupGif(p: { loop: boolean; muted: boolean; play: () => void }) {
+  p.loop = true;
+  p.muted = true;
+  p.play();
+}
+
+/** a GIF (sent as a small silent video) playing inside its bubble */
+function GifLoop({ uri, width, height }: { uri: string; width: number; height: number }) {
+  // a real .gif / .webp animates as a picture; GIPHY's usual small .mp4 needs the video player
+  if (/\.(gif|webp)(\?|$)/i.test(uri)) return <Image source={{ uri }} style={{ width, height }} resizeMode="cover" />;
+  return <GifVideo uri={uri} width={width} height={height} />;
+}
+
+function GifVideo({ uri, width, height }: { uri: string; width: number; height: number }) {
+  const kit = getVideoKit()!;
+  const player = kit.useVideoPlayer(uri, setupGif);
+  return <kit.VideoView player={player} nativeControls={false} contentFit="cover" style={{ width, height }} pointerEvents="none" />;
 }
 
 /** "① Photo": a view-once photo. The receiver taps once to open it; afterwards it reads "Opened". */

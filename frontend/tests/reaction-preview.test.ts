@@ -22,7 +22,7 @@ test('reacting shows "You reacted 😂 to …" in the chat list; taking it back 
 
 test('someone else\u2019s reaction names them', () => {
   const { s, chat, last } = seeded();
-  const st = reducer(s, { type: 'REACTION_EVENT', chatId: chat.id, id: last.id, userId: chat.members?.find((m) => m !== 'me') ?? 'u-x', emoji: '❤️' });
+  const st = reducer(s, { type: 'REACTION_EVENT', chatId: chat.id, id: last.id, userId: chat.memberIds?.find((m: string) => m !== 'me') ?? 'u-x', emoji: '❤️' });
   const c = st.chats.find((x) => x.id === chat.id)!;
   assert.equal(c.lastReaction?.emoji, '❤️');
 });

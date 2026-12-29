@@ -13,7 +13,7 @@
     "backgroundColor": "#0F0F12",
     "android": {
       "package": "app.vaanio.mobile",
-      "versionCode": 4,
+      "versionCode": 5,
       "adaptiveIcon": {
         "backgroundColor": "#5C162B",
         "foregroundImage": "./assets/android-icon-foreground.png",

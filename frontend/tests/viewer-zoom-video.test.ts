@@ -50,3 +50,11 @@ test('video viewer: a hold on a playing video plays it at 2x until the finger li
     assert.match(v, /if \(want && !on\) return;/);
     assert.match(v, /useEffect\(\(\) => \{ if \(!active\) speed\(player, 1\); \}, \[active, player\]\);/);
   });
+
+test('chat GIFs play by themselves in the bubble, silent and looping, without the play button', () => {
+  const b = fs.readFileSync('src/components/MediaBits.tsx', 'utf8');
+  assert.match(b, /const gifNow = !!m\.media\?\.gif && !!uri && !loader && !!getVideoKit\(\);/);
+  assert.match(b, /\{gifNow \? <GifLoop uri=\{uri!\}/);
+  assert.match(b, /\{gifNow \? null : loader \?/);
+  assert.match(b, /p\.loop = true;\r?\n  p\.muted = true;\r?\n  p\.play\(\);/);
+});

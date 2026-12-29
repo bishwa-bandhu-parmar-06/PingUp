@@ -240,6 +240,15 @@ export function stampStatus<T extends Message | null>(prev: Message, next: T, at
 const toggleIn = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
 /** Apply `fn` to the chats whose id is in `ids`. */
+/** after a reaction changed: the chat remembers the newest one (or forgets it when that one was taken back) */
+function noteReaction(s: AppState, chatId: ChatId, msgId: MessageId, by: UserId): AppState {
+  const m = s.messages[chatId]?.find((x) => x.id === msgId);
+  const now = m?.reactions?.find((r) => (by === 'me' ? r.mine : r.userIds?.includes(by)))?.emoji ?? null;
+  return mapChats(s, [chatId], (c) => now
+    ? { ...c, lastReaction: { by, emoji: now, msgId, at: nowMs() } }
+    : c.lastReaction?.by === by && c.lastReaction.msgId === msgId ? { ...c, lastReaction: undefined } : c);
+}
+
 const mapChats = (s: AppState, ids: ChatId[], fn: (c: Chat) => Chat): AppState => {
   const set = new Set(ids);
   if (!s.chats.some((c) => set.has(c.id))) return s;
@@ -289,7 +298,7 @@ export function reducer(s: AppState, a: Action): AppState {
         m.status && STATUS_RANK[a.status] <= STATUS_RANK[m.status] ? m : { ...m, status: a.status },
       );
     case 'REACT':
-      return mapMsg(s, a.chatId, a.id, (m) => {
+      return noteReaction(mapMsg(s, a.chatId, a.id, (m) => {
         if (m.deleted) return m;
         const rs = [...(m.reactions ?? [])];
         const mine = rs.findIndex((r) => r.mine);
@@ -302,7 +311,7 @@ export function reducer(s: AppState, a: Action): AppState {
         if (i >= 0) rs[i] = { ...rs[i], count: rs[i].count + 1, mine: true };
         else rs.push({ emoji: a.emoji, count: 1, mine: true });
         return { ...m, reactions: rs.filter((x) => x.count > 0) };
-      });
+      }), a.chatId, a.id, 'me');
     case 'STAR':
       return mapMsg(s, a.chatId, a.id, (m) => (m.deleted ? m : { ...m, starred: !m.starred }));
     case 'EDIT':
@@ -572,7 +581,7 @@ export function reducer(s: AppState, a: Action): AppState {
       return changed ? { ...s, messages } : s;
     }
     case 'REACTION_EVENT':
-      return mapMsg(s, a.chatId, a.id, (m) => withReaction(m, a.userId, a.emoji));
+      return noteReaction(mapMsg(s, a.chatId, a.id, (m) => withReaction(m, a.userId, a.emoji)), a.chatId, a.id, a.userId);
     case 'POLL_UPDATE':
       return mapMsg(s, a.chatId, a.id, (m) => (m.deleted ? m : { ...m, poll: a.poll }));
     case 'TYPING_EVENT':

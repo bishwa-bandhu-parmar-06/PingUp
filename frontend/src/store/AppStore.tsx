@@ -1550,11 +1550,37 @@ function withLastCall(s: AppState, ids: ChatId[]) {
   return s.chats.filter((c) => ids.includes(c.id)).map((c) => ({ id: c.id, lastActivity: Math.max(c.lastActivity ?? 0, calls.get(c.id)?.at ?? 0) }));
 }
 
+/** what a message says in one line (chat list, reaction previews) */
+function messageLine(last: Message): string {
+  return last.deleted
+    ? t('store.deletedMessage')
+    : last.kind === 'image' ? (last.viewOnce ? t('store.photoViewOnce') : last.caption || t('common.photo'))
+      : last.kind === 'video' ? (last.viewOnce ? t('store.videoViewOnce') : last.media?.gif ? last.caption || 'GIF' : last.caption || t('common.video'))
+      : last.kind === 'voice' ? voiceLength(last.durationSec)
+        : last.kind === 'poll' ? last.poll?.question ?? t('common.poll')
+          : last.kind === 'contact' ? contactLabel(last.contact)
+          : last.kind === 'location' ? locationLabel()
+          : last.kind === 'document' ? `📄 ${last.media?.fileName ?? t('common.document')}`
+            : last.kind === 'viewOnce' ? t('store.photoViewOnce') : last.text ?? '';
+}
+
 export function chatPreview(chat: Chat, messages: Message[] | undefined, lastCall?: CallLog, callsDeletedAt = 0): ChatPreview {
   const last = lastShown(messages, nowMs());
   // its newest calls were deleted from the call log: "Call log deleted", until something newer
   if (callsDeletedAt > (last?.createdAt ?? 0) && callsDeletedAt > (lastCall?.at ?? 0)) {
     return { text: t('calls.logDeleted'), kind: 'callsDeleted', fromMe: false, time: formatStamp(callsDeletedAt, nowMs()) };
+  }
+  // a reaction newer than the last message and call: "You reacted 😂 to “hi”"
+  const rx = chat.lastReaction;
+  const rxOn = rx && rx.at > (last?.createdAt ?? 0) && rx.at > (lastCall?.at ?? 0) ? messages?.find((x) => x.id === rx.msgId && !x.deleted) : undefined;
+  if (rx && rxOn) {
+    const quoted = plainPreview(nameMentions(messageLine(rxOn))).replace(/\s+/g, ' ');
+    const short = quoted.length > 40 ? `${quoted.slice(0, 40)}…` : quoted;
+    const mine = rx.by === 'me';
+    return {
+      text: mine ? t('store.youReacted', { emoji: rx.emoji, text: short }) : t('store.theyReacted', { name: firstName(rx.by), emoji: rx.emoji, text: short }),
+      kind: 'text', fromMe: false, time: formatStamp(rx.at, nowMs()),
+    };
   }
   // a call newer than the last message: "Missed voice call", "Video call · 2:31"
   const call = callPreviewKind(lastCall, last?.createdAt ?? 0);
@@ -1566,16 +1592,7 @@ export function chatPreview(chat: Chat, messages: Message[] | undefined, lastCal
   if (!last) return { text: chat.preview, kind: 'text', fromMe: false, time: chat.time };
   const fromMe = last.senderId === 'me';
   const kind = last.kind === 'image' ? 'photo' : last.kind === 'video' ? 'video' : last.kind === 'voice' ? 'voice' : last.kind === 'poll' ? 'poll' : last.kind === 'contact' ? 'contact' : last.kind === 'location' ? 'location' : 'text';
-  const text = last.deleted
-    ? t('store.deletedMessage')
-    : last.kind === 'image' ? (last.viewOnce ? t('store.photoViewOnce') : last.caption || t('common.photo'))
-      : last.kind === 'video' ? (last.viewOnce ? t('store.videoViewOnce') : last.media?.gif ? last.caption || 'GIF' : last.caption || t('common.video'))
-      : last.kind === 'voice' ? voiceLength(last.durationSec)
-        : last.kind === 'poll' ? last.poll?.question ?? t('common.poll')
-          : last.kind === 'contact' ? contactLabel(last.contact)
-          : last.kind === 'location' ? locationLabel()
-          : last.kind === 'document' ? `📄 ${last.media?.fileName ?? t('common.document')}`
-            : last.kind === 'viewOnce' ? t('store.photoViewOnce') : last.text ?? '';
+  const text = messageLine(last);
   return {
     // formatting markers stripped, spoilers hidden
     text: plainPreview(nameMentions(text)).replace(/\s+/g, ' '), kind, fromMe, status: fromMe ? last.status : undefined,

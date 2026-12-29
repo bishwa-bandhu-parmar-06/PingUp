@@ -202,6 +202,8 @@ export interface Chat {
   typingUserId?: UserId;
   /** epoch ms of the latest activity created on this device — used to bubble chats to the top */
   lastActivity?: number;
+  /** the newest reaction here, shown in the chat list while it's newer than the last message (like WhatsApp) */
+  lastReaction?: { by: UserId; emoji: string; msgId: MessageId; at: number };
   /** live: messages in this chat are end-to-end encrypted on this phone (drives the lock labels) */
   e2ee?: boolean;
   /** false = a message request (a stranger started it); see lib/messageRequests.ts */
@@ -305,6 +307,8 @@ export interface ActiveCall {
   outgoing?: boolean;
   /** live 1-to-1: calling (invite sent) → ringing (their phone is ringing) → connected */
   phase?: 'calling' | 'ringing' | 'connected';
+  /** I'm calling someone who is already on another call (their call-waiting rings) */
+  peerOnCall?: boolean;
   /** consented recording in progress — who's recording (always shown to both sides) */
   recording?: { by: 'me' | 'peer'; mode: 'manual' | 'auto'; startedAt: number };
   /** someone is sharing their screen */

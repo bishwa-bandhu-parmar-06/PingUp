@@ -95,7 +95,7 @@ export function useCallSession(personId: string, media: ActiveCall['media'], see
     /** calling → ringing → connected (demo: always connected) */
     phase,
     /** "Calling…" / "Ringing…" until answered */
-    label: phase === 'calling' ? t('callScreen.calling') : phase === 'ringing' ? t('callScreen.ringing') : null,
+    label: phase === 'connected' ? null : existing?.peerOnCall ? t('callScreen.peerOnCall') : phase === 'calling' ? t('callScreen.calling') : t('callScreen.ringing'),
     call: existing,
   };
 }

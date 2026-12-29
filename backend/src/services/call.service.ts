@@ -271,7 +271,8 @@ export class CallManager {
       }, callTimings.unreachedMs);
       t.unref?.();
     }
-    return { callId: call.id, chatId };
+    // they're on another call: the caller's screen says so under "Ringing" (call waiting, like WhatsApp)
+    return { callId: call.id, chatId, ...(call.waiting ? { waiting: true } : {}) };
   }
 
   /** I start another call, but one from before my app was reopened still rings, or was answered and never got my

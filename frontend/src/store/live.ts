@@ -2006,7 +2006,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
       placing = mine;
       const cancelled = () => placing !== mine;
       try {
-        const ack = await emitCall<{ callId: string; chatId: string }>('call:invite', { toUserId: personId, media }, cancelled);
+        const ack = await emitCall<{ callId: string; chatId: string; waiting?: boolean }>('call:invite', { toUserId: personId, media }, cancelled);
         if (cancelled()) {
           if (ack.ok) void emitWithAck('call:end', { callId: ack.data.callId }).catch(() => undefined);
           return false;
@@ -2016,7 +2016,7 @@ export function createLiveSync({ api: client, sockets, dispatch, getState, toast
           if (ack.error.code === 'busy') reloadCallsSoon();
           return false;
         }
-        dispatch({ type: 'SET_CALL', call: { personId, media, startedAt: now(), callId: ack.data.callId, phase: 'calling', outgoing: true } });
+        dispatch({ type: 'SET_CALL', call: { personId, media, startedAt: now(), callId: ack.data.callId, phase: 'calling', outgoing: true, ...(ack.data.waiting ? { peerOnCall: true } : {}) } });
         const { callId } = ack.data;
         rememberCall(callId);
         limitRing(() => {

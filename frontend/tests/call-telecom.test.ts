@@ -320,3 +320,32 @@ describe('group hold for another app’s call is seen by the room', () => {
     assert.match(src('src/lib/groupCall.ts'), /external \? \{ external: true \} : \{\}/);
   });
 });
+
+describe('phone call hold UI', () => {
+it('after a phone call ends the Vaanio call stays on hold with a Resume card (no auto-resume)', () => {
+  const host = fs.readFileSync('src/components/CallTelecomHost.tsx', 'utf8');
+  assert.match(host, /if \(r\.action === 'resume' && i\.type === 'telecomResume'\) setAskResume\(/);
+  assert.match(host, /onPress=\{\(\) => \{ setAskResume\(null\); void perform\('resume'\); \}\}/);
+  assert.match(host, /t\('callTelecom\.otherCallEnded'\)/);
+});
+
+it('minimised video call: a draggable floating window with full-screen and close buttons', () => {
+  const w = fs.readFileSync('src/components/CallMiniWindow.tsx', 'utf8');
+  assert.match(w, /onPress=\{\(\) => setHiddenFor\(key\)\}/);
+  assert.match(w, /if \(!call \|\| pathname\.startsWith\('\/call'\) \|\| inPip \|\| hiddenFor === key\) return null;/);
+  assert.match(fs.readFileSync('src/app/_layout.tsx', 'utf8'), /<CallMiniWindow \/>/);
+  const g = fs.readFileSync('src/app/call/group.tsx', 'utf8');
+  assert.match(g, /\{full \? null : <IconButton color=\{colors\.text\} icon=\{UserPlus\}/);
+});
+});
+
+describe('calling someone already on a call', () => {
+  it('the server says so and the caller sees "On another call · Ringing…"', () => {
+    const svc = fs.readFileSync('../backend/src/services/call.service.ts', 'utf8');
+    assert.match(svc, /return \{ callId: call\.id, chatId, \.\.\.\(call\.waiting \? \{ waiting: true \} : \{\}\) \};/);
+    const live = fs.readFileSync('src/store/live.ts', 'utf8');
+    assert.match(live, /\.\.\.\(ack\.data\.waiting \? \{ peerOnCall: true \} : \{\}\)/);
+    const s = fs.readFileSync('src/lib/useCallSession.ts', 'utf8');
+    assert.match(s, /existing\?\.peerOnCall \? t\('callScreen\.peerOnCall'\)/);
+  });
+});

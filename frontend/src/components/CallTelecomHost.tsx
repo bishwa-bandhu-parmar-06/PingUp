@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Pause } from 'lucide-react-native';
+import { Pause, Play } from 'lucide-react-native';
 import { getPerson } from '@/data/people';
 import { callTelecom } from '@/lib/callTelecom';
 import { focusStep, initialFocus, ringEnded, type FocusCtx, type FocusInput } from '@/lib/callFocusCore';
@@ -31,6 +31,8 @@ export function CallTelecomHost() {
   const [groupLocalHeld, setGroupLocalHeld] = useState(false);
   const groupHeld = !!room && (groupCall.held || groupLocalHeld);
   const [autoHeld, setAutoHeld] = useState(false);
+  /** the other app's call ended: this call stays on hold until Resume is tapped (its id, so a new call starts clean) */
+  const [askResume, setAskResume] = useState<string | null>(null);
 
   const input: TelecomInput = {
     incoming: inc ? { callId: inc.callId, name: getPerson(inc.personId).name, video: inc.media === 'video' } : null,
@@ -114,7 +116,9 @@ export function CallTelecomHost() {
     setAutoHeld(r.next.autoHeld);
     clearTimeout(timer.current);
     if (r.wakeAt) timer.current = setTimeout(() => feed({ type: 'tick' }), Math.max(0, r.wakeAt - nowMs()) + 20);
-    if (r.action) void perform(r.action);
+    // a phone call ended: ask before the camera and mic come back, instead of resuming by itself
+    if (r.action === 'resume' && i.type === 'telecomResume') setAskResume(latest.current.direct?.callId ?? latest.current.room?.roomId ?? null);
+    else if (r.action) void perform(r.action);
   };
   const feedRef = useRef(feed);
 
@@ -161,6 +165,25 @@ export function CallTelecomHost() {
     // a group call that ended while held here: nothing to restore any more
     if (!room && groupLocal.current) { groupLocal.current = null; setGroupLocalHeld(false); }
   }, [connected, heldNow, ringing, !!room, !!direct]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const callKey = direct?.callId ?? room?.roomId ?? null;
+  if (askResume && askResume === callKey) {
+    return (
+      <View accessibilityLiveRegion="polite" style={{
+        position: 'absolute', top: insets.top + 8, left: 16, right: 16, flexDirection: 'row', alignItems: 'center', gap: 10,
+        paddingLeft: 14, paddingRight: 6, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.borderStrong, elevation: 6,
+      }}>
+        <Pause size={15} color={colors.text} />
+        <AppText style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 13.5 }} numberOfLines={2}>{t('callTelecom.otherCallEnded')}</AppText>
+        <Pressable
+          onPress={() => { setAskResume(null); void perform('resume'); }} accessibilityRole="button" accessibilityLabel={t('callExtras.resumeCall')}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: colors.accent }}>
+          <Play size={14} color={colors.white} fill={colors.white} />
+          <AppText style={{ fontFamily: fonts.semibold, fontSize: 13.5 }} color={colors.white}>{t('callExtras.resume')}</AppText>
+        </Pressable>
+      </View>
+    );
+  }
 
   // 3) the call screen and the peer see the usual "On hold"; this says why
   if (!autoHeld || (!direct && !room)) return null;
